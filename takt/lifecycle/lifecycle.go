@@ -27,7 +27,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,8 +50,9 @@ type LifecycleResult struct {
 	Unchanged []string
 	Removed   []string
 	Preserved []string
-	// Restored lists pre-existing files uninstall put back to their
-	// pre-install content (setup.UninstallResult.Restored).
+	// Restored lists pre-existing files uninstall, or a sync deselecting
+	// Archify, put back to their pre-install content
+	// (setup.UninstallResult.Restored).
 	Restored []string
 	Actions  []string
 	// Outcome says whether the operation completed or a cancellation stopped
@@ -469,11 +469,12 @@ func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string
 			deployed.Actions = append(deployed.Actions, "archify-install")
 		}
 	} else {
-		retained, err := cleanupDeselectedArchify(rootDir)
+		retained, restored, err := cleanupDeselectedArchify(ctx, rootDir)
 		if err != nil {
 			return deployed, err
 		}
 		deployed.Retained = append(deployed.Retained, retained...)
+		deployed.Restored = append(deployed.Restored, restored...)
 	}
 	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Installing sandbox dependency"})
 	if err := installSandboxDependency(ctx, rootDir); err == nil {
@@ -530,16 +531,26 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 	defer end()
 	// The managed Archify tree goes first, while the manifest still records
 	// its receipt: a removal that fails stops here with the record intact, so
-	// the next uninstall resumes it.
-	archifyKept, err := removeOwnedArchify(rootDir)
-	if err != nil {
-		return LifecycleResult{}, err
+	// the next uninstall resumes it. A cancellation that already arrived
+	// leaves it in place, like every target the loop below does not reach.
+	archifyRelease := archifyUntouched
+	if ctx.Err() == nil {
+		if archifyRelease, err = removeOwnedArchify(rootDir); err != nil {
+			return LifecycleResult{}, err
+		}
 	}
 	result, err := setup.UninstallContext(ctx, rootDir, uninstallTargets()...)
 	removed := LifecycleResult{Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied, Outcome: OutcomeCompleted}
+	switch archifyRelease {
+	case archifyRemoved:
+		removed.Removed = append(removed.Removed, model.ArchifySkillRelDir)
+	case archifyKept:
+		removed.Preserved = append(removed.Preserved, model.ArchifySkillRelDir)
+	}
 	if Cancelled(ctx, err) {
-		// Targets stay recorded as installed: part of them remains.
-		removed.Outcome = CancelledOutcome(len(result.Removed) + len(result.Restored))
+		// Targets stay recorded as installed: part of them remains. A removed
+		// Archify tree counts as applied work.
+		removed.Outcome = CancelledOutcome(len(removed.Removed) + len(removed.Restored))
 		return removed, nil
 	}
 	if err != nil {
@@ -550,9 +561,6 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 	}
 	if err := removeCodegraph(rootDir); err != nil {
 		return removed, err
-	}
-	if archifyKept {
-		removed.Preserved = append(removed.Preserved, model.ArchifySkillRelDir)
 	}
 	if !runtime.removeMemory(ctx, rootDir, &removed) {
 		// The memory may be kept set aside: the installation stays recorded, so the next uninstall
@@ -898,46 +906,70 @@ func removeCodegraph(rootDir string) error {
 	return removeManagedTree(rootDir, codegraph.ManagedPrefixKey(), "codegraph")
 }
 
+// archifyRelease is what removeOwnedArchify did with the managed Archify tree.
+type archifyRelease int
+
+const (
+	// archifyUntouched: the manifest records no managed tree, or the
+	// recorded tree was already gone.
+	archifyUntouched archifyRelease = iota
+	// archifyRemoved: the managed tree was removed.
+	archifyRemoved
+	// archifyKept: the tree holds content its receipt does not list, so it
+	// was left whole and released.
+	archifyKept
+)
+
 // removeOwnedArchify removes the Archify tree the ownership manifest records
 // as Takt's, in place and guided by its receipt (archify.RemoveExtracted), and
-// releases the record only once the tree is gone. A removal that stops partway
-// keeps the record and leaves a tree that is still removable, so the next run
-// resumes it. A tree with content the receipt does not list is left whole and
-// released, reported by kept. A record whose receipt is gone, left by a run
-// that removed the tree but failed to save the manifest, is released, keeping
-// whatever content remains.
-func removeOwnedArchify(rootDir string) (kept bool, err error) {
+// releases the record only once the tree is gone. Only the receipt whose
+// digest the manifest recorded qualifies, so a copy from another installation
+// is never taken for this one's. A removal that stops partway keeps the record
+// and leaves a tree that is still removable, so the next run resumes it. A
+// tree that could not be inspected keeps the record too, so a retry once it
+// is readable again still removes it. A tree with content the receipt does
+// not list is left whole and released. A record whose receipt is gone, left
+// by a run that removed the tree but failed to save the manifest, is
+// released, keeping whatever content remains.
+func removeOwnedArchify(rootDir string) (archifyRelease, error) {
 	manifest, err := setup.LoadOwnershipManifest(rootDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return archifyUntouched, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("load ownership manifest: %w", err)
+		return archifyUntouched, fmt.Errorf("load ownership manifest: %w", err)
 	}
-	if _, owned := manifest.Entries[model.ArchifyManagedMarkerKey]; !owned {
-		return false, nil
+	entry, owned := manifest.Entries[model.ArchifyManagedMarkerKey]
+	if !owned {
+		return archifyUntouched, nil
 	}
 	skillDir := model.ArchifySkillDir(rootDir)
-	if archify.Removable(rootDir) {
-		if err := archify.RemoveExtracted(rootDir); err != nil {
-			return false, fmt.Errorf("remove managed archify: %w", err)
+	removable, err := archify.Removable(rootDir, entry.SHA256)
+	if err != nil {
+		return archifyUntouched, fmt.Errorf("inspect managed archify: %w", err)
+	}
+	release := archifyUntouched
+	if removable {
+		if err := archify.RemoveExtracted(rootDir, entry.SHA256); err != nil {
+			return archifyUntouched, fmt.Errorf("remove managed archify: %w", err)
 		}
+		release = archifyRemoved
 	} else {
 		entries, err := os.ReadDir(skillDir)
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 		case err != nil:
-			return false, fmt.Errorf("remove managed archify: %w", err)
+			return archifyUntouched, fmt.Errorf("remove managed archify: %w", err)
 		case len(entries) > 0:
-			kept = true
+			release = archifyKept
 		default:
 			if err := os.Remove(skillDir); err != nil {
-				return false, fmt.Errorf("remove managed archify: %w", err)
+				return archifyUntouched, fmt.Errorf("remove managed archify: %w", err)
 			}
 		}
 	}
 	delete(manifest.Entries, model.ArchifyManagedMarkerKey)
-	return kept, manifest.Save(rootDir)
+	return release, manifest.Save(rootDir)
 }
 
 // removeManagedTree removes the managed tree at the slash-relative rel under
@@ -958,73 +990,42 @@ func removeManagedTree(rootDir, rel, label string) error {
 // archifyBridgeSkill is the catalog skill that introduces Archify to agents.
 const archifyBridgeSkill = "takt-archify"
 
-// cleanupDeselectedArchify removes Takt-owned Archify artifacts when a sync
-// deselects ComponentArchify, leaving unmanaged or user-edited files intact.
-// A managed tree changed since extraction is released and returned as
-// retained (see removeOwnedArchify).
-func cleanupDeselectedArchify(rootDir string) (retained []string, err error) {
-	kept, err := removeOwnedArchify(rootDir)
+// cleanupDeselectedArchify releases Takt's Archify artifacts when a sync
+// deselects ComponentArchify. A managed tree changed since extraction is
+// released and returned as retained (see removeOwnedArchify). Bridge skill
+// files go through setup.ReleasePaths, as uninstall treats them: unchanged
+// files Takt created are removed, edited ones are retained, and a file that
+// predates Takt is restored from its backup or kept as it is.
+func cleanupDeselectedArchify(ctx context.Context, rootDir string) (retained, restored []string, err error) {
+	release, err := removeOwnedArchify(rootDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if kept {
+	if release == archifyKept {
 		retained = append(retained, model.ArchifySkillRelDir)
-	}
-	manifest, err := setup.LoadOwnershipManifest(rootDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return retained, nil
-	}
-	if err != nil {
-		return retained, fmt.Errorf("load ownership manifest: %w", err)
 	}
 	pack, err := catalog.LoadPackages()
 	if err != nil {
-		return retained, fmt.Errorf("load catalog packages: %w", err)
+		return retained, nil, fmt.Errorf("load catalog packages: %w", err)
 	}
-	// The bridge skill is deployed under both skill roots; every file its
-	// package ships is removed while it still matches what Takt deployed.
+	// The bridge skill is deployed under both skill roots.
 	bridgeRoots := []string{model.OpenCodeSkillsDir + "/" + archifyBridgeSkill, opencode.DeployPath("skills/" + archifyBridgeSkill)}
-	var dirs []string
-	changed := false
+	var paths []string
 	for _, skill := range pack.Skills {
 		if skill.ID != archifyBridgeSkill {
 			continue
 		}
 		for _, f := range skill.Files {
 			for _, bridgeRoot := range bridgeRoots {
-				rel := bridgeRoot + "/" + f.Path
-				entry, owned := manifest.Entries[rel]
-				if !owned {
-					continue
-				}
-				target := filepath.Join(rootDir, filepath.FromSlash(rel))
-				raw, err := os.ReadFile(target)
-				if err == nil {
-					sum := sha256.Sum256(raw)
-					if hex.EncodeToString(sum[:]) != entry.SHA256 {
-						continue
-					}
-					if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
-						return retained, err
-					}
-					for dir := path.Dir(rel); strings.HasPrefix(dir, bridgeRoot); dir = path.Dir(dir) {
-						dirs = append(dirs, dir)
-					}
-				} else if !errors.Is(err, os.ErrNotExist) {
-					return retained, err
-				}
-				delete(manifest.Entries, rel)
-				changed = true
+				paths = append(paths, bridgeRoot+"/"+f.Path)
 			}
 		}
 	}
-	// Deepest first; a directory still holding a kept file stays.
-	slices.Sort(dirs)
-	for _, dir := range slices.Backward(slices.Compact(dirs)) {
-		_ = os.Remove(filepath.Join(rootDir, filepath.FromSlash(dir)))
+	// The deployment this cleanup follows has already committed, so the
+	// cleanup finishes too, like the steps around it.
+	released, err := setup.ReleasePaths(context.WithoutCancel(ctx), rootDir, paths...)
+	if err != nil {
+		return retained, nil, fmt.Errorf("release archify bridge skill: %w", err)
 	}
-	if !changed {
-		return retained, nil
-	}
-	return retained, manifest.Save(rootDir)
+	return append(retained, released.Preserved...), released.Restored, nil
 }

@@ -533,34 +533,46 @@ func TestVerifyBoundsTheDoctorProbe(t *testing.T) {
 	}
 }
 
+// receiptDigest is the SHA-256 of the receipt under root, the digest the
+// ownership manifest records for a tree Takt extracted.
+func receiptDigest(t *testing.T, root string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 func TestRemoveExtractedFollowsTheReceipt(t *testing.T) {
-	extracted := func(t *testing.T) (root, skillDir string) {
+	extracted := func(t *testing.T) (root, skillDir, digest string) {
 		t.Helper()
 		root = t.TempDir()
 		m, _ := manifestFor(t, validArchive(t, archify.Version), archify.Version)
 		if _, _, err := m.Acquire(context.Background(), http.DefaultClient, root); err != nil {
 			t.Fatal(err)
 		}
-		return root, model.ArchifySkillDir(root)
+		return root, model.ArchifySkillDir(root), receiptDigest(t, root)
 	}
-	removed := func(t *testing.T, root, skillDir string) {
+	removed := func(t *testing.T, root, skillDir, digest string) {
 		t.Helper()
-		if !archify.Removable(root) {
-			t.Fatal("Removable() = false for a tree holding only what its receipt lists")
+		if ok, err := archify.Removable(root, digest); !ok || err != nil {
+			t.Fatalf("Removable() = %v, %v for a tree holding only what its receipt lists", ok, err)
 		}
-		if err := archify.RemoveExtracted(root); err != nil {
+		if err := archify.RemoveExtracted(root, digest); err != nil {
 			t.Fatalf("RemoveExtracted() error = %v", err)
 		}
 		if _, err := os.Lstat(skillDir); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("skill tree still present after RemoveExtracted: %v", err)
 		}
 	}
-	kept := func(t *testing.T, root, skillDir, local string) {
+	kept := func(t *testing.T, root, skillDir, digest, local string) {
 		t.Helper()
-		if archify.Removable(root) {
-			t.Fatal("Removable() = true for a tree holding content its receipt does not list")
+		if ok, err := archify.Removable(root, digest); ok || err != nil {
+			t.Fatalf("Removable() = %v, %v for a tree that is not the recorded extraction, want false, nil", ok, err)
 		}
-		if err := archify.RemoveExtracted(root); err == nil {
+		if err := archify.RemoveExtracted(root, digest); err == nil {
 			t.Fatal("RemoveExtracted() error = nil, want a refusal")
 		}
 		if _, err := os.Lstat(filepath.Join(skillDir, local)); err != nil {
@@ -570,39 +582,101 @@ func TestRemoveExtractedFollowsTheReceipt(t *testing.T) {
 			t.Fatalf("refused removal still deleted extracted files: %v", err)
 		}
 	}
+	// rewriteReceipt replaces the receipt with content and returns its digest,
+	// as a receipt a manifest recorded for that content would carry.
+	rewriteReceipt := func(t *testing.T, root, content string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey)), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return receiptDigest(t, root)
+	}
 
 	t.Run("intact tree", func(t *testing.T) {
-		root, skillDir := extracted(t)
-		removed(t, root, skillDir)
+		root, skillDir, digest := extracted(t)
+		removed(t, root, skillDir, digest)
 	})
 	t.Run("partial tree left by an interrupted removal", func(t *testing.T) {
-		root, skillDir := extracted(t)
+		root, skillDir, digest := extracted(t)
 		for _, rel := range []string{"SKILL.md", "bin/archify.mjs"} {
 			if err := os.Remove(filepath.Join(skillDir, filepath.FromSlash(rel))); err != nil {
 				t.Fatal(err)
 			}
 		}
-		removed(t, root, skillDir)
+		removed(t, root, skillDir, digest)
 	})
 	t.Run("added file", func(t *testing.T) {
-		root, skillDir := extracted(t)
+		root, skillDir, digest := extracted(t)
 		if err := os.WriteFile(filepath.Join(skillDir, "notes.md"), []byte("mine"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		kept(t, root, skillDir, "notes.md")
+		kept(t, root, skillDir, digest, "notes.md")
 	})
 	t.Run("edited file", func(t *testing.T) {
-		root, skillDir := extracted(t)
+		root, skillDir, digest := extracted(t)
 		if err := os.WriteFile(filepath.Join(skillDir, "package.json"), []byte(`{"local":true}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		kept(t, root, skillDir, "package.json")
+		kept(t, root, skillDir, digest, "package.json")
 	})
 	t.Run("copy without receipt", func(t *testing.T) {
-		root, skillDir := extracted(t)
+		root, skillDir, digest := extracted(t)
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey))); err != nil {
 			t.Fatal(err)
 		}
-		kept(t, root, skillDir, "package.json")
+		kept(t, root, skillDir, digest, "package.json")
+	})
+	t.Run("receipt another installation recorded", func(t *testing.T) {
+		root, skillDir, _ := extracted(t)
+		// The tree matches its own receipt, but not the digest this
+		// installation recorded.
+		kept(t, root, skillDir, strings.Repeat("0", 64), "package.json")
+	})
+	t.Run("receipt naming a path outside the tree", func(t *testing.T) {
+		root, skillDir, _ := extracted(t)
+		outside := filepath.Join(root, "outside.txt")
+		if err := os.WriteFile(outside, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte("keep"))
+		escape := hex.EncodeToString(sum[:]) + " 0644 ../../../outside.txt\n"
+		digest := rewriteReceipt(t, root, string(raw)+escape)
+		kept(t, root, skillDir, digest, "package.json")
+		if _, err := os.Stat(outside); err != nil {
+			t.Fatalf("a receipt line outside the tree reached %s: %v", outside, err)
+		}
+	})
+	t.Run("receipt with a non-canonical path", func(t *testing.T) {
+		root, skillDir, _ := extracted(t)
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := rewriteReceipt(t, root, string(raw)+"- 0755 bin/../bin/\n")
+		kept(t, root, skillDir, digest, "package.json")
+	})
+	t.Run("unreadable receipt is an inspection error", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads files regardless of their mode")
+		}
+		root, skillDir, digest := extracted(t)
+		receipt := filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey))
+		if err := os.Chmod(receipt, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(receipt, 0o644) })
+		if ok, err := archify.Removable(root, digest); ok || err == nil {
+			t.Fatalf("Removable() = %v, %v for an unreadable receipt, want an inspection error", ok, err)
+		}
+		if err := archify.RemoveExtracted(root, digest); err == nil {
+			t.Fatal("RemoveExtracted() error = nil for an unreadable receipt")
+		}
+		if _, err := os.Lstat(filepath.Join(skillDir, "SKILL.md")); err != nil {
+			t.Fatalf("an uninspectable tree lost extracted files: %v", err)
+		}
 	})
 }

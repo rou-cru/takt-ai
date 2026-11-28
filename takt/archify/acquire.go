@@ -134,32 +134,45 @@ func Intact(root string) bool {
 }
 
 // Removable reports whether the Archify tree under root holds nothing but
-// what Takt extracted: its receipt is a regular file and every file and
-// directory still in the tree matches its recorded line. Entries may be
-// missing, as after a removal that stopped partway; none may be added or
-// changed.
-func Removable(root string) bool {
-	_, ok := removableReceipt(model.ArchifySkillDir(root))
-	return ok
+// what Takt extracted under the receipt whose SHA-256 is receiptDigest: the
+// receipt is a regular file with that digest and every file and directory
+// still in the tree matches its recorded line. Entries may be missing, as
+// after a removal that stopped partway; none may be added or changed. A
+// receipt with another digest, such as one from another installation, never
+// qualifies. An error means the tree could not be inspected, which is not
+// evidence either way.
+func Removable(root, receiptDigest string) (bool, error) {
+	paths, err := removablePaths(model.ArchifySkillDir(root), receiptDigest)
+	return paths != nil, err
 }
 
 // RemoveExtracted removes the Archify tree under root while Removable holds:
-// every recorded file, then every recorded directory, deepest first, then the
-// receipt, then the tree root. Nothing the receipt does not list is touched,
-// and a failure leaves the receipt in place, so a later call resumes.
-func RemoveExtracted(root string) error {
+// every file now in the tree, then every directory, deepest first, then the
+// receipt, then the tree root. Each removal goes through an os.Root at the
+// tree, so nothing outside it is reached, and nothing the receipt does not
+// list is touched. A failure leaves the receipt in place, so a later call
+// resumes.
+func RemoveExtracted(root, receiptDigest string) error {
 	skillDir := model.ArchifySkillDir(root)
-	recorded, ok := removableReceipt(skillDir)
-	if !ok {
-		return fmt.Errorf("archify tree at %s holds content its receipt does not list", skillDir)
+	paths, err := removablePaths(skillDir, receiptDigest)
+	if err != nil {
+		return fmt.Errorf("inspect archify tree at %s: %w", skillDir, err)
 	}
+	if paths == nil {
+		return fmt.Errorf("archify tree at %s is not the one its recorded receipt lists", skillDir)
+	}
+	tree, err := os.OpenRoot(skillDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tree.Close() }()
 	var dirs []string
-	for _, rel := range recorded {
+	for _, rel := range paths {
 		if strings.HasSuffix(rel, "/") {
 			dirs = append(dirs, strings.TrimSuffix(rel, "/"))
 			continue
 		}
-		if err := removeIfPresent(filepath.Join(skillDir, filepath.FromSlash(rel))); err != nil {
+		if err := removeIfPresent(tree, rel); err != nil {
 			return err
 		}
 	}
@@ -167,57 +180,96 @@ func RemoveExtracted(root string) error {
 	// removes each directory after every directory below it.
 	slices.Sort(dirs)
 	for _, rel := range slices.Backward(dirs) {
-		if err := removeIfPresent(filepath.Join(skillDir, filepath.FromSlash(rel))); err != nil {
+		if err := removeIfPresent(tree, rel); err != nil {
 			return err
 		}
 	}
-	if err := removeIfPresent(filepath.Join(skillDir, receiptFile)); err != nil {
+	if err := removeIfPresent(tree, receiptFile); err != nil {
 		return err
 	}
-	return removeIfPresent(skillDir)
+	if err := os.Remove(skillDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
-// removableReceipt returns the paths the receipt at skillDir records, with a
-// trailing slash for directories, when every entry now in the tree matches
-// its recorded line.
-func removableReceipt(skillDir string) ([]string, bool) {
+// removablePaths returns the entries now in the tree at skillDir, with a
+// trailing slash for directories, when the receipt there has receiptDigest,
+// every recorded path is canonical and inside the tree, and every current
+// entry matches its recorded line. It returns nil when the tree does not
+// qualify, and an error when it cannot be inspected.
+func removablePaths(skillDir, receiptDigest string) ([]string, error) {
 	receipt := filepath.Join(skillDir, receiptFile)
-	if info, err := os.Lstat(receipt); err != nil || !info.Mode().IsRegular() {
-		return nil, false
+	info, err := os.Lstat(receipt)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil
 	}
 	raw, err := os.ReadFile(receipt)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	current, err := treeListing(skillDir)
-	if err != nil {
-		return nil, false
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != receiptDigest {
+		return nil, nil
 	}
 	recorded := make(map[string]bool)
-	var paths []string
 	for _, line := range strings.SplitAfter(string(raw), "\n") {
 		if line == "" {
 			continue
 		}
-		fields := strings.SplitN(strings.TrimSuffix(line, "\n"), " ", 3)
-		if len(fields) != 3 {
-			return nil, false
+		if _, ok := listedPath(line); !ok {
+			return nil, nil
 		}
 		recorded[line] = true
-		paths = append(paths, fields[2])
 	}
+	current, err := treeListing(skillDir)
+	if errors.Is(err, errUnlistable) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{}
 	for _, line := range strings.SplitAfter(string(current), "\n") {
-		if line != "" && !recorded[line] {
-			return nil, false
+		if line == "" {
+			continue
 		}
+		if !recorded[line] {
+			return nil, nil
+		}
+		rel, _ := listedPath(line)
+		paths = append(paths, rel)
 	}
-	return paths, true
+	return paths, nil
 }
 
-// removeIfPresent removes path, a file or an empty directory, treating its
-// absence as already removed.
-func removeIfPresent(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+// listedPath returns the path of one "sha256 mode path" listing line, with a
+// trailing slash for a directory, when that path is canonical, relative, and
+// below the tree.
+func listedPath(line string) (string, bool) {
+	fields := strings.SplitN(strings.TrimSuffix(line, "\n"), " ", 3)
+	if len(fields) != 3 || !strings.HasSuffix(line, "\n") {
+		return "", false
+	}
+	rel := fields[2]
+	clean := strings.TrimSuffix(rel, "/")
+	if clean == "" || clean == receiptFile || strings.Contains(clean, "\\") || path.IsAbs(clean) ||
+		path.Clean(clean) != clean || clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", false
+	}
+	return rel, true
+}
+
+// removeIfPresent removes rel, a file or an empty directory within tree,
+// treating its absence as already removed.
+func removeIfPresent(tree *os.Root, rel string) error {
+	if err := tree.Remove(filepath.FromSlash(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -417,6 +469,10 @@ func installedVersionIn(skillDir, minVersion string) (string, bool) {
 	return version, true
 }
 
+// errUnlistable marks a tree entry that is neither a regular file nor a
+// directory, which no receipt records.
+var errUnlistable = errors.New("archify tree entry is not a regular file or directory")
+
 // treeListing renders, in lexical order, one "sha256 mode path" line per
 // regular file under dir and one "- mode path/" line per directory below it,
 // leaving out dir itself and the receipt. Recording directories lets an added
@@ -445,7 +501,7 @@ func treeListing(dir string) ([]byte, error) {
 			return nil
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("archify tree entry %q is not a regular file", rel)
+			return fmt.Errorf("%w: %q", errUnlistable, rel)
 		}
 		content, err := os.ReadFile(file)
 		if err != nil {

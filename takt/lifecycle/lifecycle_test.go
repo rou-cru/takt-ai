@@ -3,6 +3,8 @@ package lifecycle_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1064,6 +1066,44 @@ func TestArchifyLifecycleInstallSyncDeselectAndPreservedUnmanaged(t *testing.T) 
 			t.Fatalf("user-edited bridge skill = (%q, %v), want preserved custom edit", string(got), err)
 		}
 	})
+
+	t.Run("sync deselection restores a bridge skill file that predates Takt", func(t *testing.T) {
+		root := t.TempDir()
+		rt := installRuntime(t)
+		bridge := filepath.Join(root, model.OpenCodeSkillsDir, "takt-archify", "SKILL.md")
+		original := []byte("---\nname: takt-archify\ndescription: the user's own skill\n---\n")
+		if err := os.MkdirAll(filepath.Dir(bridge), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bridge, original, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		reqWith := setuputil.TestPlanRequest()
+		reqWith.Components = []string{string(model.ComponentContext7), string(model.ComponentArchify)}
+		if _, err := rt.Run(context.Background(), "install", root, reqWith); err != nil {
+			t.Fatalf("Run(install) error = %v", err)
+		}
+		if got, err := os.ReadFile(bridge); err != nil || bytes.Equal(got, original) {
+			t.Fatalf("bridge skill after install = (%q, %v), want Takt's version in place", got, err)
+		}
+		reqWithout := setuputil.TestPlanRequest()
+		reqWithout.Components = []string{string(model.ComponentContext7)}
+		res, err := rt.Run(context.Background(), "sync", root, reqWithout)
+		if err != nil {
+			t.Fatalf("Run(sync without archify) error = %v", err)
+		}
+		if got, err := os.ReadFile(bridge); err != nil || !bytes.Equal(got, original) {
+			t.Fatalf("bridge skill after deselection = (%q, %v), want the user's original restored", got, err)
+		}
+		rel := model.OpenCodeSkillsDir + "/takt-archify/SKILL.md"
+		if !slices.Contains(res.Restored, rel) {
+			t.Fatalf("Restored = %v, want %s", res.Restored, rel)
+		}
+		launcher := filepath.Join(root, filepath.FromSlash(model.ArchifyLauncherRelPath))
+		if _, err := os.Stat(launcher); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("launcher Takt created stat = %v, want removed", err)
+		}
+	})
 }
 
 // preinstallUnmanagedArchify places a compatible Archify copy the way a user
@@ -1344,6 +1384,116 @@ func TestArchifyOwnershipFollowsTheReceipt(t *testing.T) {
 		})
 	}
 
+	t.Run("uninstall keeps a tree whose receipt another installation recorded", func(t *testing.T) {
+		root := t.TempDir()
+		t.Setenv(memory.EnvDir, filepath.Join(t.TempDir(), "absent"))
+		rt := installRuntime(t)
+		if _, err := rt.Run(context.Background(), "install", root, withArchify()); err != nil {
+			t.Fatalf("Run(install) error = %v", err)
+		}
+		// A replacement tree that matches its own receipt, with a digest other
+		// than the one this installation recorded.
+		notes := filepath.Join(model.ArchifySkillDir(root), "notes.md")
+		if err := os.WriteFile(notes, []byte("other"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte("other"))
+		receipt := filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey))
+		f, err := os.OpenFile(receipt, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fprintf(f, "%s 0644 notes.md\n", hex.EncodeToString(sum[:])); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		res, err := (lifecycle.Runtime{}).Run(context.Background(), "uninstall", root, withArchify())
+		if err != nil {
+			t.Fatalf("Run(uninstall) error = %v", err)
+		}
+		if _, err := os.Stat(notes); err != nil {
+			t.Fatalf("uninstall removed a tree this installation did not record: %v", err)
+		}
+		if !slices.Contains(res.Preserved, model.ArchifySkillRelDir) {
+			t.Fatalf("Preserved = %v, want %s", res.Preserved, model.ArchifySkillRelDir)
+		}
+	})
+
+	t.Run("a tree that cannot be inspected stays owned", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads files regardless of their mode")
+		}
+		root := t.TempDir()
+		rt := installRuntime(t)
+		if _, err := rt.Run(context.Background(), "install", root, withArchify()); err != nil {
+			t.Fatalf("Run(install) error = %v", err)
+		}
+		receipt := filepath.Join(root, filepath.FromSlash(model.ArchifyManagedMarkerKey))
+		if err := os.Chmod(receipt, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(receipt, 0o644) })
+		if _, err := rt.Run(context.Background(), "sync", root, setuputil.TestPlanRequest()); err == nil || !strings.Contains(err.Error(), "inspect managed archify") {
+			t.Fatalf("Run(sync without archify) error = %v, want the inspection failure reported", err)
+		}
+		if !owned(t, root) {
+			t.Fatal("an inspection failure released the managed tree")
+		}
+		if err := os.Chmod(receipt, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rt.Run(context.Background(), "sync", root, setuputil.TestPlanRequest()); err != nil {
+			t.Fatalf("Run(sync retry) error = %v", err)
+		}
+		if _, err := os.Lstat(model.ArchifySkillDir(root)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("archify dir after retry stat = %v, want removed", err)
+		}
+	})
+
+	t.Run("a cancelled uninstall leaves the managed tree", func(t *testing.T) {
+		root := t.TempDir()
+		rt := installRuntime(t)
+		if _, err := rt.Run(context.Background(), "install", root, withArchify()); err != nil {
+			t.Fatalf("Run(install) error = %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		res, err := (lifecycle.Runtime{}).Run(ctx, "uninstall", root, withArchify())
+		if err != nil {
+			t.Fatalf("Run(uninstall) error = %v, want nil for a cancellation", err)
+		}
+		if res.Outcome != lifecycle.OutcomeCancelledNothingApplied {
+			t.Fatalf("Outcome = %v, want %v", res.Outcome, lifecycle.OutcomeCancelledNothingApplied)
+		}
+		if !archify.Intact(root) || !owned(t, root) {
+			t.Fatal("a cancelled uninstall touched the managed Archify tree")
+		}
+	})
+
+	t.Run("a cancellation after the tree is removed is partial", func(t *testing.T) {
+		root := t.TempDir()
+		rt := installRuntime(t)
+		if _, err := rt.Run(context.Background(), "install", root, withArchify()); err != nil {
+			t.Fatalf("Run(install) error = %v", err)
+		}
+		ctx := cancelOnceGone{Context: context.Background(), path: model.ArchifySkillDir(root)}
+		res, err := (lifecycle.Runtime{}).Run(ctx, "uninstall", root, withArchify())
+		if err != nil {
+			t.Fatalf("Run(uninstall) error = %v, want nil for a cancellation", err)
+		}
+		if _, err := os.Lstat(model.ArchifySkillDir(root)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("archify dir stat = %v, want removed before the cancellation", err)
+		}
+		if res.Outcome != lifecycle.OutcomeCancelledPartial || !slices.Contains(res.Removed, model.ArchifySkillRelDir) {
+			t.Fatalf("Outcome = %v, Removed = %v; want a partial cancellation that reports %s", res.Outcome, res.Removed, model.ArchifySkillRelDir)
+		}
+		if !setup.IsInstalled(root) {
+			t.Fatal("a cancelled uninstall forgot the installation")
+		}
+	})
+
 	t.Run("sync restores a missing asset", func(t *testing.T) {
 		root := t.TempDir()
 		rt := installRuntime(t)
@@ -1394,4 +1544,18 @@ func TestArchifyOwnershipFollowsTheReceipt(t *testing.T) {
 			t.Fatalf("BackedUp = %+v, want the damaged copy set aside", res.BackedUp)
 		}
 	})
+}
+
+// cancelOnceGone is a context cancelled as soon as path no longer exists, so a
+// test can cancel between two steps of an operation.
+type cancelOnceGone struct {
+	context.Context
+	path string
+}
+
+func (c cancelOnceGone) Err() error {
+	if _, err := os.Lstat(c.path); errors.Is(err, os.ErrNotExist) {
+		return context.Canceled
+	}
+	return nil
 }
