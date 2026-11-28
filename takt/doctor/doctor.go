@@ -313,8 +313,9 @@ func archifyInstalled(home string) bool {
 }
 
 // archifyProbeTimeout bounds `node bin/archify.mjs doctor`, so a hung reused
-// installation fails its check instead of keeping Run from rendering.
-const archifyProbeTimeout = 30 * time.Second
+// installation fails its check instead of keeping Run from rendering. Tests
+// shorten it (export_test.go).
+var archifyProbeTimeout = 30 * time.Second
 
 // archifyChecks verifies an installed Archify skill satisfies the pinned minimum
 // version and passes `node bin/archify.mjs doctor` when ComponentArchify is selected.
@@ -363,11 +364,15 @@ func archifyChecks(home string) []CheckResult {
 		}
 		return fail(detail, "Ensure Node.js >= 18 is on PATH and runs the Archify doctor probe"+unchanged)
 	}
+	const stall = "Check why Node.js on PATH stalls running the Archify doctor probe"
 	switch {
-	case timedOut && (manifestErr != nil || !managed):
+	case timedOut && manifestErr != nil:
+		// The stall says nothing about the copy, while the unreadable manifest
+		// already keeps Takt from telling who owns it: both steps stand.
+		return fail(detail, stall+". Separately, "+strings.ToLower(repair[:1])+repair[1:])
+	case timedOut && !managed:
 		// Takt cannot tell whether the runtime or the copy stalls, so both are named.
-		return fail(detail, "Check why Node.js on PATH stalls running the Archify doctor probe; if the copy is at fault, "+
-			strings.ToLower(repair[:1])+repair[1:])
+		return fail(detail, stall+"; if the copy is at fault, "+strings.ToLower(repair[:1])+repair[1:])
 	case timedOut:
 		return fail(detail, repair)
 	}

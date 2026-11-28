@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rou-cru/takt-ai/takt/doctor"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
@@ -581,6 +582,41 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 				t.Fatalf("Run() error = %v, want ErrUnhealthy", err)
 			}
 			expect(t, checks, "archify:skill", failMark, "template.html", tc.remedy)
+		})
+	}
+	// A stalled probe says nothing about the copy, so a manifest that cannot
+	// be read is still repaired as its own step.
+	for _, tc := range []struct {
+		name, manifest, remedy, absent string
+	}{
+		{name: "stall with an unreadable manifest names both steps", manifest: "corrupt", remedy: "Separately, repair the ownership manifest", absent: "if the copy is at fault"},
+		{name: "stall with an unmanaged copy names the copy as a suspect", remedy: "if the copy is at fault, repair or move aside the Archify copy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHost(t)
+			doctor.SetArchifyProbeTimeout(t, 200*time.Millisecond)
+			if err := setup.RecordInstallation(h.home, setup.PlanRequest{Components: []string{string(model.ComponentArchify)}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := testutil.FakeArchify(t).Acquire(context.Background(), http.DefaultClient, h.home); err != nil {
+				t.Fatal(err)
+			}
+			if tc.manifest == "corrupt" {
+				if err := os.WriteFile(filepath.Join(h.home, setup.OwnershipManifestFilename), []byte("{"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A shell builtin loop: the host PATH is hidden from the probe.
+			h.tool("node", []byte("#!/bin/sh\nwhile :; do :; done\n"))
+			checks, _, err := h.run()
+			if !errors.Is(err, doctor.ErrUnhealthy) {
+				t.Fatalf("Run() error = %v, want ErrUnhealthy", err)
+			}
+			expect(t, checks, "archify:skill", failMark, "did not finish within", "Check why Node.js on PATH stalls")
+			expect(t, checks, "archify:skill", failMark, "did not finish within", tc.remedy)
+			if tc.absent != "" && strings.Contains(checks["archify:skill"].remedy, tc.absent) {
+				t.Fatalf("remedy = %q, must not contain %q", checks["archify:skill"].remedy, tc.absent)
+			}
 		})
 	}
 }
