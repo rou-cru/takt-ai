@@ -5,7 +5,9 @@
 // write into a fresh private directory under the temporary directory, never
 // where an agent points them, and baseline changes are refused so they stay
 // the user's decision. Commands check prints for follow-up are rewritten to
-// this launcher, so an agent runs them exactly as printed.
+// this launcher, so an agent runs them exactly as printed; a rewritten task
+// command carries the check's own arguments, so an analysis regenerated for it
+// uses the same settings.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -20,8 +22,13 @@ const analyses = new Set(['check', 'task', 'drift']);
 const baselineFlags = ['--update-baseline', '--accept', '--revoke'];
 // task options that take no value; every other task option takes one.
 const taskFlags = new Set(['--require-valid', '--json']);
+// The launcher-owned task option holding the check arguments an analysis
+// was made with, consumed before upstream sees the command.
+const replayFlag = '--takt-replay';
 
-const quote = (value) => (/^[A-Za-z0-9_./:=@+-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`);
+// A single quote inside a single-quoted shell word: close, escape, reopen.
+const quotedQuote = String.raw`'\''`;
+const quote = (value) => (/^[A-Za-z0-9_./:=@+-]+$/.test(value) ? value : `'${value.replaceAll("'", quotedQuote)}'`);
 const relative = path.relative(homedir(), self);
 const launcher = relative.startsWith('..') || path.isAbsolute(relative) ? `node ${quote(self)}` : `node ~/${relative}`;
 const named = (args, flag) => args.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
@@ -33,6 +40,16 @@ const valueOf = (args, flag) => {
 function refuse(message) {
   process.stderr.write(`Takt: ${message}\n`);
   process.exit(2);
+}
+
+// guard refuses the options the launcher owns or leaves to the user.
+function guard(sub, args) {
+  if (named(args, '--out')) refuse(`the launcher chooses where ${sub} writes; run it again without --out.`);
+  const change = baselineFlags.find((flag) => named(args, flag));
+  if (change) {
+    refuse(`${change} changes the project's analysis baseline. Ask the user first; with their approval, run: `
+      + ['node', upstream, 'code-analysis', sub, ...args].map(quote).join(' '));
+  }
 }
 
 function run(args, { capture = false } = {}) {
@@ -57,17 +74,40 @@ function checkArgs(args, out) {
 }
 
 // The follow-up commands check prints name the upstream CLI by its absolute
-// path; they are rewritten to this launcher.
-function rewrite(value, prefixes) {
+// path; they are rewritten to this launcher, and a task command also carries
+// replay, the check's own arguments.
+function rewrite(value, prefixes, replay) {
   if (typeof value === 'string') {
     const prefix = prefixes.find((p) => value.startsWith(p));
-    return prefix ? `${launcher} ${value.slice(prefix.length)}` : value;
+    if (!prefix) return value;
+    const rest = value.slice(prefix.length);
+    return rest.startsWith('code-analysis task ') ? `${launcher} ${rest} ${replayFlag} ${replay}` : `${launcher} ${rest}`;
   }
-  if (Array.isArray(value)) return value.map((item) => rewrite(item, prefixes));
+  if (Array.isArray(value)) return value.map((item) => rewrite(item, prefixes, replay));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item, prefixes)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item, prefixes, replay)]));
   }
   return value;
+}
+
+const encodeReplay = (args) => Buffer.from(JSON.stringify(args)).toString('base64url');
+
+// takeReplay removes the launcher-owned replay option from task arguments and
+// returns the check arguments it carries, if any.
+function takeReplay(args) {
+  const index = args.indexOf(replayFlag);
+  if (index < 0) return { args, replay: undefined };
+  let replay;
+  try {
+    replay = JSON.parse(Buffer.from(args[index + 1] ?? '', 'base64url').toString('utf8'));
+  } catch {
+    replay = undefined;
+  }
+  if (!Array.isArray(replay) || replay.some((arg) => typeof arg !== 'string')) {
+    refuse(`${replayFlag} does not hold the arguments of a check; run code-analysis check again.`);
+  }
+  guard('check', replay);
+  return { args: [...args.slice(0, index), ...args.slice(index + 2)], replay };
 }
 
 function check(args) {
@@ -86,14 +126,16 @@ function check(args) {
     // The upstream path was already reported by the run itself.
   }
   const prefixes = [...clis].map((cli) => `node ${quote(cli)} `);
-  process.stdout.write(`${JSON.stringify(rewrite(report, prefixes), null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify(rewrite(report, prefixes, encodeReplay(args)), null, 2)}\n`);
   return result.status;
 }
 
 // A sandboxed shell's temporary directory lasts one call, so the analysis a
-// printed task command names can be gone: it is analyzed again.
+// printed task command names can be gone: it is analyzed again, with the
+// arguments of the check that printed it, or the defaults for --root.
 function task(args) {
-  const resolved = [...args];
+  const { args: forwarded, replay } = takeReplay(args);
+  const resolved = [...forwarded];
   for (let i = 0; i < resolved.length; i++) {
     const arg = resolved[i];
     if (arg.startsWith('--')) {
@@ -104,7 +146,7 @@ function task(args) {
       const root = valueOf(resolved, '--root') ?? '.';
       const out = freshRun();
       process.stderr.write(`Takt: the analysis at ${arg} is gone; analyzing ${root} again.\n`);
-      const analysis = run(['code-analysis', 'check', ...checkArgs([root], out)], { capture: true });
+      const analysis = run(['code-analysis', 'check', ...checkArgs(replay ?? [root], out)], { capture: true });
       if (analysis.status !== 0) {
         process.stdout.write(analysis.stdout);
         return analysis.status;
@@ -119,12 +161,7 @@ function task(args) {
 function main(args) {
   const [command, sub, ...rest] = args;
   if (command !== 'code-analysis' || !analyses.has(sub)) return run(args).status;
-  if (named(rest, '--out')) refuse(`the launcher chooses where ${sub} writes; run it again without --out.`);
-  const change = baselineFlags.find((flag) => named(rest, flag));
-  if (change) {
-    refuse(`${change} changes the project's analysis baseline. Ask the user first; with their approval, run: `
-      + ['node', upstream, 'code-analysis', sub, ...rest].map(quote).join(' '));
-  }
+  guard(sub, rest);
   switch (sub) {
     case 'check':
       return check(rest);

@@ -1,6 +1,7 @@
 package archify_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -172,6 +173,59 @@ func TestLauncherOwnsArchifyAnalysisOutput(t *testing.T) {
 			t.Fatalf("task read %q, want the fresh run %q", rerun, flagValue(calls[0].Args, "--out"))
 		}
 	})
+	t.Run("a regenerated analysis keeps the settings of the check that printed the task", func(t *testing.T) {
+		h := newLauncherHome(t)
+		stdout, stderr, code := h.run(h.command + " code-analysis check . --config custom.json")
+		if code != 0 {
+			t.Fatalf("check exit = %d, stderr %q", code, stderr)
+		}
+		var report struct {
+			Out           string `json:"out"`
+			Investigation struct {
+				Leads []struct{ Task string } `json:"leads"`
+			} `json:"investigation"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &report); err != nil || len(report.Investigation.Leads) != 1 {
+			t.Fatalf("check stdout = %q (%v), want the upstream report", stdout, err)
+		}
+		// The sandboxed shell that ran check is gone, and its run with it.
+		if err := os.RemoveAll(report.Out); err != nil {
+			t.Fatal(err)
+		}
+		if _, stderr, code := h.run(report.Investigation.Leads[0].Task); code != 0 {
+			t.Fatalf("printed task exit = %d, stderr %q", code, stderr)
+		}
+		calls := h.calls()
+		if len(calls) != 3 || calls[1].Args[1] != "check" || calls[2].Args[1] != "task" {
+			t.Fatalf("upstream calls = %+v, want check, check again, task", calls)
+		}
+		if flagValue(calls[1].Args, "--config") != "custom.json" || calls[1].Args[2] != "." {
+			t.Fatalf("regenerated check args = %q, want the original root and --config custom.json", calls[1].Args)
+		}
+		if strings.Contains(strings.Join(calls[2].Args, " "), "--takt-replay") {
+			t.Fatalf("upstream task args = %q, want the launcher's option consumed", calls[2].Args)
+		}
+		if calls[2].Args[2] != flagValue(calls[1].Args, "--out") {
+			t.Fatalf("task read %q, want the regenerated run %q", calls[2].Args[2], flagValue(calls[1].Args, "--out"))
+		}
+	})
+	for name, replay := range map[string]string{
+		"a replay that is not a check's arguments": "bm90LWpzb24",
+		"a replay holding a baseline change":       base64.RawURLEncoding.EncodeToString([]byte(`[".","--update-baseline"]`)),
+		"a replay naming an output":                base64.RawURLEncoding.EncodeToString([]byte(`[".","--out","./mine"]`)),
+	} {
+		t.Run("refuses "+name, func(t *testing.T) {
+			h := newLauncherHome(t)
+			gone := filepath.Join(h.tmp, "takt-archify-gone")
+			_, stderr, code := h.run(h.command + " code-analysis task " + gone + " --finding F1 --takt-replay " + replay)
+			if code != 2 || !strings.HasPrefix(stderr, "Takt: ") {
+				t.Fatalf("exit = %d, stderr %q; want 2 with Takt's reason", code, stderr)
+			}
+			if calls := h.calls(); len(calls) != 0 {
+				t.Fatalf("upstream ran %+v for a refused replay", calls)
+			}
+		})
+	}
 	t.Run("drift writes into a new directory the launcher chose", func(t *testing.T) {
 		h := newLauncherHome(t)
 		if _, stderr, code := h.run(h.command + " code-analysis drift . --base a --head b --ir ir.json"); code != 0 {
