@@ -14,8 +14,8 @@ Package archify acquires, verifies, and locates the pinned Archify skill release
 - [func Acquire\(ctx context.Context, root string\) \(binPath string, installed bool, err error\)](<#Acquire>)
 - [func InstalledVersion\(root string\) \(string, error\)](<#InstalledVersion>)
 - [func Intact\(root string\) bool](<#Intact>)
-- [func Removable\(root string\) bool](<#Removable>)
-- [func RemoveExtracted\(root string\) error](<#RemoveExtracted>)
+- [func Removable\(root, receiptDigest string\) \(bool, error\)](<#Removable>)
+- [func RemoveExtracted\(root, receiptDigest string\) error](<#RemoveExtracted>)
 - [func Resolve\(root string\) \(string, bool\)](<#Resolve>)
 - [func Verify\(ctx context.Context, root string\) \(string, error\)](<#Verify>)
 - [type Manifest](<#Manifest>)
@@ -72,19 +72,19 @@ Intact reports whether the Archify tree under root is exactly the tree Takt extr
 ## func Removable
 
 ```go
-func Removable(root string) bool
+func Removable(root, receiptDigest string) (bool, error)
 ```
 
-Removable reports whether the Archify tree under root holds nothing but what Takt extracted: its receipt is a regular file and every file and directory still in the tree matches its recorded line. Entries may be missing, as after a removal that stopped partway; none may be added or changed.
+Removable reports whether the Archify tree under root holds nothing but what Takt extracted under the receipt whose SHA\-256 is receiptDigest: the receipt is a regular file with that digest and every file and directory still in the tree matches its recorded line. Entries may be missing, as after a removal that stopped partway; none may be added or changed. A receipt with another digest, such as one from another installation, never qualifies. An error means the tree could not be inspected, which is not evidence either way.
 
 <a name="RemoveExtracted"></a>
 ## func RemoveExtracted
 
 ```go
-func RemoveExtracted(root string) error
+func RemoveExtracted(root, receiptDigest string) error
 ```
 
-RemoveExtracted removes the Archify tree under root while Removable holds: every recorded file, then every recorded directory, deepest first, then the receipt, then the tree root. Nothing the receipt does not list is touched, and a failure leaves the receipt in place, so a later call resumes.
+RemoveExtracted removes the Archify tree under root while Removable holds: every file now in the tree, then every directory, deepest first, then the receipt, then the tree root. Each removal goes through an os.Root at the tree, so nothing outside it is reached, and nothing the receipt does not list is touched. A failure leaves the receipt in place, so a later call resumes.
 
 <a name="Resolve"></a>
 ## func Resolve

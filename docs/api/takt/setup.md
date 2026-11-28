@@ -77,6 +77,7 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
   - [func BuildTargetPlans\(request PlanRequest\) \(\[\]TargetPlan, \[\]catalog.Removal, error\)](<#BuildTargetPlans>)
 - [type UninstallResult](<#UninstallResult>)
   - [func PreviewUninstall\(rootDir string, targets ...OwnershipTarget\) \(UninstallResult, error\)](<#PreviewUninstall>)
+  - [func ReleasePaths\(ctx context.Context, rootDir string, paths ...string\) \(UninstallResult, error\)](<#ReleasePaths>)
   - [func UninstallContext\(ctx context.Context, rootDir string, targets ...OwnershipTarget\) \(UninstallResult, error\)](<#UninstallContext>)
 
 
@@ -977,6 +978,15 @@ func PreviewUninstall(rootDir string, targets ...OwnershipTarget) (UninstallResu
 ```
 
 PreviewUninstall classifies what Uninstall would do without touching disk. Callers present this plan before requiring explicit authorization to apply it.
+
+<a name="ReleasePaths"></a>
+### func ReleasePaths
+
+```go
+func ReleasePaths(ctx context.Context, rootDir string, paths ...string) (UninstallResult, error)
+```
+
+ReleasePaths hands back the managed files at paths the way Uninstall treats a fully selected target's files, for a component deselected while the rest of the installation stays: a Takt\-created file unchanged since deployment is removed, one edited since is preserved and stays recorded, a pre\-existing file is restored from its backup while it still holds what Takt wrote and is otherwise kept as it is, and an absent file only leaves the manifest. Paths the manifest does not record are skipped. Cancellation behaves as in UninstallContext.
 
 <a name="UninstallContext"></a>
 ### func UninstallContext
