@@ -13,7 +13,7 @@ Checking health, updating, uninstalling and recovering files. Commands and flags
 | Deployment | The files Takt manages are present. |
 | Memory | The Takt memory service answers, its store is ready and not newer than this build, and every entry has a semantic vector. |
 | CodeGraph | A compatible binary. |
-| OpenCode | Version 2 or newer with a working API, and the VFS plugin, memory plugin, DAG plugin and sandbox adapter deployed. |
+| OpenCode | Version 2 or newer with a working API, and the VFS plugin, memory plugin and DAG plugin deployed. |
 | Disk | Free space where `~/.takt-ai` lives: a warning under 100 MB, a failure under 10 MB. |
 
 Each check ends as pass, warn or fail. The summary is healthy, degraded (warnings only) or unhealthy (at least one failure). Only a failure makes the command exit with status 1.

@@ -37,16 +37,6 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: npm
-    directory: /takt/runtime/sandbox
-    target-branch: trunk
-    schedule:
-      interval: weekly
-    commit-message:
-      prefix: "chore(deps)"
-    groups:
-      minor-and-patch:
-        update-types: [minor, patch]
-  - package-ecosystem: npm
     directory: /development/lcov
     target-branch: trunk
     schedule:

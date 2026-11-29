@@ -209,30 +209,18 @@ func isVFSAuthor(agent AgentID) bool {
 	return err == nil && agent != OrchestratorInstance && slices.Contains(packages.VFSAuthors(), string(agent))
 }
 
-func (f *FS) foreignReadPathsLocked(key AgentID) []string {
-	var paths []string
-	for path, owner := range f.owners {
-		if owner != key {
-			paths = append(paths, filepath.Join(f.rootDir, filepath.FromSlash(path)))
-		}
-	}
-	slices.Sort(paths)
-	return paths
-}
-
 // guardInspectionClaimLocked prevents a new claim from invalidating the read
-// isolation of a running inspection. Retry after shell completion releases it.
+// isolation of a running native inspection. Retry after shell completion releases it.
 func (f *FS) guardInspectionClaimLocked(identity Identity, key AgentID, scope []string) error {
 	for _, call := range f.shellCalls {
-		if !call.Started || (call.Inspection == nil && call.Plan.Cwd != f.rootDir) || !isVFSAuthor(call.Caller.Agent) {
+		if !call.Started || call.Inspection == nil || !isVFSAuthor(call.Caller.Agent) {
 			continue
 		}
 		if key == call.Key && identity.SessionID == call.Caller.SessionID && identity.WorkUnitID == call.Caller.WorkUnitID && identity.AgentID == call.Caller.Agent {
 			continue
 		}
 		for _, path := range scope {
-			abs := filepath.Join(f.rootDir, filepath.FromSlash(path))
-			if (call.Inspection != nil && call.Inspection.contains(path)) || (call.Inspection == nil && !slices.Contains(call.Plan.Private, abs)) {
+			if call.Inspection.contains(path) {
 				return fmt.Errorf("%w: claim would expose %s to an active governed inspection; retry claim_assign after that inspection completes", ErrScopeDenied, path)
 			}
 		}

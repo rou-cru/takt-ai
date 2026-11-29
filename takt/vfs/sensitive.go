@@ -16,104 +16,11 @@
 package vfs
 
 import (
-	"io/fs"
-	"os"
 	"path"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/model"
 )
-
-// sensitiveSkipDirs are never descended into while looking for secrets: .git
-// holds no workspace secret the rules name, and dependency trees are large
-// enough to make every inspection pay for the walk.
-var sensitiveSkipDirs = []string{".git", "node_modules"}
-
-// sensitivePaths resolves model.SensitivePathGlobs to the existing absolute
-// literal paths an inspection sandbox must deny for reading: every match at
-// any depth of the workspace, and the home-relative ones (".ssh/**",
-// ".aws/credentials", ...) under home. The sandbox accepts no globs, so a
-// secret is denied only once it exists; a directory pattern ("x/**") denies
-// the directory itself.
-func sensitivePaths(root, home string) []string {
-	var found literalPaths
-	_ = filepath.WalkDir(root, sensitiveWalkFn(root, found.add))
-	addHomeSensitivePaths(home, found.add)
-	return found.paths
-}
-
-// homeSensitivePaths is the home-relative part of sensitivePaths, for a sandbox
-// that already denies the whole workspace.
-func homeSensitivePaths(home string) []string {
-	var found literalPaths
-	addHomeSensitivePaths(home, found.add)
-	return found.paths
-}
-
-// literalPaths collects distinct paths the sandbox can deny literally.
-type literalPaths struct {
-	seen  map[string]bool
-	paths []string
-}
-
-// add records p, or its nearest ancestor free of glob metacharacters: the
-// sandbox rejects those in a literal path, and denying the enclosing
-// directory keeps the secret unreadable instead of silently dropping it.
-func (l *literalPaths) add(p string) {
-	for strings.ContainsAny(p, "*?[]") {
-		p = filepath.Dir(p)
-	}
-	if l.seen == nil {
-		l.seen = map[string]bool{}
-	}
-	if !l.seen[p] {
-		l.seen[p] = true
-		l.paths = append(l.paths, p)
-	}
-}
-
-// sensitiveWalkFn builds the filepath.WalkDir callback that reports every
-// sensitive match under root to add, skipping directories the walk never
-// needs to descend into.
-func sensitiveWalkFn(root string, add func(string)) fs.WalkDirFunc {
-	return func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == root {
-			return nil
-		}
-		rel := filepath.ToSlash(strings.TrimPrefix(p, root+string(filepath.Separator)))
-		if d.IsDir() && isSkipDir(d.Name()) {
-			return filepath.SkipDir
-		}
-		if matchesSensitive(rel, d.IsDir()) {
-			add(p)
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-		}
-		return nil
-	}
-}
-
-// addHomeSensitivePaths reports every home-relative sensitive glob match
-// (".ssh/**", ".aws/credentials", ...) under home to add. A blank home is a
-// no-op, since it means the caller could not resolve one.
-func addHomeSensitivePaths(home string, add func(string)) {
-	if home == "" {
-		return
-	}
-	for _, glob := range model.SensitivePathGlobs {
-		matches, _ := filepath.Glob(filepath.Join(home, filepath.FromSlash(strings.TrimSuffix(glob, "/**"))))
-		for _, m := range matches {
-			add(m)
-		}
-	}
-}
-
-func isSkipDir(name string) bool {
-	return slices.Contains(sensitiveSkipDirs, name)
-}
 
 // matchesSensitive reports whether rel (slash-separated, workspace-relative)
 // matches a sensitive glob at any depth, as the native "**/<glob>" rules do.
@@ -146,11 +53,4 @@ func sensitiveInspection(rel string, dir bool) bool {
 		}
 	}
 	return matchesSensitive(rel, dir)
-}
-
-// userHome is the home directory whose secrets inspection must not read; an
-// unresolvable home only drops the home-relative denials.
-func userHome() string {
-	home, _ := os.UserHomeDir()
-	return home
 }

@@ -18,7 +18,6 @@ package main_test
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -55,7 +54,6 @@ func TestVFSShellUnboundPlanProtectsWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := fx.state
 	for _, command := range []string{"cat data.txt", "git diff", "ls"} {
 		t.Run(command, func(t *testing.T) {
 			prepared, err := shellPrepare(fx, vfsReq("u1", "analyst", map[string]any{
@@ -71,11 +69,8 @@ func TestVFSShellUnboundPlanProtectsWorkspace(t *testing.T) {
 			if plan.Capture || plan.Cwd != canonicalRoot {
 				t.Errorf("unbound inspection must read the workspace without capturing: %+v", plan)
 			}
-			if plan.Scratch == "" || !slices.Equal(plan.Writable, []string{plan.Scratch}) {
-				t.Errorf("only scratch may be writable: %+v", plan)
-			}
-			if !slices.Contains(plan.Protected, canonicalRoot) || !slices.Contains(plan.Private, state) {
-				t.Errorf("workspace/state protection missing: %+v", plan)
+			if plan.Scratch == "" || strings.HasPrefix(plan.Scratch, canonicalRoot) {
+				t.Errorf("inspection scratch must lie outside the workspace: %+v", plan)
 			}
 		})
 	}
@@ -142,13 +137,13 @@ func TestVFSShellIPC(t *testing.T) {
 	plan := prepareShell(t, fx, "shell-1", "sed 's/line1/changed/' data.txt > out && cat out > data.txt")
 	// The model never supplies these: the core resolved every path from the
 	// binding's own scope and from its private state directory.
-	if len(plan.Writable) != 1 || plan.Writable[0] != filepath.Join(plan.Cwd, "data.txt") {
-		t.Fatalf("writable = %v; want only the projected scope path", plan.Writable)
+	if projected, err := os.ReadFile(filepath.Join(plan.Cwd, "data.txt")); err != nil || string(projected) != "line1\n" {
+		t.Fatalf("projection = %q, %v; want the scope path projected", projected, err)
 	}
 	if strings.HasPrefix(plan.Scratch, fx.root) || strings.HasPrefix(plan.Cwd, fx.root) {
 		t.Fatalf("plan runs in the workspace itself: %+v", plan)
 	}
-	runSandboxed(t, plan, "changed\n")
+	runSupervised(t, plan, "changed\n")
 	imported := fx.must("shell-complete", vfsReq("u1", "dev", map[string]any{"call_id": "shell-1"}))
 	if imported.Revision == nil || *imported.Revision == 0 || imported.DeltaHash == "" {
 		t.Fatalf("import = %+v; want a staged revision and delta hash", imported)
@@ -175,7 +170,7 @@ func TestVFSShellImportRefusesAConcurrentWrite(t *testing.T) {
 	fx.delegate(rootA, "u1", "dev", "data.txt")
 	plan := prepareShell(t, fx, "shell-race", "printf shell > data.txt")
 	fx.write(rootA, "u1", "dev", "w1", "data.txt", "concurrent")
-	runSandboxed(t, plan, "shell")
+	runSupervised(t, plan, "shell")
 	_, err := fx.mutate("shell-complete", vfsReq("u1", "dev", map[string]any{"call_id": "shell-race"}))
 	refusedWith(t, "an import over staged work that moved", err, "run the command again")
 	if read := fx.read(rootA, "u1", "dev", "r1", "data.txt", ""); read.Content != "concurrent" {
@@ -194,9 +189,9 @@ func prepareShell(t *testing.T, fx *vfsFixture, call, command string) *vfs.Shell
 	return plan
 }
 
-// runSandboxed stands in for the sandboxed command and its supervisor: it
+// runSupervised stands in for the supervised command: it
 // leaves content in the projected data.txt and confirms a clean exit.
-func runSandboxed(t *testing.T, plan *vfs.ShellPlan, content string) {
+func runSupervised(t *testing.T, plan *vfs.ShellPlan, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(plan.Cwd, "data.txt"), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -207,14 +202,14 @@ func runSandboxed(t *testing.T, plan *vfs.ShellPlan, content string) {
 }
 
 // A command whose mutations cannot be captured is denied, and the denial carries
-// no sandbox layout to run with.
+// no shell layout to run with.
 func TestVFSShellUncapturableDenied(t *testing.T) {
 	fx := newVFSFixture(t, buildTaktAI(t))
 	author := fx.delegate(rootA, "u1", "dev", "data.txt")
 	fx.judge(rootA, "review", "verify", author)
 	prepared := mustShellPrepare(fx, vfsReq("review", "verify", map[string]any{"call_id": "shell-deny", "command": "printf x > data.txt"}))
-	if prepared.Shell.Decision != vfs.ShellDeny || prepared.Shell.Cwd != "" || prepared.Shell.Writable != nil {
-		t.Fatalf("shell plan = %+v; want a denial with no sandbox layout", prepared.Shell)
+	if prepared.Shell.Decision != vfs.ShellDeny || prepared.Shell.Cwd != "" || prepared.Shell.Scratch != "" {
+		t.Fatalf("shell plan = %+v; want a denial with no shell layout", prepared.Shell)
 	}
 	if !strings.Contains(prepared.Shell.Reason, "printf x > data.txt") {
 		t.Fatalf("reason %q does not identify the exact command", prepared.Shell.Reason)

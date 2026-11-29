@@ -133,7 +133,7 @@ func Run(stdout io.Writer) error {
 	if archifyInstalled(home) {
 		report.Checks = append(report.Checks, archifyChecks(home)...)
 	}
-	report.Checks = append(report.Checks, opencodeVersionCheck(), opencodeVFSPluginCheck(home), opencodeMemoryPluginCheck(home), opencodeSandboxAdapterCheck(home), opencodeDAGPluginCheck(home))
+	report.Checks = append(report.Checks, opencodeVersionCheck(), opencodeVFSPluginCheck(home), opencodeMemoryPluginCheck(home), opencodeDAGPluginCheck(home))
 	report.Checks = append(report.Checks, diskCheck(home))
 	return render(stdout, report)
 }
@@ -481,17 +481,6 @@ func opencodeVFSPluginCheck(home string) CheckResult {
 // memory tools refuse every call.
 func opencodeMemoryPluginCheck(home string) CheckResult {
 	return opencodePluginCheck(home, "opencode:memory-plugin", "takt-memory.ts", "Memory binding", "the plugin that binds each crew memory call to its session and agent")
-}
-
-// opencodeSandboxAdapterCheck reports whether the sandbox adapter the VFS
-// plugin loads to wrap shell commands is deployed. Without it every shell
-// command is denied (PR-HAR-15 fail-closed): safe, but shell is unusable, so
-// the missing adapter is surfaced on its own.
-func opencodeSandboxAdapterCheck(home string) CheckResult {
-	// "takt-sandbox.mjs" matches the filename TaktSandboxAdapterArtifact
-	// deploys and the sibling name the VFS plugin loads it by; no model
-	// constant exists for it (unlike VFSPluginFile).
-	return opencodePluginCheck(home, "opencode:sandbox-adapter", "takt-sandbox.mjs", "Sandbox adapter", "the sandbox adapter used to run captured shell commands")
 }
 
 // opencodeDAGPluginCheck reports whether the DAG view plugin is deployed at its

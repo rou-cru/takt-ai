@@ -13,19 +13,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 )
 
-// taktSandboxStub stands in for the deployed sandbox adapter: it records what the
-// coordinator handed the wrapper and marks the command as wrapped and supervised.
-const taktSandboxStub = `
-globalThis.__taktWrap = []
-export async function wrap(command, options) {
-  globalThis.__taktWrap.push({ command, options })
-  return "takt-sandbox " + command
-}
-export function supervise(wrapped, confirm) { return wrapped + " # supervised " + confirm }
-`
-
 // Execute the rendered artifact itself: shell capture must hold through the real
-// plugin path — permission decision, sandbox wrapping, and delta import.
+// plugin path — permission decision, supervised wrapping, and delta import.
 func TestTaktVFSPluginShellCapture(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Node 24 plugin integration test")
@@ -60,7 +49,6 @@ func runShellHarness(t *testing.T, node string, enforced bool) {
 	writeHistoryFixture(t, func(name string, content []byte) { write(name, string(content)) })
 	write("package.json", `{"type":"module"}`)
 	write("takt-vfs.ts", string(opencode.TaktVFSPluginArtifact("/test/takt-ai", enforced).Content))
-	write("takt-sandbox.mjs", taktSandboxStub)
 	write("node_modules/@opencode/plugin/package.json", `{"type":"module","exports":"./index.js"}`)
 	write("node_modules/@opencode/plugin/index.js", "export const Plugin = { define: definition => definition }\n")
 	harness, err := os.ReadFile("testdata/vfs-shell.mjs")

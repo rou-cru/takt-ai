@@ -12,7 +12,6 @@ Package opencode renders native OpenCode configuration from catalog references.
 
 ## Index
 
-- [Constants](<#constants>)
 - [Variables](<#variables>)
 - [func AgentMode\(role model.RoleClass\) string](<#AgentMode>)
 - [func ArchifyClause\(role model.RoleClass\) string](<#ArchifyClause>)
@@ -24,7 +23,6 @@ Package opencode renders native OpenCode configuration from catalog references.
 - [func DeployPath\(rel string\) string](<#DeployPath>)
 - [func FileRef\(rel string\) string](<#FileRef>)
 - [func Handshake\(ctx context.Context\) \(opencodeapi.Handshake, error\)](<#Handshake>)
-- [func InstallSandboxDependency\(ctx context.Context, rootDir string\) error](<#InstallSandboxDependency>)
 - [func MemoryClause\(authorID string\) string](<#MemoryClause>)
 - [func ProviderNames\(ctx context.Context\) \(map\[string\]string, error\)](<#ProviderNames>)
 - [func Reload\(ctx context.Context\) error](<#Reload>)
@@ -36,24 +34,9 @@ Package opencode renders native OpenCode configuration from catalog references.
   - [func RenderConfig\(request ConfigRequest\) \(Artifact, error\)](<#RenderConfig>)
   - [func TaktDagPluginArtifact\(taktAIBinary string\) Artifact](<#TaktDagPluginArtifact>)
   - [func TaktMemoryPluginArtifact\(taktAIBinary string\) Artifact](<#TaktMemoryPluginArtifact>)
-  - [func TaktSandboxAdapterArtifact\(\) Artifact](<#TaktSandboxAdapterArtifact>)
   - [func TaktVFSPluginArtifact\(taktAIBinary string, shellEnforced bool\) Artifact](<#TaktVFSPluginArtifact>)
 - [type ConfigRequest](<#ConfigRequest>)
 
-
-## Constants
-
-<a name="SandboxRuntimeVersion"></a>SandboxRuntimeVersion is the @anthropic\-ai/sandbox\-runtime version pinned in takt/runtime/sandbox/package.json — the same dependency the adapter's probe test runs against.
-
-```go
-const SandboxRuntimeVersion = "0.0.83"
-```
-
-<a name="SandboxZodVersion"></a>SandboxZodVersion is the zod release that fixes GHSA\-mrhx\-c7xc\-m3w5 for sandbox\-runtime, pinned in takt/runtime/sandbox/pnpm\-workspace.yaml.
-
-```go
-const SandboxZodVersion = "4.6.6"
-```
 
 ## Variables
 
@@ -152,15 +135,6 @@ func Handshake(ctx context.Context) (opencodeapi.Handshake, error)
 ```
 
 Handshake proves that the local OpenCode installation is functional for Takt before setup mutates anything \(PR\-ART\-2\).
-
-<a name="InstallSandboxDependency"></a>
-## func InstallSandboxDependency
-
-```go
-func InstallSandboxDependency(ctx context.Context, rootDir string) error
-```
-
-InstallSandboxDependency npm\-installs the sandbox adapter's one dependency next to its deployed location. The adapter remains an optional component: absence of npm degrades shell capture but does not block other setup work.
 
 <a name="MemoryClause"></a>
 ## func MemoryClause
@@ -276,15 +250,6 @@ func TaktMemoryPluginArtifact(taktAIBinary string) Artifact
 ```
 
 TaktMemoryPluginArtifact returns the OpenCode plugin that binds each crew memory call to its caller; taktAIBinary is the absolute takt\-ai path the plugin runs to start the memory service; the plugin learns the service socket from what \`memory start\` prints.
-
-<a name="TaktSandboxAdapterArtifact"></a>
-### func TaktSandboxAdapterArtifact
-
-```go
-func TaktSandboxAdapterArtifact() Artifact
-```
-
-TaktSandboxAdapterArtifact returns the sandbox adapter module the VFS plugin loads \(as "./takt\-sandbox.mjs", a sibling of the VFS plugin file\) to wrap shell commands with @anthropic\-ai/sandbox\-runtime before they run \(PR\-HAR\-15\). Without this deployed, every shell command is denied.
 
 <a name="TaktVFSPluginArtifact"></a>
 ### func TaktVFSPluginArtifact

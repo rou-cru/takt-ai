@@ -476,12 +476,6 @@ func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string
 		deployed.Retained = append(deployed.Retained, retained...)
 		deployed.Restored = append(deployed.Restored, restored...)
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Installing sandbox dependency"})
-	if err := installSandboxDependency(ctx, rootDir); err == nil {
-		deployed.Actions = append(deployed.Actions, "sandbox-adapter-npm-install")
-	} else {
-		deployed.Incomplete = append(deployed.Incomplete, fmt.Sprintf("sandbox adapter dependency was not installed: %v", err))
-	}
 	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Recording installation"})
 	if err := setup.RecordInstallation(rootDir, request); err != nil {
 		return deployed, err
@@ -572,9 +566,6 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 
 // acquireCodegraph is the CodeGraph prerequisite seam; tests replace it to avoid PATH and network.
 var acquireCodegraph = codegraph.Acquire
-
-// installSandboxDependency is the sandbox adapter's npm dependency seam; tests replace it to avoid PATH and network.
-var installSandboxDependency = opencode.InstallSandboxDependency
 
 // InstallCodegraph acquires the pinned CodeGraph tool and writes the MCP entry
 // with its resolved absolute path. CodeGraph is a required workspace capability;

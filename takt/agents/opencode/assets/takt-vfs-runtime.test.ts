@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { OpenCodeEvent } from "@opencode/client"
 import { Schema } from "effect"
-import vfsPlugin, { modelName, withoutIdentity, STREAM_INACTIVITY_MS } from "./takt-vfs"
+import vfsPlugin, { modelName, withoutIdentity, STREAM_INACTIVITY_MS, supervise, SHELL_ESCAPED_DESCENDANTS, SUPERVISOR_SHELL } from "./takt-vfs"
 import { historyFixture, type FixtureActivity, type FixtureExecution } from "../testdata/history-fixture.mjs"
 
 const contracts = JSON.parse(readFileSync(new URL("../testdata/contracts.json", import.meta.url), "utf8"))
@@ -85,20 +85,20 @@ const claim = (extra: Record<string, unknown>) =>
   ({ key: "claim-1", root_session_id: "root", work_unit_id: "unit-a", agent_id: "dev", target_instance: "dev", ...extra })
 const shellPlan = (extra: Record<string, unknown> = {}) => ({
   decision: "ask", reason: "review each run", cwd: WORKSPACE, scratch: "/private/tmp/scratch", confirm: "/private/tmp/confirm",
-  capture: false, writable: [`${WORKSPACE}/src`], protected: [`${WORKSPACE}/.git`], private: ["/private/secret"],
-  unreadable: ["/private/tmp"], readable: ["/private/tmp/scratch"], ...extra,
+  capture: false, ...extra,
 })
 const shellReply = (extra: Record<string, unknown> = {}): Reply => ({ out: JSON.stringify({ ok: true, shell: shellPlan(extra) }) })
 const json = (value: unknown): Reply => ({ out: JSON.stringify(value) })
 
-function defaultReply({ kind, command }: Call, claims: unknown[]): Reply {
+function defaultReply({ kind, command, request }: Call, claims: unknown[]): Reply {
   if (kind === "codegraph") return { out: "" }
   if (kind === "obs") return { out: "{}" }
   if (kind === "dispatch" && command.startsWith("validate_")) return json(null)
   if (kind === "dispatch") return json({ ok: true })
   if (command === "claims") return json({ ok: true, claims })
   if (command === "bind") return json({ ok: true, key: "author-1", attempt_id: "attempt-1", invariants_version: "inv-1", revision: 0, delta_hash: "d0" })
-  if (command === "shell-prepare" || command === "shell-continue") return shellReply()
+  // Each call's confirm record names its call, so a wrapper shows which plan it runs.
+  if (command === "shell-prepare" || command === "shell-continue") return shellReply({ confirm: `/private/tmp/confirm-${String(request.call_id)}` })
   return json({ ok: true, revision: 1, delta_hash: "d1", content: "staged content" })
 }
 
@@ -1798,7 +1798,6 @@ describe("claims and consolidation", () => {
 describe("shell admission", () => {
   const command = "echo it's"
   const shellEvent = (extra: HookEvent = {}) => ({ tool: "shell", input: { command }, sessionID: "dispatch", id: "s1", agent: "dev", ...extra })
-  const wrapperCommand = String.raw`/bin/sh -c 'supervised(wrapped:echo it'\''s|/private/tmp/confirm)'`
   const toolSource = (id: string) => ({ type: "tool", messageID: "m1", id })
   const importOk = (call: { command: string }) => call.command === "shell-prepare" ? shellReply({ capture: true }) : call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5" }) : undefined
   // admit runs execute.before and returns the command the host will execute: the
@@ -1807,17 +1806,7 @@ describe("shell admission", () => {
     await vfs.fire(vfs.tool, "execute.before", event)
     return String((event.input as { command: string }).command)
   }
-  const sandboxed = () => mock.module("./takt-sandbox.mjs", () => ({
-    wrap: (line: string, options: { callID: string }) => Promise.resolve(`wrapped:${line}|${options.callID}`),
-    supervise: (wrapped: string, confirm: string) => `supervised(${wrapped}|${confirm})`,
-  }))
-
-  test("an unbound specialist is admitted as an inspector and runs through the sandbox wrapper", async () => {
-    const wrapped: Record<string, unknown>[] = []
-    mock.module("./takt-sandbox.mjs", () => ({
-      wrap: (line: string, options: Record<string, unknown>) => { wrapped.push(options); return Promise.resolve(`wrapped:${line}`) },
-      supervise: (wrapped: string, confirm: string) => `supervised(${wrapped}|${confirm})`,
-    }))
+  test("an unbound specialist is admitted as an inspector and runs through the supervised wrapper", async () => {
     const vfs = await startVfs({ sessions: unitSessions, respond: (call) => (call.command === "shell-prepare" || call.command==="shell-continue") ? shellReply({ cwd: "/elsewhere" }) : undefined })
     try {
       const marked = await admit(vfs, shellEvent())
@@ -1828,12 +1817,9 @@ describe("shell admission", () => {
       expect(created.command).toBe(command)
       const wrapper = readFileSync(String(created.shell), "utf8")
       expect(wrapper).toContain(`cd '/elsewhere' || exit ${SHELL_NOT_ADMITTED}`)
-      // The adapter sets TMPDIR inside the sandbox; the wrapper's would be overridden.
-      expect(wrapper).not.toContain("export TMPDIR")
       expect(wrapper).toContain("exec env -i ")
       expect(wrapper).toContain("'HOME=/private/tmp/scratch'")
-      expect(wrapped).toEqual([expect.objectContaining({ scratch: "/private/tmp/scratch", unreadablePaths: ["/private/tmp"], readablePaths: ["/private/tmp/scratch"] })])
-      expect(wrapper).toContain(wrapperCommand)
+      expect(wrapper).toContain(supervise(command, "/private/tmp/scratch", "/private/tmp/confirm").replaceAll("'", String.raw`'\''`))
 
       const replay: HookEvent = { command: marked }
       await vfs.fire(vfs.shell, "create.before", replay)
@@ -1854,7 +1840,6 @@ describe("shell admission", () => {
   })
 
   test("a bound specialist's captured command is imported as a staged delta", async () => {
-    sandboxed()
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {
       await vfs.run("vfs_bind", { scope: ["src/a.go"] })
@@ -1871,7 +1856,6 @@ describe("shell admission", () => {
   })
 
   test("a child going idle imports its captured command before its delegation can finish", async () => {
-    sandboxed()
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {
       await vfs.run("vfs_bind", { scope: ["src/a.go"] })
@@ -1889,7 +1873,6 @@ describe("shell admission", () => {
   })
 
   test("an import the core refuses because the staged work moved reaches the caller unchanged", async () => {
-    sandboxed()
     const moved = "the staged work changed while the command ran; run the command again"
     const vfs = await startVfs({
       sessions: unitSessions,
@@ -1914,37 +1897,7 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
-  test("the opt-in network allowlist reaches the sandbox only when the plan carries it", async () => {
-    const seen: Record<string, unknown>[] = []
-    mock.module("./takt-sandbox.mjs", () => ({
-      wrap: (line: string, options: Record<string, unknown>) => { seen.push(options); return Promise.resolve(`wrapped:${line}`) },
-      supervise: (wrapped: string) => wrapped,
-    }))
-    const domains = ["example.com", "*.github.com"]
-    let extra: Record<string, unknown> = {}
-    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-prepare" || call.command === "shell-continue" ? shellReply(extra) : undefined })
-    try {
-      await vfs.fire(vfs.shell, "create.before", { command: await admit(vfs, shellEvent()) })
-      extra = { allowedDomains: domains }
-      await vfs.fire(vfs.shell, "create.before", { command: await admit(vfs, shellEvent({ id: "s2" })) })
-      expect(seen).toHaveLength(2)
-      expect("allowedDomains" in seen[0]).toBe(false)
-      expect(seen[1].allowedDomains).toEqual(domains)
-    } finally { await vfs.stop() }
-  })
-
-  test("a malformed network allowlist refuses the command", async () => {
-    let allowedDomains: unknown = "example.com"
-    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-prepare" ? shellReply({ allowedDomains }) : undefined })
-    try {
-      await expect(vfs.fire(vfs.tool, "execute.before", shellEvent())).rejects.toThrow("response omitted shell plan")
-      allowedDomains = ["example.com", 7]
-      await expect(vfs.fire(vfs.tool, "execute.before", shellEvent())).rejects.toThrow("response omitted shell plan")
-    } finally { await vfs.stop() }
-  })
-
-  test("identical commands from different calls both run, each in its own sandbox with its own import", async () => {
-    sandboxed()
+  test("identical commands from different calls both run, each supervised with its own import", async () => {
     const vfs = await startVfs({ sessions: { ...unitSessions, other: { parentID: "root", title: "unit-b" } }, respond: importOk })
     try {
       const first = await admit(vfs, shellEvent())
@@ -1956,7 +1909,7 @@ describe("shell admission", () => {
       await Promise.all([a, b, c].map((created) => vfs.fire(vfs.shell, "create.before", created)))
       for (const [created, prepare] of [[a, p1], [b, p2], [c, p3]] as const) {
         expect(created.command).toBe(command)
-        expect(readFileSync(String(created.shell), "utf8")).toContain(`|${prepare.call_id}|`)
+        expect(readFileSync(String(created.shell), "utf8")).toContain(`confirm-${prepare.call_id}`)
       }
       expect(new Set([a.shell, b.shell, c.shell]).size).toBe(3)
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "other", id: "s2" })
@@ -1968,10 +1921,6 @@ describe("shell admission", () => {
   })
 
   test("two interleaved create.before events for one call: only one runs", async () => {
-    mock.module("./takt-sandbox.mjs", () => ({
-      wrap: async (line: string, options: { callID: string }) => { await sleep(SETTLE_STEP_MS); return `wrapped:${line}|${options.callID}` },
-      supervise: (wrapped: string, confirm: string) => `supervised(${wrapped}|${confirm})`,
-    }))
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {
       const marked = await admit(vfs, shellEvent())
@@ -1982,17 +1931,13 @@ describe("shell admission", () => {
       const ran = [one, two].filter((event) => event.shell !== undefined)
       expect(ran).toHaveLength(1)
       expect(String([one, two].find((event) => event.shell === undefined)?.command)).toContain("this shell command was not admitted")
-      expect(readFileSync(String(ran[0].shell), "utf8")).toContain(`|${prepare.call_id}|`)
+      expect(readFileSync(String(ran[0].shell), "utf8")).toContain(`confirm-${prepare.call_id}`)
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(vfs.requests("vfs", "shell-complete")).toEqual([expect.objectContaining({ call_id: prepare.call_id })])
     } finally { await vfs.stop() }
   })
 
   test("interleaved create.before events of two calls with the same text keep their own plans", async () => {
-    mock.module("./takt-sandbox.mjs", () => ({
-      wrap: async (line: string, options: { callID: string }) => { await sleep(SETTLE_STEP_MS); return `wrapped:${line}|${options.callID}` },
-      supervise: (wrapped: string, confirm: string) => `supervised(${wrapped}|${confirm})`,
-    }))
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {
       const first = await admit(vfs, shellEvent())
@@ -2001,8 +1946,8 @@ describe("shell admission", () => {
       const a: HookEvent = { command: first }
       const b: HookEvent = { command: second }
       await Promise.all([vfs.fire(vfs.shell, "create.before", b), vfs.fire(vfs.shell, "create.before", a)])
-      expect(readFileSync(String(a.shell), "utf8")).toContain(`|${p1.call_id}|`)
-      expect(readFileSync(String(b.shell), "utf8")).toContain(`|${p2.call_id}|`)
+      expect(readFileSync(String(a.shell), "utf8")).toContain(`confirm-${p1.call_id}`)
+      expect(readFileSync(String(b.shell), "utf8")).toContain(`confirm-${p2.call_id}`)
     } finally { await vfs.stop() }
   })
 
@@ -2021,7 +1966,6 @@ describe("shell admission", () => {
   })
 
   test("a user shell can never consume an orchestrator's admission", async () => {
-    sandboxed()
     const vfs = await startVfs({ sessions: unitSessions })
     try {
       const marked = await admit(vfs, shellEvent({ agent: ORCHESTRATOR, sessionID: "root", id: "d1", input: { command: "pwd" } }))
@@ -2040,7 +1984,6 @@ describe("shell admission", () => {
   })
 
   test("a direct admission and a specialist admission of the same text never mix", async () => {
-    sandboxed()
     const vfs = await startVfs({ sessions: unitSessions })
     try {
       const direct = admit(vfs, shellEvent({ agent: ORCHESTRATOR, sessionID: "root", id: "d1" }))
@@ -2057,7 +2000,6 @@ describe("shell admission", () => {
   })
 
   test("a call that ends in error releases its reservation and its wrapper directory", async () => {
-    sandboxed()
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {
       const marked = await admit(vfs, shellEvent())
@@ -2073,7 +2015,6 @@ describe("shell admission", () => {
   })
 
   test("a call whose execute.after never fires is released when its session goes idle or is deleted", async () => {
-    sandboxed()
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {
       const idleCreated: HookEvent = { command: await admit(vfs, shellEvent()) }
@@ -2093,7 +2034,6 @@ describe("shell admission", () => {
   })
 
   test("evaluate correlates by tool call, not by session", async () => {
-    sandboxed()
     const vfs = await startVfs({
       sessions: unitSessions,
       respond: (call) => call.command === "shell-prepare" ? shellReply({ reason: "review each run" }) : undefined,
@@ -2145,8 +2085,29 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
-  test("specialist shell wrapper scrubs credentials while keeping safe environment and forwarding sandboxMode", async () => {
-    const seen: Record<string, unknown>[] = []
+  test("the supervisor confirms a command only once no descendant outlives it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "takt-supervise-"))
+    try {
+      const scratch = join(dir, "scratch")
+      const confirm = join(dir, "confirm")
+      const run = (command: string) => spawnSync(SUPERVISOR_SHELL, ["-c", supervise(command, scratch, confirm)], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] })
+      const settled = run(`printf %s "$TMPDIR"; exit 3`)
+      expect([settled.status, settled.stdout]).toEqual([3, scratch])
+      expect(readFileSync(confirm, "utf8")).toBe("3")
+      rmSync(confirm)
+      // A descendant that ignores TERM is killed with the rest of its group; the
+      // command is confirmed only after it is gone.
+      const orphan = join(dir, "orphan")
+      const killed = run(`(trap '' TERM; sleep 1; printf escaped > '${orphan}') & true`)
+      expect(killed.status).toBe(0)
+      expect(readFileSync(confirm, "utf8")).toBe("0")
+      spawnSync("sleep", ["1.5"])
+      expect(existsSync(orphan)).toBe(false)
+      expect(SHELL_ESCAPED_DESCENDANTS).toBe(121)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  test("specialist shell wrapper scrubs credentials while keeping safe environment", async () => {
     const tempDir = mkdtempSync(join(tmpdir(), "takt-env-test-"))
     const scratch = join(tempDir, "scratch")
     const confirm = join(tempDir, "confirm")
@@ -2160,23 +2121,15 @@ describe("shell admission", () => {
     process.env.ANTHROPIC_API_KEY = "sk-ant-secret-value"
     process.env.OPENAI_API_KEY = "sk-openai-secret-value"
     process.env.GH_TOKEN = "ghp-secret-value"
-    mock.module("./takt-sandbox.mjs", () => ({
-      wrap: (line: string, options: Record<string, unknown>) => {
-        seen.push(options)
-        return Promise.resolve(`export TMPDIR='${options.scratch}'; ${line}`)
-      },
-      supervise: (wrapped: string) => wrapped,
-    }))
     const vfs = await startVfs({
       sessions: unitSessions,
       respond: (call) => call.command === "shell-prepare" || call.command === "shell-continue"
-        ? shellReply({ cwd: tempDir, scratch, confirm, sandboxMode: "host-isolated" })
+        ? shellReply({ cwd: tempDir, scratch, confirm })
         : undefined,
     })
     try {
       const created: HookEvent = { command: await admit(vfs, shellEvent({ input: { command: "env" } })) }
       await vfs.fire(vfs.shell, "create.before", created)
-      expect(seen[0]?.mode).toBe("host-isolated")
       const out = execFileSync(String(created.shell), [], { encoding: "utf8" })
       for (const secret of ["OPENCODE_PASSWORD", "pw-secret-value", "ANTHROPIC_API_KEY", "sk-ant-secret-value", "OPENAI_API_KEY", "sk-openai-secret-value", "GH_TOKEN", "ghp-secret-value"]) {
         expect(out).not.toContain(secret)
@@ -2184,6 +2137,8 @@ describe("shell admission", () => {
       expect(out).toContain(`HOME=${scratch}`)
       expect(out).toContain(`TMPDIR=${scratch}`)
       expect(out).toContain("PATH=")
+      // The supervisor records the status only once the command's group is gone.
+      expect(readFileSync(confirm, "utf8")).toBe("0")
     } finally {
       await vfs.stop()
       rmSync(tempDir, { recursive: true, force: true })
@@ -2194,15 +2149,6 @@ describe("shell admission", () => {
     }
   })
 
-  test("an unsupported sandboxMode in shell-prepare refuses the command", async () => {
-    const vfs = await startVfs({
-      sessions: unitSessions,
-      respond: (call) => call.command === "shell-prepare" ? shellReply({ sandboxMode: "unrestricted" }) : undefined,
-    })
-    try {
-      await expect(vfs.fire(vfs.tool, "execute.before", shellEvent())).rejects.toThrow("response omitted shell plan")
-    } finally { await vfs.stop() }
-  })
 })
 
 describe("delegated VFS context", () => {

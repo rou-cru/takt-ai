@@ -119,18 +119,6 @@ const (
 )
 ```
 
-<a name="SandboxModeBubblewrap"></a>
-
-```go
-const (
-    // SandboxModeBubblewrap runs specialist shells inside bubblewrap.
-    SandboxModeBubblewrap = "bubblewrap"
-    // SandboxModeHostIsolated delegates process/network isolation to the host
-    // runtime while retaining VFS projection, command classification, and env scrubbing.
-    SandboxModeHostIsolated = "host-isolated"
-)
-```
-
 <a name="AgentOpenCode"></a>AgentOpenCode names the OpenCode adapter, the identifier install, inject and verify agree on.
 
 ```go
@@ -143,22 +131,22 @@ const AgentOpenCode = "opencode"
 const CodegraphManagedPrefixKey = StateDirName + "/codegraph"
 ```
 
-<a name="EnvSandboxAllowedDomains"></a>EnvSandboxAllowedDomains names the environment variable with which the user opts shell sandboxes into a network allowlist: comma\-separated domain patterns such as "github.com,\*.npmjs.org". Unset or empty leaves the network unrestricted; Takt imposes no domain of its own.
+<a name="DefaultStateHome"></a>DefaultStateHome is the home\-relative state base directory when EnvXDGStateHome is unset, as the XDG Base Directory specification defines it.
 
 ```go
-const EnvSandboxAllowedDomains = "TAKT_SANDBOX_ALLOWED_DOMAINS"
-```
-
-<a name="EnvSandboxMode"></a>EnvSandboxMode selects how specialist shells are isolated: "bubblewrap" \(default\) or "host\-isolated" when the host runtime denies user namespaces.
-
-```go
-const EnvSandboxMode = "TAKT_SANDBOX_MODE"
+const DefaultStateHome = ".local/state"
 ```
 
 <a name="EnvStateDir"></a>EnvStateDir overrides the per\-user base directory for Takt's private workspace state \(VFS, execution history, and event stores\).
 
 ```go
 const EnvStateDir = "TAKT_STATE_DIR"
+```
+
+<a name="EnvXDGStateHome"></a>EnvXDGStateHome names the XDG base directory variable for user state files.
+
+```go
+const EnvXDGStateHome = "XDG_STATE_HOME"
 ```
 
 <a name="EventStoreFileName"></a>EventStoreFileName is the workspace event database filename under the workspace state root.
@@ -179,10 +167,22 @@ const MemoryPathAdmin = "/admin"
 const MemoryServerKey = "takt_memory"
 ```
 
+<a name="StateAppDirName"></a>StateAppDirName is Takt's directory under the user's state base directory.
+
+```go
+const StateAppDirName = "takt-ai"
+```
+
 <a name="StateDirName"></a>StateDirName is the workspace\-local state directory shared across Takt components.
 
 ```go
 const StateDirName = ".takt-ai"
+```
+
+<a name="WorkspacesDirName"></a>WorkspacesDirName is the directory under the state root that holds each workspace's private state, keyed by WorkspacePathHash.
+
+```go
+const WorkspacesDirName = "workspaces"
 ```
 
 ## Variables
@@ -284,7 +284,7 @@ ReadOnlyGitSubcommands returns the read\-only git subcommands.
 func StateRoot() (string, error)
 ```
 
-StateRoot returns the base directory for Takt's private per\-workspace state, outside any workspace tree: TAKT\_STATE\_DIR when set, else $XDG\_STATE\_HOME/takt\-ai, else \~/.local/state/takt\-ai.
+StateRoot returns the base directory for Takt's private per\-workspace state, outside any workspace tree: EnvStateDir when set, else StateAppDirName under EnvXDGStateHome, else StateAppDirName under DefaultStateHome in the home directory.
 
 <a name="ValidateRoleClass"></a>
 ## func ValidateRoleClass

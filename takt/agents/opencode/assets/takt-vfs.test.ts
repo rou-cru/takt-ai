@@ -75,7 +75,7 @@ describe("plugin setup", () => {
           if (command === "claims") return JSON.stringify({ ok: true, claims: [{ key: "claim-1", root_session_id: "root", work_unit_id: "unit-a", agent_id: "dev", target_instance: "dev", active: true, scope: ["src/held.ts"] }] })
           if (argv[1] === "dispatch" && request.action === "switch") return JSON.stringify({ ok: true })
           if (argv[1] === "dispatch") return JSON.stringify({ ok: true })
-          if (command === "shell-prepare" || command === "shell-continue") return JSON.stringify({ ok: true, shell: { decision: "ask", reason: "review each run", cwd: "/workspace", scratch: "/private/tmp", confirm: "/private/tmp/confirm", capture: false, writable: ["/workspace/src"], protected: ["/workspace/.git"], private: ["/private/secret"], unreadable: ["/private"], readable: ["/private/tmp"] } })
+          if (command === "shell-prepare" || command === "shell-continue") return JSON.stringify({ ok: true, shell: { decision: "ask", reason: "review each run", cwd: "/workspace", scratch: "/private/tmp", confirm: "/private/tmp/confirm", capture: false } })
           if (command === "edit-guard") return JSON.stringify({ok:false,error:"src/held.ts is held by work unit unit-a"})
           if (command === "bind") return JSON.stringify({ ok: true, key: request.agent_id === "verify" ? "verifier-1" : "author-1", attempt_id: "attempt-1", invariants_version: "invariants-1", revision: 0, delta_hash: "delta-0" })
           return JSON.stringify({ ok: true, key: "claim-1", revision: 2, delta_hash: "delta-2", content: "staged content" })
@@ -205,7 +205,7 @@ describe("plugin setup", () => {
         expect(shellPermission.effect).toBe("ask")
         expect(shellPermission.message).toBe("review each run")
       } else {
-        expect(admittedShell.command).toContain("sandbox unavailable, shell denied")
+        expect(admittedShell.command).toContain("shell plan unavailable, shell denied")
       }
       await invokeHook(toolHooks, "execute.after", 2, { tool: "shell", sessionID: "dispatch", id: "shell-1" })
       await invokeHook(toolHooks, "execute.before", 1, { sessionID: "dispatch", id: "tool-1" })
@@ -322,7 +322,7 @@ describe("responseObject", () => {
 
 describe("parseVFSShell", () => {
   test("accepts a well-formed shell decision with every optional field", () => {
-    const raw = { decision: "ask" as const, reason: "confirm", cwd: "/work", scratch: "/tmp/x", confirm: "run it?", capture: true, writable: ["a"], protected: ["b"], private: ["c"], unreadable: ["d"], readable: ["e"] }
+    const raw = { decision: "ask" as const, reason: "confirm", cwd: "/work", scratch: "/tmp/x", confirm: "run it?", capture: true }
     expect(parseVFSShell(raw)).toEqual(raw)
   })
   test("accepts the minimal required shape", () => {
@@ -332,8 +332,8 @@ describe("parseVFSShell", () => {
     expect(parseVFSShell({ decision: "maybe", reason: "x" })).toBeUndefined()
     expect(parseVFSShell({ decision: "allow" })).toBeUndefined()
     expect(parseVFSShell({ decision: "allow", reason: "x", capture: "yes" })).toBeUndefined()
-    expect(parseVFSShell({ decision: "allow", reason: "x", writable: ["a", 1] })).toBeUndefined()
-    expect(parseVFSShell({ decision: "allow", reason: "x", readable: "e" })).toBeUndefined()
+    expect(parseVFSShell({ decision: "allow", reason: "x", scratch: 7 })).toBeUndefined()
+    expect(parseVFSShell({ decision: "allow", reason: "x", confirm: ["c"] })).toBeUndefined()
     expect(parseVFSShell("not an object")).toBeUndefined()
   })
 })

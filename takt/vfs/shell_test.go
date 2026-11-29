@@ -16,24 +16,17 @@
 package vfs_test
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/rou-cru/takt-ai/takt/model"
-	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// everythingWritable is the write grant of an approved out-of-workspace command.
-const everythingWritable = "/"
-
-// shellRun stands in for the sandboxed command: it writes into the projection
+// shellRun stands in for the supervised command: it writes into the projection
 // the coordinator prepared and records the status the supervisor confirms.
 func shellRun(t *testing.T, plan vfs.ShellPlan, status string, mutate func(projection string)) {
 	t.Helper()
@@ -86,19 +79,16 @@ func TestShellMutationIsStagedAndDiskUntouched(t *testing.T) {
 	}
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 
-	plan, err := f.PrepareShell(c, "shell-1", "sed 's/line1/changed/' data.txt > out && cat out > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-1", "sed 's/line1/changed/' data.txt > out && cat out > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if plan.Decision != vfs.ShellAllow || !plan.Capture {
 		t.Fatalf("plan = %+v; want an allowed, captured mutation", plan)
 	}
-	if plan.Writable[0] != filepath.Join(plan.Cwd, "data.txt") {
-		t.Fatalf("writable = %v; want the projection copy", plan.Writable)
-	}
-	// The real workspace is invisible to the command; only the projection is.
-	if plan.Private[0] != state || plan.Private[len(plan.Private)-1] != canonical(t, root) {
-		t.Fatalf("private = %v; want the state directory and the workspace", plan.Private)
+	// The command runs in its projection, never in the workspace itself.
+	if strings.HasPrefix(plan.Cwd, canonical(t, root)) {
+		t.Fatalf("cwd = %s; want the projection outside the workspace", plan.Cwd)
 	}
 	shellRun(t, plan, "0", writeProjected(t, "data.txt", "changed\n"))
 
@@ -137,7 +127,7 @@ func TestShellReeditRetainsCompletedCycleAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _ := delegate(t, g.f, g.state, "s", "dev", "ordinary", "a.txt")
-	plan, err := g.f.PrepareShell(c, "ordinary-shell", "printf corrected > a.txt", g.state)
+	plan, err := g.f.PrepareShell(c, "ordinary-shell", "printf corrected > a.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +161,7 @@ func TestShellReeditRetainsCompletedCycleAttribution(t *testing.T) {
 func TestShellFailedCommandKeepsUnverifiedDelta(t *testing.T) {
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "notes.txt")
-	plan, err := f.PrepareShell(c, "shell-fail", "printf half > notes.txt && exit 1", state)
+	plan, err := f.PrepareShell(c, "shell-fail", "printf half > notes.txt && exit 1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +181,7 @@ func TestShellFailedCommandKeepsUnverifiedDelta(t *testing.T) {
 func TestShellImportRefusesUnconfirmedDescendants(t *testing.T) {
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	plan, err := f.PrepareShell(c, "shell-escape", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-escape", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +198,7 @@ func TestShellImportRefusesUnconfirmedDescendants(t *testing.T) {
 func TestShellImportIsSingleUse(t *testing.T) {
 	f, _, state := newStore(t)
 	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	plan, err := f.PrepareShell(c, "shell-replay", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-replay", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +215,7 @@ func TestShellImportIsSingleUse(t *testing.T) {
 func TestShellImportRefusesStagedWorkThatMoved(t *testing.T) {
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt", "other.txt")
-	plan, err := f.PrepareShell(c, "shell-race", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-race", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +238,7 @@ func TestShellImportBelongsToThePreparingDelegation(t *testing.T) {
 	if _, err := f.CompleteShell(c, "never-prepared"); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
 		t.Fatalf("CompleteShell without preparation = %v; want ErrIdentity", err)
 	}
-	plan, err := f.PrepareShell(c, "shell-own", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-own", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +248,7 @@ func TestShellImportBelongsToThePreparingDelegation(t *testing.T) {
 	if _, err := f.CompleteShell(other, "shell-own"); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
 		t.Fatalf("CompleteShell from another host session = %v; want ErrIdentity", err)
 	}
-	if _, err := f.PrepareShell(c, "", "ls", state); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
+	if _, err := f.PrepareShell(c, "", "ls"); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
 		t.Fatalf("PrepareShell(no call id) = %v; want ErrIdentity", err)
 	}
 }
@@ -298,7 +288,7 @@ func TestShellDecisions(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			plan, err := f.PrepareShell(c.caller, "call-"+c.name, c.command, state)
+			plan, err := f.PrepareShell(c.caller, "call-"+c.name, c.command)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -306,220 +296,18 @@ func TestShellDecisions(t *testing.T) {
 				t.Fatalf("decision = %q (%s); want %q", plan.Decision, plan.Reason, c.decision)
 			}
 			if plan.Decision == vfs.ShellDeny {
-				if plan.Cwd != "" || plan.Writable != nil {
-					t.Fatalf("denied plan carries a sandbox layout: %+v", plan)
+				if plan.Cwd != "" || plan.Scratch != "" {
+					t.Fatalf("denied plan carries a shell layout: %+v", plan)
 				}
 				return
 			}
-			if c.caller == verifier && plan.Decision == vfs.ShellAllow {
-				if plan.Cwd != workspace || len(plan.Writable) != 1 || plan.Writable[0] != plan.Scratch ||
-					len(plan.Protected) == 0 || plan.Protected[0] != workspace {
-					t.Fatalf("verifier validation must read project context and write only scratch: %+v", plan)
-				}
+			if c.caller == verifier && plan.Decision == vfs.ShellAllow && plan.Cwd != workspace {
+				t.Fatalf("verifier validation must run in the workspace: %+v", plan)
 			}
 			if !strings.Contains(plan.Reason, c.command) {
 				t.Fatalf("reason %q does not identify the exact command", plan.Reason)
 			}
-			// Only an approved command may write outside the workspace, and never
-			// the workspace itself.
-			if plan.Decision == vfs.ShellAsk && (plan.Writable[0] != everythingWritable || plan.Protected[0] != workspace) {
-				t.Fatalf("approved plan = %+v; want the approval's grant with the workspace still denied", plan)
-			}
 		})
-	}
-}
-
-// TestShellPlanCarriesTheUsersNetworkAllowlistOnlyWhenConfigured checks that
-// the network stays unrestricted unless the user configured an allowlist.
-func TestShellPlanCarriesTheUsersNetworkAllowlistOnlyWhenConfigured(t *testing.T) {
-	f, _, state := newStore(t)
-	c := callerOf(testSession, "fix", "u")
-	t.Setenv(model.EnvSandboxAllowedDomains, "")
-	open, err := f.PrepareShell(c, "net-open", "ls", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(open)
-	if open.AllowedDomains != nil || strings.Contains(string(raw), "allowedDomains") {
-		t.Fatalf("plan without a configured allowlist = %s; want the network unrestricted", raw)
-	}
-	t.Setenv(model.EnvSandboxAllowedDomains, " github.com, *.npmjs.org ,,")
-	limited, err := f.PrepareShell(c, "net-limited", "ls", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"github.com", "*.npmjs.org"}; !slices.Equal(limited.AllowedDomains, want) {
-		t.Fatalf("allowed domains = %v; want %v", limited.AllowedDomains, want)
-	}
-}
-
-func TestShellInspectionDeniesReadingSecrets(t *testing.T) {
-	f, root, state := newStore(t)
-	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets/token", "src/main.go", "node_modules/pkg/.env"} {
-		p := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	plan, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat .env", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Decision != vfs.ShellAllow {
-		t.Fatalf("inspection decision = %s (%s)", plan.Decision, plan.Reason)
-	}
-	// The external event store's directory is denied whole, covering journal
-	// files SQLite creates after preparation, without creating .takt-ai inside root.
-	storePath, err := obs.StorePath(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !containsCanonicalPath(t, plan.Private, filepath.Dir(storePath)) {
-		t.Errorf("inspection may read event store dir %s; private = %v", filepath.Dir(storePath), plan.Private)
-	}
-	if _, statErr := os.Stat(filepath.Join(root, obs.StateDirName)); !os.IsNotExist(statErr) {
-		t.Errorf("PrepareShell created %s inside workspace: %v", obs.StateDirName, statErr)
-	}
-	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets"} {
-		if !containsCanonicalPath(t, plan.Private, filepath.Join(root, filepath.FromSlash(rel))) {
-			t.Errorf("inspection may read %s; private = %v", rel, plan.Private)
-		}
-	}
-	for _, rel := range []string{"src/main.go", "secrets/token"} {
-		if containsCanonicalPath(t, plan.Private, filepath.Join(root, filepath.FromSlash(rel))) {
-			t.Errorf("%s listed individually; private = %v", rel, plan.Private)
-		}
-	}
-}
-
-func TestShellPlanSandboxModeValidation(t *testing.T) {
-	f, _, state := newStore(t)
-	c := callerOf(testSession, "fix", "u")
-
-	defaultPlan, err := f.PrepareShell(c, "mode-default", "ls", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if defaultPlan.SandboxMode != model.SandboxModeBubblewrap {
-		t.Fatalf("default SandboxMode = %q; want %q", defaultPlan.SandboxMode, model.SandboxModeBubblewrap)
-	}
-
-	t.Setenv(model.EnvSandboxMode, model.SandboxModeHostIsolated)
-	hostPlan, err := f.PrepareShell(c, "mode-host", "ls", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hostPlan.SandboxMode != model.SandboxModeHostIsolated {
-		t.Fatalf("host-isolated SandboxMode = %q; want %q", hostPlan.SandboxMode, model.SandboxModeHostIsolated)
-	}
-
-	t.Setenv(model.EnvSandboxMode, "unrestricted")
-	if _, err := f.PrepareShell(c, "mode-invalid", "ls", state); err == nil {
-		t.Fatal("PrepareShell accepted unknown TAKT_SANDBOX_MODE")
-	}
-}
-
-// containsCanonicalPath compares filesystem identities.
-func containsCanonicalPath(t *testing.T, paths []string, want string) bool {
-	t.Helper()
-	want = canonical(t, want)
-	for _, path := range paths {
-		if canonical(t, path) == want {
-			return true
-		}
-	}
-	return false
-}
-
-// TestShellPlansDenyHomeSecretsAndForeignProjections checks that a captured
-// mutation cannot read the user's home credentials, and that an inspection
-// cannot read another call's projection of its author's staged files.
-func TestShellPlansDenyHomeSecretsAndForeignProjections(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	f, root, state := newStore(t)
-	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("line1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	// The inspection is prepared first: a projection created after it must
-	// stay unreadable to it.
-	inspection, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat data.txt", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mutation, err := f.PrepareShell(c, "shell-1", "printf x > data.txt", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !containsCanonicalPath(t, mutation.Private, filepath.Join(home, ".ssh")) {
-		t.Errorf("mutation may read home credentials; private = %v", mutation.Private)
-	}
-	if !coveredBy(t, inspection.Unreadable, mutation.Cwd) || coveredBy(t, inspection.Readable, mutation.Cwd) {
-		t.Errorf("inspection may read the later projection %s; unreadable = %v, readable = %v", mutation.Cwd, inspection.Unreadable, inspection.Readable)
-	}
-	if !containsCanonicalPath(t, inspection.Private, filepath.Join(home, ".ssh")) {
-		t.Errorf("inspection may read home credentials; private = %v", inspection.Private)
-	}
-}
-
-// coveredBy reports whether path is one of dirs or lies below one of them.
-func coveredBy(t *testing.T, dirs []string, path string) bool {
-	t.Helper()
-	path = canonical(t, path)
-	for _, dir := range dirs {
-		dir = canonical(t, dir)
-		if path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
-}
-
-// TestShellPlanKeepsItsOwnRootOutsideEveryDenial checks that a command can use
-// its own root: no read-and-write or write denial covers the projection, the
-// scratch or the confirmation, and every allowed plan names its write-denied
-// paths, which the plugin requires.
-func TestShellPlanKeepsItsOwnRootOutsideEveryDenial(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	f, root, state := newStore(t)
-	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	for _, command := range []string{"printf x > data.txt", "ls"} {
-		plan, err := f.PrepareShell(c, "call-"+command, command, state)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := json.Marshal(plan)
-		if len(plan.Protected) == 0 || !strings.Contains(string(raw), `"protected"`) {
-			t.Fatalf("%q plan = %s; want its write-denied paths named", command, raw)
-		}
-		own := []string{plan.Scratch, filepath.Dir(plan.Confirm)}
-		if plan.Cwd != canonical(t, root) {
-			own = append(own, plan.Cwd)
-			// The sandbox re-allows the scratch; each projected file is re-allowed
-			// by name, never through a directory bound back read-only over it.
-			for _, path := range plan.Writable {
-				if !slices.Contains(plan.Readable, path) {
-					t.Errorf("%q: projected %s unreadable to its own command; readable = %v", command, path, plan.Readable)
-				}
-			}
-		}
-		for _, path := range own {
-			if coveredBy(t, slices.Concat(plan.Private, plan.Protected), path) {
-				t.Errorf("%q: %s lies under a write denial; private = %v, protected = %v", command, path, plan.Private, plan.Protected)
-			}
-			for _, readable := range plan.Readable {
-				if strings.HasPrefix(path, readable+string(filepath.Separator)) {
-					t.Errorf("%q: readable %s would bind %s back read-only", command, readable, path)
-				}
-			}
-		}
 	}
 }
 
@@ -534,7 +322,7 @@ func TestShellCapturesACommandNamingAClaimedPath(t *testing.T) {
 		"magick in.svg --output=./assets/x.png",
 		"rsvg-convert in.svg -o " + filepath.Join(canonical(t, root), "assets", "x.png"),
 	} {
-		plan, err := f.PrepareShell(c, "name-"+strconv.Itoa(i), command, state)
+		plan, err := f.PrepareShell(c, "name-"+strconv.Itoa(i), command)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -543,15 +331,15 @@ func TestShellCapturesACommandNamingAClaimedPath(t *testing.T) {
 		}
 	}
 	// Naming a claimed path does not make an outside path a write target.
-	read, err := f.PrepareShell(c, "read", "diff /tmp/expected.txt assets/x.png", state)
+	read, err := f.PrepareShell(c, "read", "diff /tmp/expected.txt assets/x.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read.Decision != vfs.ShellAllow || slices.Contains(read.Writable, "/") {
-		t.Fatalf("reading an outside path beside a claimed one = %+v; want it allowed with no outside write", read)
+	if read.Decision != vfs.ShellAllow {
+		t.Fatalf("reading an outside path beside a claimed one = %+v; want it allowed", read)
 	}
 	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-	plan, err := f.PrepareShell(c, "png", "rsvg-convert in.svg -o assets/x.png", state)
+	plan, err := f.PrepareShell(c, "png", "rsvg-convert in.svg -o assets/x.png")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +358,7 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	first, err := f.PrepareShell(c, "first", "ls", state)
+	first, err := f.PrepareShell(c, "first", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,7 +370,7 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 	if _, err := f.CompleteShell(c, "first"); err != nil {
 		t.Fatal(err)
 	}
-	second, err := f.PrepareShell(c, "second", "ls", state)
+	second, err := f.PrepareShell(c, "second", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +387,7 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 		t.Fatalf("scratch after discard: %v; want it removed", err)
 	}
 	// An unbound command has no work to outlast: its scratch ends with the call.
-	unbound, err := f.PrepareShell(orchestrator(testSession), "unbound", "ls", state)
+	unbound, err := f.PrepareShell(orchestrator(testSession), "unbound", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,51 +397,5 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 	}
 	if _, err := os.Stat(unbound.Scratch); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unbound scratch after its call: %v; want it removed", err)
-	}
-}
-
-// TestShellPlansDenyEveryTaktStateDirectory checks that a specialist reads no
-// Takt state on the host, its other workspaces' included, while the managed
-// CodeGraph install stays readable.
-func TestShellPlansDenyEveryTaktStateDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	managed := filepath.Join(home, ".takt-ai", "codegraph")
-	if err := os.MkdirAll(managed, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	_, _, otherState := newStore(t)
-	f, _, state := newStore(t)
-	plan, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat x", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []string{filepath.Join(home, ".takt-ai"), otherState} {
-		if !containsCanonicalPath(t, plan.Private, dir) {
-			t.Errorf("inspection may read %s; private = %v", dir, plan.Private)
-		}
-	}
-	if !containsCanonicalPath(t, plan.Readable, managed) {
-		t.Errorf("managed CodeGraph unreadable; readable = %v", plan.Readable)
-	}
-}
-
-// TestShellInspectionDeniesSecretBelowGlobName checks that a secret whose path
-// the sandbox cannot spell literally is denied through its enclosing directory.
-func TestShellInspectionDeniesSecretBelowGlobName(t *testing.T) {
-	f, root, state := newStore(t)
-	p := filepath.Join(root, "conf", "a[1]", ".env")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat conf/a?1?/.env", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !containsCanonicalPath(t, plan.Private, filepath.Join(root, "conf")) {
-		t.Errorf("inspection may read %s; private = %v", p, plan.Private)
 	}
 }

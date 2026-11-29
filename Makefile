@@ -56,5 +56,4 @@ BENCH_ARGS ?=
 bench:
 	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o dist/bench/takt-ai ./takt/cli
 	PYTHONPATH=. uvx --from harbor==0.24.0 harbor run -d $(BENCH_DATASET) \
-	  --agent development.benchmark.takt_agent:TaktOpenCode -m $(BENCH_MODEL) \
-	  --ek 'extra_docker_compose=["development/benchmark/sandbox.compose.yaml"]' $(BENCH_ARGS)
+	  --agent development.benchmark.takt_agent:TaktOpenCode -m $(BENCH_MODEL) $(BENCH_ARGS)

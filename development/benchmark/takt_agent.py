@@ -19,8 +19,8 @@ OPENCODE_VERSION = "2.3.0"
 OPENCODE_INSTALL_SHA256 = "b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b"
 # Built by `make bench` from this worktree, so the measured prose is the binary's.
 TAKT_BINARY = Path(__file__).resolve().parents[2] / "dist" / "bench" / "takt-ai"
-# bubblewrap + socat back the VFS sandbox on Linux; nodejs/npm back codegraph.
-APT_PACKAGES = "ca-certificates curl jq nodejs npm bubblewrap socat ripgrep"
+# bash runs the supervised specialist shells; nodejs/npm back codegraph.
+APT_PACKAGES = "ca-certificates curl jq nodejs npm bash ripgrep"
 # Free-tier mix: the crew is spread over six model families so no single
 # free quota carries it. `takt` runs on the -m model (nemotron), which holds as
 # few specialists as possible so the orchestrator's bias is not shared with the

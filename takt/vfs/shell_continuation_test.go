@@ -12,7 +12,7 @@ func TestShellContinuationReadsLiveStagedState(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			f, _, state := newStore(t)
 			c, _ := delegate(t, f, state, testSession, "dev", "unit", "file.txt")
-			if _, err := f.PrepareShell(c, "old", "printf x > file.txt", state); err != nil {
+			if _, err := f.PrepareShell(c, "old", "printf x > file.txt"); err != nil {
 				t.Fatal(err)
 			}
 			if phase == "evaluate" {
@@ -27,7 +27,7 @@ func TestShellContinuationReadsLiveStagedState(t *testing.T) {
 			if err := f.ReleaseShell(c, "old"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.PrepareShell(c, "fresh", "printf x > file.txt", state); err != nil {
+			if _, err := f.PrepareShell(c, "fresh", "printf x > file.txt"); err != nil {
 				t.Fatal(err)
 			}
 			for _, p := range []string{"start", "evaluate"} {
@@ -46,7 +46,7 @@ func TestShellContinuationReadsLiveStagedState(t *testing.T) {
 func TestShellContinuationIsSingleUseAcrossReopen(t *testing.T) {
 	f, root, state := newStore(t)
 	c, _ := delegate(t, f, state, testSession, "dev", "unit", "file.txt")
-	if _, err := f.PrepareShell(c, "call", "printf x > file.txt", state); err != nil {
+	if _, err := f.PrepareShell(c, "call", "printf x > file.txt"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ContinueShell(c, "call", "evaluate"); err == nil {
@@ -93,7 +93,7 @@ func TestShellContinuationIsSingleUseAcrossReopen(t *testing.T) {
 func TestEndedAttemptReleasesShellPreparation(t *testing.T) {
 	f, root, state := newStore(t)
 	c, _ := delegate(t, f, state, testSession, "dev", "unit", "file.txt")
-	if _, err := f.PrepareShell(c, "orphan", "printf x > file.txt", state); err != nil {
+	if _, err := f.PrepareShell(c, "orphan", "printf x > file.txt"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.CancelPreparedDelegation(c.SessionID, c.WorkUnitID, "1"); err != nil {
@@ -121,7 +121,7 @@ func TestResumedChildRejectsPriorInvocationIdentity(t *testing.T) {
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "file.txt")
 	c.Dispatch = testSession + "/unit/1"
 	c.AttemptID = "1"
-	plan, err := f.PrepareShell(c, "old", "printf x > file.txt", state)
+	plan, err := f.PrepareShell(c, "old", "printf x > file.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,9 +148,9 @@ func TestResumedChildRejectsPriorInvocationIdentity(t *testing.T) {
 }
 
 func TestUnboundShellCompletionIsOwnerDecidedAndImportsNothing(t *testing.T) {
-	f, _, state := newStore(t)
+	f, _, _ := newStore(t)
 	c := vfs.Caller{SessionID: testSession, HostSession: "inspector", Agent: "analyst"}
-	plan, err := f.PrepareShell(c, "inspect", "ls", state)
+	plan, err := f.PrepareShell(c, "inspect", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
