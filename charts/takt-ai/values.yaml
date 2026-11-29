@@ -25,7 +25,8 @@ service:
 
 # OpenCode v2's HTTP server always requires Basic Auth as user "opencode"; it
 # generates a random password unless OPENCODE_PASSWORD is set. Supply it via a
-# pre-existing Secret; never put credential material in values.
+# pre-existing Secret; never put credential material in values. server.env and
+# server.envFrom reach the crew's container, so they take no Secret references.
 server:
   passwordSecret:
     name: ""
@@ -33,9 +34,37 @@ server:
   env: []
   envFrom: []
 
+# Non-sensitive configuration for the crew's container. Every process in it,
+# specialist shells included, can read this environment, so a Secret reference
+# here fails the render: give credentials to gateway.env instead.
 runtime:
   env: []
   envFrom: []
+
+# agentgateway sidecar: the only container that receives Secrets. It uses them
+# on the crew's behalf, bound to the destinations its routes declare, so the
+# crew never reads their values. It is rendered only when config is set.
+gateway:
+  image:
+    repository: cr.agentgateway.dev/agentgateway
+    tag: v1.7.0
+    # Optional sha256:... digest; when set it pins the image and takes precedence over tag.
+    digest: ""
+    pullPolicy: IfNotPresent
+  # Native agentgateway configuration (gateways, routes, backends, policies),
+  # rendered as given except config.adminAddr, which is always off: the admin
+  # interface is unauthenticated and the crew shares the pod's loopback. The
+  # ui section is refused for the same reason. Bind gateways to 127.0.0.1.
+  config: {}
+  # Credentials the routes reference as $NAME, e.g. from a Secret.
+  env: []
+  envFrom: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
 
 workspace:
   mountPath: /workspace
