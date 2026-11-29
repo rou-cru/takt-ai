@@ -447,3 +447,66 @@ func TestApplyRejectsUnreadableOrInvalidArtifacts(t *testing.T) {
 		}
 	})
 }
+
+func TestReleasePathsHandsBackFilesLikeUninstall(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(rel string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	// taken.txt predates Takt; created.txt, edited.txt and kept.txt do not.
+	write("taken.txt", "the user's original")
+	plans := []setup.TargetPlan{{
+		Target:       "opencode",
+		ManagedPaths: []string{"created.txt", "edited.txt", "kept.txt", "taken.txt"},
+		Artifacts: []setup.Artifact{
+			{Path: "created.txt", Content: []byte("takt")},
+			{Path: "edited.txt", Content: []byte("takt")},
+			{Path: "kept.txt", Content: []byte("takt")},
+			{Path: "taken.txt", Content: []byte("takt")},
+		},
+	}}
+	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+		t.Fatal(err)
+	}
+	write("edited.txt", "user edit")
+
+	result, err := setup.ReleasePaths(context.Background(), root, "created.txt", "edited.txt", "taken.txt", "taken.txt", "never-managed.txt")
+	if err != nil {
+		t.Fatalf("ReleasePaths() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "created.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("created.txt stat = %v, want removed", err)
+	}
+	if got := read("taken.txt"); got != "the user's original" {
+		t.Errorf("taken.txt = %q, want the pre-Takt original restored", got)
+	}
+	if got := read("edited.txt"); got != "user edit" {
+		t.Errorf("edited.txt = %q, want the user's edit kept", got)
+	}
+	if strings.Join(result.Removed, ",") != "created.txt" || strings.Join(result.Restored, ",") != "taken.txt" || strings.Join(result.Preserved, ",") != "edited.txt" {
+		t.Errorf("result = %+v, want created.txt removed, taken.txt restored, edited.txt preserved", result)
+	}
+	manifest, err := setup.LoadOwnershipManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]bool{"created.txt": false, "taken.txt": false, "edited.txt": true, "kept.txt": true} {
+		if _, owned := manifest.Entries[rel]; owned != want {
+			t.Errorf("manifest records %s = %v, want %v", rel, owned, want)
+		}
+	}
+	if got := read("kept.txt"); got != "takt" {
+		t.Errorf("kept.txt = %q, want a path outside the release untouched", got)
+	}
+}

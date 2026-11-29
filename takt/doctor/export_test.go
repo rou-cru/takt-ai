@@ -13,8 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-package dispatch
+package doctor
 
-// ParseAdmissionPolicy lets the external tests exercise policy validation on
-// arbitrary YAML; the embedded policy is the only input production code has.
-var ParseAdmissionPolicy = parseAdmissionPolicy
+import (
+	"testing"
+	"time"
+)
+
+// SetArchifyProbeTimeout shortens the Archify doctor probe bound for one test.
+func SetArchifyProbeTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	previous := archifyProbeTimeout
+	archifyProbeTimeout = d
+	t.Cleanup(func() { archifyProbeTimeout = previous })
+}

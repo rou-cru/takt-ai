@@ -329,8 +329,51 @@ func UninstallContext(ctx context.Context, rootDir string, targets ...OwnershipT
 	}
 
 	keepSharedSkills(manifest, selected)
-	plan := planUninstall(manifest, selected)
+	return runUninstallPlan(ctx, manifest, root, rootReal, planUninstall(manifest, selected))
+}
 
+// ReleasePaths hands back the managed files at paths the way Uninstall
+// treats a fully selected target's files, for a component deselected while
+// the rest of the installation stays: a Takt-created file unchanged since
+// deployment is removed, one edited since is preserved and stays recorded, a
+// pre-existing file is restored from its backup while it still holds what
+// Takt wrote and is otherwise kept as it is, and an absent file only leaves
+// the manifest. Paths the manifest does not record are skipped. Cancellation
+// behaves as in UninstallContext.
+func ReleasePaths(ctx context.Context, rootDir string, paths ...string) (UninstallResult, error) {
+	manifest, err := LoadOwnershipManifest(rootDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return UninstallResult{Removed: []string{}, Preserved: []string{}}, nil
+		}
+		return UninstallResult{}, err
+	}
+	root, rootReal, err := uninstallRoots(rootDir)
+	if err != nil {
+		return UninstallResult{}, err
+	}
+	var plan []uninstallPlanEntry
+	for _, entryPath := range slices.Compact(slices.Sorted(slices.Values(paths))) {
+		entry, owned := manifest.Entries[entryPath]
+		if !owned {
+			continue
+		}
+		action := actionRemove
+		if entry.PreExisting {
+			action = actionPreserve
+		}
+		plan = append(plan, uninstallPlanEntry{path: entryPath, action: action, entry: entry})
+	}
+	if len(plan) == 0 {
+		return UninstallResult{Removed: []string{}, Preserved: []string{}}, nil
+	}
+	return runUninstallPlan(ctx, manifest, root, rootReal, plan)
+}
+
+// runUninstallPlan applies plan to manifest and the files under rootReal,
+// rolling every staged removal back on failure, then persists the manifest
+// at root. A cancellation that left entries unapplied returns ctx.Err().
+func runUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root, rootReal string, plan []uninstallPlanEntry) (UninstallResult, error) {
 	result, rollback, err := applyUninstallPlan(ctx, manifest, rootReal, plan)
 	if err != nil {
 		rollback()

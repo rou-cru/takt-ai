@@ -104,9 +104,14 @@ jobs:
           cache-dependency-path: |
             takt/agents/opencode/assets/pnpm-lock.yaml
             takt/runtime/sandbox/pnpm-lock.yaml
+            development/lcov/pnpm-lock.yaml
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Plugin tests and LCOV
         run: |
           pnpm --dir takt/agents/opencode/assets install --frozen-lockfile --ignore-scripts
@@ -114,6 +119,14 @@ jobs:
           bun test --coverage --coverage-reporter=lcov
           # Bun writes SF paths relative to this package; Sonar reads at repo root.
           sed -i 's|^SF:|SF:takt/agents/opencode/assets/|' coverage/lcov.info
+      - name: Archify launcher LCOV
+        run: |
+          # The Go launcher tests run the catalog launcher as a child node
+          # process; NODE_V8_COVERAGE records those runs, and c8 reports them
+          # against the catalog source.
+          pnpm --dir development/lcov install --frozen-lockfile --ignore-scripts
+          NODE_V8_COVERAGE="$RUNNER_TEMP/v8-archify" go test ./takt/archify -run '^TestLauncher' -count=1
+          node development/lcov/archify-launcher-lcov.mjs "$RUNNER_TEMP/v8-archify" coverage-archify.lcov
       - name: Sandbox adapter
         run: |
           # sandbox-runtime requires bubblewrap, socat and ripgrep (checkDependencies);
@@ -134,6 +147,7 @@ jobs:
           path: |
             takt/agents/opencode/assets/coverage/lcov.info
             coverage-js.lcov
+            coverage-archify.lcov
           if-no-files-found: error
 
   e2e-container:
@@ -325,7 +339,7 @@ jobs:
         with:
           name: coverage-js
       - name: Check required reports
-        run: test -s coverage.out && test -s coverage-containerized.out && test -s takt/agents/opencode/assets/coverage/lcov.info
+        run: test -s coverage.out && test -s coverage-containerized.out && test -s takt/agents/opencode/assets/coverage/lcov.info && test -s coverage-archify.lcov
       - name: SonarQube scan
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
         env:

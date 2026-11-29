@@ -105,8 +105,9 @@ type LifecycleResult struct {
     Unchanged []string
     Removed   []string
     Preserved []string
-    // Restored lists pre-existing files uninstall put back to their
-    // pre-install content (setup.UninstallResult.Restored).
+    // Restored lists pre-existing files uninstall, or a sync deselecting
+    // Archify, put back to their pre-install content
+    // (setup.UninstallResult.Restored).
     Restored []string
     Actions  []string
     // Outcome says whether the operation completed or a cancellation stopped
@@ -196,6 +197,8 @@ type Runtime struct {
     StartMemory bool
     // Model is the manifest install acquires; nil means the pinned model.
     Model *embed.Manifest
+    // Archify is the manifest install acquires when ComponentArchify is selected; nil means the pinned release.
+    Archify *archify.Manifest
 }
 ```
 
