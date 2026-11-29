@@ -10,7 +10,7 @@ Disposable, ready-to-use [Takt AI](https://github.com/rou-cru/takt-ai) + OpenCod
 
 This README documents the workspace image, which is a generic product artifact.
 
-The deployment helpers next to it are generic: `helm.sh` wraps `helm install|upgrade|uninstall charts/takt-ai` with a default namespace, and `namespace.yaml` declares a restricted Pod Security Namespace. Neither file names a cluster, account, domain, or any other environment-specific value, and no environment-specific values are added here. The generic paths do not use them: the Helm chart is documented in [charts/takt-ai/README.md](../../charts/takt-ai/README.md) and the Coder workspace template in [deploy/coder/README.md](../coder/README.md); neither consumes these files or copies them into its examples.
+The deployment helpers next to it are generic: `helm.sh` wraps `helm install|upgrade|uninstall charts/takt-ai` with a default namespace, and `namespace.yaml` declares a restricted Pod Security Namespace. Neither file names a cluster, account, domain, or any other environment-specific value, and no environment-specific values are added here. The Helm chart, documented in [charts/takt-ai/README.md](../../charts/takt-ai/README.md), does not consume these files or copy them into its examples.
 
 ## Run
 
@@ -22,7 +22,7 @@ docker run --rm -p 4096:4096 \
   roucru/takt-ai:latest
 ```
 
-OpenCode v2 always requires Basic Auth as user `opencode`. Without `OPENCODE_PASSWORD`, the entrypoint generates a password and prints it once to the log.
+OpenCode v2 always requires Basic Auth as user `opencode`. Without `OPENCODE_PASSWORD`, the entrypoint generates a password and writes it (`0600`) to `$TAKT_STATE_DIR/server-password` (default `$XDG_STATE_HOME/takt-ai/server-password`), never printing it to container logs.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -31,12 +31,6 @@ OpenCode v2 always requires Basic Auth as user `opencode`. Without `OPENCODE_PAS
 | `TAKT_OPENCODE_PORT` | `4096` | Server port |
 
 On Kubernetes, use the Helm chart: `helm install demo oci://ghcr.io/rou-cru/charts/takt-ai`.
-
-## Coder workspaces
-
-To give each person their own managed workspace through [Coder](https://coder.com), use the [Coder workspace template](../coder/README.md). That template starts the Pod with the Coder agent's command instead of this image's `workspace-entrypoint`, so the HTTP server on port `4096` and its generated password are not used, and you run `opencode` in the workspace terminal.
-
-Overriding the entrypoint does not change the image: OpenCode and the Takt setup baked under `/home/takt` at build time stay installed, and nothing reruns or removes them at startup.
 
 ## Verify
 

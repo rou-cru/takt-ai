@@ -1,4 +1,3 @@
-{{- if ne .Values.execution.mode "coder" }}
 {{- if .Values.vpa.enabled }}
 apiVersion: {{ .Values.vpa.apiVersion }}
 kind: VerticalPodAutoscaler
@@ -22,5 +21,4 @@ spec:
   {{- with .Values.vpa.resourcePolicy }}
   resourcePolicy: {{ toYaml . | nindent 4 }}
   {{- end }}
-{{- end }}
 {{- end }}
