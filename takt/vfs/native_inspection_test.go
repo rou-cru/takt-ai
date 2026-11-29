@@ -280,6 +280,10 @@ func TestGuardNativeEditForOutboxAndClaims(t *testing.T) {
 		}
 	}
 	for _, denied := range []string{
+		"",
+		"~",
+		".takt-outbox",
+		".TAKT-OUTBOX/hero.png",
 		"src/app.go",
 		"README.md",
 		".takt-outbox/../src/app.go",

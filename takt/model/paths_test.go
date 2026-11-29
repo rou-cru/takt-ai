@@ -160,4 +160,21 @@ func TestWorkspaceStateRootRejectsInWorkspacePaths(t *testing.T) {
 	if got, err := model.WorkspaceStateRoot(home); err != nil || !strings.HasPrefix(got, ext) {
 		t.Fatalf("WorkspaceStateRoot(HOME with external %s) = %q, %v; want under %q", model.EnvStateDir, got, err, ext)
 	}
+
+	// Non-existent nested workspace path resolves canonically, and XDG inside workspace is rejected.
+	if got, err := model.WorkspaceStateRoot(filepath.Join(ws, "a", "b", "c")); err != nil || !strings.HasPrefix(got, ext) {
+		t.Fatalf("WorkspaceStateRoot(deep missing workspace) = %q, %v; want under %q", got, err, ext)
+	}
+	t.Setenv(model.EnvStateDir, "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(ws, "xdg"))
+	if got, err := model.WorkspaceStateRoot(ws); err == nil {
+		t.Fatalf("WorkspaceStateRoot(XDG inside workspace) = %q, nil; want error", got)
+	}
+
+	// Empty HOME with unset overrides surfaces StateRoot error.
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("HOME", "")
+	if got, err := model.WorkspaceStateRoot(ws); err == nil {
+		t.Fatalf("WorkspaceStateRoot(empty HOME) = %q, nil; want error", got)
+	}
 }

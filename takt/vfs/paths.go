@@ -86,11 +86,17 @@ func (f *FS) validatePath(rel string) error {
 }
 
 // isOutboxPath reports whether raw resolves canonically strictly inside
-// <rootDir>/.takt-outbox/ (or is .takt-outbox itself when dirOK is true) and
-// is not a sensitive path.
+// <rootDir>/.takt-outbox/ (or is .takt-outbox itself when dirOK is true) using
+// the exact canonical OutboxDirName spelling, with no symlink components or
+// case-folded aliases, and is not a sensitive path.
 func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
 	if raw == "" || strings.HasPrefix(raw, "~") {
 		return false
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(filepath.Clean(raw)), "/") {
+		if strings.EqualFold(seg, model.OutboxDirName) && seg != model.OutboxDirName {
+			return false
+		}
 	}
 	resolved, err := f.canonicalPath(raw)
 	if err != nil {
@@ -101,11 +107,17 @@ func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
 		return false
 	}
 	slash := filepath.ToSlash(rel)
-	if strings.EqualFold(slash, model.OutboxDirName) {
+	if !lexicallyCanonical(slash) {
+		return false
+	}
+	if slash == model.OutboxDirName {
 		if !dirOK {
 			return false
 		}
-	} else if len(slash) <= len(model.OutboxDirName)+1 || !strings.EqualFold(slash[:len(model.OutboxDirName)], model.OutboxDirName) || slash[len(model.OutboxDirName)] != '/' {
+	} else if !strings.HasPrefix(slash, model.OutboxDirName+"/") {
+		return false
+	}
+	if _, err := f.checkSiblings(".", model.OutboxDirName); err != nil {
 		return false
 	}
 	parts := strings.Split(slash, "/")
@@ -119,6 +131,52 @@ func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
 		}
 	}
 	return !sensitiveInspection(slash, false) && !sensitiveInspection(slash, true)
+}
+
+// writeOutboxFileLocked writes data to rel inside the workspace outbox using
+// anchored directory descriptors and O_NOFOLLOW so no symlink swap can redirect
+// the open outside OutboxDirName.
+func (f *FS) writeOutboxFileLocked(rel string, data []byte) (err error) {
+	if !fs.ValidPath(rel) || !lexicallyCanonical(rel) || !strings.HasPrefix(rel, model.OutboxDirName+"/") {
+		return fmt.Errorf("%w: %q is outside %s/", ErrInvalidPath, rel, model.OutboxDirName)
+	}
+	if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
+		return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
+	}
+	if _, err := f.checkSiblings(".", model.OutboxDirName); err != nil {
+		return err
+	}
+	parts := strings.Split(path.Dir(rel), "/")
+	for i := range parts {
+		dir := strings.Join(parts[:i+1], "/")
+		if mkErr := f.root.Mkdir(dir, 0o700); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+			return mkErr
+		}
+		info, statErr := f.root.Lstat(dir)
+		if statErr != nil {
+			return statErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%w: %q is not a real directory", ErrInvalidPath, dir)
+		}
+	}
+	parent, err := f.openParent(rel)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, parent.Close()) }()
+	fd, err := unix.Openat(int(parent.Fd()), path.Base(rel), unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), rel)
+	_, writeErr := file.Write(data)
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if err = errors.Join(writeErr, syncErr, closeErr); err != nil {
+		return err
+	}
+	return f.syncParent(rel)
 }
 
 // lexicallyCanonical rejects separators and controls the platform reinterprets

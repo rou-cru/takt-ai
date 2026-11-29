@@ -14,7 +14,7 @@ action needing the same confirmation as one.
 
 **Change the workspace through your VFS assignment.** Stage every file VFS can carry — text, code, and shell-captured binaries in your assigned scope — with `vfs_write`/`vfs_delete` or captured shell, and read your staged view with `vfs_read`. Never use native edit or write tools for VFS-compatible files or claimed paths.
 
-**Use `.takt-outbox/` only for VFS-incompatible generated assets.** When a required generated artifact (such as an incompatible multimedia asset) cannot be staged through VFS, write it exclusively under `.takt-outbox/` and report those exact paths in your delivery for orchestrator review and promotion. Never place VFS-compatible code, text, or claimed-scope files in `.takt-outbox/`.
+**Use `.takt-outbox/` only for VFS-incompatible generated assets.** When a generated artifact required by the task (such as an incompatible multimedia asset) cannot be staged through VFS, write it exclusively under `.takt-outbox/` and report those exact paths in your delivery for orchestrator review and promotion. Never place VFS-compatible code, text, or claimed-scope files in `.takt-outbox/`.
 
 **Stay inside your scope.** When the work needs a file outside it, leave that file untouched,
 finish the work inside your scope, then end the unit with a blocker result naming each needed

@@ -18,6 +18,7 @@ package vfs
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -216,12 +217,14 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string) (ShellPlan,
 		mutates = mutatesUnscoped(command)
 	}
 	namesScope := f.namesScope(command, scope)
+	readOnlyGit := !mutates && isReadOnlyGitCommand(command)
 	outbox := mutates && !namesScope && f.outboxOnlyMutation(command)
 	// A command naming a path the binding owns is captured however it writes
 	// it (`-o`, `--output=`, a tool's own default): the claim decides, not a
-	// guess over the command's verbs. Writes strictly confined to OutboxDirName
-	// stay uncaptured so VFS-incompatible assets can be reviewed and promoted.
-	captured := (mutates && !outbox) || namesScope
+	// guess over the command's verbs. Read-only Git inspection on a claimed path
+	// runs in the workspace root so Git finds .git, while outbox-only writes stay
+	// uncaptured so VFS-incompatible assets can be reviewed and promoted.
+	captured := (mutates && !outbox) || (namesScope && !readOnlyGit)
 	decision, reason := f.classify(key, command, mutates && !outbox, captured, len(scope) > 0)
 	if decision == ShellDeny {
 		return ShellPlan{Decision: decision, Reason: reason}, nil
@@ -351,29 +354,121 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 }
 
 // captureLocked stages every scope path whose projection copy diverged from the
-// merged view. A projection that was never created captures nothing.
+// merged view and materializes projection outbox artifacts via anchored
+// O_NOFOLLOW writes. All inputs are validated and read before any staged delta
+// or workspace outbox file is modified; unclaimed outputs or read errors abort
+// without partial staging or mistaking an error for deletion.
 func (f *FS) captureLocked(key AgentID, projection string) error {
-	if _, err := os.Stat(projection); err != nil {
+	if _, err := os.Stat(projection); errors.Is(err, os.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-	for _, rel := range f.scopeLocked(key) {
+	scope := f.scopeLocked(key)
+	scopeSet := make(map[string]bool, len(scope))
+	for _, rel := range scope {
+		scopeSet[rel] = true
+	}
+	type outboxFile struct {
+		rel     string
+		content []byte
+	}
+	type stagedChange struct {
+		rel     string
+		content []byte
+	}
+	var outboxFiles []outboxFile
+	var unclaimed []string
+	walkErr := filepath.WalkDir(projection, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == projection {
+			return nil
+		}
+		relPath, err := filepath.Rel(projection, p)
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(relPath)
+		if d.Type()&os.ModeSymlink != 0 {
+			if rel == model.OutboxDirName || strings.HasPrefix(rel, model.OutboxDirName+"/") {
+				return fmt.Errorf("%w: projected outbox path %q cannot be a symlink", ErrInvalidPath, rel)
+			}
+			if scopeSet[rel] {
+				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+			}
+			unclaimed = append(unclaimed, rel)
+			return nil
+		}
+		if d.IsDir() {
+			if scopeSet[rel] {
+				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+			}
+			return nil
+		}
+		if scopeSet[rel] {
+			return nil
+		}
+		if strings.HasPrefix(rel, model.OutboxDirName+"/") {
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("%w: projected outbox path %q is not a regular file", ErrInvalidPath, rel)
+			}
+			if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
+				return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
+			}
+			data, readErr := os.ReadFile(p)
+			if readErr != nil {
+				return readErr
+			}
+			outboxFiles = append(outboxFiles, outboxFile{rel: rel, content: data})
+			return nil
+		}
+		unclaimed = append(unclaimed, rel)
+		return nil
+	})
+	if walkErr != nil {
+		return walkErr
+	}
+	if len(unclaimed) > 0 {
+		slices.Sort(unclaimed)
+		return fmt.Errorf("%w: shell command produced unclaimed paths %s; assign them via claim_assign, write VFS-incompatible generated assets under %s/, or keep temporaries under $TMPDIR", ErrScopeDenied, strings.Join(unclaimed, ", "), model.OutboxDirName)
+	}
+	var changes []stagedChange
+	for _, rel := range scope {
 		before, existed, err := f.readMergedLocked(key, rel)
 		if err != nil {
 			return err
 		}
-		content, readErr := os.ReadFile(filepath.Join(projection, filepath.FromSlash(rel)))
-		switch {
-		case readErr != nil:
-			if !existed {
-				continue
+		target := filepath.Join(projection, filepath.FromSlash(rel))
+		info, lstatErr := os.Lstat(target)
+		if errors.Is(lstatErr, os.ErrNotExist) {
+			if existed {
+				changes = append(changes, stagedChange{rel: rel, content: nil})
 			}
-			err = f.stageLocked(key, rel, nil)
-		case string(content) == string(before):
 			continue
-		default:
-			err = f.stageLocked(key, rel, content)
 		}
-		if err != nil {
+		if lstatErr != nil {
+			return lstatErr
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+		}
+		content, readErr := os.ReadFile(target)
+		if readErr != nil {
+			return readErr
+		}
+		if string(content) != string(before) {
+			changes = append(changes, stagedChange{rel: rel, content: content})
+		}
+	}
+	for _, of := range outboxFiles {
+		if err := f.writeOutboxFileLocked(of.rel, of.content); err != nil {
+			return err
+		}
+	}
+	for _, ch := range changes {
+		if err := f.stageLocked(key, ch.rel, ch.content); err != nil {
 			return err
 		}
 	}
@@ -417,11 +512,11 @@ const maxShellParseDepth = 8
 // classify resolves the command to allowed, approval-gated or denied.
 func (f *FS) classify(key AgentID, command string, mutates, captured, scoped bool) (string, string) {
 	words := shellWords(command)
-	if decision, reason := GitShellDecision(f.bindings[key].Role, command); decision != ShellAllow {
-		return decision, reason
-	}
 	if sensitive := f.sensitiveShellPath(command); sensitive != "" {
 		return ShellDeny, fmt.Sprintf("%v: sensitive path %q in %s; exclude secret paths and use declared non-secret inputs instead", ErrScopeDenied, sensitive, command)
+	}
+	if decision, reason := GitShellDecision(f.bindings[key].Role, command); decision != ShellAllow {
+		return decision, reason
 	}
 	if reason, outside := outsideWorkspace(command, words, mutates, f.rootDir); outside {
 		return ShellAsk, reason + ", which the VFS cannot capture: " + command
@@ -643,14 +738,6 @@ func (f *FS) outboxOnlyMutation(command string) bool {
 		if !mutatesWorkspace(seg) && !mutatesUnscoped(seg) {
 			continue
 		}
-		cmds := shellCommands(seg)
-		if len(cmds) != 1 {
-			return false
-		}
-		words := unwrapCommand(cmds[0])
-		if len(words) == 0 {
-			return false
-		}
 		targets, ok := redirectTargets(seg)
 		if !ok {
 			return false
@@ -660,6 +747,14 @@ func (f *FS) outboxOnlyMutation(command string) bool {
 				return false
 			}
 			hasOutboxWrite = true
+		}
+		cmds := shellCommands(stripDiscardedWrites(seg))
+		if len(cmds) != 1 {
+			return false
+		}
+		words := unwrapCommand(cmds[0])
+		if len(words) == 0 {
+			return false
 		}
 		name := filepath.Base(words[0])
 		if name == "eval" || slices.Contains(gitShells, name) || name == "ln" || name == "chmod" || name == "chown" || name == "patch" || name == "dd" {
@@ -671,12 +766,17 @@ func (f *FS) outboxOnlyMutation(command string) bool {
 			}
 		}
 		if slices.Contains(mutatingWords, name) || (slices.Contains(inPlaceWords, name) && containsAny(words[1:], inPlaceFlags)) {
-			operands, dirOK, opOK := outboxMutatingOperands(name, words[1:])
+			fileTargets, dirTargets, opOK := outboxMutatingOperands(name, words[1:])
 			if !opOK {
 				return false
 			}
-			for _, op := range operands {
-				if !f.isOutboxPath(op, dirOK) {
+			for _, op := range fileTargets {
+				if !f.isOutboxPath(op, false) {
+					return false
+				}
+			}
+			for _, op := range dirTargets {
+				if !f.isOutboxPath(op, true) {
 					return false
 				}
 			}
@@ -684,6 +784,13 @@ func (f *FS) outboxOnlyMutation(command string) bool {
 		}
 	}
 	return hasOutboxWrite
+}
+
+func stripDiscardedWrites(command string) string {
+	for _, discarded := range discardedWrites {
+		command = strings.ReplaceAll(command, discarded, "")
+	}
+	return command
 }
 
 func splitUnquotedSegments(command string) []string {
@@ -724,9 +831,9 @@ func splitUnquotedSegments(command string) []string {
 			} else if r == '|' {
 				flush()
 			} else {
-				// Single `&` backgrounding or `&>` redirection: `&>` stays in segment,
-				// background `&` ends segment.
-				if i+1 < len(runes) && runes[i+1] == '>' {
+				// Keep descriptor duplication (`2>&1`, `1>&2`, `<&0`) and `&>` in
+				// the same segment; only standalone background `&` ends a segment.
+				if (i > 0 && (runes[i-1] == '>' || runes[i-1] == '<')) || (i+1 < len(runes) && runes[i+1] == '>') {
 					cur.WriteRune(r)
 				} else {
 					flush()
@@ -864,9 +971,10 @@ func readShellWord(s string, start int) (string, int, bool) {
 	return out.String(), i, true
 }
 
-func outboxMutatingOperands(name string, args []string) ([]string, bool, bool) {
+func outboxMutatingOperands(name string, args []string) (fileTargets, dirTargets []string, ok bool) {
 	var operands []string
 	var targetDir string
+	hasScriptFlag := false
 	endFlags := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -877,25 +985,28 @@ func outboxMutatingOperands(name string, args []string) ([]string, bool, bool) {
 		if !endFlags && strings.HasPrefix(arg, "-") && arg != "-" {
 			if arg == "-t" && (name == "cp" || name == "install" || name == "mv") {
 				if i+1 >= len(args) {
-					return nil, false, false
+					return nil, nil, false
 				}
 				targetDir = args[i+1]
 				i++
 				continue
 			}
-			if val, ok := strings.CutPrefix(arg, "--target-directory="); ok && (name == "cp" || name == "install" || name == "mv") {
+			if val, cut := strings.CutPrefix(arg, "--target-directory="); cut && (name == "cp" || name == "install" || name == "mv") {
 				targetDir = val
 				continue
 			}
-			if arg == "-m" && (name == "mkdir" || name == "install") {
+			if (arg == "-m" && (name == "mkdir" || name == "install")) || (arg == "-e" && (name == "sed" || name == "perl")) {
 				if i+1 >= len(args) {
-					return nil, false, false
+					return nil, nil, false
+				}
+				if arg == "-e" {
+					hasScriptFlag = true
 				}
 				i++
 				continue
 			}
 			if !allowedOutboxFlag(name, arg) {
-				return nil, false, false
+				return nil, nil, false
 			}
 			continue
 		}
@@ -903,22 +1014,33 @@ func outboxMutatingOperands(name string, args []string) ([]string, bool, bool) {
 	}
 	switch name {
 	case "mkdir":
-		return operands, true, len(operands) > 0
+		return nil, operands, len(operands) > 0
 	case "cp", "install":
 		if targetDir != "" {
-			return []string{targetDir}, true, len(operands) > 0
+			return nil, []string{targetDir}, len(operands) > 0
 		}
 		if len(operands) < 2 {
-			return nil, false, false
+			return nil, nil, false
 		}
-		return []string{operands[len(operands)-1]}, true, true
+		return nil, []string{operands[len(operands)-1]}, true
 	case "mv":
 		if targetDir != "" {
-			return append(operands, targetDir), false, len(operands) > 0
+			return operands, []string{targetDir}, len(operands) > 0
 		}
-		return operands, false, len(operands) >= 2
+		if len(operands) < 2 {
+			return nil, nil, false
+		}
+		return operands[:len(operands)-1], []string{operands[len(operands)-1]}, true
+	case "sed", "perl":
+		if !hasScriptFlag {
+			if len(operands) < 2 {
+				return nil, nil, false
+			}
+			operands = operands[1:]
+		}
+		return operands, nil, len(operands) > 0
 	default:
-		return operands, false, len(operands) > 0
+		return operands, nil, len(operands) > 0
 	}
 }
 
@@ -1024,7 +1146,7 @@ func commandWritesOutside(command, rootDir string, depth int) bool {
 			return true
 		}
 	}
-	for _, words := range shellCommands(command) {
+	for _, words := range shellCommands(stripDiscardedWrites(command)) {
 		unwrapped := unwrapCommand(words)
 		if len(unwrapped) == 0 {
 			continue
@@ -1040,12 +1162,35 @@ func commandWritesOutside(command, rootDir string, depth int) bool {
 				return true
 			}
 		default:
-			if writesOutside(unwrapped[1:], rootDir) {
+			targets := unwrapped[1:]
+			if name == "cp" || name == "install" {
+				if fileTargets, dirTargets, ok := outboxMutatingOperands(name, unwrapped[1:]); ok {
+					targets = append(fileTargets, dirTargets...)
+				}
+			}
+			if writesOutside(targets, rootDir) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isReadOnlyGitCommand(command string) bool {
+	if gitMutation(command) != "" || len(doubleQuotedSubstitutions(command)) > 0 {
+		return false
+	}
+	cmds := shellCommands(command)
+	if len(cmds) == 0 {
+		return false
+	}
+	for _, words := range cmds {
+		u := unwrapCommand(words)
+		if len(u) == 0 || filepath.Base(u[0]) != "git" {
+			return false
+		}
+	}
+	return true
 }
 
 // writesOutside reports an absolute or home-relative path that is not inside
@@ -1329,6 +1474,9 @@ func shellCommands(command string) [][]string {
 			inWord, i = true, j
 		case unicode.IsSpace(r) && r != '\n':
 			endWord()
+		case r == '&' && ((i > 0 && (runes[i-1] == '>' || runes[i-1] == '<')) || (i+1 < len(runes) && runes[i+1] == '>')):
+			word.WriteRune(r)
+			inWord = true
 		case strings.ContainsRune("|;&()`\n", r):
 			endCommand()
 		case r == '$' && i+1 < len(runes) && runes[i+1] == '(':
