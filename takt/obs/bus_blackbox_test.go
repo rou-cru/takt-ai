@@ -3,10 +3,12 @@ package obs_test
 import (
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
 func TestBusAttachStorePersistsPublishedEvents(t *testing.T) {
+	t.Setenv(model.EnvStateDir, t.TempDir())
 	store, err := obs.OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("OpenStore() error = %v", err)

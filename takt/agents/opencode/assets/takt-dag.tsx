@@ -3,7 +3,10 @@
 // renders what `takt-ai dag status` reports and never selects, admits or
 // mutates work.
 /** @jsxImportSource @opentui/solid */
-import { resolve } from "node:path"
+import { createHash } from "node:crypto"
+import { lstatSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join, relative, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { RGBA } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -1438,8 +1441,37 @@ function isAbortReturn(value: unknown): value is AbortReturn {
   return isRecord(value) && isString(value.child) && isString(value.root) && isString(value.notice)
 }
 
+function canonicalPath(target: string): string {
+  const abs = resolve(target)
+  let ancestor = abs
+  for (;;) {
+    try {
+      lstatSync(ancestor)
+      break
+    } catch {
+      const parent = dirname(ancestor)
+      if (parent === ancestor) return abs
+      ancestor = parent
+    }
+  }
+  try {
+    const resolved = realpathSync(ancestor)
+    const rel = relative(ancestor, abs)
+    return rel ? join(resolved, rel) : resolved
+  } catch {
+    return abs
+  }
+}
+
 function stateDir(workspace: string): string {
-  return resolve(workspace, ".takt-ai", "vfs")
+  const override = process.env.TAKT_STATE_DIR?.trim()
+  const base = override
+    ? resolve(override)
+    : process.env.XDG_STATE_HOME?.trim()
+      ? join(resolve(process.env.XDG_STATE_HOME.trim()), "takt-ai")
+      : join(homedir(), ".local", "state", "takt-ai")
+  const hash = createHash("sha256").update(canonicalPath(workspace)).digest("hex").slice(0, 16)
+  return join(base, "workspaces", hash, "vfs")
 }
 
 export default Plugin.define({

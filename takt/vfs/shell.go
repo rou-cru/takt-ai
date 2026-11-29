@@ -103,6 +103,9 @@ type ShellPlan struct {
 	// AllowedDomains is the user's network allowlist for the sandbox; absent
 	// leaves the network unrestricted.
 	AllowedDomains []string `json:"allowedDomains,omitempty"`
+	// SandboxMode selects how specialist shells are isolated: "bubblewrap" or
+	// "host-isolated" (PR-HAR-10).
+	SandboxMode string `json:"sandboxMode,omitempty"`
 	// Capture reports that the command's result must be imported as a VFS
 	// transaction once it ends.
 	Capture bool `json:"capture"`
@@ -233,6 +236,10 @@ func shellCallKey(session, callID string) string { return session + "\x00" + cal
 // prepareShellLocked classifies command for key (empty when unbound) and
 // prepares its sandbox files.
 func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (ShellPlan, error) {
+	mode, err := sandboxMode()
+	if err != nil {
+		return ShellPlan{}, err
+	}
 	scope := f.scopeLocked(key)
 	// A caller with no scope can only inspect, so quoted text (a pattern, an
 	// inline script) is data, not a write; a write hidden in quotes, such as
@@ -272,6 +279,7 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (
 		Unreadable:     []string{base},
 		Readable:       readable,
 		AllowedDomains: allowedDomains(),
+		SandboxMode:    mode,
 		Capture:        key != "",
 	}
 	for _, dir := range []string{plan.Scratch, call} {
@@ -295,7 +303,11 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (
 	// is denied whole, so SQLite journal files created later are denied too.
 	// The sandbox cannot deny a path that does not exist yet, so the store's
 	// directory is created, private, before it is denied.
-	events := filepath.Join(f.rootDir, obs.StateDirName)
+	storePath, err := obs.StorePath(f.rootDir)
+	if err != nil {
+		return ShellPlan{}, err
+	}
+	events := filepath.Dir(storePath)
 	if err := os.MkdirAll(events, obs.PrivateTelemetryDirectoryMode); err != nil {
 		return ShellPlan{}, err
 	}
@@ -306,6 +318,19 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (
 		plan.Writable = []string{everythingWritable}
 	}
 	return plan, nil
+}
+
+// sandboxMode validates and returns the configured specialist shell isolation mode.
+func sandboxMode() (string, error) {
+	mode := strings.TrimSpace(os.Getenv(model.EnvSandboxMode))
+	switch mode {
+	case "", model.SandboxModeBubblewrap:
+		return model.SandboxModeBubblewrap, nil
+	case model.SandboxModeHostIsolated:
+		return model.SandboxModeHostIsolated, nil
+	default:
+		return "", fmt.Errorf("vfs: unsupported %s=%q (want %q or %q)", model.EnvSandboxMode, mode, model.SandboxModeBubblewrap, model.SandboxModeHostIsolated)
+	}
 }
 
 // allowedDomains is the network allowlist the user configured for sandboxes,
@@ -544,6 +569,9 @@ func taktStatePaths() (private, readable []string, err error) {
 		if pathExists(dir) {
 			private = append(private, dir)
 		}
+	}
+	if stateRoot, rootErr := model.StateRoot(); rootErr == nil && pathExists(stateRoot) && !slices.Contains(private, stateRoot) {
+		private = append(private, stateRoot)
 	}
 	if managed := model.CodegraphManagedPrefix(filepath.Dir(global)); pathExists(managed) {
 		readable = append(readable, managed)

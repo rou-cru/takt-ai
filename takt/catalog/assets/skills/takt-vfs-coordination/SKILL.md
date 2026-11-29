@@ -38,5 +38,5 @@ report the competing state.
 
 ## Across sessions
 
-The root context shows earlier sessions' claims, keys, files, and staging before you delegate. The store is local, `<workspace>/.takt-ai/vfs/`; the former global store is not imported.
+The root context shows earlier sessions' claims, keys, files, and staging before you delegate. The store is per-workspace private state kept outside the workspace tree (`$TAKT_STATE_DIR` or `$XDG_STATE_HOME/takt-ai`); the former global store is not imported.
 `claim_assign` without `author_key` never takes a path another root's claim holds: continue that work with its `author_key`, or release or discard it first.

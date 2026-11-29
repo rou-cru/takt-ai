@@ -355,8 +355,7 @@ func TestShellPlanCarriesTheUsersNetworkAllowlistOnlyWhenConfigured(t *testing.T
 
 func TestShellInspectionDeniesReadingSecrets(t *testing.T) {
 	f, root, state := newStore(t)
-	store := filepath.Join(obs.StateDirName, obs.StoreFileName)
-	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets/token", "src/main.go", "node_modules/pkg/.env", store, store + "-wal"} {
+	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets/token", "src/main.go", "node_modules/pkg/.env"} {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
@@ -372,9 +371,19 @@ func TestShellInspectionDeniesReadingSecrets(t *testing.T) {
 	if plan.Decision != vfs.ShellAllow {
 		t.Fatalf("inspection decision = %s (%s)", plan.Decision, plan.Reason)
 	}
-	// The store's directory is denied whole, covering journal files SQLite
-	// creates after preparation.
-	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets", obs.StateDirName} {
+	// The external event store's directory is denied whole, covering journal
+	// files SQLite creates after preparation, without creating .takt-ai inside root.
+	storePath, err := obs.StorePath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsCanonicalPath(t, plan.Private, filepath.Dir(storePath)) {
+		t.Errorf("inspection may read event store dir %s; private = %v", filepath.Dir(storePath), plan.Private)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, obs.StateDirName)); !os.IsNotExist(statErr) {
+		t.Errorf("PrepareShell created %s inside workspace: %v", obs.StateDirName, statErr)
+	}
+	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets"} {
 		if !containsCanonicalPath(t, plan.Private, filepath.Join(root, filepath.FromSlash(rel))) {
 			t.Errorf("inspection may read %s; private = %v", rel, plan.Private)
 		}
@@ -383,6 +392,33 @@ func TestShellInspectionDeniesReadingSecrets(t *testing.T) {
 		if containsCanonicalPath(t, plan.Private, filepath.Join(root, filepath.FromSlash(rel))) {
 			t.Errorf("%s listed individually; private = %v", rel, plan.Private)
 		}
+	}
+}
+
+func TestShellPlanSandboxModeValidation(t *testing.T) {
+	f, _, state := newStore(t)
+	c := callerOf(testSession, "fix", "u")
+
+	defaultPlan, err := f.PrepareShell(c, "mode-default", "ls", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultPlan.SandboxMode != model.SandboxModeBubblewrap {
+		t.Fatalf("default SandboxMode = %q; want %q", defaultPlan.SandboxMode, model.SandboxModeBubblewrap)
+	}
+
+	t.Setenv(model.EnvSandboxMode, model.SandboxModeHostIsolated)
+	hostPlan, err := f.PrepareShell(c, "mode-host", "ls", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hostPlan.SandboxMode != model.SandboxModeHostIsolated {
+		t.Fatalf("host-isolated SandboxMode = %q; want %q", hostPlan.SandboxMode, model.SandboxModeHostIsolated)
+	}
+
+	t.Setenv(model.EnvSandboxMode, "unrestricted")
+	if _, err := f.PrepareShell(c, "mode-invalid", "ls", state); err == nil {
+		t.Fatal("PrepareShell accepted unknown TAKT_SANDBOX_MODE")
 	}
 }
 

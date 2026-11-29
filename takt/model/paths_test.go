@@ -16,7 +16,9 @@
 package model_test
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -55,5 +57,61 @@ func TestArchifyPaths(t *testing.T) {
 	}
 	if got, want := model.ArchifyBinaryPath("/home/user"), filepath.Join("/home/user", ".opencode", "skills", "archify", "bin", "archify.mjs"); got != want {
 		t.Errorf("ArchifyBinaryPath = %q, want %q", got, want)
+	}
+}
+
+func TestWorkspaceStateRootResolutionAndIsolation(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv(model.EnvStateDir, "")
+
+	ws := t.TempDir()
+	gotDefault, err := model.WorkspaceStateRoot(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrefix := filepath.Join(home, ".local", "state", "takt-ai", "workspaces") + string(filepath.Separator)
+	if !strings.HasPrefix(gotDefault, wantPrefix) {
+		t.Errorf("default WorkspaceStateRoot = %q; want prefix %q", gotDefault, wantPrefix)
+	}
+	if rel, err := filepath.Rel(ws, gotDefault); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		t.Errorf("WorkspaceStateRoot %q must stay outside workspace %q", gotDefault, ws)
+	}
+
+	xdg := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", xdg)
+	gotXDG, err := model.WorkspaceStateRoot(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(gotXDG, filepath.Join(xdg, "takt-ai", "workspaces")+string(filepath.Separator)) {
+		t.Errorf("XDG WorkspaceStateRoot = %q; want under %q", gotXDG, xdg)
+	}
+
+	override := t.TempDir()
+	t.Setenv(model.EnvStateDir, override)
+	gotOverride, err := model.WorkspaceStateRoot(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(gotDefault) != filepath.Base(gotOverride) {
+		t.Errorf("workspace hash changed across bases: %q vs %q", filepath.Base(gotDefault), filepath.Base(gotOverride))
+	}
+	if !strings.HasPrefix(gotOverride, filepath.Join(override, "workspaces")+string(filepath.Separator)) {
+		t.Errorf("TAKT_STATE_DIR WorkspaceStateRoot = %q; want under %q", gotOverride, override)
+	}
+
+	// A symlinked path to the same workspace must resolve to the same state root.
+	link := filepath.Join(t.TempDir(), "ws-link")
+	if err := os.Symlink(ws, link); err != nil {
+		t.Fatal(err)
+	}
+	gotLink, err := model.WorkspaceStateRoot(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLink != gotOverride {
+		t.Errorf("symlink WorkspaceStateRoot = %q, want %q", gotLink, gotOverride)
 	}
 }

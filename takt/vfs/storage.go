@@ -104,9 +104,13 @@ func Open(rootDir, stateDir string) (_ *FS, err error) {
 		return nil, err
 	}
 	f.stateDir = stateDir
+	obsPath, err := obs.StorePath(f.rootDir)
+	if err != nil {
+		return nil, err
+	}
 	// Every sandbox on this host denies this store and the workspace's event
 	// store, not only the sandboxes of this workspace.
-	if err = history.RegisterStateDirs(stateDir, filepath.Join(f.rootDir, obs.StateDirName)); err != nil {
+	if err = history.RegisterStateDirs(stateDir, filepath.Dir(obsPath)); err != nil {
 		return nil, err
 	}
 	if err = f.openStateDB(stateDir); err != nil {
@@ -164,10 +168,8 @@ func resolveStateDir(stateDir, workspace string) (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(resolved, suffix)
-	if dir != history.StateDir(workspace) {
-		if err := ensureOutsideWorkspace(workspace, dir); err != nil {
-			return "", err
-		}
+	if err := ensureOutsideWorkspace(workspace, dir); err != nil {
+		return "", err
 	}
 	if err = os.MkdirAll(dir, stateDirectoryMode); err != nil {
 		return "", err
