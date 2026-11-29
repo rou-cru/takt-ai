@@ -63,7 +63,7 @@
       "id": "tools",
       "type": "backend",
       "label": "prerequisites",
-      "sublabel": "model, CodeGraph, sandbox",
+      "sublabel": "model, CodeGraph",
       "sources": [
         {
           "path": "takt/lifecycle/lifecycle.go",
@@ -184,7 +184,7 @@
       "from": "lifecycle",
       "to": "tools",
       "y": 468,
-      "label": "register MCP; start memory; sandbox",
+      "label": "register MCP; start memory; retire sandbox adapter",
       "variant": "default"
     },
     {
@@ -235,7 +235,7 @@
       "items": [
         "Files are staged and renamed; a commit error restores backups and removes new files",
         "Cancellation keeps applied files and lists the rest; a reload failure is reported, not rolled back",
-        "A failed sandbox runtime install is non-fatal: the result lists it as Incomplete"
+        "A failed removal of the retired sandbox adapter is non-fatal: the result lists it as Incomplete"
       ]
     },
     {

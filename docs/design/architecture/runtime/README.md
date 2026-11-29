@@ -16,14 +16,14 @@ Observability and TUI state machines are notes only; they have no diagram.
 
 Entry is `takt-ai setup install|sync|uninstall|image`. Without `--yes` nothing is applied. Conflicts block unless unrelated, or accepted with a matching path, hash and impact.
 
-Install order: OpenCode handshake, acquire the verified local memory model and resolve or acquire CodeGraph, begin the operation record, apply plans and ownership records, register the Takt Memory adapter, start the memory service and confirm readiness, register CodeGraph, install sandbox dependencies, record the installation, reload OpenCode, then verify. A prerequisite failure restores any managed copy set aside before deployment; a failure after deployment reports the work already applied.
+Install order: OpenCode handshake, acquire the verified local memory model and resolve or acquire CodeGraph, begin the operation record, apply plans and ownership records, register the Takt Memory adapter, start the memory service and confirm readiness, register CodeGraph, retire the sandbox adapter earlier releases installed, record the installation, reload OpenCode, then verify. A prerequisite failure restores any managed copy set aside before deployment; a failure after deployment reports the work already applied.
 
 | Concern | Behavior | Evidence |
 | :--- | :--- | :--- |
 | Rollback | Files are staged and renamed; a commit error restores backups, removes new files and created directories. | `takt/setup/deploy.go` |
 | Cancellation | Applied files stay; the rest are listed as not applied. Outcomes: completed, cancelled-partial, cancelled-nothing-applied. | `takt/lifecycle/lifecycle.go` |
 | Reload failure | Reported in the result, not rolled back. | `takt/lifecycle/lifecycle.go` |
-| Sandbox runtime | An npm install failure is non-fatal; the result lists it as incomplete. | `takt/lifecycle/lifecycle.go` |
+| Retired sandbox adapter | Deploy removes the `takt-sandbox.mjs` plugin and its npm package left by earlier releases; a failed removal is non-fatal and listed as incomplete. | `takt/lifecycle/lifecycle.go` |
 | Crash | A leftover operation record triggers a notice that points to `takt-ai restore`; nothing is rolled back automatically. | `takt/setup/operation_record.go` |
 | Sync | Files whose hash differs from the manifest are skipped as locally edited; deleted files are redeployed. | `takt/setup/operations.go` |
 | Uninstall | Per file: keep, preserve or remove; edited files are preserved or restored from backup. | `takt/setup/operations.go` |
@@ -34,7 +34,7 @@ Install order: OpenCode handshake, acquire the verified local memory model and r
 
 A claim assigns a scope; binding captures the base of each scoped path. `claim_assign` without an `author_key` never takes a path another root's claim holds: that work continues with its `author_key`, or is released or discarded first. A same-root overlap is a collision, and with the `author_key` the existing staged work continues. Reassign hands staged work to a new scope and clears the verdict; revoke frees paths and is refused while work is staged. Writes, deletes and shell calls (`shell-prepare`, then `shell-complete`) stage a delta over disk and clear any verdict. Verifier gates are prepared bound at delegation from `author_keys`; a verifier with the verify grant, who is not the author, issues a verdict bound to the revision and delta hash. Discarding staged work (`vfs_discard`) is orchestrator-only. Consolidation is orchestrator-only and flushes through a manifest, per-file replacement and base verification. A partial flush blocks every call. Offline, `takt-ai vfs recover --workspace <dir> --state <private-dir> --restore` restores a nondivergent partial flush and refuses when files diverged; `--state` is the existing private VFS state directory. In a session, invoking the original normal operation requests approval to restore that exact snapshot, or, if files diverged, to keep current files and close the incomplete effect as interrupted with evidence retained; the original operation is then reevaluated. Repair approval never authorizes consolidation. A maintenance cycle's flush is retained until the cycle completes, and until then the cycle can be discarded back to its pre-cycle state, unless a consolidated file changed since: the discard is then refused and the files stay as they are, and with approval the current files are kept and the cycle closes as interrupted with evidence retained.
 
-Ordinary shell network is scoped by `TAKT_SANDBOX_ALLOWED_DOMAINS`: comma-separated domains are trimmed into the shell plan, and the adapter builds a strict proxy allowlist when the setting is supplied. An absent or empty setting leaves network unrestricted; the adapter API's explicit `[]` denies domains. This describes the ordinary shell path, not a universal default deny.
+Ordinary shells run supervised in their own process group, with the call's scratch as `TMPDIR` and a filtered environment. Takt imposes no process or network isolation of its own: that belongs to the runtime environment (PR-HAR-10).
 
 ## Dispatched work unit
 

@@ -327,7 +327,6 @@
       "dot": "emerald",
       "title": "Ordinary shell network",
       "items": [
-        "TAKT_SANDBOX_ALLOWED_DOMAINS carries comma-separated domain patterns; when supplied, the ordinary shell wrapper initializes a strict proxy allowlist",
         "Unset or empty leaves the network unrestricted; the adapter API's explicit [] denies domains, but the environment parser returns nil for empty input",
         "This is not a default deny-all policy; D05 and D06 remain uncertified"
       ]
