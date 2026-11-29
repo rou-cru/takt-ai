@@ -1463,15 +1463,17 @@ function canonicalPath(target: string): string {
   }
 }
 
-function stateDir(workspace: string): string {
+function stateRoot(): string {
   const override = process.env.TAKT_STATE_DIR?.trim()
-  const base = override
-    ? resolve(override)
-    : process.env.XDG_STATE_HOME?.trim()
-      ? join(resolve(process.env.XDG_STATE_HOME.trim()), "takt-ai")
-      : join(homedir(), ".local", "state", "takt-ai")
+  if (override) return resolve(override)
+  const xdg = process.env.XDG_STATE_HOME?.trim()
+  if (xdg) return join(resolve(xdg), "takt-ai")
+  return join(homedir(), ".local", "state", "takt-ai")
+}
+
+function stateDir(workspace: string): string {
   const hash = createHash("sha256").update(canonicalPath(workspace)).digest("hex").slice(0, 16)
-  return join(base, "workspaces", hash, "vfs")
+  return join(stateRoot(), "workspaces", hash, "vfs")
 }
 
 export default Plugin.define({

@@ -295,6 +295,31 @@ const truthfulSubagentContent = (content: ToolContent): ToolContent =>
     ? content.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP)
     : content?.map(part => part.type === "text" ? { ...part, text: part.text.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP) } : part)
 
+// canonicalPath resolves target through its nearest existing ancestor, so a
+// path that does not exist yet still names the same location as its real
+// parent.
+function canonicalPath(target: string): string {
+  const abs = resolve(target)
+  let ancestor = abs
+  for (;;) {
+    try {
+      lstatSync(ancestor)
+      break
+    } catch {
+      const parent = dirname(ancestor)
+      if (parent === ancestor) return abs
+      ancestor = parent
+    }
+  }
+  try {
+    const resolved = realpathSync(ancestor)
+    const rel = relative(ancestor, abs)
+    return rel ? join(resolved, rel) : resolved
+  } catch {
+    return abs
+  }
+}
+
 // QUOTED_QUOTE closes a single-quoted shell word, emits a literal quote and reopens it.
 const QUOTED_QUOTE = String.raw`'\''`
 const shellQuote = (s: string) => `'${s.replaceAll("'", QUOTED_QUOTE)}'`
@@ -594,27 +619,6 @@ export default Plugin.define({
       }
       await sequentially(await unsettledExecutions(), reconcileDelegation)
     }
-    function canonicalPath(target: string): string {
-      const abs = resolve(target)
-      let ancestor = abs
-      for (;;) {
-        try {
-          lstatSync(ancestor)
-          break
-        } catch {
-          const parent = dirname(ancestor)
-          if (parent === ancestor) return abs
-          ancestor = parent
-        }
-      }
-      try {
-        const resolved = realpathSync(ancestor)
-        const rel = relative(ancestor, abs)
-        return rel ? join(resolved, rel) : resolved
-      } catch {
-        return abs
-      }
-    }
     function stateRoot(): string {
       const override = process.env.TAKT_STATE_DIR?.trim()
       if (override) return resolve(override)
@@ -793,7 +797,7 @@ export default Plugin.define({
     const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string): string[] => {
       const args: string[] = [`HOME=${home}`]
       for (const [key, value] of Object.entries(source)) {
-        if (value === undefined) continue
+        if (typeof value !== "string") continue
         if (SAFE_ENV_KEYS.has(key) || key.startsWith("LC_")) args.push(`${key}=${value}`)
       }
       return args
