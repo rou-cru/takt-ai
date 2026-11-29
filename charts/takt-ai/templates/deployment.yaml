@@ -1,4 +1,3 @@
-{{- if ne .Values.execution.mode "coder" }}
 {{- $passwordSecret := .Values.server.passwordSecret.name -}}
 {{- if and (not $passwordSecret) .Values.externalSecret.enabled -}}
 {{- $passwordSecret = default (include "takt-ai.fullname" .) .Values.externalSecret.target.name -}}
@@ -69,7 +68,17 @@ spec:
                 chmod 0700 "$GIT_ASKPASS"
               fi
               git -C "$clone_dir" fetch --depth 1 origin "$REPOSITORY_REVISION"
-              git -C "$clone_dir" checkout --detach FETCH_HEAD
+              branch_name=""
+              if [ "$REPOSITORY_REVISION" = "HEAD" ]; then
+                branch_name=$(git -C "$clone_dir" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p' | head -n 1 || true)
+              elif ! printf '%s' "$REPOSITORY_REVISION" | grep -Eq '^[0-9a-fA-F]{40,64}$'; then
+                candidate="${REPOSITORY_REVISION#refs/heads/}"
+                if git -C "$clone_dir" check-ref-format --branch "$candidate" >/dev/null 2>&1; then
+                  branch_name="$candidate"
+                fi
+              fi
+              : "${branch_name:=takt/work}"
+              git -C "$clone_dir" checkout -B "$branch_name" FETCH_HEAD
               cp -a "$clone_dir"/. "$WORKSPACE_DIR"/
               rm -rf "$clone_dir"
           env:
@@ -136,6 +145,10 @@ spec:
               value: /home/takt/.local/share
             - name: XDG_STATE_HOME
               value: /home/takt/.local/state
+            - name: TAKT_STATE_DIR
+              value: /home/takt/.local/state/takt-ai
+            - name: TAKT_SANDBOX_MODE
+              value: {{ .Values.sandbox.mode | quote }}
             - name: XDG_CACHE_HOME
               value: /home/takt/.cache
             - name: UV_CACHE_DIR
@@ -231,4 +244,3 @@ spec:
       {{- with .Values.topologySpreadConstraints }}
       topologySpreadConstraints: {{ toYaml . | nindent 8 }}
       {{- end }}
-{{- end }}

@@ -334,10 +334,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/chart"
-          # Chart.yaml declares a dependency that is not vendored under
-          # charts/; fetch it, or lint and package fail on the missing chart.
-          helm repo add coder https://helm.coder.com/v2
-          helm dependency build charts/takt-ai
           helm lint charts/takt-ai
           helm package charts/takt-ai --version "$VERSION" --app-version "$VERSION" --destination "$RUNNER_TEMP/chart"
       - name: Push chart to GHCR
