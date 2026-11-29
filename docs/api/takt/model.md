@@ -167,6 +167,12 @@ const MemoryPathAdmin = "/admin"
 const MemoryServerKey = "takt_memory"
 ```
 
+<a name="OutboxDirName"></a>OutboxDirName is the single workspace\-relative directory where specialists may place generated assets the VFS cannot carry \(such as incompatible multimedia binaries\) awaiting orchestrator review and promotion.
+
+```go
+const OutboxDirName = ".takt-outbox"
+```
+
 <a name="StateAppDirName"></a>StateAppDirName is Takt's directory under the user's state base directory.
 
 ```go
@@ -311,7 +317,7 @@ WorkspacePathHash returns the deterministic 16\-hex\-character key derived from 
 func WorkspaceStateRoot(workspace string) (string, error)
 ```
 
-WorkspaceStateRoot returns the private state directory for workspace, outside the workspace tree itself, keyed by a truncated SHA\-256 of its canonical path.
+WorkspaceStateRoot returns the private state directory for workspace, outside the workspace tree itself, keyed by a truncated SHA\-256 of its canonical path. It returns an error when the resolved state root lies inside or equals the canonical workspace, including the default home state root when workspace is the home directory.
 
 <a name="ComponentID"></a>
 ## type ComponentID

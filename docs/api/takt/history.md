@@ -12,11 +12,8 @@ Package history keeps the execution history: the append\-only, totally ordered r
 
 - [Constants](<#constants>)
 - [func AllowanceKey\(bound, objective string\) string](<#AllowanceKey>)
-- [func GlobalStateDir\(\) \(string, error\)](<#GlobalStateDir>)
 - [func LaneUnit\(cycle, role string\) \(unit, agent string\)](<#LaneUnit>)
-- [func RegisterStateDirs\(dirs ...string\) \(err error\)](<#RegisterStateDirs>)
 - [func StateDir\(workspace string\) \(string, error\)](<#StateDir>)
-- [func StateDirs\(\) \(\[\]string, error\)](<#StateDirs>)
 - [func UnitKey\(session, unit string\) string](<#UnitKey>)
 - [func ValidateUnitName\(name string\) error](<#ValidateUnitName>)
 - [type Activity](<#Activity>)
@@ -197,15 +194,6 @@ func AllowanceKey(bound, objective string) string
 
 AllowanceKey names the scope an exception's allowance applies to: a bound, narrowed by objective where the exception is objective\-scoped, so an exception never authorizes unrelated work \(PR\-HAR\-22\).
 
-<a name="GlobalStateDir"></a>
-## func GlobalStateDir
-
-```go
-func GlobalStateDir() (string, error)
-```
-
-GlobalStateDir is Takt's per\-user state directory, \~/.takt\-ai.
-
 <a name="LaneUnit"></a>
 ## func LaneUnit
 
@@ -215,15 +203,6 @@ func LaneUnit(cycle, role string) (unit, agent string)
 
 LaneUnit is the work unit and catalog agent of a maintenance cycle's lane for role: the collector runs as the cycle itself, the verifier as its own unit.
 
-<a name="RegisterStateDirs"></a>
-## func RegisterStateDirs
-
-```go
-func RegisterStateDirs(dirs ...string) (err error)
-```
-
-RegisterStateDirs adds the absolute dirs the registry does not list yet. Concurrent registrations may repeat a line; StateDirs reads each path once. A dir holding a glob character is refused: no sandbox can deny it by literal path, so its workspace must not open and store state there.
-
 <a name="StateDir"></a>
 ## func StateDir
 
@@ -232,15 +211,6 @@ func StateDir(workspace string) (string, error)
 ```
 
 StateDir is the private state directory of a workspace, shared by the VFS store and the execution history, located outside the workspace tree.
-
-<a name="StateDirs"></a>
-## func StateDirs
-
-```go
-func StateDirs() ([]string, error)
-```
-
-StateDirs lists the registered state directories in registration order. An absent registry lists none.
 
 <a name="UnitKey"></a>
 ## func UnitKey

@@ -15,6 +15,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
 - [func GitShellDecision\(role model.RoleClass, command string\) \(decision, reason string\)](<#GitShellDecision>)
 - [func GuardGitMutation\(role model.RoleClass\) error](<#GuardGitMutation>)
 - [func GuardShellGit\(command string\) error](<#GuardShellGit>)
+- [func GuardShellSensitive\(rootDir, command string\) error](<#GuardShellSensitive>)
 - [func MemoryInvariant\(id int64\) string](<#MemoryInvariant>)
 - [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
 - [func RequireVFSCapability\(instance string, capability model.VFSCapability\) error](<#RequireVFSCapability>)
@@ -54,6 +55,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) DropCycleStaging\(cycle string\) \(err error\)](<#FS.DropCycleStaging>)
   - [func \(f \*FS\) EndNativeInspection\(c Caller, callID string\) \(err error\)](<#FS.EndNativeInspection>)
   - [func \(f \*FS\) GuardNativeEdit\(session string, resources \[\]string\) error](<#FS.GuardNativeEdit>)
+  - [func \(f \*FS\) GuardNativeEditFor\(caller Caller, resources \[\]string\) error](<#FS.GuardNativeEditFor>)
   - [func \(f \*FS\) InspectDelta\(key AgentID\) StagedView](<#FS.InspectDelta>)
   - [func \(f \*FS\) JournalPage\(sessionID, unitID string, after, limit int\) \[\]JournalEntry](<#FS.JournalPage>)
   - [func \(f \*FS\) JudgeDelta\(gate, author AgentID\) \(view StagedView, err error\)](<#FS.JudgeDelta>)
@@ -283,6 +285,15 @@ func GuardShellGit(command string) error
 ```
 
 GuardShellGit refuses a command that executes a Git mutation, for a caller that is not the orchestrator and whose shell runs natively, outside any shell plan.
+
+<a name="GuardShellSensitive"></a>
+## func GuardShellSensitive
+
+```go
+func GuardShellSensitive(rootDir, command string) error
+```
+
+GuardShellSensitive refuses a command that references a secret\-bearing path in model.SensitivePathGlobs, for shells running natively outside PrepareShell.
 
 <a name="MemoryInvariant"></a>
 ## func MemoryInvariant
@@ -688,6 +699,15 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error
 
 GuardNativeEdit decides against current ownership, including prior roots. The plugin transports this decision; it never reconstructs it from claims.
 
+<a name="FS.GuardNativeEditFor"></a>
+### func \(\*FS\) GuardNativeEditFor
+
+```go
+func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error
+```
+
+GuardNativeEditFor decides whether caller may edit resources natively: VFS authors may edit natively only inside OutboxDirName \(for VFS\-incompatible generated assets\); all other allowed roles follow the claim\-ownership guard.
+
 <a name="FS.InspectDelta"></a>
 ### func \(\*FS\) InspectDelta
 
@@ -812,7 +832,7 @@ PrepareMaintenance reserves the collector scope and independent verifier togethe
 func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error)
 ```
 
-PrepareShell classifies one command for the author binding c holds and prepares its shell files. A caller holding none gets an unbound plan: it may inspect but cannot mutate the workspace. Quoted spans are not treated as mutations for callers without file scope. Non\-denied plans create scratch; only allowed workspace mutations create a projection. Preparation does not execute the command; a policy denial returns a ShellDeny plan with a nil error. A capturing plan records, under callID, the binding and its staged state, which the import requires unchanged. Identity problems, and store or filesystem errors, propagate.
+PrepareShell classifies one command for the author binding c holds and prepares its shell files. A caller holding none gets an unbound plan: it may inspect or write VFS\-incompatible generated assets exclusively under OutboxDirName, and cannot otherwise mutate the workspace. Non\-denied plans create scratch; only allowed workspace mutations outside the outbox create a projection. Preparation does not execute the command; a policy denial returns a ShellDeny plan with a nil error. A capturing plan records, under callID, the binding and its staged state, which the import requires unchanged. Identity problems, and store or filesystem errors, propagate.
 
 <a name="FS.PreserveInterruptedCycle"></a>
 ### func \(\*FS\) PreserveInterruptedCycle
