@@ -119,18 +119,6 @@ const (
 )
 ```
 
-<a name="SandboxModeBubblewrap"></a>
-
-```go
-const (
-    // SandboxModeBubblewrap runs specialist shells inside bubblewrap.
-    SandboxModeBubblewrap = "bubblewrap"
-    // SandboxModeHostIsolated delegates process/network isolation to the host
-    // runtime while retaining VFS projection, command classification, and env scrubbing.
-    SandboxModeHostIsolated = "host-isolated"
-)
-```
-
 <a name="AgentOpenCode"></a>AgentOpenCode names the OpenCode adapter, the identifier install, inject and verify agree on.
 
 ```go
@@ -141,18 +129,6 @@ const AgentOpenCode = "opencode"
 
 ```go
 const CodegraphManagedPrefixKey = StateDirName + "/codegraph"
-```
-
-<a name="EnvSandboxAllowedDomains"></a>EnvSandboxAllowedDomains names the environment variable with which the user opts shell sandboxes into a network allowlist: comma\-separated domain patterns such as "github.com,\*.npmjs.org". Unset or empty leaves the network unrestricted; Takt imposes no domain of its own.
-
-```go
-const EnvSandboxAllowedDomains = "TAKT_SANDBOX_ALLOWED_DOMAINS"
-```
-
-<a name="EnvSandboxMode"></a>EnvSandboxMode selects how specialist shells are isolated: "bubblewrap" \(default\) or "host\-isolated" when the host runtime denies user namespaces.
-
-```go
-const EnvSandboxMode = "TAKT_SANDBOX_MODE"
 ```
 
 <a name="EnvStateDir"></a>EnvStateDir overrides the per\-user base directory for Takt's private workspace state \(VFS, execution history, and event stores\).

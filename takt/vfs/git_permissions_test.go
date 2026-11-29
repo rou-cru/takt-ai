@@ -165,19 +165,19 @@ func TestWritingOptionFormsAreMutations(t *testing.T) {
 	}
 }
 
-// A specialist's shell plan for a Git mutation is denied before any sandbox
-// exists, and a repeated call is decided afresh.
+// A specialist's shell plan for a Git mutation is denied before any shell
+// layout exists, and a repeated call is decided afresh.
 func TestRefusalLeavesRepositoryUnchanged(t *testing.T) {
-	f, _, state := newStore(t)
+	f, _, _ := newStore(t)
 	specialist := vfs.Caller{SessionID: "s", HostSession: "host/fix/elsewhere", Agent: "fix", WorkUnitID: "elsewhere"}
 	for i, command := range gitMutations {
 		for attempt := range 2 {
-			plan, err := f.PrepareShell(specialist, fmt.Sprintf("rq20-%d-%d", i, attempt), command, state)
+			plan, err := f.PrepareShell(specialist, fmt.Sprintf("rq20-%d-%d", i, attempt), command)
 			if err != nil {
 				t.Fatalf("%q: %v", command, err)
 			}
-			if plan.Decision != vfs.ShellDeny || plan.Cwd != "" || plan.Writable != nil {
-				t.Fatalf("%q: plan = %+v; want a denial with no sandbox", command, plan)
+			if plan.Decision != vfs.ShellDeny || plan.Cwd != "" || plan.Scratch != "" {
+				t.Fatalf("%q: plan = %+v; want a denial with no shell layout", command, plan)
 			}
 		}
 	}

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/codegraph"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
@@ -42,15 +41,13 @@ func isolateNpm(t *testing.T, script string) {
 	t.Setenv("PATH", dir)
 }
 
-// npmInstallsCodegraph links a compatible codegraph, its ownership marker and the sandbox runtime where npm
-// would put them.
+// npmInstallsCodegraph links a compatible codegraph and its ownership marker where npm would put them.
 var npmInstallsCodegraph = `bin="$3/node_modules/.bin"
 marker="$3/` + strings.TrimPrefix(codegraph.ManagedMarkerKey(), codegraph.ManagedPrefixKey()+"/") + `"
-/bin/mkdir -p "$bin" "$(/usr/bin/dirname "$marker")" "$3/node_modules/@anthropic-ai/sandbox-runtime"
+/bin/mkdir -p "$bin" "$(/usr/bin/dirname "$marker")"
 echo '{}' > "$marker"
 printf '#!/bin/sh\necho ` + codegraph.CodegraphVersion + `\n' > "$bin/codegraph"
 /bin/chmod +x "$bin/codegraph"
-echo '{"version":"` + opencode.SandboxRuntimeVersion + `"}' > "$3/node_modules/@anthropic-ai/sandbox-runtime/package.json"
 `
 
 // npmFails is an npm that cannot install.

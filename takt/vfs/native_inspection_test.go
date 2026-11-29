@@ -143,7 +143,7 @@ func TestNativeInspectionRefusesSecretsAndNonCanonicalPaths(t *testing.T) {
 func TestCodeGraphShellInspectionBlocksConcurrentClaims(t *testing.T) {
 	f, _, state := newStore(t)
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
-	plan, err := f.PrepareShell(author, "graph", "codegraph explore src", state)
+	plan, err := f.PrepareShell(author, "graph", "codegraph explore src")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestCodeGraphShellInspectionBlocksConcurrentClaims(t *testing.T) {
 func TestCodeGraphShellInspectionEndsWithShellRelease(t *testing.T) {
 	f, _, state := newStore(t)
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
-	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src", state); err != nil {
+	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ContinueShell(author, "graph-2", "start"); err != nil {
@@ -236,10 +236,10 @@ func TestCodeGraphShellQueryDefersWhileForeignAuthorsHoldFiles(t *testing.T) {
 	f, _, state := newStore(t)
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
 	// An ordinary shell call is not a native inspection.
-	if _, err := f.PrepareShell(author, "plain", "ls", state, "host-plain"); err != nil {
+	if _, err := f.PrepareShell(author, "plain", "ls", "host-plain"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.PrepareShell(author, "graph", "codegraph explore src", state, "host-graph"); err != nil {
+	if _, err := f.PrepareShell(author, "graph", "codegraph explore src", "host-graph"); err != nil {
 		t.Fatal(err)
 	}
 	calls := f.NativeInspections()
@@ -247,7 +247,7 @@ func TestCodeGraphShellQueryDefersWhileForeignAuthorsHoldFiles(t *testing.T) {
 		t.Fatalf("call registry = %+v; want only the CodeGraph query under its host call id", calls)
 	}
 	_, _ = delegate(t, f, state, testSession, "dev", "impl", "src/impl.go")
-	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src", state); !errors.Is(err, vfs.ErrScopeDenied) {
+	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src"); !errors.Is(err, vfs.ErrScopeDenied) {
 		t.Fatalf("query beside a foreign claim = %v, want ErrScopeDenied", err)
 	}
 }

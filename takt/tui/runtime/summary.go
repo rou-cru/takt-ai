@@ -47,10 +47,9 @@ var injectedServers = []string{string(model.ComponentCodegraph), model.MemorySer
 
 // integrationLabels names the deployed plugins by their artifact base name.
 var integrationLabels = map[string]string{
-	"tui.tsx":          "DAG panel",
-	"takt-memory.ts":   "memory",
-	"takt-vfs.ts":      "VFS",
-	"takt-sandbox.mjs": "sandbox",
+	"tui.tsx":        "DAG panel",
+	"takt-memory.ts": "memory",
+	"takt-vfs.ts":    "VFS",
 }
 
 // Summarize states what an install plan sets up in the user's terms, for

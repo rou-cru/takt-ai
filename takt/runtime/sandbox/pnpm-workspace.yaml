@@ -1,4 +1,0 @@
-# GHSA-mrhx-c7xc-m3w5 is fixed in zod 4.6.6; sandbox-runtime uses zod/v3,
-# which preserves its v3 API under zod 4.
-overrides:
-  zod: 4.6.6

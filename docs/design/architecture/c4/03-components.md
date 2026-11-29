@@ -135,8 +135,7 @@ Scope: how declarative content becomes OpenCode configuration and plugins. The p
 | catalog | Single declarative source of installable content; loaders validate before any deployment is planned. | `takt/catalog/capabilities.go` |
 | agents/shared | Helpers shared by harness renderers. | `takt/agents/shared/shared.go` |
 | agents/opencode | Renders native OpenCode configuration (`RenderConfig`) from catalog references. | `takt/agents/opencode/renderer.go` |
-| plugin assets | The TypeScript plugins embedded for deployment (vfs, dag, memory), plus the sandbox adapter `takt-sandbox.mjs`, a module the VFS plugin loads to wrap shell commands. | `takt/agents/opencode/components.go` |
-| runtime/sandbox | Canonical sandbox adapter and its probe test; the embedded `takt-sandbox.mjs` mirrors it by hand. | `takt/runtime/sandbox/adapter.mjs` |
+| plugin assets | The TypeScript plugins embedded for deployment (vfs, dag, memory). | `takt/agents/opencode/components.go` |
 | opencodeapi | Single adapter to the OpenCode v2 HTTP API. | `takt/internal/opencodeapi/client.go` |
 | OpenCode v2 | Asked to reload loaded locations after install, and to expose models for the handshake. | `takt/agents/opencode/reload.go`, `models.go` |
 | internal/artifacts | Artifact helpers used by agents/shared. | `takt/internal/artifacts/artifacts.go` |

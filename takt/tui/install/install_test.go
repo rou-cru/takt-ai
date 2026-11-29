@@ -157,10 +157,10 @@ func TestInstallProgressShowsPhasesBarAndCurrentFile(t *testing.T) {
 func TestInstallResultSurfacesIncompleteOptionalWork(t *testing.T) {
 	m, request := busyModel(t, t.TempDir())
 	m = update(t, m, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{
-		Incomplete: []string{"sandbox adapter dependency was not installed: npm unavailable"},
+		Incomplete: []string{"retired sandbox adapter was not removed: permission denied"},
 	}})
 	shown := view(m)
-	for _, text := range []string{ui.TextIncompleteWorkTitle, "npm unavailable"} {
+	for _, text := range []string{ui.TextIncompleteWorkTitle, "permission denied"} {
 		if !strings.Contains(shown, text) {
 			t.Errorf("install result omitted incomplete work %q:\n%s", text, shown)
 		}

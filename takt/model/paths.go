@@ -67,27 +67,9 @@ const (
 	MCPServersKeyOpenCode = "servers"
 )
 
-// EnvSandboxAllowedDomains names the environment variable with which the user
-// opts shell sandboxes into a network allowlist: comma-separated domain
-// patterns such as "github.com,*.npmjs.org". Unset or empty leaves the network
-// unrestricted; Takt imposes no domain of its own.
-const EnvSandboxAllowedDomains = "TAKT_SANDBOX_ALLOWED_DOMAINS"
-
 // EnvStateDir overrides the per-user base directory for Takt's private
 // workspace state (VFS, execution history, and event stores).
 const EnvStateDir = "TAKT_STATE_DIR"
-
-// EnvSandboxMode selects how specialist shells are isolated: "bubblewrap"
-// (default) or "host-isolated" when the host runtime denies user namespaces.
-const EnvSandboxMode = "TAKT_SANDBOX_MODE"
-
-const (
-	// SandboxModeBubblewrap runs specialist shells inside bubblewrap.
-	SandboxModeBubblewrap = "bubblewrap"
-	// SandboxModeHostIsolated delegates process/network isolation to the host
-	// runtime while retaining VFS projection, command classification, and env scrubbing.
-	SandboxModeHostIsolated = "host-isolated"
-)
 
 const workspaceStateHashLen = 16
 

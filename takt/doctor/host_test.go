@@ -92,7 +92,7 @@ func newHostWithoutMemory(t *testing.T) *host {
 	h.tool("takt-ai", []byte("#!/bin/sh\n"))
 	h.tool("codegraph", testutil.FakeCodegraphScript(codegraph.CodegraphVersion))
 	h.tool("opencode", testutil.FakeOpenCodeScript())
-	plugins := []string{model.VFSPluginFile, "takt-memory.ts", "takt-sandbox.mjs", "takt-dag/tui.tsx"}
+	plugins := []string{model.VFSPluginFile, "takt-memory.ts", "takt-dag/tui.tsx"}
 	manifest := setup.NewOwnershipManifest()
 	for _, file := range plugins {
 		h.plugin(file)

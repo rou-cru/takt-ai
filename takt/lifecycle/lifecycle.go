@@ -476,12 +476,15 @@ func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string
 		deployed.Retained = append(deployed.Retained, retained...)
 		deployed.Restored = append(deployed.Restored, restored...)
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Installing sandbox dependency"})
-	if err := installSandboxDependency(ctx, rootDir); err == nil {
-		deployed.Actions = append(deployed.Actions, "sandbox-adapter-npm-install")
-	} else {
-		deployed.Incomplete = append(deployed.Incomplete, fmt.Sprintf("sandbox adapter dependency was not installed: %v", err))
+	retained, restored, retired, err := retireSandboxAdapter(ctx, rootDir)
+	if err != nil {
+		deployed.Incomplete = append(deployed.Incomplete, fmt.Sprintf("retired sandbox adapter was not removed: %v", err))
 	}
+	if retired {
+		deployed.Actions = append(deployed.Actions, "sandbox-adapter-retired")
+	}
+	deployed.Retained = append(deployed.Retained, retained...)
+	deployed.Restored = append(deployed.Restored, restored...)
 	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Recording installation"})
 	if err := setup.RecordInstallation(rootDir, request); err != nil {
 		return deployed, err
@@ -573,8 +576,36 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 // acquireCodegraph is the CodeGraph prerequisite seam; tests replace it to avoid PATH and network.
 var acquireCodegraph = codegraph.Acquire
 
-// installSandboxDependency is the sandbox adapter's npm dependency seam; tests replace it to avoid PATH and network.
-var installSandboxDependency = opencode.InstallSandboxDependency
+// retiredSandboxAdapter is the plugin module earlier releases deployed to wrap
+// specialist shells with @anthropic-ai/sandbox-runtime, and
+// retiredSandboxRuntime the package they npm-installed beside it. Shells are now
+// supervised by the VFS plugin itself, so both are retired from installations
+// that still carry them.
+var (
+	retiredSandboxAdapter = opencode.ConfigDir() + "/plugins/takt-sandbox.mjs"
+	retiredSandboxRuntime = opencode.ConfigDir() + "/plugins/node_modules/@anthropic-ai/sandbox-runtime"
+)
+
+// retireSandboxAdapter releases the retired adapter the way a deselected
+// component's files are released, and removes the package installed for it.
+// It reports the paths kept or restored, and whether anything was retired.
+func retireSandboxAdapter(ctx context.Context, rootDir string) (retained, restored []string, retired bool, err error) {
+	// The deployment this cleanup follows has already committed, so the
+	// cleanup finishes too, like the steps around it.
+	released, err := setup.ReleasePaths(context.WithoutCancel(ctx), rootDir, retiredSandboxAdapter)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("release %s: %w", retiredSandboxAdapter, err)
+	}
+	retired = len(released.Removed) > 0 || len(released.Restored) > 0
+	runtimeDir := filepath.Join(rootDir, filepath.FromSlash(retiredSandboxRuntime))
+	if _, statErr := os.Lstat(runtimeDir); statErr == nil {
+		if err := os.RemoveAll(runtimeDir); err != nil {
+			return released.Preserved, released.Restored, retired, fmt.Errorf("remove %s: %w", retiredSandboxRuntime, err)
+		}
+		retired = true
+	}
+	return released.Preserved, released.Restored, retired, nil
+}
 
 // InstallCodegraph acquires the pinned CodeGraph tool and writes the MCP entry
 // with its resolved absolute path. CodeGraph is a required workspace capability;

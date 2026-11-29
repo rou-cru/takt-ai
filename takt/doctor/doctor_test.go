@@ -44,7 +44,7 @@ var everyCheck = []string{
 	"deployment:manifest", "deployment:opencode",
 	"memory:service",
 	"codegraph:binary", "codegraph:version",
-	"opencode:version", "opencode:vfs-plugin", "opencode:memory-plugin", "opencode:sandbox-adapter", "opencode:dag-plugin",
+	"opencode:version", "opencode:vfs-plugin", "opencode:memory-plugin", "opencode:dag-plugin",
 	"disk:space",
 }
 
@@ -60,8 +60,8 @@ func TestRunHealthyMachinePassesEveryCheck(t *testing.T) {
 	for _, name := range everyCheck {
 		expect(t, checks, name, passMark, "", "")
 	}
-	expect(t, checks, "deployment:manifest", passMark, "4 managed files deployed (opencode)", "")
-	for _, want := range []string{"Summary: 14 passed, 0 failed, 0 warnings", "Status:  healthy"} {
+	expect(t, checks, "deployment:manifest", passMark, "3 managed files deployed (opencode)", "")
+	for _, want := range []string{"Summary: 13 passed, 0 failed, 0 warnings", "Status:  healthy"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report missing %q:\n%s", want, out)
 		}
@@ -311,10 +311,9 @@ func TestRunOpenCodeVersion(t *testing.T) {
 
 func TestRunOpenCodePlugins(t *testing.T) {
 	plugins := map[string]string{
-		"opencode:vfs-plugin":      model.VFSPluginFile,
-		"opencode:memory-plugin":   "takt-memory.ts",
-		"opencode:sandbox-adapter": "takt-sandbox.mjs",
-		"opencode:dag-plugin":      "takt-dag/tui.tsx",
+		"opencode:vfs-plugin":    model.VFSPluginFile,
+		"opencode:memory-plugin": "takt-memory.ts",
+		"opencode:dag-plugin":    "takt-dag/tui.tsx",
 	}
 	t.Run("missing", func(t *testing.T) {
 		h := newHost(t)

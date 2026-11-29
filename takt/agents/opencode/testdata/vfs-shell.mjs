@@ -4,8 +4,8 @@ import plugin from "./takt-vfs.ts"
 import {historyFixture} from "./history-fixture.mjs"
 const owner=historyFixture({executions:Object.fromEntries(["a","b"].map(n=>[n,{dispatch:n,root:"root",unit:`author-${n}`,attempt:"1",agent:"dev",caller:"root",child:`author-${n}`,inputs:[],admitted_at:0}]))})
 
-// The rendered plugin is executed as it ships: only the coordinator IPC and the
-// sandbox adapter are doubles. Shell capture must never be reproduced here.
+// The rendered plugin is executed as it ships: only the coordinator IPC is a
+// double. Shell capture must never be reproduced here.
 const messages = []
 let plan
 globalThis.Bun = {
@@ -98,13 +98,11 @@ const wrapperOf = (input) => readFileSync(input.shell, "utf8")
 
 const capturing = {
   decision: "allow", reason: "workspace mutation captured as a staged VFS delta: printf staged > data.txt",
-  cwd: "/projection", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm",
-  writable: ["/projection/data.txt"], protected: ["/workspace"], private: ["/private", "/workspace"],
-  unreadable: ["/shells"], readable: ["/projection/data.txt"], capture: true,
+  cwd: "/projection", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm", capture: true,
 }
 
 // 1. A workspace mutation is admitted before the shell exists, runs through a
-//    sandboxed shell against the coordinator's projection, and its result is
+//    supervised shell against the coordinator's projection, and its result is
 //    imported as one VFS transaction. The command text is never rewritten,
 //    since OpenCode parses it for its own permission check.
 plan = capturing
@@ -118,28 +116,23 @@ const wrapped = await create("printf staged > data.txt")
 assert.equal(wrapped.command, "printf staged > data.txt", "the command text must stay as admitted")
 assert.equal(wrapped.cwd, "/workspace", "OpenCode keeps authorizing the real working directory")
 const script = wrapperOf(wrapped)
-assert.match(script, /takt-sandbox printf staged > data\.txt/, "the command must run inside the sandbox")
-assert.match(script, /supervised/, "the command must run supervised")
+assert.match(script, /printf staged > data\.txt/, "the wrapper runs the admitted command")
+assert.match(script, /set -m; /, "the command must run supervised in its own process group")
+assert.match(script, /export TMPDIR='\\''\/private\/shell\/scratch'\\''/, "the command gets the scratch as its temporary directory")
+assert.match(script, /\/private\/shell\/confirm/, "the status is recorded at the coordinator's confirm path")
 assert.match(script, /cd '\/projection'/)
 assert.match(script, /exec env -i .*'HOME=\/private\/shell\/scratch'/)
 assert.equal((await evaluate("printf staged > data.txt")).effect, "allow", "a capturable mutation must not need approval")
-// Every path the wrapper received came from the coordinator, none from the model.
-assert.deepEqual(globalThis.__taktWrap.at(-1).options.writable, ["/projection/data.txt"])
-assert.deepEqual(globalThis.__taktWrap.at(-1).options.privatePaths, ["/private", "/workspace"])
-assert.deepEqual(globalThis.__taktWrap.at(-1).options.unreadablePaths, ["/shells"])
-assert.deepEqual(globalThis.__taktWrap.at(-1).options.readablePaths, ["/projection/data.txt"])
-assert.doesNotMatch(script, /export TMPDIR/, "the adapter sets TMPDIR inside the sandbox")
-assert.equal(globalThis.__taktWrap.at(-1).options.callID, prepared.request.call_id)
 await finish()
 const imported = messages.at(-1)
 assert.equal(imported.command, "shell-complete")
 assert.equal(imported.request.call_id, prepared.request.call_id)
 assert.equal(imported.request.caller_session, "author-a")
-assert.equal(existsSync(wrapped.shell), false, "the sandboxed shell is removed once the call ended")
+assert.equal(existsSync(wrapped.shell), false, "the supervised shell is removed once the call ended")
 
 // 2. Read-only inspection runs without approval and without a projection.
 plan = { decision: "allow", reason: "inspection: grep -rn todo .", cwd: "/workspace", scratch: "/private/shell/scratch",
-  confirm: "/private/shell/confirm", writable: ["/private/shell/scratch"], protected: ["/workspace"], private: ["/private"], unreadable: ["/shells"], capture: true }
+  confirm: "/private/shell/confirm", capture: true }
 await before("grep -rn todo .")
 const inspected = await create("grep -rn todo .")
 assert.match(wrapperOf(inspected), /cd '\/workspace'/)
@@ -158,8 +151,7 @@ assert.equal(refused.shell, "/bin/sh")
 // 4. Effects outside the workspace are approval-gated, and every execution is
 //    gated again: no approval may broaden a later command.
 plan = { decision: "ask", reason: "privilege escalation, which the VFS cannot capture: sudo rm /etc/hosts",
-  cwd: "/workspace", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm",
-  writable: ["/"], protected: ["/workspace"], private: ["/private"], unreadable: ["/shells"], capture: true }
+  cwd: "/workspace", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm", capture: true }
 for (const attempt of [1, 2]) {
   await before("sudo rm /etc/hosts")
   await create("sudo rm /etc/hosts")
@@ -202,11 +194,10 @@ await finish()
 await finish("shell",other)
 
 // 9. The orchestrator keeps OpenCode's native shell permissions. It does not
-//    need a VFS binding, shell plan, sandbox wrapper, or delta import.
+//    need a VFS binding, shell plan, supervised wrapper, or delta import.
 const orchestrator = { sessionID: "root", agent: "takt" }
 const callsBeforeOrchestrator = messages.length
 const importsBeforeOrchestrator = messages.filter((message) => message.command === "shell-complete").length
-const wrapsBeforeOrchestrator = globalThis.__taktWrap.length
 await before("npm create vite@latest", orchestrator)
 const directInput = await create("npm create vite@latest",orchestrator)
 assert.equal((await evaluate("npm create vite@latest", orchestrator)).effect, "allow")
@@ -214,7 +205,6 @@ assert.equal(messages.slice(callsBeforeOrchestrator).filter(m=>m.command!=="shel
 assert.equal(directInput.command, "npm create vite@latest", "orchestrator command runs without VFS replacement")
 assert.equal(directInput.shell, "/bin/sh")
 assert.equal(directInput.env.HOME, "/home/real")
-assert.equal(globalThis.__taktWrap.length, wrapsBeforeOrchestrator, "orchestrator shell must not be sandbox-wrapped")
 await finish("shell", orchestrator)
 assert.equal(messages.filter((message) => message.command === "shell-complete").length, importsBeforeOrchestrator,
   "orchestrator shell must not import a VFS delta")

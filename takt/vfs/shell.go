@@ -25,9 +25,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/model"
-	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
 // Shell decisions. PR-HAR-8 resolves every governed action to exactly one of
@@ -53,12 +51,8 @@ const (
 	// shellFileMode is the projection copy's mode; the staged delta carries the
 	// content, never this mode.
 	shellFileMode os.FileMode = 0o600
-	// shellRootHashLen is how much of the derived digest names the sandbox root.
+	// shellRootHashLen is how much of the derived digest names the shell root.
 	shellRootHashLen = 16
-	// everythingWritable is the write grant an approved out-of-workspace command
-	// receives. The workspace and the private state stay denied inside it, so an
-	// approval can never become a way around PR-HAR-15.
-	everythingWritable = "/"
 )
 
 // Shell errors mark outcomes the caller must treat as no-import, never retry blind.
@@ -74,7 +68,7 @@ var (
 	ErrShellDescendants = errors.New("vfs: shell descendants not confirmed terminated; delta retained unimported")
 )
 
-// ShellPlan is what the coordinator hands the sandbox wrapper for one command.
+// ShellPlan is what the coordinator hands the supervised shell for one command.
 // Every path in it is resolved here from the binding's own scope; none of it is
 // ever accepted from the model.
 type ShellPlan struct {
@@ -83,39 +77,20 @@ type ShellPlan struct {
 	// Cwd is the directory the command runs in: the private projection for a
 	// captured mutation, the workspace itself for inspection.
 	Cwd string `json:"cwd,omitempty"`
-	// Scratch is the sandbox-root directory the command may write freely; it is
-	// wiped with the projection when the result is imported.
+	// Scratch is the command's temporary directory; it is wiped with the
+	// projection when the result is imported.
 	Scratch string `json:"scratch,omitempty"`
 	// Confirm is where the supervisor records the command's status once it has
 	// confirmed no descendant survives. Its absence blocks the import.
 	Confirm string `json:"confirm,omitempty"`
-	// Writable, Protected and Private are the sandbox's write grant, its
-	// write-denied paths, and the paths denied for both reading and writing.
-	Writable  []string `json:"writable,omitempty"`
-	Protected []string `json:"protected,omitempty"`
-	Private   []string `json:"private,omitempty"`
-	// Unreadable is denied for reading only: the base holding every command's
-	// sandbox root. Readable re-allows reading inside a denied path: the
-	// projection's files and the managed CodeGraph install; the sandbox
-	// re-allows the scratch itself.
-	Unreadable []string `json:"unreadable,omitempty"`
-	Readable   []string `json:"readable,omitempty"`
-	// AllowedDomains is the user's network allowlist for the sandbox; absent
-	// leaves the network unrestricted.
-	AllowedDomains []string `json:"allowedDomains,omitempty"`
-	// SandboxMode selects how specialist shells are isolated: "bubblewrap" or
-	// "host-isolated" (PR-HAR-10).
-	SandboxMode string `json:"sandboxMode,omitempty"`
 	// Capture reports that the command's result must be imported as a VFS
 	// transaction once it ends.
 	Capture bool `json:"capture"`
 }
 
-// shellBase is the one directory holding every sandbox root of this store, so
-// a single read denial covers roots created after a plan is prepared. It lies
-// outside the workspace and Takt's state: a path denied to the sandbox must
-// never be an ancestor of a command's own root, or the denial wins over the
-// grant. Every path below it is derived here, never accepted from a caller.
+// shellBase is the one directory holding every shell root of this store. It
+// lies outside the workspace and Takt's state. Every path below it is derived
+// here, never accepted from a caller.
 func (f *FS) shellBase() (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -124,7 +99,7 @@ func (f *FS) shellBase() (string, error) {
 	return filepath.Join(cache, "takt-ai", "shells", shortHash(f.stateDir)), nil
 }
 
-// authorRoot is key's sandbox root. Its scratch is the $TMPDIR every command
+// authorRoot is key's shell root. Its scratch is the $TMPDIR every command
 // of key shares, so work kept there survives between commands until key's
 // claims are released. Commands without a binding share one root.
 func authorRoot(base string, key AgentID) string {
@@ -141,7 +116,7 @@ func callRoot(base string, key AgentID, callID string) string {
 
 func shortHash(s string) string { return hashOf([]byte(s), true)[:shellRootHashLen] }
 
-// dropAuthorRootLocked deletes key's sandbox root once its work ends
+// dropAuthorRootLocked deletes key's shell root once its work ends
 // (released, discarded or consolidated). A root left behind holds only
 // disposable files and authorizes nothing, so a failed removal never fails
 // the operation that ended the work.
@@ -171,24 +146,23 @@ type shellCall struct {
 var errShellMoved = fmt.Errorf("%w: the staged work changed while the command ran; run the command again", ErrStaleRevision)
 
 // PrepareShell classifies one command for the author binding c holds and
-// prepares its sandbox files. A caller holding none gets an unbound plan: it
+// prepares its shell files. A caller holding none gets an unbound plan: it
 // may inspect but cannot mutate the workspace. Quoted spans are not treated as
-// mutations for callers without file scope, but the sandbox still enforces the
-// returned restrictions. Non-denied plans create scratch; only allowed workspace
-// mutations create a projection. Preparation does not execute the command;
+// mutations for callers without file scope. Non-denied plans create scratch;
+// only allowed workspace mutations create a projection. Preparation does not execute the command;
 // a policy denial returns a ShellDeny plan with a nil error. A capturing plan
 // records, under callID, the binding and its staged state, which the import
 // requires unchanged. Identity problems, and store or filesystem errors,
 // propagate.
-func (f *FS) PrepareShell(c Caller, callID, command, stateDir string, hostCallID ...string) (plan ShellPlan, err error) {
+func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
 		return ShellPlan{}, err
 	}
 	defer f.finishLocked(&err)
-	if callID == "" || strings.TrimSpace(command) == "" || stateDir == "" {
-		return ShellPlan{}, fmt.Errorf("%w: a shell command names its call, its command text and the state directory", ErrIdentity)
+	if callID == "" || strings.TrimSpace(command) == "" {
+		return ShellPlan{}, fmt.Errorf("%w: a shell command names its call and its command text", ErrIdentity)
 	}
 	c, err = f.currentCallerLocked(c, false)
 	if err != nil {
@@ -213,10 +187,7 @@ func (f *FS) PrepareShell(c Caller, callID, command, stateDir string, hostCallID
 	if _, exists := f.shellCalls[shellCallKey(c.SessionID, callID)]; exists {
 		return ShellPlan{}, fmt.Errorf("%w: shell call already prepared; issue a new tool call", ErrDuplicateCall)
 	}
-	plan, err = f.prepareShellLocked(key, callID, command, stateDir)
-	if err == nil && plan.Cwd == f.rootDir && isVFSAuthor(c.Agent) {
-		plan.Private = append(plan.Private, f.foreignReadPathsLocked(key)...)
-	}
+	plan, err = f.prepareShellLocked(key, callID, command)
 	if err == nil && plan.Decision != ShellDeny {
 		index := shellCallKey(c.SessionID, callID)
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
@@ -234,16 +205,12 @@ func (f *FS) PrepareShell(c Caller, callID, command, stateDir string, hostCallID
 func shellCallKey(session, callID string) string { return session + "\x00" + callID }
 
 // prepareShellLocked classifies command for key (empty when unbound) and
-// prepares its sandbox files.
-func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (ShellPlan, error) {
-	mode, err := sandboxMode()
-	if err != nil {
-		return ShellPlan{}, err
-	}
+// prepares its shell files.
+func (f *FS) prepareShellLocked(key AgentID, callID, command string) (ShellPlan, error) {
 	scope := f.scopeLocked(key)
 	// A caller with no scope can only inspect, so quoted text (a pattern, an
 	// inline script) is data, not a write; a write hidden in quotes, such as
-	// `sh -c '… > f'`, runs as an inspection and fails on the sandbox instead.
+	// `sh -c '… > f'`, runs as an inspection against the workspace in place.
 	mutates := mutatesWorkspace(command)
 	if len(scope) == 0 {
 		mutates = mutatesWorkspace(unquoted(command))
@@ -268,19 +235,10 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (
 	if key != "" {
 		scratch = filepath.Join(authorRoot(base, key), "scratch")
 	}
-	private, readable, err := taktStatePaths()
-	if err != nil {
-		return ShellPlan{}, err
-	}
 	plan := ShellPlan{
 		Decision: decision, Reason: reason,
 		Scratch: scratch, Confirm: filepath.Join(call, "confirm"),
-		Private:        append(append([]string{stateDir}, homeSensitivePaths(userHome())...), private...),
-		Unreadable:     []string{base},
-		Readable:       readable,
-		AllowedDomains: allowedDomains(),
-		SandboxMode:    mode,
-		Capture:        key != "",
+		Capture: key != "",
 	}
 	for _, dir := range []string{plan.Scratch, call} {
 		if err := os.MkdirAll(dir, shellDirMode); err != nil {
@@ -290,65 +248,14 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (
 	if captured && decision == ShellAllow {
 		return f.projectLocked(key, call, scope, plan)
 	}
-	// Inspection reads the workspace in place and can write only to its scratch,
-	// so no projection is needed. An approved command adds everything outside
-	// the workspace, which is exactly what the user accepted: the workspace
-	// itself stays write-denied, because no approval opens a way around the VFS.
-	// It also reads in place, so the secrets the native read rules deny are
-	// denied here too; a captured mutation never sees the workspace at all.
-	plan.Cwd, plan.Writable, plan.Protected = f.rootDir, []string{plan.Scratch}, []string{f.rootDir}
-	plan.Private = append(plan.Private, sensitivePaths(f.rootDir, "")...)
-	// The workspace event store records every session's activity; it is the
-	// orchestrator's to read, never a specialist's inspection. Its directory
-	// is denied whole, so SQLite journal files created later are denied too.
-	// The sandbox cannot deny a path that does not exist yet, so the store's
-	// directory is created, private, before it is denied.
-	storePath, err := obs.StorePath(f.rootDir)
-	if err != nil {
-		return ShellPlan{}, err
-	}
-	events := filepath.Dir(storePath)
-	if err := os.MkdirAll(events, obs.PrivateTelemetryDirectoryMode); err != nil {
-		return ShellPlan{}, err
-	}
-	if !slices.Contains(plan.Private, events) {
-		plan.Private = append(plan.Private, events)
-	}
-	if decision == ShellAsk {
-		plan.Writable = []string{everythingWritable}
-	}
+	// Inspection, and a command the user approves, runs against the workspace in
+	// place; only a captured mutation gets a projection.
+	plan.Cwd = f.rootDir
 	return plan, nil
 }
 
-// sandboxMode validates and returns the configured specialist shell isolation mode.
-func sandboxMode() (string, error) {
-	mode := strings.TrimSpace(os.Getenv(model.EnvSandboxMode))
-	switch mode {
-	case "", model.SandboxModeBubblewrap:
-		return model.SandboxModeBubblewrap, nil
-	case model.SandboxModeHostIsolated:
-		return model.SandboxModeHostIsolated, nil
-	default:
-		return "", fmt.Errorf("vfs: unsupported %s=%q (want %q or %q)", model.EnvSandboxMode, mode, model.SandboxModeBubblewrap, model.SandboxModeHostIsolated)
-	}
-}
-
-// allowedDomains is the network allowlist the user configured for sandboxes,
-// or nil when none is: the network is then unrestricted.
-func allowedDomains() []string {
-	var domains []string
-	for _, domain := range strings.Split(os.Getenv(model.EnvSandboxAllowedDomains), ",") {
-		if domain = strings.TrimSpace(domain); domain != "" {
-			domains = append(domains, domain)
-		}
-	}
-	return domains
-}
-
 // projectLocked materializes the binding's scope, as the merged view shows it,
-// into the private projection the command will mutate. The physical workspace is
-// denied for both reading and writing, so the projection is the only view the
-// command has of its scope.
+// into the private projection the command will mutate and the import reads back.
 func (f *FS) projectLocked(key AgentID, call string, scope []string, plan ShellPlan) (ShellPlan, error) {
 	projection := filepath.Join(call, "projection")
 	for _, rel := range scope {
@@ -360,17 +267,11 @@ func (f *FS) projectLocked(key AgentID, call string, scope []string, plan ShellP
 		if err != nil {
 			return ShellPlan{}, err
 		}
-		// A staged-absent path is still written: the sandbox only grants writes to
-		// declared files that already exist.
 		if err := os.WriteFile(target, content, shellFileMode); err != nil {
 			return ShellPlan{}, err
 		}
-		plan.Writable = append(plan.Writable, target)
-		// Readable file by file: on Linux a re-allowed directory is bound back
-		// read-only over the write grants below it.
-		plan.Readable = append(plan.Readable, target)
 	}
-	plan.Cwd, plan.Private, plan.Protected = projection, append(plan.Private, f.rootDir), []string{f.rootDir}
+	plan.Cwd = projection
 	return plan, nil
 }
 
@@ -549,39 +450,6 @@ func (f *FS) namesScope(command string, scope []string) bool {
 		}
 	}
 	return false
-}
-
-// taktStatePaths returns every existing Takt state directory on this host,
-// which no specialist reads: the per-user one and each registered
-// workspace's. The managed CodeGraph install inside the per-user one stays
-// readable, since a specialist runs it. The sandbox denies only existing
-// literal paths on every platform.
-func taktStatePaths() (private, readable []string, err error) {
-	global, err := history.GlobalStateDir()
-	if err != nil {
-		return nil, nil, err
-	}
-	dirs, err := history.StateDirs()
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, dir := range append([]string{global}, dirs...) {
-		if pathExists(dir) {
-			private = append(private, dir)
-		}
-	}
-	if stateRoot, rootErr := model.StateRoot(); rootErr == nil && pathExists(stateRoot) && !slices.Contains(private, stateRoot) {
-		private = append(private, stateRoot)
-	}
-	if managed := model.CodegraphManagedPrefix(filepath.Dir(global)); pathExists(managed) {
-		readable = append(readable, managed)
-	}
-	return private, readable, nil
-}
-
-func pathExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 // unquoted drops single- and double-quoted spans, quotes included; a
@@ -1004,13 +872,6 @@ func (f *FS) ContinueShell(c Caller, callID, phase string) (plan ShellPlan, err 
 	}
 	if err = f.guardMaintenanceLocked("shell-prepare", "", "", call.Key); err != nil {
 		return plan, err
-	}
-	if call.Plan.Cwd == f.rootDir && isVFSAuthor(c.Agent) {
-		for _, path := range f.foreignReadPathsLocked(call.Key) {
-			if !slices.Contains(call.Plan.Private, path) {
-				return plan, fmt.Errorf("%w: ownership changed since shell preparation; issue the command again as a new tool call", ErrScopeDenied)
-			}
-		}
 	}
 	switch phase {
 	case "start":

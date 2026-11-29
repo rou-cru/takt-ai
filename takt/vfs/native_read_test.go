@@ -3,8 +3,6 @@ package vfs_test
 import (
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -56,55 +54,6 @@ func TestAuthorNativeInspectionsRespectOwnershipAndNativeRoles(t *testing.T) {
 		t.Fatalf("released read: %v", err)
 	}
 	if err := f.EndNativeInspection(author, "released"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestInspectionOwnershipIsSerializedThroughCompletion(t *testing.T) {
-	f, _, state := newStore(t)
-	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
-	other := ident("dev", "implementation", "dev")
-	plan, err := f.PrepareShell(author, "before-claim", "cat impl.go", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := f.AssignScope(other, []string{"impl.go"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ContinueShell(author, "before-claim", "start"); err == nil {
-		t.Fatal("ownership changed without start refusal")
-	}
-	if err := f.ReleaseShell(author, "before-claim"); err != nil {
-		t.Fatal(err)
-	}
-	plan, err = f.PrepareShell(author, "inspection", "cat impl.go", state)
-	if err != nil || !slices.Contains(plan.Private, filepath.Join(plan.Cwd, "impl.go")) {
-		t.Fatalf("foreign claim absent from denyRead: %+v, %v", plan, err)
-	}
-	if _, err := f.ContinueShell(author, "inspection", "start"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.ContinueShell(author, "inspection", "evaluate"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.AssignScope(ident("dev", "new-unit", "dev"), []string{"new.go"}); err == nil || !strings.Contains(err.Error(), "retry claim_assign") {
-		t.Fatalf("conflicting claim not deferred: %v", err)
-	}
-	if _, err := f.ReassignScope(other, key, []string{"impl.go", "new.go"}); err == nil {
-		t.Fatal("reassignment introduced an exposed claim")
-	}
-	if err := f.ReleaseClaim(testSession, key, func(vfs.Identity) (string, bool) { return "", false }); err != nil {
-		t.Fatal(err)
-	}
-	// Reclaiming an already denied path cannot introduce a read conflict.
-	if _, err := f.AssignScope(other, []string{"impl.go"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ReleaseShell(author, "inspection"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.AssignScope(ident("dev", "new-unit", "dev"), []string{"new.go"}); err != nil {
 		t.Fatal(err)
 	}
 }

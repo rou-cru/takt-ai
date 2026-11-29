@@ -465,7 +465,7 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 		return response{OK: true}, fs.ReleaseShell(caller, req.CallID)
 	case "shell-prepare":
 		// A policy denial returns OK true with Shell.Decision deny.
-		plan, err := fs.PrepareShell(caller, req.CallID, req.Command, state, req.ToolCallID)
+		plan, err := fs.PrepareShell(caller, req.CallID, req.Command, req.ToolCallID)
 		return response{OK: true, Shell: &plan}, err
 	case "shell-complete":
 		// Success reports the resulting revision and delta hash even when the
