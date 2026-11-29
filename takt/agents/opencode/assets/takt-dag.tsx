@@ -3,10 +3,6 @@
 // renders what `takt-ai dag status` reports and never selects, admits or
 // mutates work.
 /** @jsxImportSource @opentui/solid */
-import { createHash } from "node:crypto"
-import { lstatSync, realpathSync } from "node:fs"
-import { homedir } from "node:os"
-import { dirname, join, relative, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { RGBA } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -1441,39 +1437,6 @@ function isAbortReturn(value: unknown): value is AbortReturn {
   return isRecord(value) && isString(value.child) && isString(value.root) && isString(value.notice)
 }
 
-function canonicalPath(target: string): string {
-  const abs = resolve(target)
-  let ancestor = abs
-  for (;;) {
-    try {
-      lstatSync(ancestor)
-      break
-    } catch {
-      const parent = dirname(ancestor)
-      if (parent === ancestor) return abs
-      ancestor = parent
-    }
-  }
-  try {
-    const resolved = realpathSync(ancestor)
-    const rel = relative(ancestor, abs)
-    return rel ? join(resolved, rel) : resolved
-  } catch {
-    return abs
-  }
-}
-
-function stateDir(workspace: string): string {
-  const override = process.env.TAKT_STATE_DIR?.trim()
-  const base = override
-    ? resolve(override)
-    : process.env.XDG_STATE_HOME?.trim()
-      ? join(resolve(process.env.XDG_STATE_HOME.trim()), "takt-ai")
-      : join(homedir(), ".local", "state", "takt-ai")
-  const hash = createHash("sha256").update(canonicalPath(workspace)).digest("hex").slice(0, 16)
-  return join(base, "workspaces", hash, "vfs")
-}
-
 export default Plugin.define({
   id: "takt.dag",
   setup(context) {
@@ -1519,7 +1482,7 @@ export default Plugin.define({
       const root = session()
       if (running || root === undefined) return // no overlapping snapshot requests
       const proc = Bun.spawn(
-        [TAKT_AI, "dag", "status", "--workspace", workspace, "--state", stateDir(workspace), "--session", root, "--format", "json"],
+        [TAKT_AI, "dag", "status", "--workspace", workspace, "--session", root, "--format", "json"],
         { cwd: workspace, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
       )
       running = proc
@@ -1663,7 +1626,7 @@ export default Plugin.define({
       if (confirmed !== true) return
       const request = { action: "abort_switch", child: route.sessionID, evidence: "the user ran /takt-abort", origin: "user" }
       const proc = Bun.spawn(
-        [TAKT_AI, "dispatch", "--workspace", workspace, "--state", stateDir(workspace), "--request", JSON.stringify(request)],
+        [TAKT_AI, "dispatch", "--workspace", workspace, "--request", JSON.stringify(request)],
         { cwd: workspace, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
       )
       const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])

@@ -61,7 +61,7 @@ describe("plugin setup", () => {
     runtime.Bun.spawn = ((argv: string[]) => {
       let request: Record<string, unknown> = {}
       const command = argv[2]
-      if (argv[1] === "dispatch") request = JSON.parse(argv[7])
+      if (argv[1] === "dispatch") request = JSON.parse(argv[argv.indexOf("--request") + 1])
       return {
         stdin: { write(value: string) { request = JSON.parse(value) }, end() {} },
         get stdout() {

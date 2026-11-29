@@ -2,12 +2,11 @@
 // The harness, not the model, supplies author, session and directory. Every
 // write goes through the durable VFS core: staging first, consolidation only
 // after an independent verifier's verdict. One private store per workspace.
-import { createHash, randomUUID } from "node:crypto"
-import { lstatSync, realpathSync } from "node:fs"
+import { randomUUID } from "node:crypto"
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import type { OpenCode, OpenCodeEvent } from "@opencode/client"
-import { dirname, join, relative, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin"
 
 // Short IPC has a transport deadline, never a deadline on a human decision.
@@ -594,39 +593,6 @@ export default Plugin.define({
       }
       await sequentially(await unsettledExecutions(), reconcileDelegation)
     }
-    function canonicalPath(target: string): string {
-      const abs = resolve(target)
-      let ancestor = abs
-      for (;;) {
-        try {
-          lstatSync(ancestor)
-          break
-        } catch {
-          const parent = dirname(ancestor)
-          if (parent === ancestor) return abs
-          ancestor = parent
-        }
-      }
-      try {
-        const resolved = realpathSync(ancestor)
-        const rel = relative(ancestor, abs)
-        return rel ? join(resolved, rel) : resolved
-      } catch {
-        return abs
-      }
-    }
-    function stateRoot(): string {
-      const override = process.env.TAKT_STATE_DIR?.trim()
-      if (override) return resolve(override)
-      const xdg = process.env.XDG_STATE_HOME?.trim()
-      if (xdg) return join(resolve(xdg), "takt-ai")
-      return join(homedir(), ".local", "state", "takt-ai")
-    }
-    function stateDir(): string {
-      const hash = createHash("sha256").update(canonicalPath(workspace)).digest("hex").slice(0, 16)
-      return join(stateRoot(), "workspaces", hash, "vfs")
-    }
-
     async function delegatedUnit(sessionID: string): Promise<string> {
       const d = await executionFor(sessionID)
       if (!d) throw new Error(renderPrompt("refusal.vfs.no_running_delegation", { session_id: sessionID }))
@@ -744,7 +710,7 @@ export default Plugin.define({
     }
 
     async function taktUnlocked(command: string, request: Record<string, unknown>): Promise<VFSResponse> {
-      const proc = Bun.spawn([TAKT_AI, "vfs", command, "--workspace", workspace, "--state", stateDir()], {
+      const proc = Bun.spawn([TAKT_AI, "vfs", command, "--workspace", workspace], {
         detached:true, stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: workspace,
       })
       proc.stdin.write(JSON.stringify({ ipc_version: IPC_VERSION, ...request }))
@@ -793,7 +759,7 @@ export default Plugin.define({
     const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string): string[] => {
       const args: string[] = [`HOME=${home}`]
       for (const [key, value] of Object.entries(source)) {
-        if (value === undefined) continue
+        if (typeof value !== "string") continue
         if (SAFE_ENV_KEYS.has(key) || key.startsWith("LC_")) args.push(`${key}=${value}`)
       }
       return args
@@ -1001,8 +967,7 @@ export default Plugin.define({
     }
 
     async function spawnCoordination(verb: string[], request: Record<string, unknown>): Promise<DispatchResponse> {
-      const proc = Bun.spawn([TAKT_AI, ...verb, "--workspace", workspace,
-        "--state", stateDir(), "--request", JSON.stringify(request)], {
+      const proc = Bun.spawn([TAKT_AI, ...verb, "--workspace", workspace, "--request", JSON.stringify(request)], {
         detached:true, stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: workspace,
       })
       const [out, err, code] = await ipcOutput(proc, verb.join(" "), 60_000)
@@ -1724,7 +1689,7 @@ export default Plugin.define({
             ...args.after !== undefined ? ["--after", String(args.after)] : [],
             ...args.limit !== undefined ? ["--limit", String(args.limit)] : [],
           ]
-          const proc = Bun.spawn([TAKT_AI, "vfs", args.source, "--workspace", workspace, "--state", stateDir(), ...flags], {
+          const proc = Bun.spawn([TAKT_AI, "vfs", args.source, "--workspace", workspace, ...flags], {
             detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: workspace,
           })
           const [out, err, code] = await ipcOutput(proc, `vfs ${args.source}`)

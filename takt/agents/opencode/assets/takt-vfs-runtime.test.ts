@@ -157,7 +157,7 @@ async function startVfs(options: Options = {}) {
   console.error = (...args: unknown[]) => { errors.push(args) }
   runtime.Bun.spawn = ((argv: string[], spawnOptions: Record<string, unknown> = {}) => {
     const kind = argv[1]
-    let request: Record<string, unknown> = kind === "dispatch" ? JSON.parse(argv[7]) : {}
+    let request: Record<string, unknown> = kind === "dispatch" ? JSON.parse(argv[argv.indexOf("--request") + 1]) : {}
     let settled: Reply | undefined
     const settle = () => {
       if (!settled) {
@@ -1580,7 +1580,7 @@ describe("claims and consolidation", () => {
         const page = await vfs.run("vfs_inspect", { source: "history", session: "root", unit: "unit-a", after: 3, limit: 10 }, analyst)
         expect(page.content).toBe("page")
         const [call] = vfs.calls.filter((c) => c.kind === "vfs" && c.command === "history")
-        expect(call.argv.slice(3)).toEqual(["--workspace", WORKSPACE, "--state", expect.any(String), "--session", "root", "--unit", "unit-a", "--after", "3", "--limit", "10"])
+        expect(call.argv.slice(3)).toEqual(["--workspace", WORKSPACE, "--session", "root", "--unit", "unit-a", "--after", "3", "--limit", "10"])
         expect(call.options).toMatchObject({ stdin: "ignore" })
       } finally { await vfs.stop() }
     })
