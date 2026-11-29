@@ -278,13 +278,16 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 	flags := flag.NewFlagSet("dispatch", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	workspace := flags.String("workspace", "", "workspace")
-	state := flags.String("state", "", "private state")
+	state := flags.String("state", "", stateFlagUsage)
 	raw := flags.String("request", "", "harness JSON request")
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
-	if *workspace == "" || *state == "" || flags.NArg() != 0 {
-		return errors.New("dispatch: --workspace --state --request required")
+	if *workspace == "" || *raw == "" || flags.NArg() != 0 {
+		return errors.New("dispatch: --workspace --request required")
+	}
+	if *state, err = resolveStateDir(*workspace, *state); err != nil {
+		return err
 	}
 	var req coordinationRequest
 	if e := json.Unmarshal([]byte(*raw), &req); e != nil {

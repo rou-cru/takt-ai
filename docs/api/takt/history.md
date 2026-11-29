@@ -15,7 +15,7 @@ Package history keeps the execution history: the append\-only, totally ordered r
 - [func GlobalStateDir\(\) \(string, error\)](<#GlobalStateDir>)
 - [func LaneUnit\(cycle, role string\) \(unit, agent string\)](<#LaneUnit>)
 - [func RegisterStateDirs\(dirs ...string\) \(err error\)](<#RegisterStateDirs>)
-- [func StateDir\(workspace string\) string](<#StateDir>)
+- [func StateDir\(workspace string\) \(string, error\)](<#StateDir>)
 - [func StateDirs\(\) \(\[\]string, error\)](<#StateDirs>)
 - [func UnitKey\(session, unit string\) string](<#UnitKey>)
 - [func ValidateUnitName\(name string\) error](<#ValidateUnitName>)
@@ -228,10 +228,10 @@ RegisterStateDirs adds the absolute dirs the registry does not list yet. Concurr
 ## func StateDir
 
 ```go
-func StateDir(workspace string) string
+func StateDir(workspace string) (string, error)
 ```
 
-StateDir is the private state directory of a workspace, shared by the VFS store and the execution history.
+StateDir is the private state directory of a workspace, shared by the VFS store and the execution history, located outside the workspace tree.
 
 <a name="StateDirs"></a>
 ## func StateDirs

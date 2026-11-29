@@ -1,5 +1,6 @@
 // The Go coordinator supplies private projection paths, never model arguments.
 import { SandboxManager, getDefaultWritePaths } from '@anthropic-ai/sandbox-runtime';
+import { execFileSync } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 
 // QUOTED_QUOTE closes a single-quoted shell word, emits a literal quote and reopens it.
@@ -46,16 +47,41 @@ function restrictNetwork(allowedDomains) {
   return restart;
 }
 
-export async function wrap(command, { writable, scratch, protectedPaths = [], privatePaths = [], unreadablePaths = [], readablePaths = [], allowedDomains, callID }) {
+let bwrapProbe;
+
+function verifyBubblewrap() {
+  if (process.platform !== 'linux') return;
+  if (bwrapProbe === undefined) {
+    try {
+      execFileSync('bwrap', ['--ro-bind', '/', '/', '/bin/true'], { stdio: 'ignore' });
+      bwrapProbe = null;
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      bwrapProbe = new Error(`Takt sandbox: bubblewrap cannot create user namespaces under this runtime profile (${detail}); set TAKT_SANDBOX_MODE=host-isolated when process/network isolation is provided by the host`);
+    }
+  }
+  if (bwrapProbe) throw bwrapProbe;
+}
+
+export async function wrap(command, { writable, scratch, protectedPaths = [], privatePaths = [], unreadablePaths = [], readablePaths = [], allowedDomains, callID, mode = 'bubblewrap' }) {
+  if (mode !== 'bubblewrap' && mode !== 'host-isolated') {
+    throw new Error(`Takt sandbox: unsupported sandbox mode ${String(mode)}`);
+  }
+  if (!callID || !scratch || !writable?.length || !(protectedPaths.length || privatePaths.length) ||
+      [...writable, scratch, ...protectedPaths, ...privatePaths, ...unreadablePaths, ...readablePaths].some(p => !isAbsolute(p) || /[*?[\]]/.test(p))) {
+    throw new Error('Takt sandbox: explicit absolute literal paths and call ID required');
+  }
+  if (mode === 'host-isolated') {
+    // Process/network isolation is delegated to the host perimeter (PR-HAR-10);
+    // VFS projection, scratch TMPDIR, env scrubbing, and process-group supervision remain active.
+    return `export TMPDIR=${quote(scratch)}; ${command}`;
+  }
   if (!['darwin', 'linux'].includes(process.platform) || !['arm64', 'x64'].includes(process.arch)) {
     throw new Error('Takt sandbox: unsupported target; no direct-shell fallback');
   }
   const deps = await SandboxManager.checkDependenciesAsync();
   if (deps.errors.length) throw new Error(`Takt sandbox dependencies: ${deps.errors.join(', ')}`);
-  if (!callID || !scratch || !writable?.length || !(protectedPaths.length || privatePaths.length) ||
-      [...writable, scratch, ...protectedPaths, ...privatePaths, ...unreadablePaths, ...readablePaths].some(p => !isAbsolute(p) || /[*?[\]]/.test(p))) {
-    throw new Error('Takt sandbox: explicit absolute literal paths and call ID required');
-  }
+  verifyBubblewrap();
   // SRT grants shared temp/log directories by default. They are NOT private
   // scratch and must be carved out explicitly. Device stdio is retained.
   if (allowedDomains !== undefined) await restrictNetwork(allowedDomains);

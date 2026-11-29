@@ -395,7 +395,7 @@ StopOwner asks the owner of dir to stop through its own socket and waits, bounde
 func WorkspaceKey(ctx context.Context, dir string) string
 ```
 
-WorkspaceKey is the single definition of the workspace key of dir: the git origin's repository name, else the repository top level's name, else the directory's name, normalized.
+WorkspaceKey is the single definition of the workspace key of dir: the git origin's owner/repository path \(so identically named repositories across organizations stay distinct\), else the repository top level's name, else the directory's name, normalized.
 
 <a name="AdapterOptions"></a>
 ## type AdapterOptions

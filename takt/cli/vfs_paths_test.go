@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -40,7 +41,7 @@ func TestVFSOfflineValidation(t *testing.T) {
 		args []string
 		want string
 	}{
-		"missing state":       {[]string{"vfs", "journal", "--workspace", "w"}, "--workspace and --state are required"},
+		"missing workspace":   {[]string{"vfs", "journal", "--state", "s"}, "--workspace is required"},
 		"positional argument": {with("extra"), "no positional arguments"},
 		"zero limit":          {with("--limit", "0"), "--limit between 1 and"},
 		"oversized limit":     {with("--limit", strconv.Itoa(vfs.MaxJournalPageSize+1)), "--limit between 1 and"},
@@ -59,6 +60,25 @@ func TestVFSOfflineRequiresExistingStore(t *testing.T) {
 	requireRefusal(t, s.run("vfs", "journal", "--workspace", s.root, "--state", s.state), "existing store required")
 	if _, err := os.Stat(s.state); err == nil {
 		t.Fatal("a refused offline command created the state directory")
+	}
+}
+
+// TestVFSStateDefaultsToTheWorkspaceStateDir verifies a command run without
+// --state uses the private state directory history.StateDir defines for its
+// workspace, the one the plugins rely on.
+func TestVFSStateDefaultsToTheWorkspaceStateDir(t *testing.T) {
+	s := newSession(t, buildTaktAI(t))
+	stateRoot := t.TempDir()
+	t.Setenv(model.EnvStateDir, stateRoot)
+	s.env = append(s.env, model.EnvStateDir+"="+stateRoot)
+	state, err := history.StateDir(s.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.state = state
+	newStore(t, s)
+	if res := s.run("vfs", "journal", "--workspace", s.root); res.code != 0 {
+		t.Fatalf("journal without --state = %+v; want the store at %s", res, state)
 	}
 }
 
@@ -82,7 +102,7 @@ func TestVFSOperationRequestValidation(t *testing.T) {
 		payload string
 		want    string
 	}{
-		"missing workspace": {[]string{"op", "--state", s.state}, valid, "--workspace and --state are required"},
+		"missing workspace": {[]string{"op", "--state", s.state}, valid, "--workspace is required"},
 		"positional":        {[]string{"op", "--workspace", s.root, "--state", s.state, "x"}, valid, "no positional arguments"},
 		"unknown flag":      {[]string{"op", "--nope"}, valid, "flag provided but not defined"},
 		"malformed json":    {[]string{"op", "--workspace", s.root, "--state", s.state}, "{", "invalid request"},

@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {realpathSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {Readable} from 'node:stream'
 import {mkdir,writeFile,readFile,rm} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import plugin from './takt-vfs.ts'
-const bin=process.argv[2], workspace=resolve('workspace'),state=resolve('workspace/.takt-ai/vfs')
+const bin=process.argv[2], workspace=resolve('workspace'), stateRoot=resolve('takt-state')
+process.env.TAKT_STATE_DIR=stateRoot
 await mkdir(workspace,{recursive:true});await mkdir(process.env.HOME,{recursive:true})
+const wsHash=createHash('sha256').update(realpathSync(workspace)).digest('hex').slice(0,16)
+const wsStateRoot=resolve(stateRoot,'workspaces',wsHash), state=resolve(wsStateRoot,'vfs')
 const sleep=ms=>new Promise(r=>setTimeout(r,ms))
 const sessionNotFound=()=>Object.assign(new Error('session not found'),{_tag:'SessionNotFoundError'})
-const call=(verb,request)=>JSON.parse(execFileSync(bin,[...verb,'--workspace',workspace,'--state',state,'--request',JSON.stringify(request)],{env:process.env,encoding:'utf8'}))
+const call=(verb,request)=>JSON.parse(execFileSync(bin,[...verb,'--workspace',workspace,'--request',JSON.stringify(request)],{env:process.env,encoding:'utf8'}))
 const db=resolve(state,'vfs.sqlite')
 // One short-lived handle per access: the CLI under test writes the same file.
 const withDB=f=>{const d=new DatabaseSync(db,{timeout:10000});try{return f(d)}finally{d.close()}}
@@ -114,7 +119,7 @@ try {
  // Telemetry failure does not block repair or weaken VFS. Every decision still
  // uses the separate authoritative store and history.
  // An ingest still in flight may recreate the store between the two calls.
- const store=resolve(workspace,'.takt-ai/events.db')
+ const store=resolve(wsStateRoot,'events.db')
  for(let i=0;;i++){
   await rm(store,{recursive:true,force:true})
   try{await mkdir(store);break}catch(e){

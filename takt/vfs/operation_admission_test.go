@@ -57,6 +57,9 @@ func ident(agent, unit, specialist string) vfs.Identity {
 // newStore opens a store over a fresh workspace and returns it with both directories.
 func newStore(t *testing.T) (f *vfs.FS, root, state string) {
 	t.Helper()
+	if os.Getenv(model.EnvStateDir) == "" {
+		t.Setenv(model.EnvStateDir, filepath.Join(t.TempDir(), "state-root"))
+	}
 	root = t.TempDir()
 	state = filepath.Join(t.TempDir(), "private")
 	f, err := vfs.Open(root, state)
@@ -1143,7 +1146,12 @@ func TestWorkspaceLocalStoreIsPrivate(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	state := filepath.Join(root, ".takt-ai", "vfs")
+	stateRoot := t.TempDir()
+	t.Setenv(model.EnvStateDir, stateRoot)
+	if _, err := vfs.Open(root, filepath.Join(root, ".takt-ai", "vfs")); err == nil || !strings.Contains(err.Error(), "outside workspace") {
+		t.Fatalf("vfs.Open inside workspace = %v; want outside workspace error", err)
+	}
+	state := filepath.Join(stateRoot, "local", "vfs")
 	f, err := vfs.Open(root, state)
 	if err != nil {
 		t.Fatal(err)

@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	// modernc.org/sqlite registers the "sqlite" database/sql driver via init.
 	_ "modernc.org/sqlite"
 )
@@ -391,9 +392,13 @@ func Open(stateDir string) (*History, error) {
 }
 
 // StateDir is the private state directory of a workspace, shared by the VFS
-// store and the execution history.
-func StateDir(workspace string) string {
-	return filepath.Join(workspace, workspaceStateDir, vfsStateDir)
+// store and the execution history, located outside the workspace tree.
+func StateDir(workspace string) (string, error) {
+	root, err := model.WorkspaceStateRoot(workspace)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, vfsStateDir), nil
 }
 
 // stateDirsFile lists, one per line, every directory holding Takt state that

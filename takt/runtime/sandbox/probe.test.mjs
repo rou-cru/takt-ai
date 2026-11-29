@@ -222,3 +222,36 @@ test('network is restricted only when an allowlist is configured', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('host-isolated mode skips OS sandbox and invalid modes fail closed', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'takt-mode-')));
+  try {
+    const scratch = join(root, 'scratch');
+    const workspace = join(root, 'workspace');
+    for (const p of [scratch, workspace]) await mkdir(p);
+    const wrapped = await wrap('printf ok', {
+      writable: [scratch],
+      scratch,
+      protectedPaths: [workspace],
+      callID: 'mode-1',
+      mode: 'host-isolated',
+    });
+    assert.ok(wrapped.startsWith(`export TMPDIR=${quote(scratch)}`), wrapped);
+    assert.ok(wrapped.endsWith('printf ok'), wrapped);
+    assert.ok(!wrapped.includes('bwrap') && !wrapped.includes('sandbox-exec'), wrapped);
+    const run = spawnSync('/bin/sh', ['-c', wrapped], {
+      cwd: workspace,
+      encoding: 'utf8',
+      timeout: 15000,
+      env: { PATH: process.env.PATH, HOME: scratch },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, 'ok');
+    await assert.rejects(
+      () => wrap('printf ok', { writable: [scratch], scratch, protectedPaths: [workspace], callID: 'mode-2', mode: 'unrestricted' }),
+      /unsupported sandbox mode/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

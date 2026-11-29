@@ -5,7 +5,8 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { request } from 'node:http'
 import plugin from './takt-vfs.ts'
-const workspace=resolve('workspace'),state=resolve('workspace/.takt-ai/vfs'),bin=process.argv[2]
+const workspace=resolve('workspace'),stateRoot=resolve('takt-state'),bin=process.argv[2]
+process.env.TAKT_STATE_DIR=stateRoot
 await mkdir(workspace,{recursive:true}); await mkdir(process.env.HOME,{recursive:true})
 globalThis.Bun={spawn(argv,opts){
  if(argv[1]==='codegraph')return {stdout:'',stderr:'',exited:Promise.resolve(0)}
@@ -29,7 +30,7 @@ async function recordResult(title){
  const res=await memoryCall('/crew','record',{nature:'observation',scope:'workspace',title,content:'All four staged authors checked',evidence:'Read all staged files'},{'ai.opencode/sessionID':'judge'})
  return Number(res.content[0].text.replace('Recorded #',''))
 }
-const history=r=>JSON.parse(execFileSync(bin,['dispatch','--workspace',workspace,'--state',state,'--request',JSON.stringify(r)],{env:process.env,encoding:'utf8'}))
+const history=r=>JSON.parse(execFileSync(bin,['dispatch','--workspace',workspace,'--request',JSON.stringify(r)],{env:process.env,encoding:'utf8'}))
 const sessions=new Map(),hostMessages=new Map(),idleSessions=new Set(),idleWaiters=new Map()
 const markIdle=child=>{
  idleSessions.add(child)

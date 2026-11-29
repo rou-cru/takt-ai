@@ -147,7 +147,7 @@ func TestDispatchRejectsBadInvocations(t *testing.T) {
 		args []string
 		want string
 	}{
-		"missing flags":  {[]string{"--workspace", s.root}, "--workspace --state --request required"},
+		"missing flags":  {[]string{"--workspace", s.root}, "--workspace --request required"},
 		"unknown flag":   {[]string{"--nope"}, "flag provided but not defined"},
 		"malformed json": {[]string{"--workspace", s.root, "--state", s.state, "--request", "{"}, "unexpected end of JSON"},
 		"unknown action": {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"bogus"}`}, "GC cycle action"},

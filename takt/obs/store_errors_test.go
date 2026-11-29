@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
@@ -28,19 +29,31 @@ const (
 )
 
 func TestStorePathIsAbsoluteInStateDir(t *testing.T) {
+	stateRoot := t.TempDir()
+	t.Setenv(model.EnvStateDir, stateRoot)
 	rel, err := obs.StorePath("some/workspace")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !filepath.IsAbs(rel) || !strings.HasSuffix(rel, filepath.Join("some", "workspace", obs.StateDirName, "events.db")) {
-		t.Fatalf("StorePath = %q; want an absolute path ending in the state dir", rel)
+	wantPrefix := filepath.Join(stateRoot, "workspaces") + string(filepath.Separator)
+	if !filepath.IsAbs(rel) || !strings.HasPrefix(rel, wantPrefix) || filepath.Base(rel) != obs.StoreFileName {
+		t.Fatalf("StorePath = %q; want an absolute path under %q ending in %q", rel, wantPrefix, obs.StoreFileName)
 	}
 }
 
 func TestOpenStoreFailsWhenStateDirCannotBeCreated(t *testing.T) {
+	t.Setenv(model.EnvStateDir, t.TempDir())
 	ws := t.TempDir()
+	path, err := obs.StorePath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Dir(path)
+	if err := os.MkdirAll(filepath.Dir(stateDir), obs.PrivateTelemetryDirectoryMode); err != nil {
+		t.Fatal(err)
+	}
 	// A regular file where the state directory must live.
-	if err := os.WriteFile(filepath.Join(ws, obs.StateDirName), []byte("x"), obs.PrivateTelemetryFileMode); err != nil {
+	if err := os.WriteFile(stateDir, []byte("x"), obs.PrivateTelemetryFileMode); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := obs.OpenStore(ws); err == nil {
@@ -50,6 +63,7 @@ func TestOpenStoreFailsWhenStateDirCannotBeCreated(t *testing.T) {
 }
 
 func TestOpenStoreFailsWhenDatabaseFileCannotBeOpened(t *testing.T) {
+	t.Setenv(model.EnvStateDir, t.TempDir())
 	ws := t.TempDir()
 	path, err := obs.StorePath(ws)
 	if err != nil {
@@ -66,6 +80,7 @@ func TestOpenStoreFailsWhenDatabaseFileCannotBeOpened(t *testing.T) {
 }
 
 func TestOpenStoreRejectsForeignDatabaseFile(t *testing.T) {
+	t.Setenv(model.EnvStateDir, t.TempDir())
 	ws := t.TempDir()
 	path, err := obs.StorePath(ws)
 	if err != nil {
@@ -188,6 +203,7 @@ func TestStoreReadsFailOnCorruptAttributes(t *testing.T) {
 }
 
 func TestStoreOperationsFailAfterClose(t *testing.T) {
+	t.Setenv(model.EnvStateDir, t.TempDir())
 	s, err := obs.OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -227,6 +243,7 @@ func TestOpenStoreRefusesUnsafeExistingFiles(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Setenv(model.EnvStateDir, t.TempDir())
 			ws := t.TempDir()
 			path, _ := obs.StorePath(ws)
 			if err := os.MkdirAll(filepath.Dir(path), obs.PrivateTelemetryDirectoryMode); err != nil {
@@ -244,8 +261,17 @@ func TestOpenStoreRefusesUnsafeExistingFiles(t *testing.T) {
 }
 
 func TestOpenStoreRefusesSymlinkedStateDir(t *testing.T) {
+	t.Setenv(model.EnvStateDir, t.TempDir())
 	ws := t.TempDir()
-	if err := os.Symlink(t.TempDir(), filepath.Join(ws, obs.StateDirName)); err != nil {
+	path, err := obs.StorePath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stateDir := filepath.Dir(path)
+	if err := os.MkdirAll(filepath.Dir(stateDir), obs.PrivateTelemetryDirectoryMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), stateDir); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := obs.OpenStore(ws); !errors.Is(err, obs.ErrUnsafeStore) {
@@ -257,9 +283,14 @@ func TestOpenStoreRefusesSymlinkedStateDir(t *testing.T) {
 }
 
 func TestOpenStoreRefusesWritableStateDir(t *testing.T) {
+	t.Setenv(model.EnvStateDir, t.TempDir())
 	ws := t.TempDir()
-	dir := filepath.Join(ws, obs.StateDirName)
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	path, err := obs.StorePath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(dir, 0o777); err != nil {
@@ -273,16 +304,18 @@ func TestOpenStoreRefusesWritableStateDir(t *testing.T) {
 	}
 }
 
-// TestOpenStoreTreatsQueryCharactersAsPath checks that a workspace name is a
-// filename, never connection options for the SQLite driver.
+// TestOpenStoreTreatsQueryCharactersAsPath checks that a state dir or workspace
+// name is a filename, never connection options for the SQLite driver.
 func TestOpenStoreTreatsQueryCharactersAsPath(t *testing.T) {
-	ws := filepath.Join(t.TempDir(), "ws?_pragma=user_version(7)")
+	base := t.TempDir()
+	t.Setenv(model.EnvStateDir, filepath.Join(base, "state?_pragma=user_version(7)"))
+	ws := filepath.Join(base, "ws?_pragma=user_version(7)")
 	openStore(t, ws)
 	path, _ := obs.StorePath(ws)
 	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("store not created at the workspace path: %v", err)
+		t.Fatalf("store not created at the state path: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(ws), "ws")); err == nil {
+	if _, err := os.Stat(filepath.Join(base, "state")); err == nil {
 		t.Fatal("the driver opened a truncated path")
 	}
 }

@@ -128,8 +128,9 @@ describe("DAG route view", () => {
     expect(frame).not.toContain("projection")
     expect(spawned[0]).toEqual([
       "__TAKT_AI_BINARY__", "dag", "status", "--workspace", "/workspace",
-      "--state", "/workspace/.takt-ai/vfs", "--session", "root", "--format", "json",
+      "--state", expect.stringMatching(/\/workspaces\/[0-9a-f]{16}\/vfs$/), "--session", "root", "--format", "json",
     ] as never)
+    expect(spawned[0][5]).not.toStartWith("/workspace/")
   })
 
   test("a failing query with nothing to keep leaves the DAG unavailable and says why", async () => {
@@ -213,9 +214,10 @@ describe("/takt-abort", () => {
       abort!.run()
       await until(() => dag.synthetics.length > 0)
       expect(dag.spawned).toEqual([[
-        "__TAKT_AI_BINARY__", "dispatch", "--workspace", "/workspace", "--state", "/workspace/.takt-ai/vfs",
+        "__TAKT_AI_BINARY__", "dispatch", "--workspace", "/workspace", "--state", expect.stringMatching(/\/workspaces\/[0-9a-f]{16}\/vfs$/),
         "--request", JSON.stringify({ action: "abort_switch", child: "child", evidence: "the user ran /takt-abort", origin: "user" }),
       ]])
+      expect(dag.spawned[0][5]).not.toStartWith("/workspace/")
       expect(dag.interrupts).toEqual(["child"])
       expect(dag.synthetics).toEqual([{ sessionID: "root", text: aborted.notice }])
       expect(dag.toasts.at(-1)?.variant).toBe("success")

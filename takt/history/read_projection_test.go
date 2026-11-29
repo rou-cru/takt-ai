@@ -8,11 +8,27 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 )
 
 func TestStateDirIsThePrivateVFSDirectory(t *testing.T) {
-	if got, want := history.StateDir("ws"), filepath.Join("ws", ".takt-ai", "vfs"); got != want {
+	stateRoot := t.TempDir()
+	t.Setenv(model.EnvStateDir, stateRoot)
+	ws := filepath.Join(t.TempDir(), "ws")
+	got, err := history.StateDir(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRoot, err := model.WorkspaceStateRoot(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(wantRoot, "vfs")
+	if got != want {
 		t.Fatalf("StateDir = %q, want %q", got, want)
+	}
+	if rel, err := filepath.Rel(ws, got); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		t.Fatalf("StateDir %q must reside outside workspace %q", got, ws)
 	}
 }
 

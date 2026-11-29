@@ -38,7 +38,7 @@ import (
 const continuityWait = 5 * time.Second
 
 // usageDag lists valid dag commands so callers can recover after a mistake.
-const usageDag = "usage: takt-ai dag status --workspace <dir> --state <private-dir> [--session <root-session>] --format json"
+const usageDag = "usage: takt-ai dag status --workspace <dir> [--state <private-dir>] [--session <root-session>] --format json"
 
 // runDag serves the read-only DAG snapshot; it never selects, admits or
 // mutates work (PRD_DAG_TUI.md §2).
@@ -48,13 +48,8 @@ func runDag(args []string, stdout, stderr io.Writer) error {
 	}
 	flags := flag.NewFlagSet("dag status", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	// dispatch/vfs/gc all take --workspace and --state as two independent,
-	// caller-managed paths (the private state directory is not derived from
-	// the workspace path anywhere in this codebase); dag status reuses that
-	// same pair instead of inventing a fixed "state lives under workspace"
-	// convention the rest of the CLI does not follow.
 	workspace := flags.String("workspace", "", "workspace governed by the execution history")
-	state := flags.String("state", "", "private state directory holding the execution history")
+	state := flags.String("state", "", stateFlagUsage)
 	// The state directory is per workspace, so its history spans every session
 	// that ever worked there; --session narrows the projection to the one
 	// root session the caller is showing.
@@ -63,8 +58,8 @@ func runDag(args []string, stdout, stderr io.Writer) error {
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *workspace == "" || *state == "" {
-		return errors.New("dag: --workspace and --state are required; no positional arguments")
+	if flags.NArg() != 0 || *workspace == "" {
+		return errors.New("dag: --workspace is required; no positional arguments")
 	}
 	if *format != "json" {
 		return fmt.Errorf("dag: unsupported --format %q (only json)", *format)
@@ -76,7 +71,7 @@ func runDag(args []string, stdout, stderr io.Writer) error {
 		// process's combined stdout+stderr to parse as JSON, so a read
 		// failure here still writes one clean JSON value and exits 0, rather
 		// than the nonzero-exit/stderr-message convention the rest of this
-		// CLI uses for a caller's usage mistake. A missing --workspace/--state
+		// CLI uses for a caller's usage mistake. A missing --workspace
 		// flag above is still a hard usage error: that is a caller mistake,
 		// not a control-plane read failure.
 		return json.NewEncoder(stdout).Encode(map[string]string{"capture": history.CaptureUnavailable})
@@ -90,6 +85,9 @@ func runDag(args []string, stdout, stderr io.Writer) error {
 func readSnapshot(workspace, state, session string) (snap history.Snapshot, err error) {
 	if info, statErr := os.Stat(workspace); statErr != nil || !info.IsDir() {
 		return history.Snapshot{}, fmt.Errorf("dag: workspace %q is not an existing directory", workspace)
+	}
+	if state, err = resolveStateDir(workspace, state); err != nil {
+		return history.Snapshot{}, err
 	}
 	if _, statErr := os.Stat(filepath.Join(state, "history.sqlite")); statErr != nil {
 		return history.Snapshot{}, fmt.Errorf("dag: existing execution history required: %w", statErr)
