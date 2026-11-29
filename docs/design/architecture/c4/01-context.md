@@ -13,7 +13,7 @@ Takt AI sits between the developer's workspace and OpenCode v2. It installs and 
 | GitHub Releases | Source of the `takt-ai` release archives. | `install.sh` |
 | Homebrew tap | Ships the `takt-ai` cask. | `.goreleaser.yaml` |
 | GHCR / Docker Hub | Ship the workspace image and, on GHCR, the Helm chart. | `.github/workflows/release.yml` |
-| npm registry | Source of the CodeGraph package and the sandbox runtime (`@anthropic-ai/sandbox-runtime`) that Takt installs. | `takt/codegraph/acquire.go`, `takt/agents/opencode/components.go` |
+| npm registry | Source of the CodeGraph package that Takt installs. | `takt/codegraph/acquire.go` |
 | Takt Memory | Independent `takt-ai memory serve` process; sole owner of the memory store. Crew and external clients reach the same tools through MCP over a private Unix socket. | `takt/memory/serve.go`, `takt/memory/server.go`, `takt/memory/adapter.go` |
 | CodeGraph | MCP code index configured in OpenCode; Takt acquires the package when needed. | `takt/codegraph/acquire.go`, `takt/verify/config.go` |
 | External MCP clients | Use `takt-ai memory mcp [--workspace <dir>]` without OpenCode; the adapter supplies an external session identity. | `takt/memory/adapter.go` |

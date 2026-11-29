@@ -16,7 +16,6 @@ Two `.takt-ai` directories: `<workspace>/.takt-ai` holds per-workspace state; `$
 | `$HOME/.takt-ai/memory/memory.sock` and `serve.lock` | Unix socket, lock file | memory service | Private local MCP transport and single-owner process lock; not a second memory store. | `takt/memory/serve.go` |
 | `$HOME/.takt-ai/models/` | Verified model assets | memory/embed | Local semantic model; derived vectors can be rebuilt without replacing canonical entries. | `takt/memory/embed/manifest.go`, `takt/memory/embedding.go` |
 | `$HOME/.takt-ai/codegraph/` | npm prefix | codegraph | Managed CodeGraph copy acquired by Takt. | `takt/codegraph/acquire.go` |
-| `~/.config/opencode/plugins/node_modules/` | npm prefix | agents/opencode | Sandbox runtime dependency of the sandbox adapter. | `takt/agents/opencode/components.go` |
 
 ## Stores Takt reads but does not own
 
