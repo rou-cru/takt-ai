@@ -98,13 +98,14 @@ type StoredAction struct {
 	Record    ControlRecord
 }
 
-// StorePath returns where a workspace keeps its event database, the only location the store ever uses.
+// StorePath returns where a workspace keeps its event database, outside the
+// workspace tree, the only location the store ever uses.
 func StorePath(workspace string) (string, error) {
-	abs, err := filepath.Abs(workspace)
+	root, err := model.WorkspaceStateRoot(workspace)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(abs, StateDirName, StoreFileName), nil
+	return filepath.Join(root, StoreFileName), nil
 }
 
 // ErrUnsafeStore reports a telemetry path that is not a private regular file in

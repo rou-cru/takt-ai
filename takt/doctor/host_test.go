@@ -84,6 +84,8 @@ func newHostWithoutMemory(t *testing.T) *host {
 	t.Helper()
 	h := &host{t: t, home: t.TempDir(), bin: t.TempDir(), workspace: t.TempDir(), memoryDir: testutil.MemoryDir(t)}
 	t.Setenv("HOME", h.home)
+	t.Setenv("TAKT_STATE_DIR", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("PATH", h.bin)
 	t.Chdir(h.workspace)
 

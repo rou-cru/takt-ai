@@ -199,6 +199,7 @@ func TestPublishProblemRateEvent_Succeeds(t *testing.T) {
 	// A problem-rate envelope carries the raw count and recorded-work
 	// denominator beside the rate (PR-MNT-9, PR-MNT-11); the bus validates
 	// them as the event class's required attributes.
+	t.Setenv("TAKT_STATE_DIR", t.TempDir())
 	store, err := obs.OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatalf("OpenStore: %v", err)

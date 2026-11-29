@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { dirname } from "node:path"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { dirname, join } from "node:path"
 import type { OpenCodeEvent } from "@opencode/client"
 import { Schema } from "effect"
 import vfsPlugin, { modelName, withoutIdentity, STREAM_INACTIVITY_MS } from "./takt-vfs"
@@ -1797,7 +1798,7 @@ describe("claims and consolidation", () => {
 describe("shell admission", () => {
   const command = "echo it's"
   const shellEvent = (extra: HookEvent = {}) => ({ tool: "shell", input: { command }, sessionID: "dispatch", id: "s1", agent: "dev", ...extra })
-  const wrapperCommand = String.raw`exec /bin/sh -c 'supervised(wrapped:echo it'\''s|/private/tmp/confirm)'`
+  const wrapperCommand = String.raw`/bin/sh -c 'supervised(wrapped:echo it'\''s|/private/tmp/confirm)'`
   const toolSource = (id: string) => ({ type: "tool", messageID: "m1", id })
   const importOk = (call: { command: string }) => call.command === "shell-prepare" ? shellReply({ capture: true }) : call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5" }) : undefined
   // admit runs execute.before and returns the command the host will execute: the
@@ -1829,7 +1830,8 @@ describe("shell admission", () => {
       expect(wrapper).toContain(`cd '/elsewhere' || exit ${SHELL_NOT_ADMITTED}`)
       // The adapter sets TMPDIR inside the sandbox; the wrapper's would be overridden.
       expect(wrapper).not.toContain("export TMPDIR")
-      expect(wrapper).toContain("export HOME='/private/tmp/scratch'")
+      expect(wrapper).toContain("exec env -i ")
+      expect(wrapper).toContain("'HOME=/private/tmp/scratch'")
       expect(wrapped).toEqual([expect.objectContaining({ scratch: "/private/tmp/scratch", unreadablePaths: ["/private/tmp"], readablePaths: ["/private/tmp/scratch"] })])
       expect(wrapper).toContain(wrapperCommand)
 
@@ -1860,7 +1862,9 @@ describe("shell admission", () => {
       const [prepare] = vfs.requests("vfs", "shell-prepare")
       const created: HookEvent = { command: marked }
       await vfs.fire(vfs.shell, "create.before", created)
-      expect(readFileSync(String(created.shell), "utf8")).not.toContain("export HOME")
+      const wrapper = readFileSync(String(created.shell), "utf8")
+      expect(wrapper).toContain("exec env -i ")
+      expect(wrapper).not.toContain("'HOME=/private/tmp/scratch'")
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(vfs.requests("vfs", "shell-complete")).toEqual([{ ipc_version: IPC_VERSION, session_id: "root", caller_session: "dispatch", caller_agent: "dev", call_id: prepare.call_id }])
     } finally { await vfs.stop() }
@@ -2138,6 +2142,65 @@ describe("shell admission", () => {
       expect(passes.map(({ command: text }) => String(text).includes("was not admitted"))).toEqual([false, false, true])
       expect(passes[0].command).toBe("pwd")
       expect(vfs.actions("vfs")).not.toContain("shell-prepare")
+    } finally { await vfs.stop() }
+  })
+
+  test("specialist shell wrapper scrubs credentials while keeping safe environment and forwarding sandboxMode", async () => {
+    const seen: Record<string, unknown>[] = []
+    const tempDir = mkdtempSync(join(tmpdir(), "takt-env-test-"))
+    const scratch = join(tempDir, "scratch")
+    const confirm = join(tempDir, "confirm")
+    const prevEnv = {
+      OPENCODE_PASSWORD: process.env.OPENCODE_PASSWORD,
+      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+      GH_TOKEN: process.env.GH_TOKEN,
+    }
+    process.env.OPENCODE_PASSWORD = "pw-secret-value"
+    process.env.ANTHROPIC_API_KEY = "sk-ant-secret-value"
+    process.env.OPENAI_API_KEY = "sk-openai-secret-value"
+    process.env.GH_TOKEN = "ghp-secret-value"
+    mock.module("./takt-sandbox.mjs", () => ({
+      wrap: (line: string, options: Record<string, unknown>) => {
+        seen.push(options)
+        return Promise.resolve(`export TMPDIR='${options.scratch}'; ${line}`)
+      },
+      supervise: (wrapped: string) => wrapped,
+    }))
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      respond: (call) => call.command === "shell-prepare" || call.command === "shell-continue"
+        ? shellReply({ cwd: tempDir, scratch, confirm, sandboxMode: "host-isolated" })
+        : undefined,
+    })
+    try {
+      const created: HookEvent = { command: await admit(vfs, shellEvent({ input: { command: "env" } })) }
+      await vfs.fire(vfs.shell, "create.before", created)
+      expect(seen[0]?.mode).toBe("host-isolated")
+      const out = execFileSync(String(created.shell), [], { encoding: "utf8" })
+      for (const secret of ["OPENCODE_PASSWORD", "pw-secret-value", "ANTHROPIC_API_KEY", "sk-ant-secret-value", "OPENAI_API_KEY", "sk-openai-secret-value", "GH_TOKEN", "ghp-secret-value"]) {
+        expect(out).not.toContain(secret)
+      }
+      expect(out).toContain(`HOME=${scratch}`)
+      expect(out).toContain(`TMPDIR=${scratch}`)
+      expect(out).toContain("PATH=")
+    } finally {
+      await vfs.stop()
+      rmSync(tempDir, { recursive: true, force: true })
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
+  test("an unsupported sandboxMode in shell-prepare refuses the command", async () => {
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      respond: (call) => call.command === "shell-prepare" ? shellReply({ sandboxMode: "unrestricted" }) : undefined,
+    })
+    try {
+      await expect(vfs.fire(vfs.tool, "execute.before", shellEvent())).rejects.toThrow("response omitted shell plan")
     } finally { await vfs.stop() }
   })
 })

@@ -11,7 +11,11 @@ const claimsCalls = []
 globalThis.Bun = {
   spawn(argv) {
     assert.equal(argv[0], "/test/takt-ai")
-    if (argv.includes("--state")) assert.equal(argv[argv.indexOf("--state") + 1], "/workspace/.takt-ai/vfs")
+    if (argv.includes("--state")) {
+      const stateArg = argv[argv.indexOf("--state") + 1]
+      assert.equal(stateArg.startsWith("/workspace/"), false)
+      assert.match(stateArg, /\/workspaces\/[0-9a-f]{16}\/vfs$/)
+    }
     const call = { argv }
     return {
       stdin: { write(json) { call.request = JSON.parse(json) }, end() {} },

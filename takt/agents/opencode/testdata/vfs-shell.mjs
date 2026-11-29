@@ -121,7 +121,7 @@ const script = wrapperOf(wrapped)
 assert.match(script, /takt-sandbox printf staged > data\.txt/, "the command must run inside the sandbox")
 assert.match(script, /supervised/, "the command must run supervised")
 assert.match(script, /cd '\/projection'/)
-assert.match(script, /export HOME='\/private\/shell\/scratch'/)
+assert.match(script, /exec env -i .*'HOME=\/private\/shell\/scratch'/)
 assert.equal((await evaluate("printf staged > data.txt")).effect, "allow", "a capturable mutation must not need approval")
 // Every path the wrapper received came from the coordinator, none from the model.
 assert.deepEqual(globalThis.__taktWrap.at(-1).options.writable, ["/projection/data.txt"])
@@ -143,7 +143,8 @@ plan = { decision: "allow", reason: "inspection: grep -rn todo .", cwd: "/worksp
 await before("grep -rn todo .")
 const inspected = await create("grep -rn todo .")
 assert.match(wrapperOf(inspected), /cd '\/workspace'/)
-assert.doesNotMatch(wrapperOf(inspected), /export HOME=/, "inspection keeps the real home")
+assert.match(wrapperOf(inspected), /exec env -i /)
+assert.doesNotMatch(wrapperOf(inspected), /'HOME=\/private\/shell\/scratch'/, "inspection keeps the real home")
 assert.equal((await evaluate("grep -rn todo .")).effect, "allow")
 await finish()
 

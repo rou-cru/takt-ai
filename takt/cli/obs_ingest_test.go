@@ -65,6 +65,7 @@ func obsEvents(t *testing.T, workspace, session string) []obs.StoredEvent {
 }
 
 func TestObsIngestPersistsAndKeepsOrderAcrossInvocations(t *testing.T) {
+	t.Setenv("TAKT_STATE_DIR", t.TempDir())
 	bin := buildTaktAI(t)
 	ws := t.TempDir()
 	first, err := obsIngest(t, bin, ws, `{"ipc_version":1,"session_id":"s1","work_unit_id":"u1","attempt_id":"a1","agent":"orch","source":"takt.orchestration","event_class":"dispatch","attributes":{"decision":"dispatch","specialist":"dev","parallelism":2}}`)
@@ -93,6 +94,7 @@ func TestObsIngestPersistsAndKeepsOrderAcrossInvocations(t *testing.T) {
 }
 
 func TestObsIngestRejectsInvalidWithoutWriting(t *testing.T) {
+	t.Setenv("TAKT_STATE_DIR", t.TempDir())
 	bin := buildTaktAI(t)
 	ws := t.TempDir()
 	base := func(class, source, attrs string) string {
@@ -128,6 +130,7 @@ func TestObsIngestRejectsInvalidWithoutWriting(t *testing.T) {
 }
 
 func TestObsIngestAcceptsStreamLivenessOnlyWithAKnownState(t *testing.T) {
+	t.Setenv("TAKT_STATE_DIR", t.TempDir())
 	ws, bin := t.TempDir(), buildTaktAI(t)
 	payload := func(state string) string {
 		return `{"ipc_version":1,"session_id":"s-liveness","agent":"harness","source":"takt.platform","event_class":"stream_liveness","attributes":{"stream":"child-1","state":"` + state + `"}}`

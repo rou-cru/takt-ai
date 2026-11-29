@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { request } from 'node:http'
 import plugin from './takt-vfs.ts'
-const workspace=resolve('workspace'),state=resolve('workspace/.takt-ai/vfs'),bin=process.argv[2]
+const workspace=resolve('workspace'),stateRoot=resolve('takt-state'),bin=process.argv[2]
+process.env.TAKT_STATE_DIR=stateRoot
 await mkdir(workspace,{recursive:true}); await mkdir(process.env.HOME,{recursive:true})
+const wsHash=createHash('sha256').update(realpathSync(workspace)).digest('hex').slice(0,16)
+const state=resolve(stateRoot,'workspaces',wsHash,'vfs')
 globalThis.Bun={spawn(argv,opts){
  if(argv[1]==='codegraph')return {stdout:'',stderr:'',exited:Promise.resolve(0)}
  const p=spawn(argv[0],argv.slice(1),{cwd:opts.cwd,env:process.env,detached:opts.detached,stdio:[opts.stdin==='ignore'?'ignore':'pipe','pipe','pipe']})

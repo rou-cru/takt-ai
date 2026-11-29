@@ -20,7 +20,10 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
 - [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
+- [func StateRoot\(\) \(string, error\)](<#StateRoot>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
+- [func WorkspacePathHash\(workspace string\) string](<#WorkspacePathHash>)
+- [func WorkspaceStateRoot\(workspace string\) \(string, error\)](<#WorkspaceStateRoot>)
 - [type ComponentID](<#ComponentID>)
 - [type GitPermissionRule](<#GitPermissionRule>)
   - [func GitPermissionRules\(role RoleClass\) \[\]GitPermissionRule](<#GitPermissionRules>)
@@ -116,6 +119,18 @@ const (
 )
 ```
 
+<a name="SandboxModeBubblewrap"></a>
+
+```go
+const (
+    // SandboxModeBubblewrap runs specialist shells inside bubblewrap.
+    SandboxModeBubblewrap = "bubblewrap"
+    // SandboxModeHostIsolated delegates process/network isolation to the host
+    // runtime while retaining VFS projection, command classification, and env scrubbing.
+    SandboxModeHostIsolated = "host-isolated"
+)
+```
+
 <a name="AgentOpenCode"></a>AgentOpenCode names the OpenCode adapter, the identifier install, inject and verify agree on.
 
 ```go
@@ -134,7 +149,19 @@ const CodegraphManagedPrefixKey = StateDirName + "/codegraph"
 const EnvSandboxAllowedDomains = "TAKT_SANDBOX_ALLOWED_DOMAINS"
 ```
 
-<a name="EventStoreFileName"></a>EventStoreFileName is the workspace event database filename under StateDirName.
+<a name="EnvSandboxMode"></a>EnvSandboxMode selects how specialist shells are isolated: "bubblewrap" \(default\) or "host\-isolated" when the host runtime denies user namespaces.
+
+```go
+const EnvSandboxMode = "TAKT_SANDBOX_MODE"
+```
+
+<a name="EnvStateDir"></a>EnvStateDir overrides the per\-user base directory for Takt's private workspace state \(VFS, execution history, and event stores\).
+
+```go
+const EnvStateDir = "TAKT_STATE_DIR"
+```
+
+<a name="EventStoreFileName"></a>EventStoreFileName is the workspace event database filename under the workspace state root.
 
 ```go
 const EventStoreFileName = "events.db"
@@ -250,6 +277,15 @@ func ReadOnlyGitSubcommands() []string
 
 ReadOnlyGitSubcommands returns the read\-only git subcommands.
 
+<a name="StateRoot"></a>
+## func StateRoot
+
+```go
+func StateRoot() (string, error)
+```
+
+StateRoot returns the base directory for Takt's private per\-workspace state, outside any workspace tree: TAKT\_STATE\_DIR when set, else $XDG\_STATE\_HOME/takt\-ai, else \~/.local/state/takt\-ai.
+
 <a name="ValidateRoleClass"></a>
 ## func ValidateRoleClass
 
@@ -258,6 +294,24 @@ func ValidateRoleClass(subject string, r RoleClass) error
 ```
 
 ValidateRoleClass fails fast on missing or unknown classes so bad configs surface before dispatch.
+
+<a name="WorkspacePathHash"></a>
+## func WorkspacePathHash
+
+```go
+func WorkspacePathHash(workspace string) string
+```
+
+WorkspacePathHash returns the deterministic 16\-hex\-character key derived from the canonical path of workspace.
+
+<a name="WorkspaceStateRoot"></a>
+## func WorkspaceStateRoot
+
+```go
+func WorkspaceStateRoot(workspace string) (string, error)
+```
+
+WorkspaceStateRoot returns the private state directory for workspace, outside the workspace tree itself, keyed by a truncated SHA\-256 of its canonical path.
 
 <a name="ComponentID"></a>
 ## type ComponentID

@@ -1291,6 +1291,9 @@ type ShellPlan struct {
     // AllowedDomains is the user's network allowlist for the sandbox; absent
     // leaves the network unrestricted.
     AllowedDomains []string `json:"allowedDomains,omitempty"`
+    // SandboxMode selects how specialist shells are isolated: "bubblewrap" or
+    // "host-isolated" (PR-HAR-10).
+    SandboxMode string `json:"sandboxMode,omitempty"`
     // Capture reports that the command's result must be imported as a VFS
     // transaction once it ends.
     Capture bool `json:"capture"`

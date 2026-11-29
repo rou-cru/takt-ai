@@ -21,10 +21,13 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
 func TestInspectStoreAbsentStoreIsNotCreated(t *testing.T) {
+	stateRoot := t.TempDir()
+	t.Setenv(model.EnvStateDir, stateRoot)
 	ws := t.TempDir()
 	health, err := obs.InspectStore(ws)
 	if err != nil {
@@ -35,6 +38,11 @@ func TestInspectStoreAbsentStoreIsNotCreated(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(ws, obs.StateDirName)); !os.IsNotExist(err) {
 		t.Errorf("inspecting created %s: stat error = %v", obs.StateDirName, err)
+	}
+	if path, err := obs.StorePath(ws); err == nil {
+		if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+			t.Errorf("inspecting created %s: stat error = %v", path, statErr)
+		}
 	}
 }
 
@@ -115,6 +123,7 @@ func TestInspectStoreRejectsUnusableStores(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(model.EnvStateDir, t.TempDir())
 			ws := t.TempDir()
 			path, err := obs.StorePath(ws)
 			if err != nil {

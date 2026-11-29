@@ -231,7 +231,7 @@ RegisterStateDirs adds the absolute dirs the registry does not list yet. Concurr
 func StateDir(workspace string) string
 ```
 
-StateDir is the private state directory of a workspace, shared by the VFS store and the execution history.
+StateDir is the private state directory of a workspace, shared by the VFS store and the execution history, located outside the workspace tree.
 
 <a name="StateDirs"></a>
 ## func StateDirs

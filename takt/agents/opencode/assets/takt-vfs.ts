@@ -2,11 +2,12 @@
 // The harness, not the model, supplies author, session and directory. Every
 // write goes through the durable VFS core: staging first, consolidation only
 // after an independent verifier's verdict. One private store per workspace.
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
+import { lstatSync, realpathSync } from "node:fs"
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import type { OpenCode, OpenCodeEvent } from "@opencode/client"
-import { join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin"
 
 // Short IPC has a transport deadline, never a deadline on a human decision.
@@ -66,7 +67,8 @@ export function toolInput<T extends ToolInput = ToolInput>(value: unknown): T {
   return value as T
 }
 
-type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; writable?: string[]; scratch?: string; protected?: string[]; private?: string[]; unreadable?: string[]; readable?: string[]; allowedDomains?: string[]; capture?: boolean; cwd?: string; confirm?: string }
+type SandboxMode = "bubblewrap" | "host-isolated"
+type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; writable?: string[]; scratch?: string; protected?: string[]; private?: string[]; unreadable?: string[]; readable?: string[]; allowedDomains?: string[]; sandboxMode?: SandboxMode; capture?: boolean; cwd?: string; confirm?: string }
 // AdoptedGate is one gate the core adopted for the calling host session.
 type AdoptedGate = { key: string; author_key: string; scope: string[]; error?: string }
 type Repair = { kind: "manifest"; id: string; author: string; paths: string[]; state: string; preserve: boolean; reason: string }
@@ -127,21 +129,23 @@ export function isOptional<T>(value: unknown, check: (value: unknown) => value i
 }
 export const isString = (value: unknown): value is string => typeof value === "string"
 export const isBoolean = (value: unknown): value is boolean => typeof value === "boolean"
+export const isSandboxMode = (value: unknown): value is SandboxMode => value === "bubblewrap" || value === "host-isolated"
 export function parseVFSShell(value: unknown): VFSShellResponse | undefined {
   if (!isResponseObject(value) || (value.decision !== "allow" && value.decision !== "ask" && value.decision !== "deny") ||
       !isString(value.reason) || !isOptional(value.cwd, isString) || !isOptional(value.scratch, isString) ||
       !isOptional(value.confirm, isString) || !isOptional(value.capture, isBoolean) ||
       !isOptional(value.writable, isStringArray) || !isOptional(value.protected, isStringArray) || !isOptional(value.private, isStringArray) ||
       !isOptional(value.unreadable, isStringArray) || !isOptional(value.readable, isStringArray) ||
-      !isOptional(value.allowedDomains, isStringArray)) return undefined
-  const { decision, reason, cwd, scratch, confirm, capture, writable, protected: protectedPaths, private: privatePaths, unreadable, readable, allowedDomains } = value
+      !isOptional(value.allowedDomains, isStringArray) || !isOptional(value.sandboxMode, isSandboxMode)) return undefined
+  const { decision, reason, cwd, scratch, confirm, capture, writable, protected: protectedPaths, private: privatePaths, unreadable, readable, allowedDomains, sandboxMode } = value
   return { decision, reason, ...(isString(cwd) ? { cwd } : {}),
     ...(isString(scratch) ? { scratch } : {}), ...(isString(confirm) ? { confirm } : {}),
     ...(isBoolean(capture) ? { capture } : {}),
     ...(isStringArray(writable) ? { writable } : {}),
     ...(isStringArray(protectedPaths) ? { protected: protectedPaths } : {}), ...(isStringArray(privatePaths) ? { private: privatePaths } : {}) ,
     ...(isStringArray(unreadable) ? { unreadable } : {}), ...(isStringArray(readable) ? { readable } : {}),
-    ...(isStringArray(allowedDomains) ? { allowedDomains } : {}) }
+    ...(isStringArray(allowedDomains) ? { allowedDomains } : {}),
+    ...(isSandboxMode(sandboxMode) ? { sandboxMode } : {}) }
 }
 export function responseObject(value: unknown, command: string): Record<string, unknown> {
   if (!isResponseObject(value)) throw new Error(`takt-ai ${command} returned a non-object response`)
@@ -571,8 +575,37 @@ export default Plugin.define({
       }
       await sequentially(await unsettledExecutions(), reconcileDelegation)
     }
+    function canonicalPath(target: string): string {
+      const abs = resolve(target)
+      let ancestor = abs
+      for (;;) {
+        try {
+          lstatSync(ancestor)
+          break
+        } catch {
+          const parent = dirname(ancestor)
+          if (parent === ancestor) return abs
+          ancestor = parent
+        }
+      }
+      try {
+        const resolved = realpathSync(ancestor)
+        const rel = relative(ancestor, abs)
+        return rel ? join(resolved, rel) : resolved
+      } catch {
+        return abs
+      }
+    }
+    function stateRoot(): string {
+      const override = process.env.TAKT_STATE_DIR?.trim()
+      if (override) return resolve(override)
+      const xdg = process.env.XDG_STATE_HOME?.trim()
+      if (xdg) return join(resolve(xdg), "takt-ai")
+      return join(homedir(), ".local", "state", "takt-ai")
+    }
     function stateDir(): string {
-      return resolve(workspace, ".takt-ai", "vfs")
+      const hash = createHash("sha256").update(canonicalPath(workspace)).digest("hex").slice(0, 16)
+      return join(stateRoot(), "workspaces", hash, "vfs")
     }
 
     async function delegatedUnit(sessionID: string): Promise<string> {
@@ -730,7 +763,22 @@ export default Plugin.define({
     // strips it and swaps the shell executable for a sandboxed one without
     // touching the command text; evaluate finds the call by its tool call id and
     // only applies the decision admission already took.
-    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; cwd: string; scratch: string; confirm: string; writable: string[]; protected: string[]; private: string[]; unreadable: string[]; readable: string[]; allowedDomains?: string[]; capture: boolean }
+    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; cwd: string; scratch: string; confirm: string; writable: string[]; protected: string[]; private: string[]; unreadable: string[]; readable: string[]; allowedDomains?: string[]; sandboxMode?: SandboxMode; capture: boolean }
+    const SAFE_ENV_KEYS = new Set([
+      "PATH", "LANG", "TERM", "COLORTERM", "TZ", "USER", "LOGNAME", "SHELL",
+      "XDG_CACHE_HOME", "UV_CACHE_DIR", "UV_TOOL_BIN_DIR", "UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR",
+      "npm_config_cache", "GOMODCACHE", "GOCACHE", "GOPATH", "CARGO_HOME", "RUSTUP_HOME",
+      "VIRTUAL_ENV", "NO_COLOR", "CI",
+      "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    ])
+    const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string): string[] => {
+      const args: string[] = [`HOME=${home}`]
+      for (const [key, value] of Object.entries(source)) {
+        if (value === undefined) continue
+        if (SAFE_ENV_KEYS.has(key) || key.startsWith("LC_")) args.push(`${key}=${value}`)
+      }
+      return args
+    }
     // ready is false while the transport request is still running.
     // started claims the call for create.before; wrapped says the sandbox is armed.
     type AdmittedShell = {
@@ -777,7 +825,7 @@ export default Plugin.define({
       if (shell.decision === "deny") throw refused("shell_denied", agent ?? "", sessionID, new Error(renderPrompt("refusal.vfs.shell_refused", { reason: shell.reason })))
       if (typeof shell.cwd !== "string" || typeof shell.scratch !== "string" || typeof shell.confirm !== "string" || typeof shell.capture !== "boolean" || !shell.writable || !shell.protected || !shell.private || !shell.unreadable) throw new Error("takt-ai vfs shell-prepare response omitted an allowed shell plan field")
       // readable is empty when nothing inside a denied path needs re-allowing.
-      return { decision: shell.decision, reason: shell.reason, cwd: shell.cwd, scratch: shell.scratch, confirm: shell.confirm, capture: shell.capture, writable: shell.writable, protected: shell.protected, private: shell.private, unreadable: shell.unreadable, readable: shell.readable ?? [], ...(shell.allowedDomains ? { allowedDomains: shell.allowedDomains } : {}) }
+      return { decision: shell.decision, reason: shell.reason, cwd: shell.cwd, scratch: shell.scratch, confirm: shell.confirm, capture: shell.capture, writable: shell.writable, protected: shell.protected, private: shell.private, unreadable: shell.unreadable, readable: shell.readable ?? [], ...(shell.allowedDomains ? { allowedDomains: shell.allowedDomains } : {}), ...(shell.sandboxMode ? { sandboxMode: shell.sandboxMode } : {}) }
     }
 
     // The first execute.before pins the tool call to the execution its session
@@ -848,24 +896,27 @@ export default Plugin.define({
           const run = supervise(await wrap(text, {
             writable: plan.writable, scratch: plan.scratch,
             protectedPaths: plan.protected, privatePaths: plan.private, unreadablePaths: plan.unreadable, readablePaths: plan.readable,
-            ...(plan.allowedDomains ? { allowedDomains: plan.allowedDomains } : {}), callID,
+            ...(plan.allowedDomains ? { allowedDomains: plan.allowedDomains } : {}),
+            ...(plan.sandboxMode ? { mode: plan.sandboxMode } : {}), callID,
           }), plan.confirm)
           // The command text stays as admitted: OpenCode parses it for its own
           // permission check after this hook. The sandbox lives in the shell
           // executable instead, which ignores the arguments it is handed and runs
           // the supervised command against its projection. Every command gets the
           // scratch as its temporary directory, set by the adapter inside the
-          // sandbox; a command that mutates also gets it as home, while
-          // inspection runs in the workspace and keeps the real home.
+          // sandbox, and runs under env -i with a closed non-secret allowlist so
+          // server, inference, and publication credentials never reach specialists;
+          // a command that mutates also gets scratch as home, while inspection
+          // keeps the real home.
           const quote = (s: string) => `'${s.replaceAll("'", QUOTED_QUOTE)}'`
           const dir = await mkdtemp(join(tmpdir(), "takt-shell-"))
           admitted.wrapper = dir
           const wrapper = join(dir, "sh")
+          const envArgs = safeEnvArgs(process.env, plan.cwd === workspace ? (process.env.HOME ?? homedir()) : plan.scratch)
           await writeFile(wrapper, [
             "#!/bin/sh",
             `cd ${quote(plan.cwd)} || exit ${SHELL_NOT_ADMITTED}`,
-            ...(plan.cwd === workspace ? [] : [`export HOME=${quote(plan.scratch)}`]),
-            `exec /bin/sh -c ${quote(run)}`,
+            `exec env -i ${envArgs.map(quote).join(" ")} /bin/sh -c ${quote(run)}`,
             "",
           ].join("\n"), { mode: 0o700 })
           input.shell = wrapper
