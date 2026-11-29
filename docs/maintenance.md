@@ -9,7 +9,7 @@ Checking health, updating, uninstalling and recovering files. Commands and flags
 | Area | What it checks |
 | --- | --- |
 | Tools | `takt-ai` and `opencode` resolve in `PATH`, and duplicates that shadow each other are flagged. |
-| Control plane | The event store of the current workspace (`.takt-ai/events.db`): it opens, has its tables and passes SQLite's integrity check. A workspace without a store yet passes. A store readable by other users warns; an unusable one fails. Nothing is created or changed. |
+| Control plane | The workspace event store (`events.db` under the workspace's private state directory): it opens, has its tables and passes SQLite's integrity check. A workspace without a store yet passes. A store readable by other users warns; an unusable one fails. Nothing is created or changed. |
 | Deployment | The files Takt manages are present. |
 | Memory | The Takt memory service answers, its store is ready and not newer than this build, and every entry has a semantic vector. |
 | CodeGraph | A compatible binary. |

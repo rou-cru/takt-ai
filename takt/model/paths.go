@@ -18,6 +18,7 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,6 +92,11 @@ const workspaceStateHashLen = 16
 // StateDirName is the workspace-local state directory shared across Takt components.
 const StateDirName = ".takt-ai"
 
+// OutboxDirName is the single workspace-relative directory where specialists
+// may place generated assets the VFS cannot carry (such as incompatible
+// multimedia binaries) awaiting orchestrator review and promotion.
+const OutboxDirName = ".takt-outbox"
+
 // EventStoreFileName is the workspace event database filename under the workspace state root.
 const EventStoreFileName = "events.db"
 
@@ -117,12 +123,22 @@ func StateRoot() (string, error) {
 
 // WorkspaceStateRoot returns the private state directory for workspace, outside
 // the workspace tree itself, keyed by a truncated SHA-256 of its canonical path.
+// It returns an error when the resolved state root lies inside or equals the
+// canonical workspace, including the default home state root when workspace is
+// the home directory.
 func WorkspaceStateRoot(workspace string) (string, error) {
 	root, err := StateRoot()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, WorkspacesDirName, WorkspacePathHash(workspace)), nil
+	stateDir := filepath.Join(root, WorkspacesDirName, WorkspacePathHash(workspace))
+	ws := canonicalWorkspacePath(workspace)
+	for _, candidate := range []string{root, stateDir} {
+		if rel, err := filepath.Rel(ws, canonicalWorkspacePath(candidate)); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return "", fmt.Errorf("state directory %s must be outside workspace %s (set %s to an external path)", root, workspace, EnvStateDir)
+		}
+	}
+	return stateDir, nil
 }
 
 // WorkspacePathHash returns the deterministic 16-hex-character key derived from

@@ -263,3 +263,48 @@ func TestVFSPathsRefuseSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardNativeEditForOutboxAndClaims(t *testing.T) {
+	f, root, state := newStore(t)
+	dev, _ := delegate(t, f, state, testSession, "dev", "unit", "src/app.go")
+	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "src"), filepath.Join(root, ".takt-outbox", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	// VFS author can natively edit only inside <root>/.takt-outbox/, never outside or through aliases.
+	for _, allowed := range []string{".takt-outbox/hero.png", filepath.Join(root, ".takt-outbox", "sub", "clip.mp4")} {
+		if err := f.GuardNativeEditFor(dev, []string{allowed}); err != nil {
+			t.Errorf("GuardNativeEditFor(dev, %q) = %v; want nil", allowed, err)
+		}
+	}
+	for _, denied := range []string{
+		"src/app.go",
+		"README.md",
+		".takt-outbox/../src/app.go",
+		"sub/.takt-outbox/hero.png",
+		filepath.Join(t.TempDir(), ".takt-outbox", "hero.png"),
+		".takt-outbox/.env",
+		".takt-outbox/escape/app.go",
+	} {
+		if err := f.GuardNativeEditFor(dev, []string{denied}); err == nil {
+			t.Errorf("GuardNativeEditFor(dev, %q) = nil; want refusal", denied)
+		}
+	}
+	// Orchestrator keeps native edit on unclaimed paths and remains blocked on claimed paths.
+	orch := orchestrator(testSession)
+	if err := f.GuardNativeEditFor(orch, []string{"README.md"}); err != nil {
+		t.Errorf("GuardNativeEditFor(orch, unclaimed) = %v; want nil", err)
+	}
+	if err := f.GuardNativeEditFor(orch, []string{"src/app.go"}); err == nil {
+		t.Error("GuardNativeEditFor(orch, claimed) = nil; want refusal")
+	}
+	// Native inspection can still read .takt-outbox/ assets for review/verification.
+	if err := os.WriteFile(filepath.Join(root, ".takt-outbox", "hero.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.StartNativeInspection(dev, "read-outbox", "read", ".takt-outbox/hero.png"); err != nil {
+		t.Errorf("StartNativeInspection(read .takt-outbox/hero.png) = %v; want nil", err)
+	}
+}

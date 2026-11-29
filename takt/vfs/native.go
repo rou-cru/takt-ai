@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
+	"github.com/rou-cru/takt-ai/takt/model"
 )
 
 // nativeInspection is a reservation over a file or subtree, not a shell plan.
@@ -157,9 +158,13 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 // with the canonical root. The nearest existing ancestor is resolved too: a
 // missing file below a symlinked ancestor still resolves to where it lands.
 func (f *FS) canonicalPath(name string) (string, error) {
+	return canonicalPathInRoot(f.rootDir, name)
+}
+
+func canonicalPathInRoot(rootDir, name string) (string, error) {
 	abs := name
 	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(f.rootDir, abs)
+		abs = filepath.Join(rootDir, abs)
 	}
 	resolved := filepath.Clean(abs)
 	var tail []string
@@ -236,6 +241,30 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error {
 	if err := f.readyLocked(); err != nil {
 		return err
 	}
+	return f.guardNativeEditLocked(session, resources)
+}
+
+// GuardNativeEditFor decides whether caller may edit resources natively:
+// VFS authors may edit natively only inside OutboxDirName (for
+// VFS-incompatible generated assets); all other allowed roles follow the
+// claim-ownership guard.
+func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if err := f.readyLocked(); err != nil {
+		return err
+	}
+	if isVFSAuthor(caller.Agent) {
+		for _, resource := range resources {
+			if !f.isOutboxPath(resource, false) {
+				return fmt.Errorf("edit refused: %s is outside %s/; stage VFS-compatible changes with vfs_write/vfs_delete in your assigned scope, and use native edit under %s/ only for VFS-incompatible generated assets", resource, model.OutboxDirName, model.OutboxDirName)
+			}
+		}
+	}
+	return f.guardNativeEditLocked(caller.SessionID, resources)
+}
+
+func (f *FS) guardNativeEditLocked(session string, resources []string) error {
 	for _, resource := range resources {
 		path := filepath.Clean(resource)
 		if filepath.IsAbs(path) {

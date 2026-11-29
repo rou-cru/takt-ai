@@ -285,6 +285,24 @@ func TestShellDecisions(t *testing.T) {
 		{"host-wide install is approval-gated", scoped, "brew install jq", vfs.ShellAsk},
 		{"global toolchain operation is approval-gated", scoped, "npm install -g takt", vfs.ShellAsk},
 		{"mutation outside the workspace is approval-gated", scoped, "cp data.txt /etc/takt.conf", vfs.ShellAsk},
+		{"unbound quoted sh -c write denied", unbound, `sh -c 'printf x > data.txt'`, vfs.ShellDeny},
+		{"verifier quoted bash -lc rm denied", verifier, `bash -lc "rm data.txt"`, vfs.ShellDeny},
+		{"unbound wrapped shell write denied", unbound, `env -i /bin/sh -c 'echo x >> data.txt'`, vfs.ShellDeny},
+		{"unbound eval write denied", unbound, `eval 'touch data.txt'`, vfs.ShellDeny},
+		{"unbound double-quoted substitution write denied", unbound, `echo "$(printf x > data.txt)"`, vfs.ShellDeny},
+		{"unbound find -exec rm denied", unbound, `find . -exec rm {} +`, vfs.ShellDeny},
+		{"unbound quoted sh -c read-only grep allowed", unbound, `sh -c 'grep -n "install" README.md'`, vfs.ShellAllow},
+		{"unbound single-quoted literal substitution allowed", unbound, `echo '$(printf x > data.txt)'`, vfs.ShellAllow},
+		{"sensitive .env read denied for scoped author", scoped, "cat .env", vfs.ShellDeny},
+		{"sensitive nested .env.local denied for verifier", verifier, "cat config/.env.local", vfs.ShellDeny},
+		{"sensitive input redirect denied for unbound", unbound, "cat <.env", vfs.ShellDeny},
+		{"sensitive home aws credentials denied", verifier, "head ~/.aws/credentials", vfs.ShellDeny},
+		{"sensitive home ssh key denied", scoped, "cat ~/.ssh/id_rsa", vfs.ShellDeny},
+		{"sensitive secrets dir listing denied", unbound, "ls secrets/", vfs.ShellDeny},
+		{"sensitive pem file denied", verifier, "cat server.pem", vfs.ShellDeny},
+		{"sensitive quoted sh -c read denied", unbound, `sh -c 'cat .env'`, vfs.ShellDeny},
+		{"sensitive sudo read denied not asked", scoped, "sudo cat .env", vfs.ShellDeny},
+		{"benign go test allowed", verifier, "ls *.go && go test ./...", vfs.ShellAllow},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -397,5 +415,84 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 	}
 	if _, err := os.Stat(unbound.Scratch); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unbound scratch after its call: %v; want it removed", err)
+	}
+}
+
+func TestShellSensitiveGlobsSymlinksAndGuard(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, ".env"), filepath.Join(root, "link-to-env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scoped, _ := delegate(t, f, state, testSession, "dev", "unit", "main.go")
+	for _, cmd := range []string{"cat .env*", "cat link-to-env"} {
+		plan, err := f.PrepareShell(scoped, "sens-"+cmd, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Decision != vfs.ShellDeny {
+			t.Fatalf("%q decision = %q (%s); want ShellDeny", cmd, plan.Decision, plan.Reason)
+		}
+		if err := vfs.GuardShellSensitive(root, cmd); !errors.Is(err, vfs.ErrScopeDenied) {
+			t.Fatalf("GuardShellSensitive(%q) = %v; want ErrScopeDenied", cmd, err)
+		}
+	}
+	if err := vfs.GuardShellSensitive(root, "cat main.go"); err != nil {
+		t.Fatalf("GuardShellSensitive(benign) = %v; want nil", err)
+	}
+}
+
+func TestShellOutboxIsolation(t *testing.T) {
+	f, root, state := newStore(t)
+	workspace := canonical(t, root)
+	scoped, _ := delegate(t, f, state, testSession, "dev", "unit", "src/app.go")
+	unbound := callerOf(testSession, "fix", "elsewhere")
+	extSrc := filepath.Join(t.TempDir(), "render.png")
+	if err := os.WriteFile(extSrc, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for i, caller := range []vfs.Caller{unbound, scoped} {
+		for j, cmd := range []string{
+			"mkdir -p .takt-outbox && cp " + extSrc + " .takt-outbox/render.png",
+			"printf data > .takt-outbox/asset.bin",
+			"rm .takt-outbox/old.bin",
+		} {
+			plan, err := f.PrepareShell(caller, "outbox-"+strconv.Itoa(i)+"-"+strconv.Itoa(j), cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.Decision != vfs.ShellAllow || plan.Cwd != workspace || plan.Capture {
+				t.Fatalf("%q plan = %+v; want allow in workspace %s with Capture=false", cmd, plan, workspace)
+			}
+			if _, err := f.CompleteShell(caller, "outbox-"+strconv.Itoa(i)+"-"+strconv.Itoa(j)); err != nil {
+				t.Fatalf("CompleteShell(%q) = %v", cmd, err)
+			}
+		}
+	}
+
+	for _, bypass := range []string{
+		"printf x > .takt-outbox/../data.txt",
+		"printf x > .takt-outbox/ok && printf y > data.txt",
+		"mv data.txt .takt-outbox/stolen.txt",
+		"ln -s ../data.txt .takt-outbox/link",
+		`sh -c 'printf x > .takt-outbox/ok && printf y > data.txt'`,
+		"printf x > .takt-outbox/.env",
+	} {
+		plan, err := f.PrepareShell(unbound, "bypass-"+bypass, bypass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Decision != vfs.ShellDeny {
+			t.Fatalf("unbound bypass %q decision = %q (%s); want ShellDeny", bypass, plan.Decision, plan.Reason)
+		}
+	}
+	if plan, err := f.PrepareShell(scoped, "scoped-outbox-env", "printf x > .takt-outbox/.env"); err != nil || plan.Decision != vfs.ShellDeny {
+		t.Fatalf("scoped outbox .env = %+v (%v); want ShellDeny", plan, err)
 	}
 }

@@ -71,10 +71,15 @@ func permissionsConfig() []permissionRule {
 	for _, glob := range model.SensitivePathGlobs {
 		rules = append(rules, permissionRule{"read", "**/" + glob, "deny"})
 	}
-	// Native write tools are denied: every workspace mutation must go
-	// through the takt-vfs plugin tools so staging and the verdict gate
-	// cannot be bypassed. V2 folds write and patch into edit.
-	return append(rules, permissionRule{"edit", allResources, "deny"})
+	// Native write tools are denied everywhere except the single workspace
+	// outbox for VFS-incompatible generated assets awaiting orchestrator
+	// review and promotion. Sensitive paths stay denied last (last match wins).
+	rules = append(rules,
+		permissionRule{"edit", allResources, "deny"},
+		permissionRule{"edit", model.OutboxDirName + "/**", "allow"},
+		permissionRule{"edit", "**/" + model.OutboxDirName + "/**", "allow"},
+	)
+	return append(rules, sensitiveEditDenies()...)
 }
 
 // harnessCLIShellDenies keep agents off the harness CLIs the plugins drive.

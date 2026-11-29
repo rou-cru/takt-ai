@@ -2095,6 +2095,17 @@ describe("shell admission", () => {
       expect([settled.status, settled.stdout]).toEqual([3, scratch])
       expect(readFileSync(confirm, "utf8")).toBe("3")
       rmSync(confirm)
+      for (const [cmd, wantStatus] of [
+        ["printf ok;", 0],
+        ["printf ok\n", 0],
+        ["printf ok # trailing comment", 0],
+        ["printf ok; exit 4 # note", 4],
+      ] as const) {
+        const res = run(cmd)
+        expect([res.status, res.stdout]).toEqual([wantStatus, "ok"])
+        expect(readFileSync(confirm, "utf8")).toBe(String(wantStatus))
+        rmSync(confirm)
+      }
       // A descendant that ignores TERM is killed with the rest of its group; the
       // command is confirmed only after it is gone.
       const orphan = join(dir, "orphan")

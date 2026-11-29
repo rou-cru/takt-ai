@@ -22,10 +22,12 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"golang.org/x/sys/unix"
 	"golang.org/x/text/unicode/norm"
 )
@@ -49,10 +51,11 @@ var (
 // tempPrefix names Takt's private staging files; validatePath rejects it as a path.
 const tempPrefix = ".takt-vfs-"
 
-// reservedName reports whether a path component is Git metadata or one of
-// Takt's private staging names.
+// reservedName reports whether a path component is Git metadata, the workspace
+// outbox for VFS-incompatible generated assets, or one of Takt's private
+// staging names.
 func reservedName(part string) bool {
-	return strings.EqualFold(part, ".git") || privateStateName(part)
+	return strings.EqualFold(part, ".git") || strings.EqualFold(part, model.OutboxDirName) || privateStateName(part)
 }
 
 // privateStateName reports a name holding Takt's own state or staged copies:
@@ -69,6 +72,9 @@ func (f *FS) validatePath(rel string) error {
 	}
 	parts := strings.Split(rel, "/")
 	// Lexical, so it holds below directories that do not exist yet.
+	if slices.ContainsFunc(parts, func(part string) bool { return strings.EqualFold(part, model.OutboxDirName) }) {
+		return fmt.Errorf("%w: %q is inside %s/, which holds VFS-incompatible generated assets outside VFS staging; inspect it natively and promote approved outputs to their final path outside %s/", ErrInvalidPath, rel, model.OutboxDirName, model.OutboxDirName)
+	}
 	if slices.ContainsFunc(parts, reservedName) {
 		return fmt.Errorf("%w: %q is a protected workspace-relative path", ErrInvalidPath, rel)
 	}
@@ -77,6 +83,42 @@ func (f *FS) validatePath(rel string) error {
 		return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
 	}
 	return f.validatePathParts(parts, false)
+}
+
+// isOutboxPath reports whether raw resolves canonically strictly inside
+// <rootDir>/.takt-outbox/ (or is .takt-outbox itself when dirOK is true) and
+// is not a sensitive path.
+func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
+	if raw == "" || strings.HasPrefix(raw, "~") {
+		return false
+	}
+	resolved, err := f.canonicalPath(raw)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(f.rootDir, resolved)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return false
+	}
+	slash := filepath.ToSlash(rel)
+	if strings.EqualFold(slash, model.OutboxDirName) {
+		if !dirOK {
+			return false
+		}
+	} else if len(slash) <= len(model.OutboxDirName)+1 || !strings.EqualFold(slash[:len(model.OutboxDirName)], model.OutboxDirName) || slash[len(model.OutboxDirName)] != '/' {
+		return false
+	}
+	parts := strings.Split(slash, "/")
+	for i := range parts {
+		info, err := f.root.Lstat(strings.Join(parts[:i+1], "/"))
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return !sensitiveInspection(slash, false) && !sensitiveInspection(slash, true)
 }
 
 // lexicallyCanonical rejects separators and controls the platform reinterprets

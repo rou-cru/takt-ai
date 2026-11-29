@@ -36,6 +36,8 @@ current failing one needs the user's acceptance, which `vfs_consolidate` asks fo
 corrected: whoever corrects it continues that work through `claim_assign` with its author_key. On a physical-base change, keep the affected path frozen and
 report the competing state.
 
+When a specialist delivers VFS-incompatible generated assets under `.takt-outbox/`, inspect or verify them there, move approved outputs to their final workspace destination natively, and remove handled `.takt-outbox/` files; never claim `.takt-outbox/` through VFS.
+
 ## Across sessions
 
 The root context shows earlier sessions' claims, keys, files, and staging before you delegate. The store is per-workspace private state kept outside the workspace tree (`$TAKT_STATE_DIR` or `$XDG_STATE_HOME/takt-ai`); the former global store is not imported.
