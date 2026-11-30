@@ -50,7 +50,7 @@ const ReplaceSentinel = "__replace__"
 ```
 
 <a name="InjectMCPServer"></a>
-## func [InjectMCPServer](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/mcp.go#L29>)
+## func InjectMCPServer
 
 ```go
 func InjectMCPServer(path, name string, command []string) (model.InjectionResult, error)
@@ -59,7 +59,7 @@ func InjectMCPServer(path, name string, command []string) (model.InjectionResult
 InjectMCPServer registers a local stdio MCP server under name in the OpenCode config at path, with command as an array because OpenCode rejects the separate "args" shape. ReplaceSentinel converges a server from an older shape instead of accumulating both, and other user keys stay untouched.
 
 <a name="MergeJSONObjects"></a>
-## func [MergeJSONObjects](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L32>)
+## func MergeJSONObjects
 
 ```go
 func MergeJSONObjects(baseJSON, overlayJSON []byte) ([]byte, error)
@@ -68,7 +68,7 @@ func MergeJSONObjects(baseJSON, overlayJSON []byte) ([]byte, error)
 MergeJSONObjects deep\-merges overlayJSON into baseJSON, overlay keys winning. Empty input reads as an empty object and JSONC comments and trailing commas are accepted. Anything that is not a JSON object is rejected with an \*InvalidJSONError, never coerced to empty, so unreadable user content can never pass for content safe to replace.
 
 <a name="NormalizeJSON"></a>
-## func [NormalizeJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L124>)
+## func NormalizeJSON
 
 ```go
 func NormalizeJSON(raw []byte) []byte
@@ -77,7 +77,7 @@ func NormalizeJSON(raw []byte) []byte
 NormalizeJSON blanks comments and trailing commas with spaces, keeping line breaks and every byte offset, so a user\-edited JSONC file parses with encoding/json and parse positions still refer to the original bytes.
 
 <a name="ParseJSONObject"></a>
-## func [ParseJSONObject](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L73>)
+## func ParseJSONObject
 
 ```go
 func ParseJSONObject(raw []byte) (map[string]any, error)
@@ -86,7 +86,7 @@ func ParseJSONObject(raw []byte) (map[string]any, error)
 ParseJSONObject reads raw as a JSON object under MergeJSONObjects' rules, returning an \*InvalidJSONError when it is not one; unreadable input is refused rather than read as empty, so no caller mistakes broken content for replaceable content.
 
 <a name="ReadRegularFile"></a>
-## func [ReadRegularFile](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L155>)
+## func ReadRegularFile
 
 ```go
 func ReadRegularFile(path string) ([]byte, error)
@@ -95,7 +95,7 @@ func ReadRegularFile(path string) ([]byte, error)
 ReadRegularFile reads path without following a symlink at path itself, bounded to the atomic\-write size; ancestors are the caller's to confine.
 
 <a name="RemoveJSONKey"></a>
-## func [RemoveJSONKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/remove.go#L27>)
+## func RemoveJSONKey
 
 ```go
 func RemoveJSONKey(path string, key string, parents ...string) (bool, error)
@@ -104,7 +104,7 @@ func RemoveJSONKey(path string, key string, parents ...string) (bool, error)
 RemoveJSONKey deletes key from the object at parents, keeping all other user content. Objects left empty are pruned up the path, so an untouched config never keeps a bare "mcp": \{\}.
 
 <a name="RemoveMCPServer"></a>
-## func [RemoveMCPServer](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/mcp.go#L60>)
+## func RemoveMCPServer
 
 ```go
 func RemoveMCPServer(path, name string) (model.InjectionResult, error)
@@ -113,7 +113,7 @@ func RemoveMCPServer(path, name string) (model.InjectionResult, error)
 RemoveMCPServer strips the name entry so uninstalls leave no orphan keys and merged user keys are never touched.
 
 <a name="StageTempFile"></a>
-## func [StageTempFile](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L55>)
+## func StageTempFile
 
 ```go
 func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ string, err error)
@@ -122,7 +122,7 @@ func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ str
 StageTempFile writes content to a temp file in dir with the given mode and returns its path. The caller owns the rename; on error nothing is left behind.
 
 <a name="SyncDir"></a>
-## func [SyncDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L41>)
+## func SyncDir
 
 ```go
 func SyncDir(dir string) error
@@ -131,7 +131,7 @@ func SyncDir(dir string) error
 SyncDir flushes a directory entry to disk, tolerating filesystems that reject directory synchronization \(EINVAL\).
 
 <a name="InvalidJSONError"></a>
-## type [InvalidJSONError](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L55-L62>)
+## type InvalidJSONError
 
 InvalidJSONError locates why input cannot be read as a JSON object. The position refers to the original input bytes, comments included, and the error never carries the input's content.
 
@@ -147,7 +147,7 @@ type InvalidJSONError struct {
 ```
 
 <a name="InvalidJSONError.Error"></a>
-### func \(\*InvalidJSONError\) [Error](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L65>)
+### func \(\*InvalidJSONError\) Error
 
 ```go
 func (e *InvalidJSONError) Error() string
@@ -156,7 +156,7 @@ func (e *InvalidJSONError) Error() string
 Error reports the position and reason of the failure.
 
 <a name="WriteResult"></a>
-## type [WriteResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L91-L93>)
+## type WriteResult
 
 WriteResult reports the outcome of an atomic file write; Changed distinguishes a rewrite from a no\-op, so callers report only the files they actually altered.
 
@@ -167,7 +167,7 @@ type WriteResult struct {
 ```
 
 <a name="EditFileAtomic"></a>
-### func [EditFileAtomic](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L99>)
+### func EditFileAtomic
 
 ```go
 func EditFileAtomic(path string, content []byte) (WriteResult, error)
@@ -176,7 +176,7 @@ func EditFileAtomic(path string, content []byte) (WriteResult, error)
 EditFileAtomic replaces a user\-owned file's content atomically, keeping the permission bits it already has: a file the user made owner\-only, which may hold credentials, never becomes readable to others. A new file gets DefaultFileMode.
 
 <a name="MergeJSONFile"></a>
-### func [MergeJSONFile](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/read.go#L29>)
+### func MergeJSONFile
 
 ```go
 func MergeJSONFile(path string, overlay []byte) (WriteResult, error)
@@ -185,7 +185,7 @@ func MergeJSONFile(path string, overlay []byte) (WriteResult, error)
 MergeJSONFile merges overlay into the JSON file at path atomically, treating a missing file as an empty base, so a failed write never leaves a half\-merged config.
 
 <a name="WriteFileAtomic"></a>
-### func [WriteFileAtomic](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L109>)
+### func WriteFileAtomic
 
 ```go
 func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult, error)

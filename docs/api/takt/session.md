@@ -16,7 +16,7 @@ Package session is the composition root of one crew execution session: it owns t
 
 
 <a name="Session"></a>
-## type [Session](<https://github.com/rou-cru/takt-ai/blob/main/takt/session/session.go#L37-L46>)
+## type Session
 
 Session correlates one crew execution: the clock, bus and VFS whose journal and collisions feed that bus, so operations are observable in order.
 
@@ -34,7 +34,7 @@ type Session struct {
 ```
 
 <a name="NewDurable"></a>
-### func [NewDurable](<https://github.com/rou-cru/takt-ai/blob/main/takt/session/session.go#L59>)
+### func NewDurable
 
 ```go
 func NewDurable(rootDir, stateDir, sessionID string) (*Session, error)
@@ -43,7 +43,7 @@ func NewDurable(rootDir, stateDir, sessionID string) (*Session, error)
 NewDurable composes the durable workspace VFS with the session bus and store; a store failure degrades telemetry instead of failing the session.
 
 <a name="Session.Close"></a>
-### func \(\*Session\) [Close](<https://github.com/rou-cru/takt-ai/blob/main/takt/session/session.go#L50>)
+### func \(\*Session\) Close
 
 ```go
 func (s *Session) Close() error

@@ -20,7 +20,7 @@ Package verify collects functional evidence without invoking agent tools or auth
 
 
 <a name="CheckResult"></a>
-## type [CheckResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L31-L35>)
+## type CheckResult
 
 CheckResult pairs a capability ID with the evidence obtained, so a report distinguishes proof from an inability to check.
 
@@ -33,7 +33,7 @@ type CheckResult struct {
 ```
 
 <a name="ReloadStatus"></a>
-## type [ReloadStatus](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L47-L50>)
+## type ReloadStatus
 
 ReloadStatus carries the reload attempt and its error, since a successful deployment can still leave the running server unreloaded.
 
@@ -45,7 +45,7 @@ type ReloadStatus struct {
 ```
 
 <a name="Report"></a>
-## type [Report](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L39-L43>)
+## type Report
 
 Report states functional availability separately from installation success, because installed files can still fail to load.
 
@@ -58,7 +58,7 @@ type Report struct {
 ```
 
 <a name="Collect"></a>
-### func [Collect](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L55>)
+### func Collect
 
 ```go
 func Collect(ctx context.Context, rootDir string) Report
@@ -67,7 +67,7 @@ func Collect(ctx context.Context, rootDir string) Report
 Collect gathers evidence from installed configuration and native inventory only; it installs nothing and needs no credentials, so it is safe on a live setup.
 
 <a name="CollectWithReload"></a>
-### func [CollectWithReload](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L61>)
+### func CollectWithReload
 
 ```go
 func CollectWithReload(ctx context.Context, rootDir string, reload ReloadStatus) Report
@@ -76,7 +76,7 @@ func CollectWithReload(ctx context.Context, rootDir string, reload ReloadStatus)
 CollectWithReload extends Collect with the result of the post\-deployment OpenCode reload. It keeps the existing no\-reload API for diagnostics.
 
 <a name="Report.Failed"></a>
-### func \(Report\) [Failed](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L185>)
+### func \(Report\) Failed
 
 ```go
 func (r Report) Failed() bool
@@ -85,7 +85,7 @@ func (r Report) Failed() bool
 Failed reports whether any capability failed its check. A check that could not run \(NotVerifiable\) leaves its capability unconfirmed, not failed.
 
 <a name="State"></a>
-## type [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L18>)
+## type State
 
 State distinguishes evidence from an inability to obtain evidence.
 

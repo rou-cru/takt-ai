@@ -32,7 +32,7 @@ const CodegraphVersion = "1.6.5"
 ```
 
 <a name="Acquire"></a>
-## func [Acquire](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L112>)
+## func Acquire
 
 ```go
 func Acquire(ctx context.Context, root string) (string, error)
@@ -41,7 +41,7 @@ func Acquire(ctx context.Context, root string) (string, error)
 Acquire returns Resolve's path when found; otherwise installs the pinned npm package into ManagedPrefix\(root\) so the MCP entry can point at an absolute path instead of relying on PATH.
 
 <a name="EnsureIndexed"></a>
-## func [EnsureIndexed](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L134>)
+## func EnsureIndexed
 
 ```go
 func EnsureIndexed(ctx context.Context, binary, workspace string) error
@@ -50,7 +50,7 @@ func EnsureIndexed(ctx context.Context, binary, workspace string) error
 EnsureIndexed initializes CodeGraph once for a workspace before its MCP server is started. Existing indexes are validated and left to CodeGraph's serve\-time reconciliation; a broken existing index is reported, not reset.
 
 <a name="Inject"></a>
-## func [Inject](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/inject.go#L29>)
+## func Inject
 
 ```go
 func Inject(homeDir, command string) (model.InjectionResult, error)
@@ -59,7 +59,7 @@ func Inject(homeDir, command string) (model.InjectionResult, error)
 Inject registers codegraph as a local stdio server at the resolved absolute binary, so the MCP entry does not depend on the agent's PATH.
 
 <a name="ManagedBinaryPath"></a>
-## func [ManagedBinaryPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L74>)
+## func ManagedBinaryPath
 
 ```go
 func ManagedBinaryPath(root string) string
@@ -68,7 +68,7 @@ func ManagedBinaryPath(root string) string
 ManagedBinaryPath names the launcher npm links, the absolute command injection writes into the MCP entry.
 
 <a name="ManagedMarkerKey"></a>
-## func [ManagedMarkerKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L61>)
+## func ManagedMarkerKey
 
 ```go
 func ManagedMarkerKey() string
@@ -77,7 +77,7 @@ func ManagedMarkerKey() string
 ManagedMarkerKey returns the ownership\-manifest key for the managed install, so tests assert the same slash\-path lifecycle records.
 
 <a name="ManagedPrefix"></a>
-## func [ManagedPrefix](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L68>)
+## func ManagedPrefix
 
 ```go
 func ManagedPrefix(root string) string
@@ -86,7 +86,7 @@ func ManagedPrefix(root string) string
 ManagedPrefix is where Takt installs its own copy: \<root\>/.takt\-ai/codegraph
 
 <a name="ManagedPrefixKey"></a>
-## func [ManagedPrefixKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L65>)
+## func ManagedPrefixKey
 
 ```go
 func ManagedPrefixKey() string
@@ -95,7 +95,7 @@ func ManagedPrefixKey() string
 ManagedPrefixKey exposes the managed location to callers that must record or assert the same slash path.
 
 <a name="Remove"></a>
-## func [Remove](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/remove.go#L24>)
+## func Remove
 
 ```go
 func Remove(homeDir string) (model.InjectionResult, error)
@@ -104,7 +104,7 @@ func Remove(homeDir string) (model.InjectionResult, error)
 Remove strips the codegraph MCP entry so uninstalls leave no orphan keys or files.
 
 <a name="Resolve"></a>
-## func [Resolve](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L80>)
+## func Resolve
 
 ```go
 func Resolve(root string) (string, bool)
@@ -113,7 +113,7 @@ func Resolve(root string) (string, bool)
 Resolve is read\-only. Order: \(1\) \`codegraph\` on PATH whose \`\-\-version\` \>= CodegraphVersion, \(2\) ManagedBinaryPath\(root\) if it exists and reports \>= CodegraphVersion. Returns absolute path.
 
 <a name="VerifyVersion"></a>
-## func [VerifyVersion](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L185>)
+## func VerifyVersion
 
 ```go
 func VerifyVersion(binary string) (string, error)

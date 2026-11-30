@@ -47,7 +47,7 @@ var OpenCodePluginSDKVersion = pluginDevDependency("@opencode/plugin")
 ```
 
 <a name="AgentMode"></a>
-## func [AgentMode](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L39>)
+## func AgentMode
 
 ```go
 func AgentMode(role model.RoleClass) string
@@ -56,7 +56,7 @@ func AgentMode(role model.RoleClass) string
 AgentMode is primary for the orchestrator, all for interlocutors, subagent otherwise.
 
 <a name="ArchifyClause"></a>
-## func [ArchifyClause](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L77>)
+## func ArchifyClause
 
 ```go
 func ArchifyClause(role model.RoleClass) string
@@ -65,7 +65,7 @@ func ArchifyClause(role model.RoleClass) string
 ArchifyClause names the Archify launcher and the bridge skill. Roles granted the upstream archify skill also learn when to author with it, and carry the upstream rules line that limits explainer pages to requests.
 
 <a name="AvailableModels"></a>
-## func [AvailableModels](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/models.go#L20>)
+## func AvailableModels
 
 ```go
 func AvailableModels(ctx context.Context) ([]opencodeapi.Model, error)
@@ -74,7 +74,7 @@ func AvailableModels(ctx context.Context) ([]opencodeapi.Model, error)
 AvailableModels returns the models \(reference and display name\) exposed by the local OpenCode V2 API, preserving the server's order.
 
 <a name="CLIConfigPath"></a>
-## func [CLIConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L30>)
+## func CLIConfigPath
 
 ```go
 func CLIConfigPath() string
@@ -83,7 +83,7 @@ func CLIConfigPath() string
 CLIConfigPath returns the terminal client configuration's home\-relative path.
 
 <a name="ComposePrompt"></a>
-## func [ComposePrompt](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L53>)
+## func ComposePrompt
 
 ```go
 func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ...model.ComponentID) string
@@ -92,7 +92,7 @@ func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ..
 ComposePrompt chains BASELINE, PERSONA, SOUL and OPERATIONS by file reference, then the memory clause, and Archify guidance when Archify is selected and the agent declares the Takt Archify skill.
 
 <a name="ConfigDir"></a>
-## func [ConfigDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L24>)
+## func ConfigDir
 
 ```go
 func ConfigDir() string
@@ -101,7 +101,7 @@ func ConfigDir() string
 ConfigDir is OpenCode's config root, relative to the install root.
 
 <a name="ConfigPath"></a>
-## func [ConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L27>)
+## func ConfigPath
 
 ```go
 func ConfigPath() string
@@ -110,7 +110,7 @@ func ConfigPath() string
 ConfigPath returns the OpenCode config file path relative to the install root.
 
 <a name="DeployPath"></a>
-## func [DeployPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L33>)
+## func DeployPath
 
 ```go
 func DeployPath(rel string) string
@@ -119,7 +119,7 @@ func DeployPath(rel string) string
 DeployPath returns the deployed location of a package file at rel.
 
 <a name="FileRef"></a>
-## func [FileRef](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L36>)
+## func FileRef
 
 ```go
 func FileRef(rel string) string
@@ -128,7 +128,7 @@ func FileRef(rel string) string
 FileRef returns the \{file:...\} reference OpenCode resolves relative to the config root.
 
 <a name="Handshake"></a>
-## func [Handshake](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/models.go#L46>)
+## func Handshake
 
 ```go
 func Handshake(ctx context.Context) (opencodeapi.Handshake, error)
@@ -137,7 +137,7 @@ func Handshake(ctx context.Context) (opencodeapi.Handshake, error)
 Handshake proves that the local OpenCode installation is functional for Takt before setup mutates anything \(PR\-ART\-2\).
 
 <a name="MemoryClause"></a>
-## func [MemoryClause](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L67>)
+## func MemoryClause
 
 ```go
 func MemoryClause(authorID string) string
@@ -146,7 +146,7 @@ func MemoryClause(authorID string) string
 MemoryClause states how consumed entries are read \(CTX\-11\) and names the installed memory skills without injecting their content.
 
 <a name="ProviderNames"></a>
-## func [ProviderNames](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/models.go#L32>)
+## func ProviderNames
 
 ```go
 func ProviderNames(ctx context.Context) (map[string]string, error)
@@ -155,7 +155,7 @@ func ProviderNames(ctx context.Context) (map[string]string, error)
 ProviderNames maps each provider id to the display name OpenCode reports.
 
 <a name="Reload"></a>
-## func [Reload](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/reload.go#L15>)
+## func Reload
 
 ```go
 func Reload(ctx context.Context) error
@@ -164,7 +164,7 @@ func Reload(ctx context.Context) error
 Reload asks the user's OpenCode server to rebuild loaded locations after a deployment, using normal server resolution so the handoff affects the session the user will run.
 
 <a name="TaktPluginIDs"></a>
-## func [TaktPluginIDs](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L274>)
+## func TaktPluginIDs
 
 ```go
 func TaktPluginIDs() []string
@@ -173,7 +173,7 @@ func TaktPluginIDs() []string
 TaktPluginIDs lists Takt's required server plugins in /api/plugin. The TUI\-only DAG plugin is not exposed by that server inventory.
 
 <a name="AgentSpec"></a>
-## type [AgentSpec](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L46-L62>)
+## type AgentSpec
 
 AgentSpec is one native OpenCode agent entry keyed by instance ID.
 
@@ -198,7 +198,7 @@ type AgentSpec struct {
 ```
 
 <a name="Artifact"></a>
-## type [Artifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L43>)
+## type Artifact
 
 Artifact is a filesystem\-free OpenCode projection. Path is relative to the user's home directory and Content is ready for a later deployer to write.
 
@@ -207,7 +207,7 @@ type Artifact = shared.Artifact
 ```
 
 <a name="OpenCodePluginPackageArtifact"></a>
-### func [OpenCodePluginPackageArtifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L201>)
+### func OpenCodePluginPackageArtifact
 
 ```go
 func OpenCodePluginPackageArtifact() Artifact
@@ -216,7 +216,7 @@ func OpenCodePluginPackageArtifact() Artifact
 OpenCodePluginPackageArtifact returns the shared plugin directory's package manifest. OpenCode resolves bare imports from this root, so SDK dependencies must be declared here.
 
 <a name="RenderCLIConfig"></a>
-### func [RenderCLIConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L109>)
+### func RenderCLIConfig
 
 ```go
 func RenderCLIConfig() (Artifact, error)
@@ -225,7 +225,7 @@ func RenderCLIConfig() (Artifact, error)
 RenderCLIConfig returns the terminal client's cli.json artifact. OpenCode V2 reads attention \(system notifications and sounds\) from this file, not from opencode.json.
 
 <a name="RenderConfig"></a>
-### func [RenderConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L78>)
+### func RenderConfig
 
 ```go
 func RenderConfig(request ConfigRequest) (Artifact, error)
@@ -234,7 +234,7 @@ func RenderConfig(request ConfigRequest) (Artifact, error)
 RenderConfig returns the native OpenCode opencode.json artifact.
 
 <a name="TaktDagPluginArtifact"></a>
-### func [TaktDagPluginArtifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L265>)
+### func TaktDagPluginArtifact
 
 ```go
 func TaktDagPluginArtifact(taktAIBinary string) Artifact
@@ -243,7 +243,7 @@ func TaktDagPluginArtifact(taktAIBinary string) Artifact
 TaktDagPluginArtifact returns the OpenCode TUI plugin rendering Takt's read\-only execution DAG projection \(PRD\_DAG\_TUI.md\). It is deployed at the documented discovery path \<config\>/plugins/\<name\>/tui.tsx, so no config file registers it; taktAIBinary is the takt\-ai path it polls.
 
 <a name="TaktMemoryPluginArtifact"></a>
-### func [TaktMemoryPluginArtifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L103>)
+### func TaktMemoryPluginArtifact
 
 ```go
 func TaktMemoryPluginArtifact(taktAIBinary string) Artifact
@@ -252,7 +252,7 @@ func TaktMemoryPluginArtifact(taktAIBinary string) Artifact
 TaktMemoryPluginArtifact returns the plugin that binds each crew memory call to its caller, given the takt\-ai path it runs to start the service and learn its socket.
 
 <a name="TaktVFSPluginArtifact"></a>
-### func [TaktVFSPluginArtifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L126>)
+### func TaktVFSPluginArtifact
 
 ```go
 func TaktVFSPluginArtifact(taktAIBinary string, shellEnforced bool) Artifact
@@ -261,7 +261,7 @@ func TaktVFSPluginArtifact(taktAIBinary string, shellEnforced bool) Artifact
 TaktVFSPluginArtifact returns the OpenCode plugin exposing the governed VFS tools; taktAIBinary is the absolute takt\-ai path the plugin spawns and shellEnforced decides whether it intercepts specialist shell commands.
 
 <a name="ConfigRequest"></a>
-## type [ConfigRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L65-L75>)
+## type ConfigRequest
 
 ConfigRequest contains the native OpenCode global configuration projection.
 

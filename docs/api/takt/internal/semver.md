@@ -14,7 +14,7 @@ Package semver compares numeric MAJOR.MINOR.PATCH version strings.
 
 
 <a name="AtLeast"></a>
-## func [AtLeast](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/semver/semver.go#L31>)
+## func AtLeast
 
 ```go
 func AtLeast(have, want string) bool
