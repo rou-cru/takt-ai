@@ -21,11 +21,13 @@ import (
 	"strings"
 )
 
-// semverComponents is the number of numeric components in a semantic version.
+// semverComponents is the number of numeric components in a semantic version,
+// so a value with another count is refused instead of compared on a prefix.
 const semverComponents = 3
 
 // AtLeast reports whether the numeric MAJOR.MINOR.PATCH prefix of have is not
-// older than want.
+// older than want; the comparison is numeric per component, so 2.0.10 is
+// newer than 2.0.9.
 func AtLeast(have, want string) bool {
 	parsedHave, ok := parse(have)
 	if !ok {
@@ -40,7 +42,9 @@ func AtLeast(have, want string) bool {
 	return true
 }
 
-// parse accepts numeric MAJOR.MINOR.PATCH; pre-release tags are rejected as not yet the pinned release.
+// parse accepts numeric MAJOR.MINOR.PATCH and rejects pre-release tags as not
+// yet the pinned release, so an unreleased build never claims the supported
+// version.
 func parse(value string) ([3]int, bool) {
 	var parsed [3]int
 	value, _, _ = strings.Cut(strings.TrimPrefix(value, "v"), "+")

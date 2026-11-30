@@ -35,8 +35,9 @@ func LoadNativeContent() (map[string]NativeSubAgentContent, error) {
 	return loadNativeContent()
 }
 
-// buildNativeContent expands each agent definition into its declared instances (the orchestrator
-// agent "takt" has no semantic catalog entry and is composed separately by the orchestrator itself).
+// buildNativeContent expands each agent definition into its declared
+// instances, so a caller looks up the agent it actually dispatches; the
+// orchestrator is skipped because it composes its own prompt.
 func buildNativeContent(c Catalog) (map[string]NativeSubAgentContent, error) {
 	fsys := AssetFS()
 	content := make(map[string]NativeSubAgentContent)

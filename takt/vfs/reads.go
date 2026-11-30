@@ -25,7 +25,9 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 )
 
-// Read selectors an assignment may state. Anything else is an exact path.
+// Read selectors an assignment may state. all and free are the two that cover
+// more than their name, and anything else is an exact path, so a grant cannot
+// widen by accident.
 const (
 	// ReadAll covers every path; it is refused while another unit in flight holds one.
 	ReadAll = "all"
@@ -54,7 +56,9 @@ func ValidateReads(selectors []string) error {
 	return nil
 }
 
-// readCovers reports whether selector names rel.
+// readCovers reports whether selector names rel; the selector forms here are
+// the read grant's whole meaning, so every caller that admits a read decides
+// by this function.
 func readCovers(selector, rel string) bool {
 	switch {
 	case selector == ReadAll || selector == ReadFree:
@@ -69,7 +73,8 @@ func readCovers(selector, rel string) bool {
 	return rel == selector
 }
 
-// readsCover reports whether any selector names rel.
+// readsCover reports whether any selector names rel, so a grant is the union
+// of its selectors and no caller re-implements the match.
 func readsCover(selectors []string, rel string) bool {
 	return slices.ContainsFunc(selectors, func(selector string) bool { return readCovers(selector, rel) })
 }

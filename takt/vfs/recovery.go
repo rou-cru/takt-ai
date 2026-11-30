@@ -102,10 +102,10 @@ type flushHooks struct {
 	postStep                     func(*recoveryManifest) error
 }
 
-// applyFlush runs the prepare→createDirs→replaceItems→checkBase→checkpoint→
-// journal sequence every manifest application shares; h supplies what
-// differs. Removal of the manifest and staged delta is committed together by
-// the caller's finishLocked. A crash before that commit rolls back on Recover.
+// applyFlush runs the prepare, replace, checkpoint and journal sequence
+// shared by every manifest application; h supplies what a normal flush and a
+// cycle discard do differently. A crash before the caller's finishLocked
+// commit rolls back on Recover.
 func (f *FS) applyFlush(m *recoveryManifest, h flushHooks) error {
 	f.recovery = m
 	if err := partial(f.checkpointLocked(h.preparedLabel)); err != nil {
@@ -152,7 +152,9 @@ func (f *FS) checkBase(rel string, want baseFile) error {
 	return nil
 }
 
-// tempName is the private sibling a replacement is staged in.
+// tempName names the private sibling a replacement is staged in; its
+// tempPrefix makes validatePath reject it, so staged content is never
+// addressable as a workspace path.
 func tempName(rel string) string {
 	return path.Join(path.Dir(rel), fmt.Sprintf("%s%x", tempPrefix, randomID()))
 }
@@ -318,7 +320,9 @@ func (f *FS) recoverLocked() (err error) {
 	return err
 }
 
-// checkTouched fails when a touched path holds neither its original nor its flushed content.
+// checkTouched fails when a touched path holds neither its original nor its
+// flushed content, so recovery refuses to overwrite a write that arrived
+// after the crash.
 func (f *FS) checkTouched(items []recoveryItem) error {
 	for _, item := range items {
 		current, err := f.physical(item.Path)
@@ -332,7 +336,8 @@ func (f *FS) checkTouched(items []recoveryItem) error {
 	return nil
 }
 
-// restoreItem puts item's original content back.
+// restoreItem puts item's original content back and checks the result before
+// checkpointing, so recovery reports success only for a restore it verified.
 func (f *FS) restoreItem(m *recoveryManifest, item recoveryItem) error {
 	current, err := f.physical(item.Path)
 	if err != nil {
@@ -367,7 +372,9 @@ func (f *FS) rewriteOriginal(m *recoveryManifest, item recoveryItem) error {
 	return f.replaceLocked(item.Path, temp, item.Before)
 }
 
-// removeLeftovers deletes the temporaries and directories the flush created.
+// removeLeftovers deletes the temporaries and directories the flush created,
+// so a later recovery or flush finds no stale sibling or empty directory from
+// the interrupted one.
 func (f *FS) removeLeftovers(m *recoveryManifest) error {
 	for _, item := range m.Items {
 		if err := f.removeIfPresentLocked(item.Temp); err != nil {
@@ -382,7 +389,8 @@ func (f *FS) removeLeftovers(m *recoveryManifest) error {
 	return nil
 }
 
-// removeIfPresentLocked removes rel and makes the removal durable.
+// removeIfPresentLocked removes rel, makes the removal durable and treats an
+// absent path as done, so a retried recovery is idempotent.
 func (f *FS) removeIfPresentLocked(rel string) error {
 	if err := f.root.Remove(rel); errors.Is(err, os.ErrNotExist) {
 		return nil

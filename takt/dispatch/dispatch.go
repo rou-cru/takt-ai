@@ -32,11 +32,14 @@ import (
 // (PR-HAR-17).
 const CauseRepetition = "control/unit-in-flight"
 
-// CauseWithdrawn denies delegating a unit its plan withdrew.
+// CauseWithdrawn denies delegating a unit its plan withdrew; the distinct
+// cause keeps that refusal legible in history instead of reading as a
+// repetition.
 const CauseWithdrawn = "control/unit-withdrawn"
 
 // CauseUnitName denies admitting a new unit whose name breaks the unit-name
-// contract (PR-DAG-REP-8).
+// contract (PR-DAG-REP-8); the distinct cause lets a caller tell a malformed
+// name from a policy bound.
 const CauseUnitName = "control/unit-name"
 
 // CurrentAttempt is the attempt a lifecycle fact belongs to: the one session's
@@ -133,11 +136,10 @@ func decide(projection history.Projection, p AdmissionPolicy, req AdmissionReque
 	return entry, e
 }
 
-// Finish records the observed effective termination of a dispatched unit,
-// releasing its reserved slot. Cancellation-pending or uncertain execution ends
-// without a work result, so its outcome is interrupted (PR-DAG-TMP-1). A
-// completed finish whose attempt has no evaluated result is recorded in the same
-// batch as unverified delivery, never as accepted work (PR-DAG-TMP-9).
+// Finish records the observed effective termination of a dispatched unit and
+// releases its slot. Execution that was cancellation-pending or uncertain ends
+// interrupted (PR-DAG-TMP-1), and a completed finish with no evaluated result is
+// recorded as unverified delivery, never accepted work (PR-DAG-TMP-9).
 func Finish(h *history.History, journalRef, event, session string) error {
 	return terminate(h, journalRef, event, session, false)
 }
@@ -173,9 +175,10 @@ func terminate(h *history.History, journalRef, event, session string, nonStart b
 	return h.AppendBatch([]history.Entry{terminated, unverified})
 }
 
-// Record appends an observed lifecycle fact or an orchestrator declaration that
-// consumes no budget and needs no disposition: launch, uncertainty, suspension,
-// a cancellation request, a withdrawal, a stop declaration, an escalation.
+// Record appends an observed lifecycle fact or an orchestrator declaration
+// that consumes no budget and needs no disposition: launch, uncertainty,
+// suspension, a cancellation request, a withdrawal, a stop declaration, an
+// escalation. It is the one path for facts that only need recording.
 func Record(h *history.History, journalRef, event, session string, kind history.Kind) error {
 	return h.Append(history.Entry{
 		Author: history.AuthorOf(kind), Kind: kind, SessionID: session, WorkUnitID: event,
@@ -238,10 +241,10 @@ func Withdraw(h *history.History, journalRef, event, session string) error {
 }
 
 // Except records a scoped user exception before it enables further work: the
-// bound, the scope and a finite additional allowance (consumption already
-// recorded stands, PR-HAR-22). An exception that could enable nothing is
-// refused with the one that would. event only labels the record, defaulting to
-// the objective or the bound when there is none.
+// bound, the scope and a finite allowance, since consumption already recorded
+// stands (PR-HAR-22). An exception that could enable nothing is refused with
+// the one that would; event only labels the record, defaulting to the objective
+// or the bound.
 func Except(h *history.History, journalRef, event, session, bound, objective string, allowance int) error {
 	if e := checkException(h.Project().Budgets(session), bound, objective); e != nil {
 		return e

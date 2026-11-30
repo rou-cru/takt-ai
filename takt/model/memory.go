@@ -20,7 +20,8 @@ package model
 // server under a generic key such as "memory".
 const MemoryServerKey = "takt_memory"
 
-// MemoryPathAdmin is the admin HTTP path of the Takt memory service.
+// MemoryPathAdmin names the admin route the service serves and clients call,
+// so both sides share one string.
 const MemoryPathAdmin = "/admin"
 
 // Names of the six tools served identically on /crew and /external, the single source of tool names.
@@ -33,14 +34,15 @@ const (
 	MemoryToolCloseSession    = "close_session"
 )
 
-// Names of the /admin memory tools referenced by host integrations.
+// Names of the /admin memory tools, so host integrations and the service
+// refer to the same operations.
 const (
 	MemoryAdminBind     = "bind"
 	MemoryAdminDescribe = "describe"
 )
 
-// MemoryPrefixedToolName is the name OpenCode gives a tool of the memory MCP
-// server: the server key, an underscore, and the tool.
+// MemoryPrefixedToolName derives the name OpenCode exposes from the server
+// key that registers it, so callers never assemble the prefix themselves.
 func MemoryPrefixedToolName(tool string) string {
 	return MemoryServerKey + "_" + tool
 }

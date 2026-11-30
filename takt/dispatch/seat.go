@@ -105,7 +105,8 @@ func reassignmentFailed(entries []history.Entry, root, agent string) bool {
 	return failed
 }
 
-// proven reports whether model completed a unit of root.
+// proven reports whether model completed a unit of root, so only a finished
+// attempt counts as evidence that the model can do this session's work.
 func proven(p history.Projection, root, modelID string) bool {
 	for _, d := range p.Executions {
 		if d.Root != root || d.Model != modelID {
@@ -118,7 +119,9 @@ func proven(p history.Projection, root, modelID string) bool {
 	return false
 }
 
-// SeatEntry is the execution-history record of an admitted restoration.
+// SeatEntry is the execution-history record of an admitted restoration;
+// building it in one place keeps every restoration carrying the facts the
+// projection reads.
 func SeatEntry(root, unit, attempt string, s Seat) history.Entry {
 	return history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindSeatRestored,
@@ -128,7 +131,8 @@ func SeatEntry(root, unit, attempt string, s Seat) history.Entry {
 }
 
 // SubstituteIdentity returns the installed PERSONA and SOUL texts of agent's
-// instance: what a substitute's composed prompt leaves out.
+// instance, so a substitute's composed prompt can omit the specialist
+// identity it stands in for.
 func SubstituteIdentity(agent string) ([]string, error) {
 	pack, e := catalog.LoadPackages()
 	if e != nil {

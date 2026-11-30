@@ -26,11 +26,10 @@ import (
 )
 
 // AssignScope atomically reserves explicit exclusive ownership for a target
-// before its VFS session starts. The target instance must have explicit bind
-// and write grants in the catalog; role alone never authorizes an assignment.
-// A fresh assignment never takes a path another claim holds: any overlap, of
-// this root or another, refuses before anything is captured. A refusal over
-// another root's claim names its exit; continuing that work is ReassignScope.
+// before its VFS session starts. The catalog must grant the instance bind and
+// write; role alone never authorizes an assignment. Overlapping another claim,
+// of this root or another, refuses before anything is captured; a refusal over
+// another root's work names ReassignScope as its exit.
 func (f *FS) AssignScope(identity Identity, scope []string) (key AgentID, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -185,13 +184,10 @@ func (f *FS) revokeLocked(key AgentID) error {
 	return nil
 }
 
-// ReassignScope gives the work of an existing author key a new exact scope for
-// the target's next adoption, keeping the staged delta, and hands it to the unit, agent and
-// specialist the request names. A scope that leaves out some of the delta's
-// staged paths hands over only the paths it names, under a new key it returns;
-// the rest stays with its work. Only the added paths are checked for collisions,
-// and the paths that leave it were never written. The verdict, bound to the old
-// revision, is cleared.
+// ReassignScope hands the staged work of an existing author key to the unit,
+// agent and specialist the request names, under a new exact scope. Paths left
+// out of that scope stay with the old key, and only added paths are checked for
+// collisions. The verdict, bound to the old revision, is cleared.
 func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next AgentID, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

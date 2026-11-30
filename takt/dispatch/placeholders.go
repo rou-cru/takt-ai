@@ -17,9 +17,8 @@ package dispatch
 
 import "github.com/rou-cru/takt-ai/takt/catalog"
 
-// ResolvePolicyPlaceholders replaces each {{policy.<name>}} marker in catalog
-// prose with the admission policy's value. A marker left unresolved is an
-// error: unresolved prose would hand an agent a limit that does not exist.
+// ResolvePolicyPlaceholders delegates to catalog.ResolvePolicyPlaceholders,
+// so the marker contract has one owner and dispatch adds no second parser.
 func ResolvePolicyPlaceholders(content []byte) ([]byte, error) {
 	return catalog.ResolvePolicyPlaceholders(content)
 }

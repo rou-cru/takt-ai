@@ -33,7 +33,9 @@ type RetentionChoices struct {
 	RetainedDir string
 }
 
-// RetainedMemoryDirName is the directory inside the retained directory that receives the memory backup.
+// RetainedMemoryDirName is the directory inside the retained directory that
+// receives the memory backup, so the backup stays with the other retained
+// content instead of being deleted with the installation.
 const RetainedMemoryDirName = "memory"
 
 // ReserveRetentionDir reserves the timestamped retained directory for one uninstall, owner-only, and
@@ -107,8 +109,9 @@ func ApplyUninstallRetention(ctx context.Context, rootDir string, choices Retent
 	return result, nil
 }
 
-// applyFileChoices moves kept files into retainedDir, deletes removed ones and
-// rewrites the manifest.
+// applyFileChoices moves kept files and deletes removed ones, then rewrites
+// the manifest, so every choice is reflected in both the filesystem and
+// ownership; a cancellation leaves the rest in NotApplied.
 func applyFileChoices(ctx context.Context, root string, retainedDir *retentionDirectory, choices RetentionChoices, result *RetentionResult) error {
 	manifest, err := LoadOwnershipManifest(root)
 	if err != nil {
@@ -136,8 +139,9 @@ func applyFileChoices(ctx context.Context, root string, retainedDir *retentionDi
 	return err
 }
 
-// retainOrRemove moves rel into retainedDir, or deletes it, and drops its
-// manifest entry.
+// retainOrRemove moves rel into the retained directory, or deletes it, and
+// drops its manifest entry either way, so a retained or removed file is no
+// longer claimed as managed.
 func retainOrRemove(root string, retainedDir *retentionDirectory, manifest *OwnershipManifest, rel string, keep bool) error {
 	if _, ok := manifest.Entries[rel]; !ok {
 		return fmt.Errorf("no longer recorded as managed")

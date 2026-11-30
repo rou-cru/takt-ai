@@ -13,23 +13,31 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+// assetsFS embeds the whole declarative source tree, so the binary carries its
+// catalog and never reads it from an installed workspace.
+//
 //go:embed all:assets
 var assetsFS embed.FS
 
 // AssetFS exposes the single declarative source tree, without its embedding prefix.
 func AssetFS() fs.FS { f, _ := fs.Sub(assetsFS, "assets"); return f }
 
-// ContextFiles names the agent context markdown files one agent definition references.
+// ContextFiles names the agent context markdown files one agent definition
+// references; keeping names instead of bodies lets composition read the files
+// the package actually ships.
 type ContextFiles struct {
 	Persona    string `yaml:"persona"`
 	Soul       string `yaml:"soul"`
 	Operations string `yaml:"operations"`
 }
 
-// AgentGroup is the logical block an agent is listed under.
+// AgentGroup is the logical block an agent is listed under, so a listing
+// shows the agent where its work belongs rather than where its directory
+// sorts.
 type AgentGroup string
 
-// AgentGroups lists every group in presentation order.
+// AgentGroups lists every group in presentation order, so listings show agents
+// in that order and a group outside it is refused.
 var AgentGroups = []AgentGroup{"orchestrator", "planning", "building", "testing", "review"}
 
 // AgentDefinition retains references until the target adapter composes its
@@ -71,7 +79,8 @@ func (a AgentDefinition) VFSCapabilities(instanceID string) ([]model.VFSCapabili
 }
 
 // VFSAuthors lists, sorted, every instance granted VFS writes: the authors
-// whose native inspections reserve their read scope.
+// whose native inspections reserve their read scope. Sorting keeps the list
+// stable, so two runs over the same catalog reserve the same scopes.
 func (c Catalog) VFSAuthors() []string {
 	ids := []string{}
 	for _, def := range c.Agents {
@@ -85,7 +94,9 @@ func (c Catalog) VFSAuthors() []string {
 	return ids
 }
 
-// PackageFile preserves binary bytes and an explicit deployment mode.
+// PackageFile preserves binary bytes and an explicit deployment mode;
+// carrying both means deployment writes exactly what the catalog authored,
+// executables included.
 type PackageFile struct {
 	// Path is the slash-separated path inside the catalog source tree.
 	Path string
@@ -95,7 +106,9 @@ type PackageFile struct {
 	Mode fs.FileMode
 }
 
-// SkillPackage is one validated skill: its package ID, optional component owner, and deployed files.
+// SkillPackage is one validated skill: its package ID, optional component
+// owner, and deployed files. The package is the unit installation deploys, so
+// its files and owner travel together.
 type SkillPackage struct {
 	// ID is the package identifier, also its directory name under skills/.
 	ID string
@@ -133,8 +146,10 @@ func (c Catalog) ActiveAgentSkills(def AgentDefinition, selected []model.Compone
 	return skills
 }
 
-// Catalog is the validated declarative content Takt deploys: agent definitions,
-// skill packages, and free files shared across agents.
+// Catalog is the validated declarative content Takt deploys: agent
+// definitions, skill packages, and free files shared across agents.
+// Everything deployable comes from here, so no installer invents content of
+// its own.
 type Catalog struct {
 	// Agents lists validated agent definitions.
 	Agents []AgentDefinition
@@ -153,16 +168,20 @@ const (
 	frontMatterSections = 3
 )
 
-// SkillFileName is the descriptor filename every skill package carries.
+// SkillFileName is the descriptor filename every skill package carries, so
+// the loader finds a package's descriptor without guessing.
 const SkillFileName = "SKILL.md"
 
-// BaselinePath is the shared prompt prefix every agent composes on top of.
+// BaselinePath is the shared prompt prefix every agent composes on top of;
+// one shared file keeps every agent's prompt starting from the same rules.
 const BaselinePath = "shared/BASELINE.md"
 
-// GuidelinesPath is the shared standing guidelines every OpenCode session loads.
+// GuidelinesPath is the shared standing guidelines every OpenCode session
+// loads; one path keeps every session loading the same text.
 const GuidelinesPath = "shared/GUIDELINES.md"
 
-// LoadPackages loads and validates the embedded declarative catalog.
+// LoadPackages loads and validates the embedded declarative catalog, so the
+// binary validates exactly the content it ships.
 func LoadPackages() (Catalog, error) { return LoadFS(AssetFS()) }
 
 // LoadFS validates the entire package before any deployment can be planned;
@@ -193,8 +212,9 @@ func LoadFS(fsys fs.FS) (Catalog, error) {
 	return c, nil
 }
 
-// pkgFiles is every regular file of the source tree. order is fs.WalkDir's
-// lexical order, independent of map iteration or the source filesystem.
+// pkgFiles is every regular file of the source tree; order is fs.WalkDir's
+// lexical order, independent of map iteration or the source filesystem, so
+// deployment stays deterministic.
 type pkgFiles struct {
 	byPath map[string]PackageFile
 	order  []string
@@ -235,7 +255,8 @@ func (files pkgFiles) require(p string) error {
 	return nil
 }
 
-// under returns the files below base, with base trimmed from their paths.
+// under returns the files below base, with base trimmed from their paths, so
+// each path is relative to its package exactly where deployment puts it.
 func (files pkgFiles) under(base string) []PackageFile {
 	var out []PackageFile
 	for _, p := range files.order {
@@ -248,7 +269,9 @@ func (files pkgFiles) under(base string) []PackageFile {
 	return out
 }
 
-// markExecutables sets the executable mode on the scripts a skill declares.
+// markExecutables sets the executable mode on the scripts a skill declares,
+// so the declaration rather than the checked-in mode decides what deploys
+// executable.
 func (files pkgFiles) markExecutables(base string, executables []string) error {
 	for _, executable := range executables {
 		if !fs.ValidPath(executable) || !strings.HasPrefix(executable, "scripts/") {
@@ -273,7 +296,8 @@ type skillMeta struct {
 	} `yaml:"metadata"`
 }
 
-// parseSkillMeta reads the YAML frontmatter of the descriptor at p.
+// parseSkillMeta reads the YAML frontmatter of the descriptor at p, so
+// executables and component ownership come from the skill itself.
 func parseSkillMeta(p string, descriptor []byte) (skillMeta, error) {
 	parts := strings.SplitN(string(descriptor), "---", frontMatterSections)
 	if len(parts) != 3 || strings.TrimSpace(parts[0]) != "" {
@@ -337,7 +361,8 @@ func validateSkillComponent(skillID string, comp model.ComponentID) error {
 }
 
 // loadAgents loads every agent definition under agents/, each claiming its
-// instance ids exclusively.
+// instance ids exclusively, so two definitions cannot offer the same
+// deployable agent.
 func loadAgents(fsys fs.FS, files pkgFiles, skills []SkillPackage) ([]AgentDefinition, error) {
 	dirs, err := fs.ReadDir(fsys, "agents")
 	if err != nil {
@@ -406,8 +431,9 @@ func validAgentDefinition(a AgentDefinition, id string) bool {
 		packageID.MatchString(a.Label) && len(a.Label) <= maxAgentLabelWidth
 }
 
-// claimInstances records a's instance ids, refusing invalid ids and ids
-// another agent already claimed.
+// claimInstances records a's instance ids and refuses invalid ids and ids
+// another agent already claimed, so one instance name always points at one
+// definition.
 func claimInstances(a AgentDefinition, instances map[string]bool) error {
 	for _, instance := range a.Instances {
 		if !packageID.MatchString(instance) || instances[instance] {
@@ -514,7 +540,9 @@ func validateSkills(a AgentDefinition, skills map[string]bool) error {
 	return nil
 }
 
-// requireContext checks the agent's declared context files exist inside its package.
+// requireContext checks the agent's declared context files exist inside its
+// package; keeping each name inside the package means a definition cannot
+// read another's files or escape the source tree.
 func (files pkgFiles) requireContext(a AgentDefinition) error {
 	if a.Context.Operations == "" {
 		return fmt.Errorf("agent %q requires operations", a.ID)
@@ -544,7 +572,9 @@ func (a AgentDefinition) ContextPaths() []string {
 	return paths
 }
 
-// ComposeText joins this agent's context files (see ContextPaths) into one flat prompt body.
+// ComposeText joins this agent's context files (see ContextPaths) into one
+// flat prompt body; the fixed order is the composition contract, so an
+// adapter never assembles a prompt differently.
 func (a AgentDefinition) ComposeText(fsys fs.FS) (string, error) {
 	var parts []string
 	for _, p := range a.ContextPaths() {

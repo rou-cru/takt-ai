@@ -14,7 +14,8 @@ type redactedError struct {
 	message string
 }
 
-// Error returns the redacted message.
+// Error returns the redacted message, so an API failure can be shown verbatim
+// without leaking a credential.
 func (e redactedError) Error() string { return e.message }
 
 // Unwrap preserves the original error chain for errors.Is and errors.As.

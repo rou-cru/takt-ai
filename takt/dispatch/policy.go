@@ -17,12 +17,12 @@ package dispatch
 
 import "github.com/rou-cru/takt-ai/takt/catalog"
 
-// AdmissionPolicyRef names the admission rule on every record.
+// AdmissionPolicyRef names the admission rule on every record, so an
+// admission can always be traced to the policy that decided it.
 const AdmissionPolicyRef = catalog.AdmissionPolicyRef
 
-// AdmissionPolicy holds the ceiling and the session budgets so every fixed
-// value is canonical policy data rather than a literal in an execution path
-// (PR-HAR-16, PR-HAR-19..22, PR-HAR-29).
+// AdmissionPolicy aliases catalog.AdmissionPolicy, which owns the policy data
+// and its rationale.
 type AdmissionPolicy = catalog.AdmissionPolicy
 
 // LoadAdmissionPolicy returns the shared embedded policy; callers must not mutate the result.

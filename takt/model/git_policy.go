@@ -24,8 +24,8 @@ const (
 	GitEffectDeny  = "deny"
 )
 
-// GitPermissionRule is one native shell permission over a Git command
-// pattern, where "*" matches any text.
+// GitPermissionRule expresses one Git policy decision in a host's native
+// permission shape, so adapters project policy instead of re-deriving it.
 type GitPermissionRule struct {
 	Pattern string
 	Effect  string
@@ -54,14 +54,12 @@ var gitWritingOptions = map[string][]string{
 	"grep": {"-O", "--open-files-in-pager"},
 }
 
-// GitPermissionRules is role's Git policy as native shell permission
-// patterns, in evaluation order for a host where the last matching rule wins. Every role but the orchestrator denies every git command, then
-// allows each read-only subcommand, and a read-only subcommand carrying one
-// of its writing options returns to the deny; a form the patterns cannot tell
-// apart from a mutation keeps the deny. The orchestrator allows git and asks
-// only for the actions in orchestratorGatedGit, for an amended commit and
-// for a hard reset (PR-VFS-GIT-5); every other Git mutation, a plain local
-// commit included, is its conduct.
+// GitPermissionRules is role's Git policy as native shell permission patterns,
+// ordered for a host where the last matching rule wins. Every role but the
+// orchestrator denies git and re-allows read-only subcommands, except those
+// carrying a writing option; forms the patterns cannot tell from a mutation
+// keep the deny. The orchestrator allows git and asks only for
+// orchestratorGatedGit, an amended commit and a hard reset (PR-VFS-GIT-5).
 func GitPermissionRules(role RoleClass) []GitPermissionRule {
 	if role == RoleOrchestrator {
 		rules := []GitPermissionRule{{"git *", GitEffectAllow}}

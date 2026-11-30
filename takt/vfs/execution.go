@@ -44,9 +44,10 @@ func (f *FS) currentCallerLocked(c Caller, required bool) (Caller, error) {
 	return c, nil
 }
 
-// PrepareDelegation validates live claims/authors and issues all gates as one
-// core mutation. Failure restores every binding, including superseded gates.
-// The caller holds the same workspace lock as the admission/history writer.
+// PrepareDelegation issues every gate of one delegation as a single core
+// mutation, so a failure restores all bindings, superseded gates included,
+// and leaves no gate for an attempt that never started. The caller holds the
+// same workspace lock as the admission/history writer.
 func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim bool, admit func() (string, error)) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -126,8 +127,9 @@ func (f *FS) prepareDelegatedAuthorsLocked(identity Identity, authors []AgentID)
 	return prepared, nil
 }
 
-// The admission may have unwound a cycle's bindings: every author is
-// validated again against the store as it now stands.
+// revalidateDelegatedAuthorsLocked checks every author again after admission,
+// because admission may have unwound a cycle's bindings; a gate is only
+// issued for a claim that still stands.
 func (f *FS) revalidateDelegatedAuthorsLocked(prepared map[AgentID]Identity) error {
 	for key, judge := range prepared {
 		if err := f.validateDelegatedAuthorLocked(judge, key); err != nil {

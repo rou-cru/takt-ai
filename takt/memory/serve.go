@@ -18,10 +18,13 @@ import (
 	"github.com/rou-cru/takt-ai/takt/memory/embed"
 )
 
-// EnvDir relocates the memory directory, as deployments do.
+// EnvDir is the one way to relocate the memory directory, so deployments and
+// tests agree on where the store, socket and lock live.
 const EnvDir = "TAKT_MEMORY_DIR"
 
-// Files of the memory directory beside the store.
+// Files of the memory directory beside the store: the socket that reaches the
+// owner, and the lock that admits one owner per directory, so neither name is
+// repeated at a call site.
 const (
 	SocketFile = "memory.sock"
 	LockFile   = "serve.lock"
@@ -37,7 +40,8 @@ const ownerFileMode = 0o600
 // lockWait covers a previous owner that is still shutting down; an owner that stays is refused after it.
 const lockWait = 2 * time.Second
 
-// shutdownWait bounds how long in-flight requests may finish; it exceeds the store's busy wait.
+// shutdownWait bounds how long in-flight requests may finish; it exceeds the
+// store's busy wait, so a graceful stop never cuts a write short.
 const shutdownWait = 10 * time.Second
 
 // ResolveDir is the single definition of the memory directory: TAKT_MEMORY_DIR when set, else ~/.takt-ai/memory.

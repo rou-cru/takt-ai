@@ -26,13 +26,19 @@ import (
 	"strconv"
 )
 
-// reachDepth bounds how far outward the code graph is followed per symbol.
+// reachDepth bounds how far outward the code graph is followed per symbol, so
+// one symbol cannot pull the whole repository into a cycle's closure and
+// query cost stays bounded.
 const reachDepth = 3
 
-// Runner runs one codegraph subcommand against the workspace and returns stdout.
+// Runner runs one codegraph subcommand against the workspace and returns
+// stdout; the function shape is the seam that lets tests and the CLI
+// substitute the binary without the adapter knowing.
 type Runner func(ctx context.Context, args ...string) ([]byte, error)
 
-// ExecRunner runs the codegraph binary with the workspace as its project.
+// ExecRunner runs the codegraph binary with the workspace as its project,
+// passing the path positionally for the subcommands that reject -p, so every
+// call reaches the same project.
 func ExecRunner(binary, workspace string) Runner {
 	return func(ctx context.Context, args ...string) ([]byte, error) {
 		// These commands take the project as a positional path and reject -p.
@@ -55,14 +61,16 @@ func ExecRunner(binary, workspace string) Runner {
 // and is parsed line by line.
 type Codegraph struct{ run Runner }
 
-// NewCodegraph builds the adapter over run.
+// NewCodegraph builds the adapter over run, so graph queries depend on an
+// injected runner rather than the installed binary.
 func NewCodegraph(run Runner) *Codegraph { return &Codegraph{run: run} }
 
 // symbolLine matches "- `Name` (kind)" in the symbols-only listing.
 var symbolLine = regexp.MustCompile("(?m)^- `([^`]+)` \\(")
 
 // Dependents returns the files reachable outward from path's symbols, sorted
-// and deduplicated; unresolvable files or symbols yield nothing.
+// and deduplicated; an unresolvable file or symbol yields nothing rather than
+// failing, so one unindexed file cannot stop a cycle's closure.
 func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, error) {
 	listing, err := c.run(ctx, "node", "-f", path, "--symbols-only")
 	if err != nil {
@@ -106,13 +114,16 @@ func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, erro
 	return slices.Compact(files), nil
 }
 
-// symbol is one indexed node as `query -j` reports it.
+// symbol is one indexed node as `query -j` reports it; only the qualified
+// name and file are read, which is what locates the symbol's impact query.
 type symbol struct {
 	QualifiedName string `json:"qualifiedName"`
 	FilePath      string `json:"filePath"`
 }
 
-// symbolsIn lists the qualified names of the indexed symbols called name that live in path.
+// symbolsIn lists the qualified names of the indexed symbols called name that
+// live in path, so an impact query names the right definition when the same
+// name exists in several files.
 func (c *Codegraph) symbolsIn(ctx context.Context, name, path string) ([]string, error) {
 	out, err := c.run(ctx, "query", "-j", "-l", "100", name)
 	if err != nil {

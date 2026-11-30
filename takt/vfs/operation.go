@@ -48,7 +48,9 @@ type Operation struct {
 	Content          []byte
 }
 
-// OperationResult returns the merged view content an operation produced.
+// OperationResult carries what the operation produced and the revision and
+// delta hash a caller needs for its next call; OutdatedPaths tells a gate
+// which earlier reads the author's change invalidated.
 type OperationResult struct {
 	Content   []byte
 	Revision  uint64
@@ -75,7 +77,9 @@ func (f *FS) correlateLocked(start int, key, view AgentID, call string) {
 	}
 }
 
-// consumeCallLocked marks call as used in session; a replay is rejected.
+// consumeCallLocked marks call as used in session, so a replay of the same
+// request cannot repeat its effect; the refusal names the fresh call to
+// issue.
 func (f *FS) consumeCallLocked(session, call string) error {
 	key := session + "\x00" + call
 	if f.calls[key] {
@@ -98,8 +102,9 @@ func (f *FS) apply(op Operation, view AgentID) (result OperationResult, err erro
 }
 
 // applyLocked admits and performs op through view's staged state. A trusted
-// in-process caller states the revision it expects; a resolved caller's
-// operation applies at the current revision, which the lock serializes.
+// in-process caller states the revision it expects; a resolved caller applies
+// at the current revision under the lock, so it never supplies a revision it
+// could choose.
 func (f *FS) applyLocked(op Operation, view AgentID, checkRevision bool) (result OperationResult, err error) {
 	start := len(f.journal)
 	defer func() {
@@ -186,11 +191,10 @@ func (f *FS) dispatchLocked(op Operation, view AgentID, identity Identity) ([]by
 	}
 }
 
-// ConsolidateCheckpoint is a trusted coordinator operation that consolidates
-// authorized staged changes. Verdicts inform: a current failing one refuses
-// unless acceptFailing carries the user's explicit acceptance, and a stale one
-// is ignored. A maintenance cycle's current verdicts stay a gate that must pass.
-// An empty checkpoint label defaults to the author key and revision.
+// ConsolidateCheckpoint consolidates an author's staged work for its
+// coordinator. A current failing verdict refuses unless acceptFailing carries
+// the user's explicit acceptance; a stale verdict is ignored; a maintenance
+// cycle's current verdicts must all pass.
 func (f *FS) ConsolidateCheckpoint(key AgentID, checkpoint string, expected uint64, acceptFailing bool) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -201,7 +205,8 @@ func (f *FS) ConsolidateCheckpoint(key AgentID, checkpoint string, expected uint
 }
 
 // consolidateCheckpointLocked consolidates key's staged work at the expected
-// revision under checkpoint.
+// revision; a revision other than the staged one is refused, so a caller
+// cannot consolidate work it did not read.
 func (f *FS) consolidateCheckpointLocked(key AgentID, checkpoint string, expected uint64, acceptFailing bool) (err error) {
 	if strings.TrimSpace(checkpoint) == "" {
 		checkpoint = fmt.Sprintf("%s@%d", key, expected)

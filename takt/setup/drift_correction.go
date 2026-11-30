@@ -17,14 +17,18 @@ package setup
 
 import "context"
 
-// DriftCorrectionResult reports what CorrectDrift applied, plus requested paths missing from plans.
+// DriftCorrectionResult reports what drift correction applied and which
+// requested paths no plan renders, such as a sub-agent the catalog no longer
+// has, so the caller never reports them as corrected.
 type DriftCorrectionResult struct {
 	DeploymentResult
 	// Unresolved lists selected paths absent from plans, e.g. a sub-agent the catalog no longer renders.
 	Unresolved []string `json:"unresolved,omitempty"`
 }
 
-// CorrectDriftContext is CorrectDrift with cooperative cancellation; cancellation returns restored work with ctx.Err().
+// CorrectDriftContext reapplies only the selected paths and preserves every
+// other managed path, so correcting drift never reverts work the user did not
+// select. Cancellation returns the restored work with ctx.Err().
 func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan, selectedPaths []string, runtime ProviderRuntime) (DriftCorrectionResult, error) {
 	managedPaths, _, _, err := flattenPlans(plans)
 	if err != nil {

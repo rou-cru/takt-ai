@@ -43,7 +43,8 @@ const (
 	stateDBFile = "vfs.sqlite"
 )
 
-// MaxJournalPageSize bounds the number of entries JournalPage returns.
+// MaxJournalPageSize bounds one journal page and aliases history's limit, so
+// the VFS and its callers agree on the largest page.
 const MaxJournalPageSize = history.MaxPageSize
 
 type storedDelta struct {
@@ -137,7 +138,9 @@ func lockWithin(held *os.File) error {
 	return err
 }
 
-// resolveStateDir returns the private state directory with symlinks resolved.
+// resolveStateDir resolves the private state directory and refuses one inside
+// the workspace or readable by others, so VFS state never leaks into the
+// repository or to another user.
 func resolveStateDir(stateDir, workspace string) (string, error) {
 	abs, err := filepath.Abs(stateDir)
 	if err != nil {
@@ -202,7 +205,8 @@ const stateSchema = `PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; PRAGM
  CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal BEGIN SELECT RAISE(ABORT,'append-only journal'); END;
  CREATE TRIGGER IF NOT EXISTS journal_no_delete BEFORE DELETE ON journal BEGIN SELECT RAISE(ABORT,'append-only journal'); END;`
 
-// openStateDB opens the private SQLite store, creating it if absent.
+// openStateDB opens the private SQLite store on one connection with the
+// schema installed, so every writer serializes on the same handle.
 func (f *FS) openStateDB(stateDir string) (err error) {
 	dbPath := filepath.Join(stateDir, stateDBFile)
 	if err = ensurePrivateFile(dbPath); err != nil {
@@ -236,7 +240,9 @@ func ensurePrivateFile(path string) error {
 	return nil
 }
 
-// loadState adopts the stored state and journal, or persists empty state on first use.
+// loadState adopts the stored state and journal, refusing a store of another
+// version or workspace, so a VFS never adopts state that describes different
+// files.
 func (f *FS) loadState() error {
 	var data []byte
 	err := f.db.QueryRow("SELECT data FROM state WHERE id=1").Scan(&data)
@@ -411,14 +417,18 @@ func (f *FS) Close() error {
 	return err
 }
 
-// JournalPage returns bounded, content-free journal entries.
+// JournalPage returns bounded, content-free entries from the persisted
+// prefix, so a caller reads a consistent slice without seeing entries this
+// process has not committed.
 func (f *FS) JournalPage(sessionID, unitID string, after, limit int) []JournalEntry {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return journalPage(f.journal[:f.persisted], sessionID, unitID, after, limit)
 }
 
-// journalPage is the one definition of what a page of journal entries holds.
+// journalPage is the one definition of what a page holds; entries are ordered
+// by Seq, so a page starts past after without rescanning and every caller
+// filters identically.
 func journalPage(entries []JournalEntry, sessionID, unitID string, after, limit int) []JournalEntry {
 	limit = max(1, min(limit, MaxJournalPageSize))
 	result := make([]JournalEntry, 0, limit)

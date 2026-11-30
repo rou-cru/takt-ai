@@ -32,8 +32,8 @@ func WorkspaceKey(ctx context.Context, dir string) string {
 	return normalizeKey(base)
 }
 
-// Remote URL syntax remoteRepoKey reads: a URL with a scheme, an scp-like
-// "host:path", or a plain path, optionally ending in the repository suffix.
+// Remote URL syntax remoteRepoKey reads; naming the separators here keeps
+// trimming and parsing in agreement.
 const (
 	gitRepoSuffix       = ".git"
 	remotePathSeparator = "/"
@@ -41,9 +41,8 @@ const (
 	scpHostSeparator    = ':'
 )
 
-// remoteRepoKey returns the repository path of an origin URL: the URL path
-// with a scheme, the path after the host of an scp-like remote, else the last
-// path segment.
+// remoteRepoKey reduces an origin URL to its repository path: the path after
+// the host, whether scheme or scp-like, else the last segment.
 func remoteRepoKey(raw string) string {
 	trimmed := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(raw), remotePathSeparator), gitRepoSuffix)
 	trimmed = strings.TrimRight(trimmed, remotePathSeparator)

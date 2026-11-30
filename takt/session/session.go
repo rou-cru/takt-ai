@@ -32,8 +32,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// Session correlates one crew execution: a clock, a control bus, and the VFS
-// whose journal and collisions feed that bus.
+// Session correlates one crew execution: the clock, bus and VFS whose journal
+// and collisions feed that bus, so operations are observable in order.
 type Session struct {
 	// Clock is the session clock owned by the control plane.
 	Clock *obs.Clock
@@ -45,7 +45,8 @@ type Session struct {
 	Store *obs.Store
 }
 
-// Close releases the event store; the FS is closed separately by whoever opened the session's workspace.
+// Close releases the event store only; the VFS is closed by whoever opened
+// the workspace, so lifetime follows ownership.
 func (s *Session) Close() error {
 	if s.Store != nil {
 		s.report(s.Store.Close())
@@ -53,7 +54,8 @@ func (s *Session) Close() error {
 	return nil
 }
 
-// NewDurable composes the durable workspace VFS with this session's bus.
+// NewDurable composes the durable workspace VFS with the session bus and
+// store; a store failure degrades telemetry instead of failing the session.
 func NewDurable(rootDir, stateDir, sessionID string) (*Session, error) {
 	if sessionID == "" {
 		return nil, fmt.Errorf("session: sessionID is required")

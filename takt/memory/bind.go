@@ -7,7 +7,8 @@ import (
 	"errors"
 )
 
-// emptyGrants is the stored form of a binding with no pending grants.
+// emptyGrants is the stored form of a binding with no pending grants, so a
+// binding always holds decodable JSON.
 const emptyGrants = "[]"
 
 // BindArgs is one crew bind. The hook sends it before every memory call.

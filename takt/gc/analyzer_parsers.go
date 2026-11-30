@@ -105,7 +105,8 @@ func parseGolangCI(raw string) ([]Finding, error) {
 }
 
 func parseDeadcode(raw string) ([]Finding, error) {
-	// deadcode prints JSON null (not []) when no functions are unreachable.
+	// deadcode prints JSON null, not [], when no function is unreachable;
+	// decoding into a nil slice keeps both forms valid.
 	var packages []struct {
 		Funcs []struct {
 			Name     string
@@ -185,7 +186,8 @@ func parseJSCPD(raw string) ([]Finding, error) {
 	return out, nil
 }
 
-// vulturePattern matches vulture's "path:line: message" diagnostics.
+// vulturePattern matches vulture's "path:line: message" diagnostics, so the
+// tool's text output becomes findings only through this one form.
 var vulturePattern = regexp.MustCompile(`^(.+):(\d+): (.+)$`)
 
 func parseVulture(raw string) ([]Finding, error) {

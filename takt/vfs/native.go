@@ -26,8 +26,10 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// nativeInspection is a reservation over a file or subtree, not a shell plan.
-// Empty Path denotes the workspace; External denotes no workspace access.
+// nativeInspection is the reservation a native call holds over a file or
+// subtree, so claims and staged reads are judged against what the call will
+// actually touch; an empty Path is the workspace and External means no
+// workspace access.
 type nativeInspection struct {
 	Path     string
 	Tree     bool
@@ -153,10 +155,10 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 	return n, nil
 }
 
-// canonicalPath resolves name, relative to the workspace root when not
-// absolute, with symlinks evaluated as Open evaluates the root, so it compares
-// with the canonical root. The nearest existing ancestor is resolved too: a
-// missing file below a symlinked ancestor still resolves to where it lands.
+// canonicalPath resolves name against the workspace root, evaluating symlinks
+// the way Open evaluates the root, so comparisons hold. The nearest existing
+// ancestor is resolved too, so a missing file below a symlinked ancestor
+// still lands where it would.
 func (f *FS) canonicalPath(name string) (string, error) {
 	return canonicalPathInRoot(f.rootDir, name)
 }

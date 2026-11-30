@@ -84,14 +84,12 @@ func carryInjectedMCPServers(rootDir string, artifact Artifact) (Artifact, error
 	return artifact, nil
 }
 
-// patchAgentModels returns existing with only the model of each listed agent
-// replaced by the one in rendered (or removed when rendered carries none).
-// Every other value in existing is kept, so a reassignment never discards what
-// the user added; the file is re-encoded, so its comments and key order are
-// not preserved (the caller backs the edited bytes up first). Comments and
-// trailing commas in existing parse as in MergeJSONObjects. It fails, leaving the caller
-// to keep the file as is, when either side is not a JSON object or an agent is
-// missing from existing or null.
+// patchAgentModels replaces only the model of each listed agent in existing,
+// or drops it when rendered names none, so a reassignment never discards what
+// the user added elsewhere. Re-encoding loses comments and key order, which is
+// why the caller backs the edited bytes up first. Either side not being a JSON
+// object, or a listed agent missing or null, fails the patch and leaves the
+// file as it is.
 func patchAgentModels(existing, rendered []byte, ids []string) ([]byte, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(filemerge.NormalizeJSON(existing), &top); err != nil {
@@ -135,7 +133,9 @@ func patchAgentModels(existing, rendered []byte, ids []string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// agentEntries decodes the "agents" object of a config into per-agent raw fields.
+// agentEntries decodes the agents object of a config into per-agent raw
+// fields, so a model reassignment can replace one field per agent and leave
+// every other value as the user wrote it.
 func agentEntries(top map[string]json.RawMessage) (map[string]map[string]json.RawMessage, error) {
 	raw, ok := top["agents"]
 	if !ok {

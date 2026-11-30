@@ -25,10 +25,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// discardedOutcome marks journal entries of a cycle undone in full.
+// discardedOutcome marks journal entries of a cycle undone in full, so a
+// reader can tell a cycle discard from a forward flush.
 const discardedOutcome = "discarded"
 
-// cycleSnapshot retains what one maintenance cycle overwrote on disk.
+// cycleSnapshot retains what one maintenance cycle overwrote so the cycle can
+// be discarded as a whole until it closes. Before is the state before its
+// first consolidation, because discard targets every delta the cycle
+// consolidated (PR-MNT-25).
 type cycleSnapshot struct {
 	MandateClass string
 	// Agent is the last agent that consolidated for the cycle, so the restore
@@ -185,7 +189,9 @@ func (f *FS) planDiscard(snap *cycleSnapshot) (*recoveryManifest, []string, erro
 	return m, restored, nil
 }
 
-// cleanupCycleLocked drops the temporaries and directories the cycle created.
+// cleanupCycleLocked drops the temporaries and directories the cycle created,
+// tolerating a directory another writer has since filled so a discard never
+// fails on work it did not create.
 func (f *FS) cleanupCycleLocked(m *recoveryManifest, snap *cycleSnapshot) error {
 	for _, item := range m.Items {
 		if err := f.removeIfPresentLocked(item.Temp); err != nil {

@@ -28,7 +28,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// CodegraphVersion is the minimum codegraph release Takt configures and the one it installs.
+// CodegraphVersion pins the oldest release Takt accepts and installs, so
+// resolution and installation cannot drift apart.
 const CodegraphVersion = "1.6.5"
 
 const (
@@ -36,17 +37,20 @@ const (
 	codegraphDirectoryMode os.FileMode = 0o755
 )
 
-// npmPackage is the npm distribution; its per-platform optionalDependency carries the native bundle.
+// npmPackage names the distribution Acquire installs; its per-platform
+// optional dependency carries the native bundle.
 const npmPackage = "@colbymchenry/codegraph"
 
 // managedMarkerKey is a regular file inside the managed install; the ownership manifest tracks it
 // because it holds files, not directories, and the rest of the tree is removed with it.
 const managedMarkerKey = managedPrefixKey + "/node_modules/@colbymchenry/codegraph/npm-shim.js"
 
-// managedPrefixKey is the root-relative slash path of the managed install.
+// managedPrefixKey keeps the manifest marker, resolution and uninstall
+// agreeing on where the managed tree lives.
 const managedPrefixKey = model.CodegraphManagedPrefixKey
 
-// runCommand executes one CodeGraph CLI command from the target workspace.
+// runCommand runs a CodeGraph command from the workspace, so status and init
+// see the project the agent will query.
 func runCommand(ctx context.Context, binary, workspace string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = workspace
@@ -56,7 +60,8 @@ func runCommand(ctx context.Context, binary, workspace string, args ...string) (
 // ManagedMarkerKey returns the ownership-manifest key for the managed install, so tests assert the same slash-path lifecycle records.
 func ManagedMarkerKey() string { return managedMarkerKey }
 
-// ManagedPrefixKey returns the root-relative slash path of the managed install.
+// ManagedPrefixKey exposes the managed location to callers that must record
+// or assert the same slash path.
 func ManagedPrefixKey() string { return managedPrefixKey }
 
 // ManagedPrefix is where Takt installs its own copy: <root>/.takt-ai/codegraph
@@ -64,7 +69,8 @@ func ManagedPrefix(root string) string {
 	return model.CodegraphManagedPrefix(root)
 }
 
-// ManagedBinaryPath is the launcher npm links inside the managed prefix.
+// ManagedBinaryPath names the launcher npm links, the absolute command
+// injection writes into the MCP entry.
 func ManagedBinaryPath(root string) string {
 	return filepath.Join(ManagedPrefix(root), "node_modules", ".bin", "codegraph")
 }
@@ -83,8 +89,8 @@ func Resolve(root string) (string, bool) {
 	})
 }
 
-// resolveBinary scans candidates in order and returns the absolute path of the
-// first regular file that satisfies isCompatible.
+// resolveBinary picks the first candidate that is compatible, preserving the
+// intended priority of PATH over the managed copy.
 func resolveBinary(candidates []string, isCompatible func(absolute string) bool) (string, bool) {
 	for _, candidate := range candidates {
 		absolute, err := filepath.Abs(candidate)
@@ -188,7 +194,8 @@ func VerifyVersion(binary string) (string, error) {
 	return version, nil
 }
 
-// compatibleVersion reads the bare `X.Y.Z` codegraph prints; anything unparseable is incompatible.
+// compatibleVersion accepts only a parseable version at or above the pin, so
+// a garbled probe never passes as compatible.
 func compatibleVersion(output string) bool {
 	return semver.AtLeast(strings.TrimSpace(output), CodegraphVersion)
 }

@@ -31,10 +31,13 @@ import (
 // refutationFileMode keeps persisted refutation evidence private.
 const refutationFileMode os.FileMode = 0o600
 
-// EvidenceClass names what the analysis could not see.
+// EvidenceClass names a blind spot the analysis could not see; the closed set
+// is what a refutation may cite, so a refutation always states a recognized
+// reason.
 type EvidenceClass string
 
-// Evidence classes are the closed set of blind spots a refutation may cite.
+// Evidence classes are the closed set of blind spots a refutation may cite, so
+// a refutation always states a recognized reason.
 const (
 	// EvidenceDynamicDispatch cites a call site the analyzer could not resolve statically.
 	EvidenceDynamicDispatch EvidenceClass = "dynamic-dispatch"
@@ -68,7 +71,9 @@ var (
 	ErrNoEvidence = errors.New("gc: refutation needs an evidence class and the evidence found")
 )
 
-// Refutation is the outcome of investigating one finding.
+// Refutation records what an investigator found that the analysis missed; it
+// is only accepted for a finding the cycle produced and with a stated class
+// and evidence, so a typo cannot silently excuse a candidate.
 type Refutation struct {
 	FindingID string        `json:"finding_id"`
 	SessionID string        `json:"session_id"`
@@ -82,7 +87,9 @@ type Refutation struct {
 	At time.Time `json:"at"`
 }
 
-// Refute records r against plan's cycle and returns the cycle's refutations.
+// Refute records r against plan's cycle and returns the cycle's refutations;
+// a repeated refutation of the same finding changes nothing, so a retried
+// call cannot duplicate evidence.
 func Refute(plan Plan, report Report, existing []Refutation, r Refutation) ([]Refutation, error) {
 	if !slices.Contains(evidenceClasses, r.Class) || strings.TrimSpace(r.Evidence) == "" || r.Instance == "" || r.At.IsZero() {
 		return nil, ErrNoEvidence
@@ -105,7 +112,8 @@ func refuted(refs []Refutation) map[string]bool {
 	return set
 }
 
-// Actionable returns findings judged dead and not refuted.
+// Actionable returns findings judged dead and not refuted; only these may
+// reach mutation, so a pending or refuted candidate never authorizes an edit.
 func Actionable(findings []Finding, refs []Refutation) []Finding {
 	gone := refuted(refs)
 	out := []Finding{}

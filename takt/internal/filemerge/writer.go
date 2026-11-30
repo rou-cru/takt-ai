@@ -79,12 +79,15 @@ func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ str
 	return name, nil
 }
 
-// syncDirFn is the directory-sync seam atomic writes call; tests override it.
+// syncDirFn is the directory-sync seam atomic writes call, so tests can
+// observe the sync without replacing the writer.
 var syncDirFn = SyncDir
 
 const maxAtomicFileSize = 16 << 20
 
-// WriteResult reports the outcome of an atomic file write.
+// WriteResult reports the outcome of an atomic file write; Changed
+// distinguishes a rewrite from a no-op, so callers report only the files they
+// actually altered.
 type WriteResult struct {
 	Changed bool // true when the file content differs from what was on disk
 }

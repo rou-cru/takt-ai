@@ -99,9 +99,10 @@ func validPlan(p history.Projection, session string, units []PlanUnit) error {
 	return nil
 }
 
-// planGraph indexes the committed units, rejecting missing or duplicate
-// identities and unknown prerequisites. pending counts each unit's in-plan
-// prerequisites; dependents maps a unit to the units waiting on it.
+// planGraph validates unit identities and prerequisites and indexes the graph
+// execution reads: how many in-plan prerequisites each unit waits on, and the
+// units waiting on it; building it here means a declared plan is validated
+// before any entry is persisted.
 func planGraph(p history.Projection, session string, units []PlanUnit) (map[string]int, map[string][]string, error) {
 	pending, err := indexPendingUnits(units)
 	if err != nil {
@@ -131,11 +132,10 @@ func indexPendingUnits(units []PlanUnit) (map[string]int, error) {
 	return pending, nil
 }
 
-// linkPrerequisites rejects a prerequisite that names neither an in-plan nor
-// an already-executed unit of session, and otherwise counts it against pending
-// and records the in-plan reverse edge in dependents. An executed unit keeps
-// its recorded prerequisites, so the plan units they lead back to count as
-// prerequisites too: a cycle closed through executed work is still a cycle.
+// linkPrerequisites rejects a prerequisite naming neither an in-plan nor an
+// already-executed unit of session, then counts it against pending and records
+// the reverse edge. Executed units keep their recorded prerequisites, so a cycle
+// closed through executed work is still a cycle.
 func linkPrerequisites(p history.Projection, session string, units []PlanUnit, pending map[string]int) (map[string][]string, error) {
 	dependents := map[string][]string{}
 	for _, u := range units {
@@ -177,7 +177,8 @@ func planUnitsBehind(p history.Projection, session, executed string, inPlan map[
 }
 
 // acyclic reports whether every unit settles once its prerequisites do
-// (Kahn's algorithm). It consumes pending.
+// (Kahn's algorithm); a unit left blocked means the declared graph has a
+// cycle, which the commitment refuses. It consumes pending.
 func acyclic(pending map[string]int, dependents map[string][]string) bool {
 	ready := make([]string, 0, len(pending))
 	for unit, blocked := range pending {
@@ -201,10 +202,9 @@ func acyclic(pending map[string]int, dependents map[string][]string) bool {
 }
 
 // Revise records a plan revision against its expected prior valid version
-// (PR-DAG-MUT-6). A valid revision is classified strategic or tactical by
-// comparing the old and new plans (PR-DAG-MUT-4) and applies as a whole; an
-// invalid one is rejected with its reason recorded, touching no per-unit
-// state, so the last valid plan is untouched by construction.
+// (PR-DAG-MUT-6). A valid one is classified strategic or tactical by
+// comparing the old and new plans (PR-DAG-MUT-4) and applies whole; an
+// invalid one records its reason and touches no per-unit state.
 func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error {
 	if session == "" || baseVersion == "" || newVersion == "" {
 		return errors.New("dispatch: a revision identifies its session, expected base version and new version")
@@ -270,9 +270,9 @@ func invalidRevision(h *history.History, journalRef, session, baseVersion, newVe
 	return errors.Join(h.Append(entry), errors.New(reason))
 }
 
-// currentPlan reconstructs the plan session's last valid commitment or
-// revision left standing: every unit a commitment declared that is still
-// planned or admitted, in deterministic order.
+// currentPlan reconstructs the last valid plan standing: every committed unit
+// still planned or admitted, in deterministic order, so a later
+// classification diff compares identical inputs.
 func currentPlan(p history.Projection, session string) []PlanUnit {
 	var units []PlanUnit
 	for _, u := range p.Units {
@@ -342,10 +342,9 @@ func checkAdmittedUnchanged(p history.Projection, session string, adds []PlanUni
 	return nil
 }
 
-// checkAddedPrerequisitesSettled rejects a declared unit that depends on work
-// outside the resulting plan which is not settled: a retained unit keeps its
-// reference to withdrawn work visibly unsatisfied (PR-DAG-MUT-6), but new
-// declarations may depend only on executed history.
+// checkAddedPrerequisitesSettled lets new declarations depend only on
+// executed history, while a retained unit visibly keeps a reference to
+// withdrawn work unsatisfied (PR-DAG-MUT-6).
 func checkAddedPrerequisitesSettled(p history.Projection, session string, resulting []PlanUnit, adds []PlanUnit) error {
 	inPlan := make(map[string]bool, len(resulting))
 	for _, u := range resulting {
@@ -362,8 +361,9 @@ func checkAddedPrerequisitesSettled(p history.Projection, session string, result
 }
 
 // classify derives strategic or tactical by diffing retained units' declared
-// prerequisites between the old and new plan; nothing else (grouping, a
-// focal unit, a rationale) changes the label (PR-DAG-MUT-4).
+// prerequisites between the old and new plan; only that comparison decides
+// the label, so grouping, a focal unit or a rationale never changes it
+// (PR-DAG-MUT-4).
 func classify(current, resulting []PlanUnit) string {
 	old := make(map[string][]string, len(current))
 	for _, u := range current {

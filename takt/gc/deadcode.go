@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// Dead-code statuses as reported by analyzers.
+// Dead-code statuses as reported by analyzers; only dead is actionable, so a
+// pending finding never authorizes mutation (PR-MNT-26).
 const (
 	// StatusDead marks a finding the analysis judged dead.
 	StatusDead = "dead"
@@ -54,20 +55,25 @@ type Coverage struct {
 	Blind string `json:"blind"`
 }
 
-// DeclaredCoverage describes the production RTA analysis, not CodeGraph's index.
+// DeclaredCoverage describes the production RTA analysis, not CodeGraph's
+// index; its Blind field states what the analysis cannot see, so a report
+// never implies coverage it does not have.
 var DeclaredCoverage = Coverage{
 	Language: "go", Analyzer: "deadcode", Kinds: []string{"function", "method"},
 	Blind: "production main/init roots under the current build configuration; requires a main package; reflection, plugins, external library clients and other build tags need investigation; constants, variables and types are not judged; test references are not collected",
 }
 
-// Gap is one coverage hole: a path, its language and why it was skipped.
+// Gap is one coverage hole: a path, its language and why it was skipped;
+// recording it keeps a skipped path visible instead of letting it read as
+// clean.
 type Gap struct {
 	Path     string `json:"path"`
 	Language string `json:"language"`
 	Reason   string `json:"reason"`
 }
 
-// Report is one analysis pass: findings plus the coverage they rest on.
+// Report is one analysis pass: findings plus the coverage and gaps they rest
+// on, so a short report is never mistaken for a clean one.
 type Report struct {
 	Findings []Finding  `json:"findings"`
 	Coverage []Coverage `json:"coverage"`

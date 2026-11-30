@@ -24,12 +24,11 @@ import (
 	"slices"
 )
 
-// MergeJSONObjects deep-merges overlayJSON into baseJSON, overlay keys
-// winning on conflicts. Empty or whitespace-only input reads as an empty
-// object; comments and trailing commas are accepted. Input that does not parse
-// as a JSON object, including a non-object root such as an array or null, is
-// rejected with an *InvalidJSONError and is never coerced to an empty object,
-// so no caller can mistake unreadable user content for content safe to replace.
+// MergeJSONObjects deep-merges overlayJSON into baseJSON, overlay keys winning.
+// Empty input reads as an empty object and JSONC comments and trailing commas
+// are accepted. Anything that is not a JSON object is rejected with an
+// *InvalidJSONError, never coerced to empty, so unreadable user content can
+// never pass for content safe to replace.
 func MergeJSONObjects(baseJSON, overlayJSON []byte) ([]byte, error) {
 	base, err := ParseJSONObject(baseJSON)
 	if err != nil {
@@ -68,7 +67,9 @@ func (e *InvalidJSONError) Error() string {
 }
 
 // ParseJSONObject reads raw as a JSON object under MergeJSONObjects' rules,
-// returning an *InvalidJSONError when it is not one.
+// returning an *InvalidJSONError when it is not one; unreadable input is
+// refused rather than read as empty, so no caller mistakes broken content for
+// replaceable content.
 func ParseJSONObject(raw []byte) (map[string]any, error) {
 	// NormalizeJSON keeps every byte offset, so parser positions map to raw.
 	normalized := NormalizeJSON(raw)
@@ -100,7 +101,8 @@ func invalidJSONAt(raw []byte, offset int64, reason string) *InvalidJSONError {
 	return &InvalidJSONError{Line: line, Column: column, Reason: reason}
 }
 
-// jsonKind names the JSON type of a decoded root value.
+// jsonKind names the JSON type of a decoded root value, so a rejected root is
+// explained without echoing the user's content.
 func jsonKind(value any) string {
 	switch value.(type) {
 	case nil:
@@ -206,8 +208,9 @@ func stripTrailingCommas(raw []byte) []byte {
 	return out
 }
 
-// closesContainer reports whether the first non-whitespace byte of rest closes
-// an object or array.
+// closesContainer reports whether the first non-whitespace byte of rest
+// closes an object or array; that check is what lets a trailing comma be
+// blanked while a comma inside a string or a value stays.
 func closesContainer(rest []byte) bool {
 	for _, next := range rest {
 		switch next {
@@ -225,8 +228,9 @@ func closesContainer(rest []byte) bool {
 // deep merge: the sentinel's value is used verbatim.
 const ReplaceSentinel = "__replace__"
 
-// asSentinel checks if v is a map with exactly one key "__replace__".
-// If so, it returns the replacement value and true. Otherwise it returns nil, false.
+// asSentinel recognizes the replace marker, which swaps a whole value instead
+// of deep-merging it, so an update can discard an obsolete shape rather than
+// accumulate both.
 func asSentinel(v any) (any, bool) {
 	m, isMap := v.(map[string]any)
 	if !isMap {
@@ -238,13 +242,11 @@ func asSentinel(v any) (any, bool) {
 	return nil, false
 }
 
-// arrayUnionKeys names the config keys whose array values are user-extensible
-// registries (plugin, skill and instruction paths) rather than Takt-owned settings. For
-// these keys the overlay must ADD entries instead of replacing the existing
-// array: a user's cli.json may already list their own plugins, and wholesale
-// replacement would silently drop them on every Takt install or upgrade
-// (PR-CFG-1, PR-INS-3, PR-INS-46). Any other array key keeps the
-// historical "overlay wins" behavior.
+// arrayUnionKeys names the config keys whose arrays are user-extensible
+// registries rather than Takt-owned settings. The overlay adds to these instead
+// of replacing them, or a user's own plugins, skills and instructions would be
+// silently dropped on every install (PR-CFG-1, PR-INS-3, PR-INS-46). Other
+// arrays keep overlay-wins.
 var arrayUnionKeys = map[string]bool{
 	"plugins":      true,
 	"skills":       true,
@@ -269,7 +271,9 @@ func unionArrays(base, overlay []any) []any {
 	return merged
 }
 
-// containsArrayEntry reports whether candidate already appears in entries.
+// containsArrayEntry reports whether candidate already appears in entries, so
+// only an entry not yet present is appended and merging the same overlay twice
+// leaves the array unchanged.
 func containsArrayEntry(entries []any, candidate any) bool {
 	return slices.ContainsFunc(entries, func(entry any) bool { return reflect.DeepEqual(entry, candidate) })
 }

@@ -373,10 +373,9 @@ func cycleRecord(workspace string, c *gc.Cycle, outcome string) {
 }
 
 // evaluateMandateReversionRate runs PR-MNT-32's demotion check for the
-// mandate class the closing cycle declared, over that mandate's whole
-// session history (PR-MNT-9/PR-MNT-11: registered work, never a wall-clock
-// window) — every cycle close is a natural point to re-check whether that
-// mandate class's consolidated work keeps coming back.
+// closing cycle's mandate class over that mandate's whole session history
+// (PR-MNT-9, PR-MNT-11: registered work, never a wall-clock window). Every
+// close re-checks whether its consolidated work keeps coming back.
 func evaluateMandateReversionRate(workspace string, fs *vfs.FS, coord *gc.Coordinator, c *gc.Cycle) (err error) {
 	store, err := obs.OpenStore(workspace)
 	if err != nil {

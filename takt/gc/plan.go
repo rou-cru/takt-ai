@@ -25,10 +25,13 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// MandateClass is one family of work in the collector's mandate.
+// MandateClass is one family of work in the collector's mandate; rotation and
+// authorization both key on it, so a class is the unit of what a cycle may
+// do.
 type MandateClass string
 
-// Mandate classes are the closed set of work families a cycle can declare.
+// Mandate classes are the closed set of work families a cycle can declare, so
+// a cycle states exactly one and authorization reads a known class.
 const (
 	// MandateDeadCode removes code the analysis proves unreachable.
 	MandateDeadCode MandateClass = "dead-code"
@@ -42,7 +45,9 @@ const (
 	MandateAnalyzerIntegrity MandateClass = "analyzer-integrity"
 )
 
-// Reachability labels how far the closure could be computed.
+// Reachability labels how far the closure could be computed, and a fallback
+// always records a Gap, so a partial closure is never read as complete
+// (PR-MNT-24).
 const (
 	// ReachCodegraph means the closure was computed through the code graph.
 	ReachCodegraph = "codegraph"
@@ -63,7 +68,9 @@ type Request struct {
 	Mandate   MandateClass `json:"mandate_class"`
 }
 
-// Change is one path of the session's delta.
+// Change is one path of the session's delta; Introduced marks a path the
+// session created, so with no consumer yet it counts as pending rather than
+// dead (PR-MNT-26).
 type Change struct {
 	Path string `json:"path"`
 	// Introduced marks a path the session created: with no consumer yet it is
@@ -85,7 +92,9 @@ type Plan struct {
 	Gap          string `json:"gap,omitempty"`
 }
 
-// SessionDelta returns the paths the session changed and did not roll back.
+// SessionDelta returns the paths the session changed and did not roll back;
+// rolled-back paths are excluded and a path both introduced and deleted is
+// dropped, so the delta only holds effects that still stand.
 func SessionDelta(entries []vfs.JournalEntry, sessionID string) []Change {
 	flushed, staged := map[string]Change{}, map[string]Change{}
 	for _, e := range entries {
@@ -138,7 +147,10 @@ func mergeAll(flushed, staged map[string]Change) map[string]Change {
 	return all
 }
 
-// Declare builds the cycle declaration.
+// Declare builds the cycle declaration from the session delta and the code
+// graph, validating that exactly one known mandate class is named; a missing
+// graph falls back to the delta and records why, so the plan is always usable
+// and never silently partial (PR-MNT-24).
 func Declare(ctx context.Context, entries []vfs.JournalEntry, req Request, reach Reach) (Plan, error) {
 	if req.SessionID == "" || req.CycleID == "" {
 		return Plan{}, errors.New("gc: session and cycle identifiers are required")

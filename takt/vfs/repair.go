@@ -39,8 +39,8 @@ type interruptedEvidence struct {
 	Deltas   map[AgentID]storedDelta
 }
 
-// StateHash is the hex sha256 of value's JSON encoding: the exact state a
-// repair approval names.
+// StateHash hashes value's JSON encoding, so a repair approval names the
+// exact state it was granted for and a stale approval matches nothing.
 func StateHash(value any) string {
 	raw, _ := json.Marshal(value)
 	sum := sha256.Sum256(raw)
@@ -198,7 +198,8 @@ func (f *FS) PreserveInterruptedCycle(cycle, state string, a RepairApproval) (er
 	return err
 }
 
-// CycleInterrupted distinguishes approved interrupted closure from acceptance.
+// CycleInterrupted reports whether cycle was closed as interrupted with
+// approval, so a caller can tell that closure from an accepted consolidation.
 func (f *FS) CycleInterrupted(cycle string) bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()

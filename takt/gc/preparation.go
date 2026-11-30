@@ -21,7 +21,8 @@ import (
 // preparationFileMode keeps the persisted preparation state private.
 const preparationFileMode os.FileMode = 0o600
 
-// preparationFileName is the persisted preparation state's file name inside state.
+// preparationFileName is the persisted preparation state's file name inside
+// state; one name keeps the writer and every reader on the same private file.
 const preparationFileName = "gc-preparation.json"
 
 // ProjectConfig is reviewed project configuration, never supplied by the collector.
@@ -37,8 +38,9 @@ type ProjectConfig struct {
 	AnalyzerTimeout string `json:"analyzer_timeout,omitempty"`
 }
 
-// Analyzer is one project-declared analysis tool with the exact version and
-// commands that produce and report its version.
+// Analyzer is one project-declared tool with the exact version and the
+// commands that run it and report that version, so preparation can refuse a
+// different tool than the project reviewed.
 type Analyzer struct {
 	Language       string       `json:"language"`
 	Mandate        MandateClass `json:"mandate"`
@@ -58,7 +60,9 @@ type Preparation struct {
 	Prepared  time.Time                 `json:"prepared"`
 }
 
-// CheckEvidence is the recorded outcome of one acceptance check command.
+// CheckEvidence is the recorded outcome of one acceptance check, kept with
+// its command, output and exit so a later acceptance compares like with like
+// and can explain a failure.
 type CheckEvidence struct {
 	// Command is the exact argv that ran.
 	Command []string `json:"command"`
@@ -215,7 +219,9 @@ func preparationDigests(workspace string, cfg ProjectConfig) (map[string]string,
 }
 
 func preparationSources(ctx context.Context, workspace, state, session string, cfg ProjectConfig) (map[string]SourceSnapshot, error) {
-	// Preserve the original session baseline across idempotent preparation.
+	// Preserve the original session baseline across idempotent preparation, so
+	// preparing again in the same session keeps the baseline the cycle started
+	// from.
 	var old Preparation
 	if bytes, err := os.ReadFile(filepath.Join(state, preparationFileName)); err == nil {
 		if err = json.Unmarshal(bytes, &old); err != nil {
@@ -306,8 +312,9 @@ func LoadPreparation(workspace, state string) (Preparation, error) {
 	return p, validateTimeouts(p.Config)
 }
 
-// RunChecks executes the project's acceptance checks against the workspace
-// and returns one evidence record per check.
+// RunChecks executes the project's acceptance checks and returns one evidence
+// record per check; a bad timeout configuration returns a failing record
+// instead of no evidence, so an acceptance check can never pass by omission.
 func RunChecks(ctx context.Context, workspace string, p Preparation) []CheckEvidence {
 	if err := validateTimeouts(p.Config); err != nil {
 		return []CheckEvidence{{Exit: -1, Output: err.Error(), At: time.Now().UTC()}}

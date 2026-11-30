@@ -19,8 +19,8 @@ import (
 // memory crew identity relies on.
 const MinimumVersion = "2.0.4"
 
-// Info returns the exact version of the server the CLI resolves. It is the
-// cheapest call and doubles as the availability probe of the handshake.
+// Info returns the exact version of the server the CLI resolves; it is the
+// cheapest call, so it doubles as the availability probe of the handshake.
 //
 // Route: GET /api/info (server.info).
 func (c *Client) Info(ctx context.Context) (Info, error) {
@@ -47,7 +47,8 @@ func (c *Client) Models(ctx context.Context) ([]Model, error) {
 	return list(ctx, c, "/api/model", wireModel.toModel)
 }
 
-// Providers returns the model providers the server registered, in API order.
+// Providers returns the model providers the server registered, in API order,
+// so a caller shows providers as the server ranks them.
 //
 // Route: GET /api/provider.
 func (c *Client) Providers(ctx context.Context) ([]Provider, error) {
@@ -56,7 +57,8 @@ func (c *Client) Providers(ctx context.Context) ([]Provider, error) {
 
 // DefaultModel returns the model used when a session has no explicit model
 // selection, or nil when the server has no default configured. The nil is a
-// meaningful answer, not an error.
+// meaningful answer, so a server without a default is reported instead of
+// hidden.
 func (c *Client) DefaultModel(ctx context.Context) (*Model, error) {
 	raw, err := c.do(ctx, "GET", "/api/model/default", nil)
 	if err != nil {
@@ -93,14 +95,17 @@ func (c *Client) Agents(ctx context.Context) ([]Agent, error) {
 	return list(ctx, c, "/api/agent", wireAgent.toAgent)
 }
 
-// Skills returns the skills the server discovered and can load on demand.
+// Skills returns the skills the server discovered and can load on demand; one
+// it cannot load yet never appears, so the list is what is actually available.
 //
 // Route: GET /api/skill (skill.list).
 func (c *Client) Skills(ctx context.Context) ([]Skill, error) {
 	return list(ctx, c, "/api/skill", wireSkill.toSkill)
 }
 
-// Plugins returns the enabled server plugins and whether each one loaded.
+// Plugins returns the enabled server plugins and whether each one loaded; the
+// loading result is what verification reads, so an enabled plugin that failed
+// never counts as installed.
 //
 // Route: GET /api/plugin (plugin.list).
 func (c *Client) Plugins(ctx context.Context) ([]Plugin, error) {
@@ -182,7 +187,8 @@ func parseMajor(version string) (int, error) {
 }
 
 // envelope is the location wrapper the experimental /api/* routes put around
-// their payloads: {"location": {"directory": ...}, "data": <payload>}.
+// their payloads: {"location": {"directory": ...}, "data": <payload>}. One
+// wrapper keeps every endpoint's decoding on the same shape.
 type envelope[T any] struct {
 	Data T `json:"data"`
 }

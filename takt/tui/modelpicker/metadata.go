@@ -153,10 +153,9 @@ func moneyDecimals(amount float64) int {
 	return min(max(len(decimals), minMoneyDecimals), maxMoneyDecimals)
 }
 
-// priceTable lays out the price tiers per 1M tokens: one row per tier, every
-// amount at the precision the most precise one needs, right-aligned so the
-// decimal points line up. A cache column that is zero in every tier is left
-// out; input and output always show, since a zero there is a stated price.
+// priceTable lays out the price tiers per 1M tokens, right-aligned to the
+// precision the most precise amount needs. A cache column that is zero in
+// every tier is omitted; input and output always show.
 func priceTable(tiers []opencodeapi.CostTier) []string {
 	type column struct {
 		header string

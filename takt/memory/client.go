@@ -12,7 +12,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Outcomes of probing the service that the doctor reports apart (PR-MSV-33).
+// Probe outcomes the doctor reports apart, so an unreachable service and a
+// malformed answer get different corrections (PR-MSV-33).
 var (
 	// ErrUnreachable means nothing accepted a connection on the socket.
 	ErrUnreachable = errors.New("the Takt memory service is unreachable")
@@ -23,7 +24,9 @@ var (
 // clientName identifies Takt's own admin callers to the service.
 const clientName = "takt-ai"
 
-// unixHTTPClient reaches the service over the Unix socket of dir; the URL host is not used.
+// unixHTTPClient reaches the service over the Unix socket of dir, so no TCP
+// port is exposed and access follows the socket's file mode; the URL host is
+// not used.
 func unixHTTPClient(dir string) *http.Client {
 	sock := filepath.Join(dir, SocketFile)
 	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -56,7 +59,8 @@ func DialAdmin(ctx context.Context, dir string) (*Admin, error) {
 	return &Admin{session: session}, nil
 }
 
-// Close ends the connection.
+// Close releases the client session, so a caller that dialed the admin
+// endpoint does not leak it.
 func (a *Admin) Close() error { return a.session.Close() }
 
 func adminCall[Out any](ctx context.Context, a *Admin, tool string, in any) (Out, error) {
@@ -83,29 +87,34 @@ func adminCall[Out any](ctx context.Context, a *Admin, tool string, in any) (Out
 	return out, nil
 }
 
-// Status reports the service's state.
+// Status reports the owner's readiness and semantic coverage, which is what a
+// caller needs before it records.
 func (a *Admin) Status(ctx context.Context) (StatusOutput, error) {
 	return adminCall[StatusOutput](ctx, a, AdminStatus, struct{}{})
 }
 
-// Bind records a crew binding.
+// Bind records a crew binding; the service upserts it and appends the
+// approved grants, so a call can never use a grant the user did not approve.
 func (a *Admin) Bind(ctx context.Context, in BindArgs) error {
 	_, err := adminCall[struct{}](ctx, a, AdminBind, in)
 	return err
 }
 
-// Describe reports on the named entries.
+// Describe reports the named entries in one call, which is what Current and
+// Validate need to check a path's IDs.
 func (a *Admin) Describe(ctx context.Context, in DescribeInput) (DescribeResult, error) {
 	return adminCall[DescribeResult](ctx, a, AdminDescribe, in)
 }
 
-// Continuations lists the crew root sessions the named root session continued, oldest first.
+// Continuations lists the crew root sessions the named session continued,
+// oldest first, so a caller can report the lineage.
 func (a *Admin) Continuations(ctx context.Context, session string) ([]string, error) {
 	out, err := adminCall[ContinuationsOutput](ctx, a, AdminContinuations, ContinuationsInput{Session: session})
 	return out.Sessions, err
 }
 
-// Init creates the store when there is none.
+// Init creates the store only when there is none; an existing store is
+// refused rather than replaced.
 func (a *Admin) Init(ctx context.Context) (StatusOutput, error) {
 	return adminCall[StatusOutput](ctx, a, AdminInit, struct{}{})
 }

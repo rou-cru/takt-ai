@@ -26,7 +26,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// PollInterval is how often a waiting Exclusive retries the lock.
+// PollInterval is how often a waiting Exclusive retries the lock; a short
+// interval keeps the wait responsive without spinning on the lock.
 const PollInterval = 20 * time.Millisecond
 
 // ErrTimeout is returned when the wait ended before the lock was free; it

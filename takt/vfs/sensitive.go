@@ -22,8 +22,9 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// matchesSensitive reports whether rel (slash-separated, workspace-relative)
-// matches a sensitive glob at any depth, as the native "**/<glob>" rules do.
+// matchesSensitive reports whether rel matches a sensitive glob at any depth,
+// with the same **/<glob> semantics as the native rules, so VFS reads,
+// staging and claims deny the secrets native tools deny.
 func matchesSensitive(rel string, dir bool) bool {
 	parts := strings.Split(rel, "/")
 	for _, glob := range model.SensitivePathGlobs {

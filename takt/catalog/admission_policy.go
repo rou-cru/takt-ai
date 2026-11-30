@@ -26,6 +26,9 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+// admissionPolicyYAML embeds the policy with the binary, so every limit a
+// decision reads ships with the build that enforces it.
+//
 //go:embed admission_policy.yaml
 var admissionPolicyYAML []byte
 
@@ -34,7 +37,8 @@ var loadAdmissionPolicy = sync.OnceValues(func() (AdmissionPolicy, error) {
 	return parseAdmissionPolicy(admissionPolicyYAML)
 })
 
-// AdmissionPolicyRef names the admission rule on every record.
+// AdmissionPolicyRef names the admission rule on every record, so a record
+// names the rule without copying its values.
 const AdmissionPolicyRef = "harness.admission"
 
 // policyPlaceholderPrefix opens every marker catalog prose uses to carry an
@@ -103,8 +107,9 @@ func parseAdmissionPolicy(data []byte) (AdmissionPolicy, error) {
 }
 
 // ResolvePolicyPlaceholders replaces each {{policy.<name>}} marker in catalog
-// prose with the admission policy's value. A marker left unresolved is an
-// error: unresolved prose would hand an agent a limit that does not exist.
+// prose with the admission policy's value. An unresolved marker is an error,
+// because prose carrying a missing limit would hand an agent a rule that does
+// not exist.
 func ResolvePolicyPlaceholders(content []byte) ([]byte, error) {
 	if !bytes.Contains(content, []byte(policyPlaceholderPrefix)) {
 		return content, nil

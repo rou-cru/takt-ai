@@ -110,10 +110,12 @@ func Assess(ctx context.Context, dir string) (StatusOutput, Health, error) {
 	return status, HealthReady, nil
 }
 
-// StopOwner asks the owner of dir to stop through its own socket and waits, bounded, for the lock to be
-// released. An owner that is already gone is not a failure. No PID is ever signaled: only the lock holder
-// binds the socket, so the request reaches the owner and never a process that reused a stale PID. A lock
-// that cannot be checked, or an owner that holds the lock but never answers, is reported and left alone.
+// StopOwner asks the owner of dir to stop through its own socket and waits,
+// bounded, for the lock to be released; an owner already gone is not a failure.
+// No PID is ever signaled, because only the lock holder binds the socket, so
+// the request never reaches a process that reused a stale PID. A lock that
+// cannot be checked, or an owner that never answers, is reported and left
+// alone.
 func StopOwner(ctx context.Context, dir string) (err error) {
 	lockPath := filepath.Join(dir, LockFile)
 	lock, err := os.OpenFile(lockPath, os.O_RDWR, ownerFileMode)

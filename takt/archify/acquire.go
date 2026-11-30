@@ -56,7 +56,9 @@ var (
 	receiptFile   = path.Base(model.ArchifyManagedMarkerKey)
 )
 
-// Manifest identifies a verifiable Archify zip archive.
+// Manifest pins the URL, digest, size and version acquisition verifies
+// together, so a download is accepted only at the shipped release and byte
+// length.
 type Manifest struct {
 	URL     string
 	SHA256  string
@@ -64,7 +66,8 @@ type Manifest struct {
 	Version string
 }
 
-// Pinned returns the official Archify release manifest Takt ships.
+// Pinned is the single manifest Takt ships, so acquisition, resolution and
+// verification agree on one release.
 func Pinned() Manifest {
 	return Manifest{
 		URL:     ArchiveURL,
@@ -74,7 +77,8 @@ func Pinned() Manifest {
 	}
 }
 
-// InstalledVersion reads the package.json version of an Archify install under root.
+// InstalledVersion reports an existing install's version, letting callers
+// compare it with a minimum without parsing package.json themselves.
 func InstalledVersion(root string) (string, error) {
 	return packageVersion(model.ArchifySkillDir(root))
 }
@@ -97,13 +101,14 @@ func packageVersion(skillDir string) (string, error) {
 	return version, nil
 }
 
-// Resolve reports whether root holds a valid Archify installation >= Version.
+// Resolve checks the install against the pinned minimum and returns its CLI
+// path, so a caller does not download over a usable tree.
 func Resolve(root string) (string, bool) {
 	return Pinned().Resolve(root)
 }
 
-// Resolve reports whether root holds a valid Archify installation >= m.Version
-// and returns the absolute path of its CLI entrypoint.
+// Resolve checks the install against m.Version and returns its CLI path, so
+// acquisition only skips a tree that meets the pinned release.
 func (m Manifest) Resolve(root string) (string, bool) {
 	if _, found := installedVersionIn(model.ArchifySkillDir(root), m.Version); !found {
 		return "", false
@@ -133,25 +138,20 @@ func Intact(root string) bool {
 	return err == nil && bytes.Equal(recorded, current)
 }
 
-// Removable reports whether the Archify tree under root holds nothing but
-// what Takt extracted under the receipt whose SHA-256 is receiptDigest: the
-// receipt is a regular file with that digest and every file and directory
-// still in the tree matches its recorded line. Entries may be missing, as
-// after a removal that stopped partway; none may be added or changed. A
-// receipt with another digest, such as one from another installation, never
-// qualifies. An error means the tree could not be inspected, which is not
-// evidence either way.
+// Removable reports whether the Archify tree under root still holds only what
+// Takt extracted under receiptDigest: a receipt with that digest, and every
+// remaining file and directory matching its line. Entries may be missing, as
+// after a partial removal, but none may be added or changed. An error means the
+// tree could not be inspected, which is no evidence either way.
 func Removable(root, receiptDigest string) (bool, error) {
 	paths, err := removablePaths(model.ArchifySkillDir(root), receiptDigest)
 	return paths != nil, err
 }
 
-// RemoveExtracted removes the Archify tree under root while Removable holds:
-// every file now in the tree, then every directory, deepest first, then the
-// receipt, then the tree root. Each removal goes through an os.Root at the
-// tree, so nothing outside it is reached, and nothing the receipt does not
-// list is touched. A failure leaves the receipt in place, so a later call
-// resumes.
+// RemoveExtracted removes the tree under root while Removable holds, deepest
+// entry first and through an os.Root, so nothing beyond the tree or outside the
+// receipt is touched. The receipt goes last, so a failure leaves a removal a
+// later call can resume.
 func RemoveExtracted(root, receiptDigest string) error {
 	skillDir := model.ArchifySkillDir(root)
 	paths, err := removablePaths(skillDir, receiptDigest)
@@ -249,9 +249,8 @@ func removablePaths(skillDir, receiptDigest string) ([]string, error) {
 	return paths, nil
 }
 
-// listedPath returns the path of one "sha256 mode path" listing line, with a
-// trailing slash for a directory, when that path is canonical, relative, and
-// below the tree.
+// listedPath validates a receipt line before it is trusted, so a malformed or
+// escaping path can never select an entry outside the tree.
 func listedPath(line string) (string, bool) {
 	fields := strings.SplitN(strings.TrimSuffix(line, "\n"), " ", 3)
 	if len(fields) != 3 || !strings.HasSuffix(line, "\n") {
@@ -266,8 +265,8 @@ func listedPath(line string) (string, bool) {
 	return rel, true
 }
 
-// removeIfPresent removes rel, a file or an empty directory within tree,
-// treating its absence as already removed.
+// removeIfPresent keeps a resumable removal idempotent: an entry already gone
+// is not an error.
 func removeIfPresent(tree *os.Root, rel string) error {
 	if err := tree.Remove(filepath.FromSlash(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -282,7 +281,8 @@ func Acquire(ctx context.Context, root string) (binPath string, installed bool, 
 	return Pinned().Acquire(ctx, http.DefaultClient, root)
 }
 
-// Acquire installs m into root when no copy meeting m.Version is already present.
+// Acquire installs m only when Resolve finds no compatible copy, so repeated
+// runs never replace a usable tree.
 func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string) (binPath string, installed bool, err error) {
 	if binPath, found := m.Resolve(root); found {
 		return binPath, false, nil
@@ -308,7 +308,8 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string)
 	return abs, true, nil
 }
 
-// Verify checks that Archify under root meets Version and passes `node bin/archify.mjs doctor`.
+// Verify returns the version only after the install meets the pinned minimum
+// and its own doctor passes, so callers can treat the tree as proven.
 func Verify(ctx context.Context, root string) (string, error) {
 	binPath, found := Resolve(root)
 	if !found {
@@ -452,9 +453,9 @@ func extractZipEntry(f *zip.File, stageArchify string) error {
 	return out.Close()
 }
 
-// installedVersionIn reports the version of a valid Archify tree at skillDir
-// meeting minVersion. The entrypoint, descriptor, and package.json must be
-// regular files: a directory, symlink, or named pipe never passes.
+// installedVersionIn requires the entrypoint, descriptor and package.json to
+// be real files at or above minVersion, so a symlinked or partial tree never
+// counts as an install.
 func installedVersionIn(skillDir, minVersion string) (string, bool) {
 	for _, required := range []string{filepath.Join(skillDir, filepath.FromSlash(binaryRelPath)), filepath.Join(skillDir, skillDescriptor), filepath.Join(skillDir, packageJSONFile)} {
 		info, err := os.Lstat(required)
@@ -469,15 +470,15 @@ func installedVersionIn(skillDir, minVersion string) (string, bool) {
 	return version, true
 }
 
-// errUnlistable marks a tree entry that is neither a regular file nor a
-// directory, which no receipt records.
+// errUnlistable stops a listing at an entry no receipt can describe, so
+// removablePaths refuses the tree instead of ignoring content it cannot
+// account for.
 var errUnlistable = errors.New("archify tree entry is not a regular file or directory")
 
-// treeListing renders, in lexical order, one "sha256 mode path" line per
-// regular file under dir and one "- mode path/" line per directory below it,
-// leaving out dir itself and the receipt. Recording directories lets an added
-// empty directory count as a local change. Any other file type makes the tree
-// unlistable.
+// treeListing renders one "sha256 mode path" line per file and one "- mode
+// path/" line per directory below dir, in lexical order, leaving out the root
+// and the receipt. Directories are recorded so an added empty directory
+// counts as a local change.
 func treeListing(dir string) ([]byte, error) {
 	var listing bytes.Buffer
 	err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, err error) error {

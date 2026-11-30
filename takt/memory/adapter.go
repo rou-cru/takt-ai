@@ -16,10 +16,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 
-// sessionKeyBytes is the entropy of the external session key an adapter process generates.
+// sessionKeyBytes is the entropy an adapter process draws for its external
+// session key, so two processes never share a session.
 const sessionKeyBytes = 16
 
-// AdapterOptions are the flags of `takt-ai memory mcp`.
+// AdapterOptions is what `takt-ai memory mcp` was asked to be: a crew relay
+// that passes messages unchanged, or an external adapter that adds an
+// identity of its own.
 type AdapterOptions struct {
 	// Crew relays to /crew with every message unchanged; otherwise to /external with identity added.
 	Crew bool
@@ -28,8 +31,8 @@ type AdapterOptions struct {
 }
 
 // RunAdapter is the stdio MCP adapter: it ensures the owner, then relays each
-// JSON-RPC line of in to the owner as one POST and writes one line to out per JSON response. A
-// notification produces no output. It returns when in ends.
+// JSON-RPC line as one POST, writing one response line per reply and nothing
+// for a notification. It returns when in ends.
 func RunAdapter(ctx context.Context, dir string, opts AdapterOptions, in io.Reader, out io.Writer) error {
 	if _, err := Ensure(ctx, dir); err != nil {
 		return err
@@ -127,7 +130,8 @@ func (a *adapter) relay(ctx context.Context, line []byte) (_ []byte, err error) 
 	return compact.Bytes(), nil
 }
 
-// reply answers a call; a notification has no id and gets no output.
+// reply answers a call only; a notification has no ID and JSON-RPC forbids a
+// response to it, so it gets no output.
 func reply(id json.RawMessage, code int64, message string) []byte {
 	if id == nil {
 		return nil
@@ -143,9 +147,10 @@ func rpcError(id json.RawMessage, code int64, message string) []byte {
 	return out
 }
 
-// withIdentity sets the identity keys in the message's params._meta, overwriting what the client sent,
-// and removes the workspace key the client sent when the adapter has none. Other values keep
-// their raw JSON, so large integers survive.
+// withIdentity writes the resolved identity into the message's params._meta,
+// overwriting what the client sent, and drops a client-supplied workspace the
+// adapter has none for. Other values keep their raw JSON, so large integers
+// survive.
 func withIdentity(msg map[string]json.RawMessage, identity map[string]any) ([]byte, error) {
 	params := map[string]json.RawMessage{}
 	if raw := msg["params"]; raw != nil {

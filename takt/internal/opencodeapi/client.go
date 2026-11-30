@@ -1,19 +1,15 @@
 // Copyright (C) 2025 Takt AI Contributors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package opencodeapi is Takt's single adapter to the OpenCode v2 HTTP API.
-// That API is experimental (routes under /api/*, response shapes that can gain
-// fields), so model listing, setup verification and configuration reload all
-// go through here and Takt moves in exactly one place when OpenCode does.
-//
-// The adapter shells out to the installed "opencode" binary ("opencode api")
-// rather than speaking HTTP directly, reusing OpenCode's own server discovery,
-// authentication and startup instead of duplicating and drifting from it.
+// Package opencodeapi is Takt's single adapter to the experimental OpenCode v2
+// HTTP API, so model listing, setup verification and configuration reload move
+// in one place when that API changes. It shells out to the installed "opencode"
+// binary to reuse OpenCode's own server discovery, authentication and startup.
 //
 // Errors are typed so consumers fail visibly and differently (PR-ART-2: never
-// mutate on a broken foundation): ErrBinaryMissing (not installed),
-// ErrUnavailable (not verifiable), ErrVersion (too old; abort before mutating)
-// and ErrInvalidResponse (drift).
+// mutate on a broken foundation): a missing binary, an unavailable API, a
+// version too old to proceed, and a response that no longer matches the
+// documented shape.
 package opencodeapi
 
 import (
@@ -55,7 +51,8 @@ var (
 // for "opencode models" in takt/agents/opencode.
 const DefaultTimeout = 10 * time.Second
 
-// opencodeArgumentCapacity reserves the usual method/path argument slots.
+// opencodeArgumentCapacity reserves the usual method/path argument slots, so
+// building a call does not reallocate for its flags and method/path pair.
 const opencodeArgumentCapacity = 8
 
 // Client is the entry point of the adapter. It is safe to create once and
@@ -67,7 +64,8 @@ type Client struct {
 	dir     string
 }
 
-// Option customises a Client at construction time.
+// Option customises a Client at construction time, so applying options only
+// while building keeps the client immutable and safe to share.
 type Option func(*Client)
 
 // WithRunner replaces the process execution layer. It is a test-support seam
@@ -141,12 +139,10 @@ func execRunner(binary string, env []string, dir string) runner {
 	}
 }
 
-// do executes one "opencode api" invocation and returns the raw response body.
-//
-// Non-zero exits and timeouts both mean the API did not produce an answer, so
-// they collapse into ErrUnavailable; a missing binary is kept distinct
-// because it describes a different installation state. The 10s-style timeout
-// is applied here so every endpoint gets the same budget.
+// do executes one "opencode api" invocation and returns its raw body. A
+// non-zero exit or timeout means no answer and collapses into ErrUnavailable;
+// a missing binary stays distinct because it describes a different
+// installation state.
 func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 	// Flag order mirrors the CLI's own help: connection flags, request flags,
 	// then the "METHOD path" pair. The CLI accepts raw "METHOD /path" input,
@@ -161,7 +157,8 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 }
 
 // invoke runs one opencode CLI command under the per-call timeout, mapping
-// its failures onto the adapter's typed errors; label names the call in them.
+// its failures onto the adapter's typed errors; every call passes through
+// here, so a new endpoint cannot bypass the timeout or the typed failures.
 func (c *Client) invoke(ctx context.Context, label string, args []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()

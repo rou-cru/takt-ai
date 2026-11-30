@@ -6,13 +6,17 @@ import (
 	"fmt"
 )
 
-// schemaVersion is stored in user_version; a store with a larger value is refused (PR-MSV-36).
+// schemaVersion is stored in user_version and is the only version this build
+// opens; a store with a larger value is refused (PR-MSV-36).
 const schemaVersion = 1
 
-// ftsTokenizer is shared by every full-text index of the store.
+// ftsTokenizer is shared by every full-text index, so one query tokenizes the
+// same way against every partition.
 const ftsTokenizer = "tokenize = 'unicode61 remove_diacritics 2'"
 
-// schemaStatements lists the tables of the store. Timestamps are Unix milliseconds.
+// schemaStatements lists the tables of the store in creation order, because
+// indexes and the current set refer to tables created before them; timestamps
+// are Unix milliseconds.
 var schemaStatements = []string{
 	`CREATE TABLE entries (
 		id INTEGER PRIMARY KEY,
@@ -81,7 +85,8 @@ var schemaStatements = []string{
 	)`,
 }
 
-// applySchema creates every table and stamps the schema version.
+// applySchema creates every table and stamps the schema version, so verify
+// can refuse a store another build made.
 func applySchema(ctx context.Context, tx *sql.Tx) error {
 	for _, stmt := range schemaStatements {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
@@ -92,9 +97,10 @@ func applySchema(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// createPartition inserts the partition row for a tier and workspace key, and its two
-// full-text tables over title and body, named by the partition ID (rowid = entry ID).
-// It runs inside the caller's write transaction.
+// createPartition gives a tier and workspace key their own partition and
+// full-text tables over title and body, named by partition ID, so one
+// workspace never matches another's query. It runs in the caller's write
+// transaction.
 func createPartition(ctx context.Context, tx *sql.Tx, tier, workspaceKey string) (int64, error) {
 	res, err := tx.ExecContext(ctx, `INSERT INTO partitions (tier, workspace_key) VALUES (?, ?)`, tier, workspaceKey)
 	if err != nil {

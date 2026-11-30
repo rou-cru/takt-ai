@@ -22,12 +22,10 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 )
 
-// StartActivity records non-work-unit orchestrator activity.
-// Activity identity stays in ActivityID, never in WorkUnitID; delegated work
-// continues to use Admit and the ordinary unit lifecycle. owner is the harness
-// instance that captures it, so another instance can tell once that capture is
-// lost; empty when the activity has no capturing instance. Another instance
-// that starts the activity again takes over its capture.
+// StartActivity records non-work-unit orchestrator activity. Its identity lives
+// in ActivityID, never WorkUnitID, because delegated work keeps the ordinary
+// unit lifecycle. owner names the capturing harness instance so a takeover is
+// visible; empty when none captures.
 func StartActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, owner string) error {
 	if session == "" || activityID == "" {
 		return errors.New("dispatch: activity start requires session and activity_id")

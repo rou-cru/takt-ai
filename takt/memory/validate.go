@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// Rule is what a harness path demands of the entries it names. Every path demands that an
-// entry exists and is current; the other demands apply when set.
+// Rule is what one harness path demands of the entries an argument names:
+// existing and current everywhere, and WrittenBy only when set.
 type Rule struct {
 	// WrittenBy is the exact host session that must have written every entry.
 	WrittenBy string

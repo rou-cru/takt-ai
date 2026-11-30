@@ -183,11 +183,10 @@ type BindResult struct {
 	DeltaHash         string
 }
 
-// BindAs binds c's delegated unit. It adopts the unit's prelaunch claim for
-// c's host session, stamping the attempt the execution history admitted;
-// otherwise it answers the binding c already holds, takes over the unit's
-// binding of that attempt no host session holds, or claims scope afresh. A
-// unit without an in-flight admission is refused.
+// BindAs binds c's delegated unit by adopting its prelaunch claim for c's host
+// session, answering the binding c already holds, taking over an unheld binding
+// of the admitted attempt, or claiming scope afresh. A unit without an in-flight
+// admission is refused.
 func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result BindResult, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -231,8 +230,9 @@ func (f *FS) bindHeldLocked(c Caller, identity Identity, scope []string) (AgentI
 	return f.bindLocked(identity, scope)
 }
 
-// AdoptedGate is one gate a judge holds: its key, the author it judges, the
-// author's scope, and why it could not be adopted when it was not.
+// AdoptedGate is one gate a judge holds or was offered: its key, the author
+// it judges, the author's scope, and why adoption failed when it did, so the
+// caller can act on each gate separately.
 type AdoptedGate struct {
 	Key       AgentID  `json:"key"`
 	AuthorKey AgentID  `json:"author_key"`
@@ -240,9 +240,10 @@ type AdoptedGate struct {
 	Error     string   `json:"error,omitempty"`
 }
 
-// AdoptGates adopts every pending gate of c's root, unit and agent into c's
-// host session and lists them with the gates that session already holds. A
-// delegated gate takes the attempt the execution history admitted.
+// AdoptGates moves every pending gate of the caller's root, unit and agent
+// into the caller's host session, so a restarted judge attaches verdicts
+// through the gate the orchestrator issued instead of a stale one. Gates that
+// cannot be adopted are listed with the reason.
 func (f *FS) AdoptGates(c Caller) (gates []AdoptedGate, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -305,9 +306,10 @@ type CallerOperation struct {
 	AuthorKey AgentID
 }
 
-// Operate applies op through the binding c holds, at the current revision. A
-// gate read records the author's state it read and reports the paths the gate
-// read under an earlier one.
+// Operate performs one operation through the binding the caller holds at the
+// current revision, resolving the binding and authorizing the action under
+// the same lock so no caller-supplied identity can act. A gate read also
+// records the author state it judged.
 func (f *FS) Operate(c Caller, op CallerOperation) (result OperationResult, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -337,7 +339,8 @@ func (f *FS) Operate(c Caller, op CallerOperation) (result OperationResult, err 
 }
 
 // recordJudgedLocked records gate's read of path at its author's revision and
-// hash, returning the paths read under an earlier author state.
+// hash and returns the paths read under an earlier author state, so the gate
+// knows which earlier reads the change invalidated.
 func (f *FS) recordJudgedLocked(key AgentID, revision uint64, hash, path string) []string {
 	gate := f.bindings[key]
 	moved := gate.JudgedHash != hash || gate.JudgedRevision != revision
@@ -395,9 +398,9 @@ func (f *FS) verifyJudgedLocked(gate, author AgentID, callID string, pass bool, 
 	return f.verifyLocked(gate, author, callID, g.JudgedRevision, g.JudgedHash, pass, finding)
 }
 
-// orchestratorKeyLocked authorizes the orchestrator's act over author: the
-// caller is the orchestrator holding capability, and author is an author
-// binding of its root.
+// orchestratorKeyLocked authorizes the orchestrator's act over author, so
+// consolidation and discard stay with the orchestrator of the author's root
+// and never pass to a delegated agent or another session.
 func (f *FS) orchestratorKeyLocked(c Caller, author AgentID, capability model.VFSCapability) error {
 	if c.HostSession != c.SessionID {
 		return errOrchestratorOnly
@@ -429,7 +432,8 @@ func (f *FS) closableKeyLocked(session string, author AgentID) error {
 	return nil
 }
 
-// stagedPathsLocked lists the paths key's staged work changes, sorted.
+// stagedPathsLocked lists the paths key's staged work changes, sorted, so a
+// refusal names exactly what the claim still holds.
 func (f *FS) stagedPathsLocked(key AgentID) []string {
 	d := f.staged[key]
 	if d == nil {
@@ -438,7 +442,9 @@ func (f *FS) stagedPathsLocked(key AgentID) []string {
 	return slices.Sorted(maps.Keys(d.files))
 }
 
-// StagedState names one exact staged state of an author key.
+// StagedState names one exact staged state of an author key, so the user's
+// acceptance of a failing verdict covers the revision and delta it was given
+// for and nothing later.
 type StagedState struct {
 	Revision  uint64
 	DeltaHash string
@@ -503,10 +509,9 @@ func (f *FS) DiscardAs(c Caller, author AgentID) (err error) {
 }
 
 // ReleaseClaim frees the paths claim key holds for session's orchestrator. A
-// claim holding staged work is refused, and so is a claim without staged work
-// whose unit inFlight reports still running: release needs the unit's
-// effective termination. inFlight runs under the FS lock with the claim's own
-// identity and returns the running unit's dispatch, which the refusal names.
+// claim holding staged work, or whose unit inFlight still reports running, is
+// refused: release needs effective termination. inFlight runs under the FS lock
+// with the claim's own identity, and the refusal names the running dispatch.
 func (f *FS) ReleaseClaim(session string, key AgentID, inFlight func(Identity) (dispatch string, running bool)) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -24,8 +24,9 @@ type SymbolSnapshot struct {
 	Exported bool   `json:"exported"`
 }
 
-// SourceSnapshot is one retained file: its pre-session content plus the
-// function symbols parsed out of it.
+// SourceSnapshot is one file's pre-session content and the function symbols
+// parsed from it, so a later analysis can tell a declaration that predates
+// the session from one the session introduced.
 type SourceSnapshot struct {
 	Content string           `json:"content"`
 	Symbols []SymbolSnapshot `json:"symbols"`

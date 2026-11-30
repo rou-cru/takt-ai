@@ -114,9 +114,10 @@ type MandateRateDecision struct {
 	Demoted        bool         `json:"demoted"`
 }
 
-// MandateReversionRateInput is what EvaluateMandateReversionRate measures: the
-// class and session, and the acting agent and work unit recorded on any
-// CONTAIN effect.
+// MandateReversionRateInput identifies what EvaluateMandateReversionRate
+// measures: the class and session, plus the acting agent and work unit
+// recorded on any containment effect, so the measurement reads exactly those
+// facts.
 type MandateReversionRateInput struct {
 	Agent      string
 	SessionID  string

@@ -20,11 +20,12 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// name is the MCP server key codegraph is stored under.
+// name is the MCP server key injection writes, so codegraph is addressed by
+// one name across configuration and checks.
 const name = "codegraph"
 
-// Inject wires the codegraph MCP server in; command is the resolved absolute binary, written verbatim.
-// Args start codegraph as a stdio MCP server ("serve --mcp").
+// Inject registers codegraph as a local stdio server at the resolved absolute
+// binary, so the MCP entry does not depend on the agent's PATH.
 func Inject(homeDir, command string) (model.InjectionResult, error) {
 	return filemerge.InjectMCPServer(model.OpenCodeConfigPath(homeDir), name, []string{command, "serve", "--mcp"})
 }

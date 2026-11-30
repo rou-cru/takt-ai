@@ -59,13 +59,16 @@ func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, runti
 	return applyPipeline(ctx, rootDir, plans, skipSet(preserve), nil, runtime, nil)
 }
 
-// ApplyContextProgress applies plans and reports staging/commit progress.
+// ApplyContextProgress applies plans and reports staging and commit progress;
+// applied events are provisional until it returns nil, because a later commit
+// failure rolls the transaction back.
 func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
 	return applyPipeline(ctx, rootDir, plans, skipSet(preserve), nil, runtime, progress)
 }
 
-// SyncContextProgress syncs plans with cooperative cancellation and reports
-// staging/commit progress.
+// SyncContextProgress syncs plans while preserving locally edited managed
+// files, so a sync never overwrites a user change; it reports staging and
+// commit progress.
 func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		return DeploymentResult{}, fmt.Errorf("deployment root is required")
@@ -203,11 +206,10 @@ func DetectConflicts(rootDir string, plans []TargetPlan) ([]ConflictEntry, error
 	return conflicts, nil
 }
 
-// RejectKeptIncompatible refuses an apply that would keep a file which cannot
-// work with it: a conflict of ImpactIncompatible whose on-disk version stays
-// because the caller preserved its path, or, when syncing, because it is a
-// user-edited managed file. The error names the file and the way out; nothing
-// is written. Restoring Takt's version (not preserving) is always applicable.
+// RejectKeptIncompatible refuses an apply that would keep an incompatible file:
+// one the caller preserved, or a user-edited managed file during a sync. The
+// error names the file and the way out, and nothing is written; restoring
+// Takt's version is always applicable.
 func RejectKeptIncompatible(rootDir string, plans []TargetPlan, syncing bool, preserve ...string) error {
 	conflicts, err := DetectConflicts(rootDir, plans)
 	if err != nil {
@@ -290,8 +292,9 @@ func readUnmanagedConflict(destination string, artifact Artifact, conflict Confl
 	return conflict, current, true, nil
 }
 
-// unmergeableJSON returns why current does not parse as a JSON object, or
-// nil when it does.
+// unmergeableJSON returns why current does not parse as a JSON object, so a
+// conflict can tell the user its JSON is unparseable and where, instead of
+// merging over it.
 func unmergeableJSON(current []byte) *filemerge.InvalidJSONError {
 	_, err := filemerge.ParseJSONObject(current)
 	var invalid *filemerge.InvalidJSONError
@@ -306,8 +309,9 @@ func conflictAccepted(conflict ConflictEntry, accepted map[string]RiskAcceptance
 	return found && conflict.Impact == ImpactUncertain && prior.Impact == conflict.Impact && prior.SHA256 == conflict.SHA256
 }
 
-// UninstallContext is Uninstall with cooperative cancellation: ctx is checked between entries.
-// Cancelled work finalizes handled entries, leaves the rest in NotApplied, and returns ctx.Err().
+// UninstallContext uninstalls every selected target with cooperative
+// cancellation: ctx is checked between entries, handled entries are
+// finalized, and the rest stay in NotApplied with ctx.Err().
 func UninstallContext(ctx context.Context, rootDir string, targets ...OwnershipTarget) (UninstallResult, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		return UninstallResult{}, fmt.Errorf("deployment root is required")
@@ -332,14 +336,11 @@ func UninstallContext(ctx context.Context, rootDir string, targets ...OwnershipT
 	return runUninstallPlan(ctx, manifest, root, rootReal, planUninstall(manifest, selected))
 }
 
-// ReleasePaths hands back the managed files at paths the way Uninstall
-// treats a fully selected target's files, for a component deselected while
-// the rest of the installation stays: a Takt-created file unchanged since
-// deployment is removed, one edited since is preserved and stays recorded, a
-// pre-existing file is restored from its backup while it still holds what
-// Takt wrote and is otherwise kept as it is, and an absent file only leaves
-// the manifest. Paths the manifest does not record are skipped. Cancellation
-// behaves as in UninstallContext.
+// ReleasePaths releases the managed files at paths for a component deselected
+// while the rest of the installation stays, applying uninstall's per-file
+// rules: an unedited Takt-created file is removed, an edited one preserved, a
+// pre-existing one restored while its backup still matches, and an absent one
+// dropped from the manifest. Unrecorded paths are skipped.
 func ReleasePaths(ctx context.Context, rootDir string, paths ...string) (UninstallResult, error) {
 	manifest, err := LoadOwnershipManifest(rootDir)
 	if err != nil {
@@ -456,7 +457,9 @@ func previewUninstallItem(root string, item uninstallPlanEntry, result *Uninstal
 	return nil
 }
 
-// selectOwnershipTargets validates uninstall targets are known and non-empty.
+// selectOwnershipTargets validates that every uninstall target is known; at
+// least one is required, so a call that names none cannot silently uninstall
+// everything.
 func selectOwnershipTargets(targets []OwnershipTarget) (map[OwnershipTarget]bool, error) {
 	selected := make(map[OwnershipTarget]bool, len(targets))
 	for _, target := range targets {
@@ -492,7 +495,9 @@ func sortedEntryPaths(manifest *OwnershipManifest) []string {
 	return slices.Sorted(maps.Keys(manifest.Entries))
 }
 
-// uninstallAction classifies what Uninstall does with one manifest entry.
+// uninstallAction classifies what Uninstall does with one manifest entry:
+// keep for a target still owned elsewhere, preserve for content the user
+// owns, and remove only for unedited Takt content.
 type uninstallAction int
 
 const (
@@ -640,8 +645,8 @@ func applyUninstallItem(root string, item uninstallPlanEntry, manifest *Ownershi
 	return false, nil
 }
 
-// removalOutcome classifies one actionRemove entry against the file
-// currently on disk.
+// removalOutcome classifies a removable entry against the file now on disk,
+// so uninstall deletes only unedited Takt content and keeps a user edit.
 type removalOutcome int
 
 const (
@@ -693,8 +698,8 @@ func removeStagingDir(root string) {
 	_ = os.RemoveAll(filepath.Join(root, ".takt-uninstall-staging"))
 }
 
-// finishUninstall removes the ownership manifest once its last entry is gone;
-// otherwise it persists the pruned entries.
+// finishUninstall persists the pruned manifest, or removes it once its last
+// entry is gone, so an uninstall leaves no empty ownership claim behind.
 func finishUninstall(manifest *OwnershipManifest, root string, result UninstallResult) (UninstallResult, error) {
 	if len(manifest.Entries) == 0 {
 		if err := os.Remove(filepath.Join(root, OwnershipManifestFilename)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -708,7 +713,9 @@ func finishUninstall(manifest *OwnershipManifest, root string, result UninstallR
 	return result, nil
 }
 
-// UninstallResult reports what manifest-driven removal did per file.
+// UninstallResult reports each file's disposition — removed, preserved,
+// restored, not applied — so a caller can show what happened instead of a
+// single count.
 type UninstallResult struct {
 	// Removed lists deleted Takt-owned paths.
 	Removed []string `json:"removed"`
@@ -733,9 +740,9 @@ func pruneEmptyDirs(root, directory string) {
 	}
 }
 
-// applyPlans deploys the supplied plans, records ownership for deployed artifacts, and saves the ownership manifest.
-// Paths listed in skip are reported as unchanged and are excluded from deployment. If manifest is nil, it is loaded or created.
-// A failure after the deployment commit returns the committed result beside the error.
+// applyPlans deploys the plans, records ownership of what it wrote and saves
+// the manifest; skipped paths are reported unchanged. A failure after the
+// deployment commit still returns the committed result beside the error.
 func applyPlans(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, progress func(DeploymentProgress)) (DeploymentResult, error) {
 	activePaths, activeArtifacts, targetByPath, manifest, err := prepareApply(rootDir, plans, skip, manifest)
 	if err != nil {
@@ -784,8 +791,9 @@ func deploymentCancelled(ctx context.Context, err error) bool {
 	return err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
 }
 
-// prepareApply flattens and validates the plans, resolves the ownership
-// manifest (loading one when nil), and drops skipped paths from deployment.
+// prepareApply flattens and validates the plans, loads the manifest when the
+// caller has none, and merges user config before deployment, so a partial
+// redeploy carries user and injected content forward rather than dropping it.
 func prepareApply(rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest) ([]string, []Artifact, map[string]string, *OwnershipManifest, error) {
 	managedPaths, artifacts, targetByPath, err := flattenPlans(plans)
 	if err != nil {
@@ -1050,7 +1058,9 @@ func buildOwnershipEntries(artifacts []Artifact, targetByPath map[string]string,
 	return entries, nil
 }
 
-// priorState carries an artifact's takeover metadata into its new ownership entry.
+// priorState carries an artifact's takeover metadata into its new ownership
+// entry, including what this run observed on disk, so a later edit is refused
+// instead of replaced unpreserved.
 type priorState struct {
 	preExisting bool
 	priorSHA256 string
@@ -1065,8 +1075,9 @@ type priorState struct {
 	observedSHA256 string
 }
 
-// flattenPlans normalizes and combines plans' managed paths and artifacts with per-path ownership.
-// Empty, duplicate, or conflicting plans are an error.
+// flattenPlans combines plans' managed paths and artifacts with per-path
+// ownership; empty, duplicate or cross-target paths are refused, so one file
+// is never claimed by two targets.
 func flattenPlans(plans []TargetPlan) ([]string, []Artifact, map[string]string, error) {
 	if len(plans) == 0 {
 		return nil, nil, nil, fmt.Errorf("at least one target plan is required")
@@ -1081,14 +1092,18 @@ func flattenPlans(plans []TargetPlan) ([]string, []Artifact, map[string]string, 
 	return flat.managedPaths, flat.artifacts, flat.targetByPath, nil
 }
 
-// flattenedPlans accumulates combined managed paths with per-path ownership.
+// flattenedPlans accumulates combined managed paths with per-path ownership
+// while addPlan checks each path against the target already recorded, so the
+// merge cannot assign one path to two targets.
 type flattenedPlans struct {
 	managedPaths []string
 	artifacts    []Artifact
 	targetByPath map[string]string
 }
 
-// addPlan merges one target's paths and artifacts, rejecting duplicates and cross-target ownership.
+// addPlan merges one target's paths and artifacts, rejecting a duplicate
+// target, an empty plan and a path another target already owns, so a
+// malformed plan fails before any deployment.
 func (flat *flattenedPlans) addPlan(target string, plan TargetPlan, seenTargets map[string]struct{}) error {
 	if target == "" {
 		return fmt.Errorf("target plan identity is required")

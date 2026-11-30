@@ -39,7 +39,9 @@ func AssetFS() fs.FS {
 	return sub
 }
 
-// Surface classifies the runtime mechanism through which a harness prompt reaches an LLM.
+// Surface names the mechanism a prompt reaches the model through;
+// validateEntry admits only the declared set, so a template cannot claim a
+// channel the harness does not render.
 type Surface string
 
 const (
@@ -70,7 +72,8 @@ var ValidOwners = []string{
 	"plugin/takt-dag",
 }
 
-// Entry is one runtime prompt, directive, or refusal template.
+// Entry is one runtime prompt with the metadata validation checks: surface,
+// owner, audience, correlates_with and declared variables.
 type Entry struct {
 	ID             string   `yaml:"id"`
 	Surface        Surface  `yaml:"surface"`
@@ -81,7 +84,8 @@ type Entry struct {
 	Text           string   `yaml:"text"`
 }
 
-// ToolSpec groups a harness-registered tool's description and parameter descriptions.
+// ToolSpec keeps a tool's description and parameter descriptions together, so
+// one registry validates and renders both.
 type ToolSpec struct {
 	Name           string            `yaml:"name"`
 	Owner          string            `yaml:"owner"`
@@ -92,7 +96,8 @@ type ToolSpec struct {
 	Params         map[string]string `yaml:"params,omitempty"`
 }
 
-// Registry holds all validated harness prompt entries and tool specs.
+// Registry is the validated prompt and tool set; LoadFS rejects duplicates
+// and undeclared placeholders before any render.
 type Registry struct {
 	Entries []Entry
 	Tools   []ToolSpec
@@ -119,7 +124,8 @@ var (
 	defaultErr  error
 )
 
-// Default returns the validated embedded harness prompt registry.
+// Default returns the embedded registry, panicking if it fails validation,
+// because a build with broken prompts must not run.
 func Default() Registry {
 	defaultOnce.Do(func() {
 		defaultReg, defaultErr = Load()
@@ -130,12 +136,14 @@ func Default() Registry {
 	return defaultReg
 }
 
-// Load reads and validates the embedded harness prompt YAML files.
+// Load validates the embedded YAML through LoadFS, so the shipped prompts are
+// checked at first use.
 func Load() (Registry, error) {
 	return LoadFS(AssetFS())
 }
 
-// LoadFS reads and validates all *.yaml files from fsys.
+// LoadFS reads every *.yaml in fsys and rejects duplicates, unknown fields
+// and undeclared placeholders, so an invalid template never reaches a render.
 func LoadFS(fsys fs.FS) (Registry, error) {
 	dirEntries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -283,20 +291,23 @@ func validateVars(label string, declared []string, texts []string) error {
 	return nil
 }
 
-// Entry looks up a prompt entry by ID.
+// Entry returns the template and whether it exists; an unknown id is not an
+// error here, so callers must handle absence.
 func (r Registry) Entry(id string) (Entry, bool) {
 	e, ok := r.byID[id]
 	return e, ok
 }
 
-// Tool looks up a tool specification by name.
+// Tool returns the spec and whether it exists, for the same absence handling
+// as Entry.
 func (r Registry) Tool(name string) (ToolSpec, bool) {
 	t, ok := r.byTool[name]
 	return t, ok
 }
 
-// Render interpolates vars into the entry identified by id. It fails if id is
-// unknown, if any declared variable is missing, or if an undeclared variable is passed.
+// Render fills only the entry's declared variables and rejects unknown or
+// missing ones, so a typo or unfilled placeholder never ships. Inserted
+// values are never rescanned.
 func (r Registry) Render(id string, vars map[string]string) (string, error) {
 	e, ok := r.byID[id]
 	if !ok {
@@ -314,7 +325,8 @@ func (r Registry) MustRender(id string, vars map[string]string) string {
 	return out
 }
 
-// RenderToolDescription interpolates vars into a tool's description.
+// RenderToolDescription renders a tool's description with the variables it
+// uses, refusing a missing description.
 func (r Registry) RenderToolDescription(name string, vars map[string]string) (string, error) {
 	t, ok := r.byTool[name]
 	if !ok {

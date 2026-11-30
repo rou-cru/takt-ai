@@ -18,11 +18,10 @@ import (
 const SnapshotSchemaVersion = 1
 
 // Capture states the snapshot contract distinguishes (PRD_DAG_TUI.md §7.4,
-// §11). CaptureUnavailable is deliberately not produced by Snapshot itself: a
-// failed workspace/history read never reaches Project, so it never reaches a
-// Snapshot value either. The command that opens the history (runDag in
-// takt/cli/dag.go) builds that JSON object itself on a read failure; the
-// constant lives here only so both sides name the same string.
+// §11). CaptureUnavailable names a control-plane read failure and never appears
+// on a Snapshot: a failed read never reaches Project. The command that opens
+// the history builds that JSON itself and shares the constant only for the
+// wire name.
 const (
 	// CaptureCurrent is a successful, non-empty read of the recorded history.
 	CaptureCurrent = "current"
@@ -52,7 +51,9 @@ var (
 	}
 )
 
-// MarshalJSON emits the state's wire name.
+// MarshalJSON emits the state's snake_case wire name, so the JSON contract
+// stays stable while in-memory comparisons keep the projection's prose
+// values.
 func (s State) MarshalJSON() ([]byte, error) {
 	if w, ok := stateWire[s]; ok {
 		return json.Marshal(w)
@@ -60,7 +61,9 @@ func (s State) MarshalJSON() ([]byte, error) {
 	return json.Marshal(string(s))
 }
 
-// MarshalJSON emits the flight's wire name.
+// MarshalJSON emits the flight's snake_case wire name, so the JSON contract
+// stays stable while in-memory comparisons keep the projection's prose
+// values.
 func (f Flight) MarshalJSON() ([]byte, error) {
 	if w, ok := flightWire[f]; ok {
 		return json.Marshal(w)
@@ -138,7 +141,9 @@ type Snapshot struct {
 	Activities []ActivityNode `json:"activities"`
 }
 
-// Counts is the number of units in each state the view tells apart.
+// Counts is the number of units in each state the view tells apart; withdrawn
+// units are counted apart from settled ones, so revoked work never reads as
+// completed.
 type Counts struct {
 	Planned     int `json:"planned"`
 	InFlight    int `json:"in_flight"`
@@ -149,22 +154,14 @@ type Counts struct {
 	Withdrawn   int `json:"withdrawn"`
 }
 
-// BuildSnapshot derives the content-free DAG snapshot from the recorded
-// prefix, mapping Project's output; layers and counts are the only facts it
-// derives, so every view reads them from here (PR-DTUI-3). Work delegated
-// without a committed plan is a node with no edges: the projection records
-// observed work, never invented prerequisites (PR-DAG-REP-3). Because
-// Project is a pure fold over entries (PR-DAG-REP-1), entry count alone gives a
-// deterministic, monotonic projection_revision equal to history_position. The
-// plan belongs to one root session, named as the earliest-appearing SessionID
-// in Seq order, and only that session's units and activities are drawn: a unit
-// name is unique within its root, so another root's units would collide. A
-// caller that wants another root filters the entries to it first.
-//
-// A root that declared continuity with earlier roots (PR-DAG-USE-1) passes
-// them, oldest first, as continued: the snapshot is then scoped to that root
-// and the sessions it continued, the earlier history preceding the new entries,
-// and a unit name the root reuses shows the root's own unit, not the earlier one.
+// BuildSnapshot projects recorded entries into the content-free DAG snapshot
+// every view reads (PR-DTUI-3), scoped to one root: the earliest recorded, or,
+// with continued, the newest root in that chain (PR-DAG-USE-1). The entry count
+// is a monotonic projection_revision because Project is a pure fold
+// (PR-DAG-REP-1). Delegated work without a committed plan stays a node with no
+// edges, since the projection records observed work and never invents
+// prerequisites (PR-DAG-REP-3). Units are scoped to one root because a name is
+// unique only within it.
 func BuildSnapshot(entries []Entry, continued ...string) Snapshot {
 	p := Project(entries)
 	session := rootSession(entries)
@@ -244,8 +241,8 @@ func BuildSnapshot(entries []Entry, continued ...string) Snapshot {
 	return s
 }
 
-// rootSession names the session Snapshot treats as the plan's owner; see
-// BuildSnapshot's doc comment.
+// rootSession names the Snapshot's plan owner as the first recorded session,
+// because a plan is scoped to the root that declared it.
 func rootSession(entries []Entry) string {
 	if len(entries) == 0 {
 		return ""
@@ -280,7 +277,8 @@ func (s *Snapshot) assignLayers() {
 	}
 }
 
-// countUnits tallies Nodes into Counts.
+// countUnits tallies Nodes into Counts, so the view can show totals without
+// recounting nodes itself.
 func (s *Snapshot) countUnits() {
 	for _, n := range s.Nodes {
 		switch {

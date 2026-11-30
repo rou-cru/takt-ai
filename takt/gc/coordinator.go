@@ -14,7 +14,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// Cycle persists the declaration independently of mutations, including no-op cycles.
+// Cycle persists the declaration independently of mutations, so a cycle that
+// changes nothing is still recorded and accountable.
 type Cycle struct {
 	Plan           Plan              `json:"plan"`
 	Phase          string            `json:"phase"`
@@ -58,7 +59,9 @@ type Coordinator struct {
 	Demoted []MandateClass `json:"demoted_mandates,omitempty"`
 }
 
-// Demote records that m lost autonomous mutation (PR-MNT-32).
+// Demote records that m lost autonomous mutation (PR-MNT-32) idempotently, so
+// every later authorization reads one durable record and a repeated decision
+// changes nothing.
 func (c *Coordinator) Demote(m MandateClass) {
 	if !slices.Contains(c.Demoted, m) {
 		c.Demoted = append(c.Demoted, m)
@@ -131,7 +134,9 @@ func withoutProjections(cycle Cycle) Cycle {
 	return cycle
 }
 
-// Execution sessions come exclusively from history, including GC lanes.
+// ObserveExecutions recounts units from history and maps the active cycle's
+// lanes from the same projection, so no session or lane state is persisted as
+// a second authority.
 func (c *Coordinator) ObserveExecutions(h *history.History) {
 	c.Units = 0
 	c.observedHistory = len(h.Entries()) - 1
@@ -180,7 +185,8 @@ func (c *Coordinator) Observe(entries []vfs.JournalEntry) {
 	}
 }
 
-// Held reports whether a maintenance cycle is in flight.
+// Held reports whether a maintenance cycle is in flight, so a caller never
+// starts a second cycle over one still running.
 func (c *Coordinator) Held() bool { return c.Cycle != nil }
 
 var mandateRotation = []MandateClass{MandateDeadCode, MandateComplexity, MandateDuplication, MandateDocumentation, MandateAnalyzerIntegrity}

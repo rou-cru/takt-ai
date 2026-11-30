@@ -48,14 +48,17 @@ type Model struct {
 	dim       int
 }
 
-// tensorInfo is one safetensors header entry.
+// tensorInfo is one safetensors header entry, read to check a tensor's type,
+// shape and offsets before any weight is used.
 type tensorInfo struct {
 	DType       string   `json:"dtype"`
 	Shape       []int    `json:"shape"`
 	DataOffsets [2]int64 `json:"data_offsets"`
 }
 
-// Load reads the model files from dir, rejecting any that do not form a coherent model.
+// Load reads and cross-checks the model files from dir, so a partial or
+// mismatched install leaves semantic search off rather than producing vectors
+// that mean nothing.
 func Load(dir string) (*Model, error) {
 	tok, err := loadTokenizer(filepath.Join(dir, tokenizerFile))
 	if err != nil {

@@ -436,9 +436,10 @@ func deploy(ctx context.Context, action, rootDir string, plans []setup.TargetPla
 	return setup.SyncContextProgress(ctx, rootDir, plans, provider, progress, preserve...)
 }
 
-// finishInstall registers the memory and CodeGraph MCP servers after deployment, starts the memory
-// service when asked, installs the sandbox dependency, records Archify ownership or cleans up
-// deselected Archify assets, records the installation, and reloads OpenCode.
+// finishInstall runs the post-deployment steps that need the files in place,
+// then records the installation and reloads OpenCode. A failing step is
+// surfaced to the caller, never a reason to roll the committed deployment
+// back.
 func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string, request setup.PlanRequest, codegraphCommand string, archifySelected, archifyInstalled bool, deployed LifecycleResult) (LifecycleResult, error) {
 	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Installing memory integration"})
 	if err := InjectMemory(rootDir); err != nil {
@@ -911,17 +912,12 @@ const (
 	archifyKept
 )
 
-// removeOwnedArchify removes the Archify tree the ownership manifest records
-// as Takt's, in place and guided by its receipt (archify.RemoveExtracted), and
-// releases the record only once the tree is gone. Only the receipt whose
-// digest the manifest recorded qualifies, so a copy from another installation
-// is never taken for this one's. A removal that stops partway keeps the record
-// and leaves a tree that is still removable, so the next run resumes it. A
-// tree that could not be inspected keeps the record too, so a retry once it
-// is readable again still removes it. A tree with content the receipt does
-// not list is left whole and released. A record whose receipt is gone, left
-// by a run that removed the tree but failed to save the manifest, is
-// released, keeping whatever content remains.
+// removeOwnedArchify removes the ownership-recorded Archify tree in place,
+// guided by its receipt, and releases the record once the tree is gone, so a
+// removal that stopped partway resumes on the next run. Only the recorded
+// receipt digest qualifies, so another installation's copy is never mistaken
+// for this one's. A tree carrying content the receipt does not list is left
+// whole and released; so is a record whose receipt is already gone.
 func removeOwnedArchify(rootDir string) (archifyRelease, error) {
 	manifest, err := setup.LoadOwnershipManifest(rootDir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -983,10 +979,8 @@ const archifyBridgeSkill = "takt-archify"
 
 // cleanupDeselectedArchify releases Takt's Archify artifacts when a sync
 // deselects ComponentArchify. A managed tree changed since extraction is
-// released and returned as retained (see removeOwnedArchify). Bridge skill
-// files go through setup.ReleasePaths, as uninstall treats them: unchanged
-// files Takt created are removed, edited ones are retained, and a file that
-// predates Takt is restored from its backup or kept as it is.
+// released and reported as retained (see removeOwnedArchify); the bridge skill
+// files follow uninstall's rules through setup.ReleasePaths.
 func cleanupDeselectedArchify(ctx context.Context, rootDir string) (retained, restored []string, err error) {
 	release, err := removeOwnedArchify(rootDir)
 	if err != nil {
