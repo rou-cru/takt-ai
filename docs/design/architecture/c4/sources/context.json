@@ -164,13 +164,8 @@
       "sources": [
         {
           "path": "takt/codegraph/acquire.go",
-          "line": 38,
-          "end_line": 39
-        },
-        {
-          "path": "takt/agents/opencode/components.go",
-          "line": 308,
-          "end_line": 310
+          "line": 40,
+          "end_line": 42
         }
       ]
     },
@@ -190,8 +185,8 @@
       "sources": [
         {
           "path": "takt/codegraph/acquire.go",
-          "line": 38,
-          "end_line": 39
+          "line": 40,
+          "end_line": 42
         }
       ]
     },

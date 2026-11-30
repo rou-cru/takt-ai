@@ -69,8 +69,8 @@
       "sources": [
         {
           "path": "takt/memory/tools.go",
-          "line": 3,
-          "end_line": 19
+          "line": 8,
+          "end_line": 24
         },
         {
           "path": "takt/agents/opencode/renderer.go",
@@ -136,17 +136,18 @@
       "sources": [
         {
           "path": "takt/agents/opencode/components.go",
-          "line": 93
-        },
-        {
-          "path": "takt/agents/opencode/components.go",
           "line": 227,
           "end_line": 241
         },
         {
           "path": "takt/agents/opencode/components.go",
-          "line": 297,
-          "end_line": 318
+          "line": 247,
+          "end_line": 270
+        },
+        {
+          "path": "takt/agents/opencode/components.go",
+          "line": 272,
+          "end_line": 276
         }
       ]
     },

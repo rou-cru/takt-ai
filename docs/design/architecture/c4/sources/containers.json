@@ -187,8 +187,8 @@
       "sources": [
         {
           "path": "takt/codegraph/acquire.go",
-          "line": 66,
-          "end_line": 69
+          "line": 72,
+          "end_line": 76
         }
       ]
     },

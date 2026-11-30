@@ -69,8 +69,8 @@
       "sources": [
         {
           "path": "takt/codegraph/acquire.go",
-          "line": 38,
-          "end_line": 39
+          "line": 40,
+          "end_line": 42
         }
       ]
     },
