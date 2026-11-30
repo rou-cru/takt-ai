@@ -71,14 +71,10 @@ func permissionsConfig() []permissionRule {
 	for _, glob := range model.SensitivePathGlobs {
 		rules = append(rules, permissionRule{"read", "**/" + glob, "deny"})
 	}
-	// Native write tools are denied everywhere except the single workspace
-	// outbox for VFS-incompatible generated assets awaiting orchestrator
-	// review and promotion. Sensitive paths stay denied last (last match wins).
-	rules = append(rules,
-		permissionRule{"edit", allResources, "deny"},
-		permissionRule{"edit", model.OutboxDirName + "/**", "allow"},
-		permissionRule{"edit", "**/" + model.OutboxDirName + "/**", "allow"},
-	)
+	// Native write tools stay denied globally so VFS authors cannot bypass VFS
+	// or perform unanchored native opens in .takt-outbox/; orchestrator and
+	// direct-edit roles receive explicit edit rules in agentPermissionRules().
+	rules = append(rules, permissionRule{"edit", allResources, "deny"})
 	return append(rules, sensitiveEditDenies()...)
 }
 

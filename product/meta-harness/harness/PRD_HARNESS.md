@@ -45,7 +45,7 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-HAR-15 | The harness denies execution-specialist shell mutations whose effects the VFS cannot capture. It returns a capturable alternative or the scope to reassign, rather than executing unstaged. |
+| PR-HAR-15 | The harness denies execution-specialist shell mutations whose effects the VFS cannot capture, except for eligible outbox-only writes under `PR-VFS-STG-10`. For all other uncapturable mutations, it returns a capturable alternative or the scope to reassign, rather than executing unstaged. |
 | PR-HAR-14 | Configuration mutation is granted only to the interface holder, and never to a role class that denies it (`PR-CRW-8`). Agents waiting underneath do not retain this capability while covered; it follows the interface holder when the interface is lent or returned, including after a specialist fails. Internal-only agents cannot mutate configuration. |
 | PR-CFG-1 | The harness deterministically identifies user-managed configuration and blocks any agent or update path from mutating or removing it outside an authorized scope. |
 

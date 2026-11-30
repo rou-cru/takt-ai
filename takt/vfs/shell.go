@@ -16,6 +16,7 @@
 package vfs
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -263,14 +264,20 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string) (ShellPlan,
 // into the private projection the command will mutate and the import reads back.
 func (f *FS) projectLocked(key AgentID, call string, scope []string, plan ShellPlan) (ShellPlan, error) {
 	projection := filepath.Join(call, "projection")
+	if err := os.MkdirAll(projection, shellDirMode); err != nil {
+		return ShellPlan{}, err
+	}
 	for _, rel := range scope {
+		content, existed, err := f.readMergedLocked(key, rel)
+		if err != nil {
+			return ShellPlan{}, err
+		}
 		target := filepath.Join(projection, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(target), shellDirMode); err != nil {
 			return ShellPlan{}, err
 		}
-		content, _, err := f.readMergedLocked(key, rel)
-		if err != nil {
-			return ShellPlan{}, err
+		if !existed {
+			continue
 		}
 		if err := os.WriteFile(target, content, shellFileMode); err != nil {
 			return ShellPlan{}, err
@@ -369,10 +376,6 @@ func (f *FS) captureLocked(key AgentID, projection string) error {
 	for _, rel := range scope {
 		scopeSet[rel] = true
 	}
-	type outboxFile struct {
-		rel     string
-		content []byte
-	}
 	type stagedChange struct {
 		rel     string
 		content []byte
@@ -432,7 +435,7 @@ func (f *FS) captureLocked(key AgentID, projection string) error {
 	}
 	if len(unclaimed) > 0 {
 		slices.Sort(unclaimed)
-		return fmt.Errorf("%w: shell command produced unclaimed paths %s; assign them via claim_assign, write VFS-incompatible generated assets under %s/, or keep temporaries under $TMPDIR", ErrScopeDenied, strings.Join(unclaimed, ", "), model.OutboxDirName)
+		return fmt.Errorf("%w: unclaimed outputs %s; assign via claim_assign, write non-VFS assets under %s/, or use $TMPDIR", ErrScopeDenied, strings.Join(unclaimed, ", "), model.OutboxDirName)
 	}
 	var changes []stagedChange
 	for _, rel := range scope {
@@ -458,14 +461,27 @@ func (f *FS) captureLocked(key AgentID, projection string) error {
 		if readErr != nil {
 			return readErr
 		}
-		if string(content) != string(before) {
+		if content == nil {
+			content = []byte{}
+		}
+		if !existed || !bytes.Equal(content, before) {
 			changes = append(changes, stagedChange{rel: rel, content: content})
 		}
 	}
-	for _, of := range outboxFiles {
-		if err := f.writeOutboxFileLocked(of.rel, of.content); err != nil {
-			return err
+	if len(outboxFiles) > 0 && len(changes) > 0 {
+		specialist := f.bindings[key].Specialist
+		for _, ch := range changes {
+			capability := model.VFSCapabilityWrite
+			if ch.content == nil {
+				capability = model.VFSCapabilityDelete
+			}
+			if err := RequireVFSCapability(specialist, capability); err != nil {
+				return err
+			}
 		}
+	}
+	if err := f.publishOutboxFilesLocked(outboxFiles); err != nil {
+		return err
 	}
 	for _, ch := range changes {
 		if err := f.stageLocked(key, ch.rel, ch.content); err != nil {
@@ -513,7 +529,7 @@ const maxShellParseDepth = 8
 func (f *FS) classify(key AgentID, command string, mutates, captured, scoped bool) (string, string) {
 	words := shellWords(command)
 	if sensitive := f.sensitiveShellPath(command); sensitive != "" {
-		return ShellDeny, fmt.Sprintf("%v: sensitive path %q in %s; exclude secret paths and use declared non-secret inputs instead", ErrScopeDenied, sensitive, command)
+		return ShellDeny, fmt.Sprintf("%v: sensitive path %q in %s; exclude secret paths", ErrScopeDenied, sensitive, command)
 	}
 	if decision, reason := GitShellDecision(f.bindings[key].Role, command); decision != ShellAllow {
 		return decision, reason
@@ -522,7 +538,7 @@ func (f *FS) classify(key AgentID, command string, mutates, captured, scoped boo
 		return ShellAsk, reason + ", which the VFS cannot capture: " + command
 	}
 	if captured && !scoped {
-		return ShellDeny, fmt.Sprintf("%v: %s; stage VFS-compatible changes through an assigned VFS scope, or write VFS-incompatible generated assets exclusively under %s/", ErrShellUncapturable, command, model.OutboxDirName)
+		return ShellDeny, fmt.Sprintf("%v: %s; stage within an assigned VFS scope, or write non-VFS assets under %s/", ErrShellUncapturable, command, model.OutboxDirName)
 	}
 	if captured {
 		return ShellAllow, "workspace mutation captured as a staged VFS delta: " + command
@@ -597,7 +613,7 @@ func GuardShellSensitive(rootDir, command string) error {
 		rootDir = resolved
 	}
 	if sensitive := sensitiveShellPathInRoot(rootDir, command, 0); sensitive != "" {
-		return fmt.Errorf("%w: sensitive path %q in %s; exclude secret paths and use declared non-secret inputs instead", ErrScopeDenied, sensitive, command)
+		return fmt.Errorf("%w: sensitive path %q in %s; exclude secret paths", ErrScopeDenied, sensitive, command)
 	}
 	return nil
 }

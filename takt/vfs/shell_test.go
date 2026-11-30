@@ -529,7 +529,10 @@ func TestShellStagedInputToOutboxPersistsAfterCompletion(t *testing.T) {
 	if plan.Decision != vfs.ShellAllow || !plan.Capture || plan.Cwd == canonical(t, root) {
 		t.Fatalf("plan = %+v; want projected capture plan", plan)
 	}
-	proc := exec.Command("/bin/sh", "-c", cmd)
+	if err := os.MkdirAll(filepath.Join(plan.Cwd, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	proc := exec.Command("cp", "input.bin", ".takt-outbox/render.bin")
 	proc.Dir = plan.Cwd
 	if procOut, procErr := proc.CombinedOutput(); procErr != nil {
 		t.Fatalf("command failed in projection: %v\n%s", procErr, procOut)
@@ -624,8 +627,10 @@ func TestShellCaptureFailuresAndDeletions(t *testing.T) {
 	if _, err := f.CompleteShell(c, "real-del"); err != nil {
 		t.Fatalf("CompleteShell(real delete) = %v", err)
 	}
-	if f.InspectDelta(key).Files["b.txt"] != nil || len(f.InspectDelta(key).Files) != 1 {
-		t.Fatalf("delta after deletion = %+v; want b.txt deletion", f.InspectDelta(key))
+	delta := f.InspectDelta(key)
+	gotDel, ok := delta.Files["b.txt"]
+	if !ok || gotDel != nil || len(delta.Files) != 1 {
+		t.Fatalf("delta after deletion = %+v; want explicit b.txt deletion", delta)
 	}
 }
 
@@ -635,10 +640,17 @@ func TestShellClassificationAndOutboxParsingMatrix(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "secrets"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "secrets"), filepath.Join(root, ".takt-outbox", "escape")); err != nil {
+		t.Fatal(err)
+	}
 	scoped, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	orch := orchestrator(testSession)
 	unbound := callerOf(testSession, "fix", "elsewhere")
-	extSrc := filepath.Join(t.TempDir(), "render.png")
+	extDir := t.TempDir()
+	extSrc := filepath.Join(extDir, "render.png")
 	if err := os.WriteFile(extSrc, []byte("png"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -724,6 +736,12 @@ func TestShellClassificationAndOutboxParsingMatrix(t *testing.T) {
 		{"outbox mkdir -m missing mode denied", unbound, "mkdir -m", vfs.ShellDeny},
 		{"outbox mv single arg denied", unbound, "mv .takt-outbox/a", vfs.ShellDeny},
 		{"discarded /dev/null redirect with read allowed", scoped, "echo ok > /dev/null", vfs.ShellAllow},
+		{"outbox uppercase dir denied", unbound, "printf x > .TAKT-OUTBOX/hero.png", vfs.ShellDeny},
+		{"outbox symlink dir denied", unbound, "printf x > .takt-outbox/escape/app.go", vfs.ShellDeny},
+		{"outbox nested subdir denied", unbound, "printf x > sub/.takt-outbox/hero.png", vfs.ShellDeny},
+		{"outbox external path asks", unbound, "printf x > " + filepath.Join(extDir, ".takt-outbox", "hero.png"), vfs.ShellAsk},
+		{"outbox dir itself as file redirect denied", unbound, "printf x > .takt-outbox", vfs.ShellDeny},
+		{"outbox sensitive file denied", unbound, "printf x > .takt-outbox/.env", vfs.ShellDeny},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -735,5 +753,169 @@ func TestShellClassificationAndOutboxParsingMatrix(t *testing.T) {
 				t.Fatalf("%q decision = %q (%s); want %q", tc.command, p.Decision, p.Reason, tc.decision)
 			}
 		})
+	}
+}
+
+func TestShellAbsentAndEmptyClaimedFiles(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "disk_empty.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "new_empty.txt", "disk_empty.txt")
+
+	// No-op keeps absent file unprojected and unstaged, and keeps existing empty file unstaged.
+	p1, err := f.PrepareShell(c, "noop", "touch new_empty.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(p1.Cwd, "new_empty.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("absent claimed file appeared in projection: %v", statErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(p1.Cwd, "disk_empty.txt")); statErr != nil {
+		t.Fatalf("existing empty claimed file missing from projection: %v", statErr)
+	}
+	shellRun(t, p1, "0", nil)
+	if _, err := f.CompleteShell(c, "noop"); err != nil {
+		t.Fatalf("CompleteShell(noop) = %v", err)
+	}
+	if files := f.InspectDelta(key).Files; len(files) != 0 {
+		t.Fatalf("noop delta = %+v; want empty", files)
+	}
+
+	// Touching the absent claimed file creates and stages an empty file.
+	p2, err := f.PrepareShell(c, "touch-empty", "touch new_empty.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p2, "0", writeProjected(t, "new_empty.txt", ""))
+	if _, err := f.CompleteShell(c, "touch-empty"); err != nil {
+		t.Fatalf("CompleteShell(touch-empty) = %v", err)
+	}
+	delta := f.InspectDelta(key)
+	gotNew, ok := delta.Files["new_empty.txt"]
+	if !ok || gotNew == nil || *gotNew != "" {
+		t.Fatalf("delta after touching absent file = %+v; want non-nil empty bytes", delta)
+	}
+	if res := readAs(t, f, c, "read-new", "new_empty.txt", ""); len(res.Content) != 0 {
+		t.Fatalf("merged read new_empty.txt = %q; want empty", res.Content)
+	}
+
+	// Deleting the pre-existing empty file stages an explicit nil deletion.
+	p3, err := f.PrepareShell(c, "rm-empty", "rm disk_empty.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p3, "0", func(proj string) {
+		if err := os.Remove(filepath.Join(proj, "disk_empty.txt")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := f.CompleteShell(c, "rm-empty"); err != nil {
+		t.Fatalf("CompleteShell(rm-empty) = %v", err)
+	}
+	gotDel, ok := f.InspectDelta(key).Files["disk_empty.txt"]
+	if !ok || gotDel != nil {
+		t.Fatalf("delta after deleting empty file = %+v; want explicit nil deletion", f.InspectDelta(key))
+	}
+}
+
+func TestShellOutboxBatchAtomicity(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("v0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outboxDir := filepath.Join(root, ".takt-outbox")
+	if err := os.MkdirAll(filepath.Join(outboxDir, "b.bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outboxDir, "a.bin"), []byte("old-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	// When a later destination is an existing directory, earlier staged temp files and newly created directories are cleaned up.
+	pFail, err := f.PrepareShell(c, "batch-fail", "cp data.txt .takt-outbox/a.bin && cp data.txt .takt-outbox/b.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pFail, "0", func(proj string) {
+		writeProjected(t, "data.txt", "v1")(proj)
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox", "a"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/a.bin", "new-a")(proj)
+		writeProjected(t, ".takt-outbox/a/x.bin", "new-ax")(proj)
+		writeProjected(t, ".takt-outbox/b.bin", "new-b")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-fail"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(batch with dir collision) = %v; want ErrInvalidPath", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(outboxDir, "a.bin")); err != nil || string(got) != "old-a" {
+		t.Fatalf("outbox a.bin = %q (%v); want untouched old-a", got, err)
+	}
+	if entries, err := os.ReadDir(outboxDir); err != nil || len(entries) != 2 {
+		t.Fatalf("outbox leftover entries = %v (%v); want only a.bin and b.bin", entries, err)
+	}
+	if _, ok := stagedContent(f, key, "data.txt"); ok {
+		t.Fatal("data.txt was staged despite failed outbox batch")
+	}
+
+	// Non-directory ancestor under .takt-outbox/ is rejected cleanly.
+	pNotDir, err := f.PrepareShell(c, "batch-notdir", "cp data.txt .takt-outbox/a.bin/child.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pNotDir, "0", func(proj string) {
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox", "a.bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/a.bin/child.bin", "bad")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-notdir"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(file as outbox dir) = %v; want ErrInvalidPath", err)
+	}
+
+	// Case-folded sibling in .takt-outbox/ is rejected cleanly.
+	pCase, err := f.PrepareShell(c, "batch-case", "cp data.txt .takt-outbox/A.BIN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pCase, "0", func(proj string) {
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/A.BIN", "alias")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-case"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(case sibling) = %v; want ErrInvalidPath", err)
+	}
+
+	// Clean multi-file outbox publication alongside claimed file update succeeds atomically.
+	if err := os.RemoveAll(filepath.Join(outboxDir, "b.bin")); err != nil {
+		t.Fatal(err)
+	}
+	pOK, err := f.PrepareShell(c, "batch-ok", "cp data.txt .takt-outbox/a.bin && cp data.txt .takt-outbox/sub/c.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pOK, "0", func(proj string) {
+		writeProjected(t, "data.txt", "v2")(proj)
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox", "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/a.bin", "new-a")(proj)
+		writeProjected(t, ".takt-outbox/sub/c.bin", "new-c")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-ok"); err != nil {
+		t.Fatalf("CompleteShell(batch ok) = %v", err)
+	}
+	if gotA, err := os.ReadFile(filepath.Join(outboxDir, "a.bin")); err != nil || string(gotA) != "new-a" {
+		t.Fatalf("outbox a.bin = %q (%v); want new-a", gotA, err)
+	}
+	if gotC, err := os.ReadFile(filepath.Join(outboxDir, "sub", "c.bin")); err != nil || string(gotC) != "new-c" {
+		t.Fatalf("outbox sub/c.bin = %q (%v); want new-c", gotC, err)
+	}
+	if gotData, ok := stagedContent(f, key, "data.txt"); !ok || gotData != "v2" {
+		t.Fatalf("staged data.txt = %q (%v); want v2", gotData, ok)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -270,36 +271,30 @@ func TestGuardNativeEditForOutboxAndClaims(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(root, "src"), filepath.Join(root, ".takt-outbox", "escape")); err != nil {
-		t.Fatal(err)
-	}
-	// VFS author can natively edit only inside <root>/.takt-outbox/, never outside or through aliases.
-	for _, allowed := range []string{".takt-outbox/hero.png", filepath.Join(root, ".takt-outbox", "sub", "clip.mp4")} {
-		if err := f.GuardNativeEditFor(dev, []string{allowed}); err != nil {
-			t.Errorf("GuardNativeEditFor(dev, %q) = %v; want nil", allowed, err)
-		}
-	}
+	// VFS authors cannot use native edit anywhere, including inside .takt-outbox/.
 	for _, denied := range []string{
 		"",
 		"~",
 		".takt-outbox",
+		".takt-outbox/hero.png",
+		filepath.Join(root, ".takt-outbox", "sub", "clip.mp4"),
 		".TAKT-OUTBOX/hero.png",
 		"src/app.go",
 		"README.md",
 		".takt-outbox/../src/app.go",
-		"sub/.takt-outbox/hero.png",
-		filepath.Join(t.TempDir(), ".takt-outbox", "hero.png"),
 		".takt-outbox/.env",
-		".takt-outbox/escape/app.go",
 	} {
-		if err := f.GuardNativeEditFor(dev, []string{denied}); err == nil {
-			t.Errorf("GuardNativeEditFor(dev, %q) = nil; want refusal", denied)
+		err := f.GuardNativeEditFor(dev, []string{denied})
+		if err == nil || !strings.Contains(err.Error(), "vfs_write/vfs_delete") || !strings.Contains(err.Error(), ".takt-outbox/") {
+			t.Errorf("GuardNativeEditFor(dev, %q) = %v; want actionable refusal", denied, err)
 		}
 	}
-	// Orchestrator keeps native edit on unclaimed paths and remains blocked on claimed paths.
+	// Orchestrator keeps native edit on unclaimed paths (including .takt-outbox/) and remains blocked on claimed paths.
 	orch := orchestrator(testSession)
-	if err := f.GuardNativeEditFor(orch, []string{"README.md"}); err != nil {
-		t.Errorf("GuardNativeEditFor(orch, unclaimed) = %v; want nil", err)
+	for _, allowed := range []string{"README.md", ".takt-outbox/hero.png"} {
+		if err := f.GuardNativeEditFor(orch, []string{allowed}); err != nil {
+			t.Errorf("GuardNativeEditFor(orch, %q) = %v; want nil", allowed, err)
+		}
 	}
 	if err := f.GuardNativeEditFor(orch, []string{"src/app.go"}); err == nil {
 		t.Error("GuardNativeEditFor(orch, claimed) = nil; want refusal")

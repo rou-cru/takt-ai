@@ -65,24 +65,18 @@ func TestRenderConfigComponents(t *testing.T) {
 			}
 			if tc.components {
 				rules := config.Permissions
-				outboxIdx := -1
-				for i, r := range rules {
-					if r.Action == "edit" && r.Resource == model.OutboxDirName+"/**" && r.Effect == "allow" {
-						outboxIdx = i
-					}
+				if got := effectOf(rules, "edit", "*"); got != "deny" {
+					t.Errorf("default edit permission = %q, want deny", got)
 				}
-				if outboxIdx < 0 {
-					t.Fatalf("permissions missing outbox edit allow: %v", rules)
+				if got := effectOf(rules, "edit", model.OutboxDirName+"/**"); got != "" {
+					t.Errorf("root outbox edit permission = %q, want none overriding default deny", got)
 				}
-				if got := effectOf(rules[:outboxIdx], "edit", "*"); got != "deny" {
-					t.Errorf("default edit permission before outbox = %q, want deny", got)
-				}
-				if got := effectOf(rules, "edit", "**/"+model.OutboxDirName+"/**"); got != "allow" {
-					t.Errorf("nested outbox edit permission = %q, want allow", got)
+				if got := effectOf(rules, "edit", "**/"+model.OutboxDirName+"/**"); got != "" {
+					t.Errorf("nested outbox edit permission = %q, want none overriding default deny", got)
 				}
 				for _, glob := range model.SensitivePathGlobs {
-					if got := effectOf(rules[outboxIdx+1:], "edit", "**/"+glob); got != "deny" {
-						t.Errorf("sensitive path %s must be denied after outbox allow, got %q", glob, got)
+					if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
+						t.Errorf("sensitive path %s must be denied, got %q", glob, got)
 					}
 				}
 			}

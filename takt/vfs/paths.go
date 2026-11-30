@@ -73,7 +73,7 @@ func (f *FS) validatePath(rel string) error {
 	parts := strings.Split(rel, "/")
 	// Lexical, so it holds below directories that do not exist yet.
 	if slices.ContainsFunc(parts, func(part string) bool { return strings.EqualFold(part, model.OutboxDirName) }) {
-		return fmt.Errorf("%w: %q is inside %s/, which holds VFS-incompatible generated assets outside VFS staging; inspect it natively and promote approved outputs to their final path outside %s/", ErrInvalidPath, rel, model.OutboxDirName, model.OutboxDirName)
+		return fmt.Errorf("%w: %q is in %s/ (outside VFS); inspect natively and promote approved outputs outside %s/", ErrInvalidPath, rel, model.OutboxDirName, model.OutboxDirName)
 	}
 	if slices.ContainsFunc(parts, reservedName) {
 		return fmt.Errorf("%w: %q is a protected workspace-relative path", ErrInvalidPath, rel)
@@ -133,23 +133,163 @@ func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
 	return !sensitiveInspection(slash, false) && !sensitiveInspection(slash, true)
 }
 
-// writeOutboxFileLocked writes data to rel inside the workspace outbox using
-// anchored directory descriptors and O_NOFOLLOW so no symlink swap can redirect
-// the open outside OutboxDirName.
-func (f *FS) writeOutboxFileLocked(rel string, data []byte) (err error) {
-	if !fs.ValidPath(rel) || !lexicallyCanonical(rel) || !strings.HasPrefix(rel, model.OutboxDirName+"/") {
-		return fmt.Errorf("%w: %q is outside %s/", ErrInvalidPath, rel, model.OutboxDirName)
+// outboxFile pairs a canonical .takt-outbox/ workspace-relative path with its content.
+type outboxFile struct {
+	rel     string
+	content []byte
+}
+
+// publishOutboxFilesLocked atomically publishes every file in files under the
+// workspace outbox using anchored directory descriptors, O_NOFOLLOW, and sibling
+// temp files renamed in place. All destinations are validated and prepared before
+// any rename occurs, and any mid-publish failure rolls back earlier destinations
+// and newly created directories.
+func (f *FS) publishOutboxFilesLocked(files []outboxFile) (err error) {
+	if len(files) == 0 {
+		return nil
 	}
-	if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
-		return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
+	ordered := slices.Clone(files)
+	slices.SortFunc(ordered, func(a, b outboxFile) int { return strings.Compare(a.rel, b.rel) })
+	seenFold := make(map[string]struct{}, len(ordered))
+	for _, of := range ordered {
+		if !fs.ValidPath(of.rel) || !lexicallyCanonical(of.rel) || !strings.HasPrefix(of.rel, model.OutboxDirName+"/") {
+			return fmt.Errorf("%w: %q is outside %s/", ErrInvalidPath, of.rel, model.OutboxDirName)
+		}
+		if sensitiveInspection(of.rel, false) || sensitiveInspection(of.rel, true) {
+			return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, of.rel)
+		}
+		folded := strings.ToLower(of.rel)
+		if _, dup := seenFold[folded]; dup {
+			return fmt.Errorf("%w: duplicate outbox path %q", ErrInvalidPath, of.rel)
+		}
+		seenFold[folded] = struct{}{}
 	}
 	if _, err := f.checkSiblings(".", model.OutboxDirName); err != nil {
 		return err
 	}
-	parts := strings.Split(path.Dir(rel), "/")
+
+	type preparedOutbox struct {
+		rel         string
+		base        string
+		tempBase    string
+		parent      *os.File
+		existed     bool
+		prevContent []byte
+		prevMode    os.FileMode
+	}
+	var createdDirs []string
+	seenDirs := make(map[string]bool)
+	parents := make(map[string]*os.File)
+	defer func() {
+		for _, parent := range parents {
+			err = errors.Join(err, parent.Close())
+		}
+	}()
+
+	cleanupPrepared := func(prepared []preparedOutbox, from int) {
+		for i := from; i < len(prepared); i++ {
+			_ = unix.Unlinkat(int(prepared[i].parent.Fd()), prepared[i].tempBase, 0)
+		}
+		for i := len(createdDirs) - 1; i >= 0; i-- {
+			_ = f.root.Remove(createdDirs[i])
+		}
+	}
+
+	prepared := make([]preparedOutbox, 0, len(ordered))
+	for _, of := range ordered {
+		if err := f.ensureOutboxDirsLocked(path.Dir(of.rel), &createdDirs, seenDirs); err != nil {
+			cleanupPrepared(prepared, 0)
+			return err
+		}
+		parentDir := path.Dir(of.rel)
+		base := path.Base(of.rel)
+		if _, err := f.checkSiblings(parentDir, base); err != nil {
+			cleanupPrepared(prepared, 0)
+			return err
+		}
+		parent, ok := parents[parentDir]
+		if !ok {
+			parent, err = f.openParent(of.rel)
+			if err != nil {
+				cleanupPrepared(prepared, 0)
+				return err
+			}
+			parents[parentDir] = parent
+		}
+		existed, prevContent, prevMode, err := snapshotOutboxTarget(int(parent.Fd()), of.rel, base)
+		if err != nil {
+			cleanupPrepared(prepared, 0)
+			return err
+		}
+		tempBase := fmt.Sprintf("%s%x", tempPrefix, randomID())
+		if err := writeAnchoredOutboxTemp(int(parent.Fd()), of.rel, tempBase, of.content, 0o600); err != nil {
+			cleanupPrepared(prepared, 0)
+			return err
+		}
+		prepared = append(prepared, preparedOutbox{
+			rel: of.rel, base: base, tempBase: tempBase, parent: parent,
+			existed: existed, prevContent: prevContent, prevMode: prevMode,
+		})
+	}
+
+	for i, p := range prepared {
+		pubErr := checkOutboxRegularTarget(int(p.parent.Fd()), p.rel, p.base)
+		if pubErr == nil {
+			pubErr = unix.Renameat(int(p.parent.Fd()), p.tempBase, int(p.parent.Fd()), p.base)
+		}
+		if pubErr != nil {
+			cleanupPrepared(prepared, i)
+			rollbackErr := error(nil)
+			for j := i - 1; j >= 0; j-- {
+				prev := prepared[j]
+				if !prev.existed {
+					rollbackErr = errors.Join(rollbackErr, unix.Unlinkat(int(prev.parent.Fd()), prev.base, 0))
+					continue
+				}
+				restoreTemp := fmt.Sprintf("%s%x", tempPrefix, randomID())
+				if wErr := writeAnchoredOutboxTemp(int(prev.parent.Fd()), prev.rel, restoreTemp, prev.prevContent, prev.prevMode); wErr != nil {
+					rollbackErr = errors.Join(rollbackErr, wErr)
+					continue
+				}
+				if rErr := unix.Renameat(int(prev.parent.Fd()), restoreTemp, int(prev.parent.Fd()), prev.base); rErr != nil {
+					_ = unix.Unlinkat(int(prev.parent.Fd()), restoreTemp, 0)
+					rollbackErr = errors.Join(rollbackErr, rErr)
+				}
+			}
+			for _, parent := range parents {
+				rollbackErr = errors.Join(rollbackErr, parent.Sync())
+			}
+			for k := len(createdDirs) - 1; k >= 0; k-- {
+				_ = f.root.Remove(createdDirs[k])
+			}
+			return errors.Join(pubErr, rollbackErr)
+		}
+	}
+	for _, parent := range parents {
+		if syncErr := parent.Sync(); syncErr != nil {
+			return syncErr
+		}
+	}
+	return nil
+}
+
+func (f *FS) ensureOutboxDirsLocked(parentDir string, createdDirs *[]string, seenDirs map[string]bool) error {
+	parts := strings.Split(parentDir, "/")
 	for i := range parts {
 		dir := strings.Join(parts[:i+1], "/")
-		if mkErr := f.root.Mkdir(dir, 0o700); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+		if seenDirs[dir] {
+			continue
+		}
+		parent := "."
+		if i > 0 {
+			parent = strings.Join(parts[:i], "/")
+		}
+		if _, err := f.checkSiblings(parent, parts[i]); err != nil {
+			return err
+		}
+		if mkErr := f.root.Mkdir(dir, 0o700); mkErr == nil {
+			*createdDirs = append(*createdDirs, dir)
+		} else if !errors.Is(mkErr, os.ErrExist) {
 			return mkErr
 		}
 		info, statErr := f.root.Lstat(dir)
@@ -159,24 +299,66 @@ func (f *FS) writeOutboxFileLocked(rel string, data []byte) (err error) {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return fmt.Errorf("%w: %q is not a real directory", ErrInvalidPath, dir)
 		}
+		seenDirs[dir] = true
 	}
-	parent, err := f.openParent(rel)
+	return nil
+}
+
+func checkOutboxRegularTarget(parentFD int, rel, base string) error {
+	var st unix.Stat_t
+	err := unix.Fstatat(parentFD, base, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, unix.ENOENT) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, parent.Close()) }()
-	fd, err := unix.Openat(int(parent.Fd()), path.Base(rel), unix.O_WRONLY|unix.O_CREAT|unix.O_TRUNC|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if st.Mode&unix.S_IFMT != unix.S_IFREG {
+		return fmt.Errorf("%w: %q is not a regular file", ErrInvalidPath, rel)
+	}
+	return nil
+}
+
+func snapshotOutboxTarget(parentFD int, rel, base string) (existed bool, content []byte, mode os.FileMode, err error) {
+	if err := checkOutboxRegularTarget(parentFD, rel, base); err != nil {
+		return false, nil, 0, err
+	}
+	fd, err := unix.Openat(parentFD, base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return false, nil, 0, nil
+	}
+	if err != nil {
+		return false, nil, 0, err
+	}
+	file := os.NewFile(uintptr(fd), rel)
+	defer func() { err = errors.Join(err, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return false, nil, 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return false, nil, 0, fmt.Errorf("%w: %q is not a regular file", ErrInvalidPath, rel)
+	}
+	content, err = io.ReadAll(file)
+	if err != nil {
+		return false, nil, 0, err
+	}
+	return true, content, info.Mode().Perm(), nil
+}
+
+func writeAnchoredOutboxTemp(parentFD int, rel, tempBase string, data []byte, mode os.FileMode) error {
+	fd, err := unix.Openat(parentFD, tempBase, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode))
 	if err != nil {
 		return err
 	}
 	file := os.NewFile(uintptr(fd), rel)
-	_, writeErr := file.Write(data)
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	if err = errors.Join(writeErr, syncErr, closeErr); err != nil {
-		return err
+	if err = file.Chmod(mode); err == nil {
+		_, err = file.Write(data)
 	}
-	return f.syncParent(rel)
+	if err == nil {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
 }
 
 // lexicallyCanonical rejects separators and controls the platform reinterprets

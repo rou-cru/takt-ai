@@ -245,9 +245,9 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error {
 }
 
 // GuardNativeEditFor decides whether caller may edit resources natively:
-// VFS authors may edit natively only inside OutboxDirName (for
-// VFS-incompatible generated assets); all other allowed roles follow the
-// claim-ownership guard.
+// VFS authors cannot use native edit anywhere (including OutboxDirName) because
+// host native opens happen outside VFS's anchored writers; all other allowed
+// roles follow the claim-ownership guard.
 func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
@@ -255,11 +255,7 @@ func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
 		return err
 	}
 	if isVFSAuthor(caller.Agent) {
-		for _, resource := range resources {
-			if !f.isOutboxPath(resource, false) {
-				return fmt.Errorf("edit refused: %s is outside %s/; stage VFS-compatible changes with vfs_write/vfs_delete in your assigned scope, and use native edit under %s/ only for VFS-incompatible generated assets", resource, model.OutboxDirName, model.OutboxDirName)
-			}
-		}
+		return fmt.Errorf("edit refused: VFS authors cannot use native edit; use vfs_write/vfs_delete in scope, or shell under %s/ for non-VFS assets", model.OutboxDirName)
 	}
 	return f.guardNativeEditLocked(caller.SessionID, resources)
 }
