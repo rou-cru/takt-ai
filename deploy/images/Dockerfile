@@ -34,7 +34,7 @@ FROM ubuntu:26.10 AS toolchain
 # quality/docs tools), Python (uv + ruff + pytest + pdoc), Node (pnpm +
 # vitest + eslint + prettier + typedoc). No OpenCode and no final user or
 # entrypoint here — those are stage-specific, added by `workspace`/`dev`.
-ARG PYTHON_VERSION=3.15.2
+ARG PYTHON_VERSION=3.14.10
 ARG NODE_VERSION=26.13.1
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \

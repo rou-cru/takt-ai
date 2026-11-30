@@ -248,9 +248,14 @@ spec:
             - name: gw-ready
               containerPort: 15021
               protocol: TCP
-          {{- with .Values.gateway.env }}
-          env: {{ toYaml . | nindent 12 }}
-          {{- end }}
+          # Set here, not in the configuration: agentgateway prefers these variables
+          # over it, and an explicit env entry wins over envFrom imports.
+          env:
+            - name: ADMIN_ADDR
+              value: "off"
+            - name: READINESS_ADDR
+              value: "0.0.0.0:15021"
+            {{- with .Values.gateway.env }}{{ toYaml . | nindent 12 }}{{- end }}
           {{- with .Values.gateway.envFrom }}
           envFrom: {{ toYaml . | nindent 12 }}
           {{- end }}

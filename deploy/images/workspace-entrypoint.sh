@@ -24,7 +24,7 @@ if [[ -z "${OPENCODE_PASSWORD:-}" ]]; then
 	if [[ -s "$pw_file" ]]; then
 		OPENCODE_PASSWORD=$(tr -d '\r\n' < "$pw_file")
 	fi
-	if [[ -z "$OPENCODE_PASSWORD" ]]; then
+	if [[ -z "${OPENCODE_PASSWORD:-}" ]]; then
 		OPENCODE_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
 		(umask 077 && printf '%s\n' "$OPENCODE_PASSWORD" > "$pw_file")
 	fi

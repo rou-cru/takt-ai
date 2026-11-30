@@ -52,9 +52,11 @@ gateway:
     digest: ""
     pullPolicy: IfNotPresent
   # Native agentgateway configuration (gateways, routes, backends, policies),
-  # rendered as given except config.adminAddr, which is always off: the admin
-  # interface is unauthenticated and the crew shares the pod's loopback. The
-  # ui section is refused for the same reason. Bind gateways to 127.0.0.1.
+  # rendered as given. The chart keeps the admin interface off and owns the
+  # readiness address its probes check: the admin interface is unauthenticated
+  # and the crew shares the pod's loopback. The ui and binds sections and
+  # internal (admin) backends are refused for the same reason. Bind gateways
+  # to 127.0.0.1.
   config: {}
   # Credentials the routes reference as $NAME, e.g. from a Secret.
   env: []

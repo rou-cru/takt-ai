@@ -42,11 +42,8 @@ which uses them on the crew's behalf.
 {{- fail "gateway.env/gateway.envFrom require gateway.config to render the gateway sidecar" -}}
 {{- end -}}
 {{- range .Values.gateway.env -}}
-{{- if eq (toString .name) "ADMIN_ADDR" -}}
-{{- $val := toString (default "" .value) -}}
-{{- if or .valueFrom (not (or (eq $val "off") (eq $val "false"))) -}}
-{{- fail "gateway.env ADMIN_ADDR is not allowed: the admin interface must stay off" -}}
-{{- end -}}
+{{- if has (toString .name) (list "ADMIN_ADDR" "READINESS_ADDR") -}}
+{{- fail (printf "gateway.env %s is not allowed: the chart sets it on the gateway sidecar" .name) -}}
 {{- end -}}
 {{- end -}}
 {{- range $source := list "server" "runtime" -}}
@@ -65,8 +62,10 @@ which uses them on the crew's behalf.
 {{/*
 The gateway's native configuration. Its admin interface is always off: it has
 no authentication and the crew's container shares the pod's loopback, so
-/config_dump would hand the crew the credentials. The UI and binds are refused
-for the same reason, and gateways must bind loopback.
+/config_dump would hand the crew the credentials. The UI, binds and internal
+(in-process admin) backends are refused for the same reason, and gateways must
+bind loopback. The admin and readiness addresses are set by the sidecar's
+ADMIN_ADDR and READINESS_ADDR, which take precedence over this configuration.
 */}}
 {{- define "takt-ai.gatewayConfig" -}}
 {{- if not (kindIs "map" .Values.gateway.config) -}}
@@ -79,6 +78,15 @@ for the same reason, and gateways must bind loopback.
 {{- if hasKey $config "binds" -}}
 {{- fail "gateway.config.binds is not supported: define listeners under gateway.config.gateways with bindAddress 127.0.0.1" -}}
 {{- end -}}
+{{- $backends := list -}}
+{{- range (default list (get $config "backends")) -}}{{- $backends = append $backends . -}}{{- end -}}
+{{- range (default list (get $config "routes")) -}}{{- $backends = concat $backends (default list .backends) -}}{{- end -}}
+{{- range (default list (get $config "routeGroups")) -}}{{- range (default list .routes) -}}{{- $backends = concat $backends (default list .backends) -}}{{- end -}}{{- end -}}
+{{- range $backends -}}
+{{- if and (kindIs "map" .) (hasKey . "internal") -}}
+{{- fail "gateway.config backends with internal are not supported: they reach the unauthenticated admin interface" -}}
+{{- end -}}
+{{- end -}}
 {{- $settings := dict -}}
 {{- if hasKey $config "config" -}}
 {{- $raw := get $config "config" -}}
@@ -89,15 +97,11 @@ for the same reason, and gateways must bind loopback.
 {{- $settings = $raw -}}
 {{- end -}}
 {{- end -}}
-{{- if hasKey $settings "adminAddr" -}}
-{{- $adminAddr := toString (get $settings "adminAddr") -}}
-{{- if not (or (eq $adminAddr "off") (eq $adminAddr "false")) -}}
+{{- if and (hasKey $settings "adminAddr") (ne (toString (get $settings "adminAddr")) "off") -}}
 {{- fail "gateway.config.config.adminAddr must be \"off\": the admin interface is unauthenticated and the crew shares the pod's loopback" -}}
 {{- end -}}
-{{- end -}}
-{{- $_ := set $settings "adminAddr" "off" -}}
-{{- if or (not (hasKey $settings "readinessAddr")) (eq (get $settings "readinessAddr") nil) (eq (toString (get $settings "readinessAddr")) "") -}}
-{{- $_ = set $settings "readinessAddr" "0.0.0.0:15021" -}}
+{{- if hasKey $settings "readinessAddr" -}}
+{{- fail "gateway.config.config.readinessAddr is not supported: the chart sets the readiness address its probes check" -}}
 {{- end -}}
 {{- if hasKey $config "gateways" -}}
 {{- $gateways := get $config "gateways" -}}
@@ -117,7 +121,7 @@ for the same reason, and gateways must bind loopback.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- $_ = set $config "config" $settings -}}
+{{- $_ := set $config "config" $settings -}}
 {{- toYaml $config -}}
 {{- end -}}
 {{- define "takt-ai.gatewayImage" -}}

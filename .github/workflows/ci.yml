@@ -248,12 +248,18 @@ jobs:
                    --set gateway.config.routes[0].backends[0].host=api.github.com:443)
           helm lint charts/takt-ai "${gw_args[@]}"
           helm template takt-ai charts/takt-ai "${gw_args[@]}" > "$RUNNER_TEMP/rendered/gateway.yaml"
+          grep -A1 -Fx '            - name: ADMIN_ADDR' "$RUNNER_TEMP/rendered/gateway.yaml" | grep -Fqx '              value: "off"'
           for bad in \
             "--set server.env[0].name=LEAK --set server.env[0].valueFrom.secretKeyRef.name=s --set server.env[0].valueFrom.secretKeyRef.key=k" \
             "--set runtime.envFrom[0].secretRef.name=s" \
             "--set gateway.config.ui.enabled=true" \
             "--set gateway.config.config.adminAddr=127.0.0.1:15000" \
-            "--set gateway.config.gateways.default.port=15001"; do
+            "--set gateway.config.gateways.default.port=15001" \
+            "--set gateway.config.routes[0].backends[0].internal=forward" \
+            "--set gateway.config.backends[0].name=admin --set gateway.config.backends[0].internal=forward" \
+            "--set gateway.config.config.readinessAddr=0.0.0.0:15022" \
+            "--set gateway.config.gateways.default.bindAddress=127.0.0.1 --set gateway.env[0].name=ADMIN_ADDR --set gateway.env[0].value=127.0.0.1:15000" \
+            "--set gateway.config.gateways.default.bindAddress=127.0.0.1 --set gateway.env[0].name=READINESS_ADDR --set gateway.env[0].value=0.0.0.0:15022"; do
             # shellcheck disable=SC2086
             if helm template takt-ai charts/takt-ai "${args[@]}" $bad >/dev/null 2>&1; then
               echo "::error::expected helm template to fail for: $bad" >&2
