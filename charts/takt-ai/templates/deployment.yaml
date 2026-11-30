@@ -77,13 +77,15 @@ spec:
               branch_name=""
               if [ "$REPOSITORY_REVISION" = "HEAD" ]; then
                 branch_name=$(git -C "$clone_dir" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p' | head -n 1 || true)
-              elif ! printf '%s' "$REPOSITORY_REVISION" | grep -Eq '^[0-9a-fA-F]{7,64}$'; then
+              else
                 case "$REPOSITORY_REVISION" in
                   refs/heads/*) candidate="${REPOSITORY_REVISION#refs/heads/}" ;;
                   refs/*|-*) candidate="" ;;
                   *) candidate="$REPOSITORY_REVISION" ;;
                 esac
-                if [ -n "$candidate" ] && git -C "$clone_dir" check-ref-format --branch "$candidate" >/dev/null 2>&1; then
+                if [ -n "$candidate" ] \
+                  && git -C "$clone_dir" check-ref-format --branch "$candidate" >/dev/null 2>&1 \
+                  && git -C "$clone_dir" ls-remote --exit-code --heads origin "refs/heads/$candidate" >/dev/null 2>&1; then
                   branch_name="$candidate"
                 fi
               fi
@@ -246,7 +248,7 @@ spec:
           args: ["-f", "/etc/agentgateway/config.yaml"]
           ports:
             - name: gw-ready
-              containerPort: 15021
+              containerPort: {{ include "takt-ai.gatewayReadinessPort" . }}
               protocol: TCP
           # Set here, not in the configuration: agentgateway prefers these variables
           # over it, and an explicit env entry wins over envFrom imports.
@@ -254,7 +256,7 @@ spec:
             - name: ADMIN_ADDR
               value: "off"
             - name: READINESS_ADDR
-              value: "0.0.0.0:15021"
+              value: {{ printf "0.0.0.0:%s" (include "takt-ai.gatewayReadinessPort" .) | quote }}
             {{- with .Values.gateway.env }}{{ toYaml . | nindent 12 }}{{- end }}
           {{- with .Values.gateway.envFrom }}
           envFrom: {{ toYaml . | nindent 12 }}

@@ -116,14 +116,20 @@ ADMIN_ADDR and READINESS_ADDR, which take precedence over this configuration.
 {{- if not (or (eq $bind "127.0.0.1") (eq $bind "::1")) -}}
 {{- fail (printf "gateway.config.gateways.%s.bindAddress must be 127.0.0.1 or ::1" $gwName) -}}
 {{- end -}}
-{{- if eq (toString (default "" (get $gw "port"))) (toString $.Values.port) -}}
+{{- $port := toString (default "" (get $gw "port")) -}}
+{{- $readinessPort := include "takt-ai.gatewayReadinessPort" $ -}}
+{{- if eq $port (toString $.Values.port) -}}
 {{- fail (printf "gateway.config.gateways.%s.port must not collide with port %v" $gwName $.Values.port) -}}
+{{- end -}}
+{{- if eq $port $readinessPort -}}
+{{- fail (printf "gateway.config.gateways.%s.port must not collide with gateway readiness port %s" $gwName $readinessPort) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $_ := set $config "config" $settings -}}
 {{- toYaml $config -}}
 {{- end -}}
+{{- define "takt-ai.gatewayReadinessPort" -}}15021{{- end -}}
 {{- define "takt-ai.gatewayImage" -}}
 {{- if .Values.gateway.image.digest -}}
 {{- printf "%s@%s" .Values.gateway.image.repository .Values.gateway.image.digest -}}

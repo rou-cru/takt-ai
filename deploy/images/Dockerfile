@@ -29,7 +29,7 @@ RUN GOBIN=/out/tools go install github.com/princjef/gomarkdoc/cmd/gomarkdoc
 WORKDIR /src/development/quality
 RUN GOBIN=/out/tools go install tool
 
-FROM ubuntu:26.10 AS toolchain
+FROM ubuntu:26.04 AS toolchain
 # Shared OS/language toolchain for both final images below: Go (compiler +
 # quality/docs tools), Python (uv + ruff + pytest + pdoc), Node (pnpm +
 # vitest + eslint + prettier + typedoc). No OpenCode and no final user or
@@ -190,7 +190,7 @@ ARG OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c
 ARG DEV_UID=1000
 ARG DEV_GID=1000
 ENV PATH="/usr/local/go/bin:/home/dev/.opencode/bin:/home/dev/.local/bin:${PATH}"
-# ubuntu:26.10 ships its own uid/gid 1000 `ubuntu` user. A duplicate (-o) uid
+# ubuntu:26.04 ships its own uid/gid 1000 `ubuntu` user. A duplicate (-o) uid
 # leaves `getpwuid(1000)` ambiguous: $HOME resolves to whichever account
 # comes first in /etc/passwd, which is `ubuntu`, not `dev` — silently
 # breaking every ~-relative path (including where the OpenCode installer
