@@ -1,5 +1,5 @@
 {{- $pvcAnnotations := deepCopy .Values.persistence.annotations -}}
-{{- if or .Values.persistence.retain (eq .Values.execution.mode "coder") -}}
+{{- if .Values.persistence.retain -}}
 {{- $_ := set $pvcAnnotations "helm.sh/resource-policy" "keep" -}}
 {{- end -}}
 apiVersion: v1
