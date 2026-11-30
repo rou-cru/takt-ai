@@ -1,3 +1,4 @@
+{{- include "takt-ai.crewEnvGuard" . -}}
 {{- $passwordSecret := .Values.server.passwordSecret.name -}}
 {{- if and (not $passwordSecret) .Values.externalSecret.enabled -}}
 {{- $passwordSecret = default (include "takt-ai.fullname" .) .Values.externalSecret.target.name -}}
@@ -24,8 +25,13 @@ spec:
       labels:
         {{- include "takt-ai.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
-      {{- with .Values.podAnnotations }}
-      annotations: {{ toYaml . | nindent 8 }}
+      {{- if or .Values.podAnnotations .Values.gateway.config }}
+      annotations:
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
+        {{- if .Values.gateway.config }}
+        # A changed gateway configuration restarts the pod, which loads it.
+        checksum/gateway-config: {{ include "takt-ai.gatewayConfig" . | sha256sum }}
+        {{- end }}
       {{- end }}
     spec:
       {{- with .Values.priorityClassName }}
@@ -230,10 +236,52 @@ spec:
             - name: workspace
               mountPath: /tmp
               subPath: tmp
+        {{- if .Values.gateway.config }}
+        # The only container that receives Secrets. It shares the pod's network,
+        # never its processes or volumes, so the crew reaches credentials only
+        # through the routes gateway.config declares.
+        - name: gateway
+          image: {{ include "takt-ai.gatewayImage" . | quote }}
+          imagePullPolicy: {{ .Values.gateway.image.pullPolicy }}
+          args: ["-f", "/etc/agentgateway/config.yaml"]
+          ports:
+            - name: gw-ready
+              containerPort: 15021
+              protocol: TCP
+          {{- with .Values.gateway.env }}
+          env: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.gateway.envFrom }}
+          envFrom: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext: {{- toYaml (merge (dict "readOnlyRootFilesystem" true) (deepCopy .Values.containerSecurityContext)) | nindent 12 }}
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: gw-ready
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: gw-ready
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: gateway-config
+              mountPath: /etc/agentgateway
+              readOnly: true
+        {{- end }}
       volumes:
         - name: workspace
           persistentVolumeClaim:
             claimName: {{ include "takt-ai.fullname" . }}
+        {{- if .Values.gateway.config }}
+        - name: gateway-config
+          configMap:
+            name: {{ include "takt-ai.fullname" . }}-gateway
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{ toYaml . | nindent 8 }}
       {{- end }}

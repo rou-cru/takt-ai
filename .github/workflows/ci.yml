@@ -240,6 +240,26 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rendered"
           helm lint charts/takt-ai "${args[@]}"
           helm template takt-ai charts/takt-ai "${args[@]}" > "$RUNNER_TEMP/rendered/default.yaml"
+          gw_args=("${args[@]}"
+                   --set gateway.image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+                   --set gateway.config.gateways.default.bindAddress=127.0.0.1
+                   --set gateway.config.gateways.default.port=15001
+                   --set gateway.config.routes[0].name=github
+                   --set gateway.config.routes[0].backends[0].host=api.github.com:443)
+          helm lint charts/takt-ai "${gw_args[@]}"
+          helm template takt-ai charts/takt-ai "${gw_args[@]}" > "$RUNNER_TEMP/rendered/gateway.yaml"
+          for bad in \
+            "--set server.env[0].name=LEAK --set server.env[0].valueFrom.secretKeyRef.name=s --set server.env[0].valueFrom.secretKeyRef.key=k" \
+            "--set runtime.envFrom[0].secretRef.name=s" \
+            "--set gateway.config.ui.enabled=true" \
+            "--set gateway.config.config.adminAddr=127.0.0.1:15000" \
+            "--set gateway.config.gateways.default.port=15001"; do
+            # shellcheck disable=SC2086
+            if helm template takt-ai charts/takt-ai "${args[@]}" $bad >/dev/null 2>&1; then
+              echo "::error::expected helm template to fail for: $bad" >&2
+              exit 1
+            fi
+          done
           # Defaults alone must render: the published image at the chart's appVersion.
           helm template takt-ai charts/takt-ai --namespace takt-workspace \
             | grep -Fq 'image: "docker.io/roucru/takt-ai:0.0.0-dev"'

@@ -104,7 +104,36 @@ server:
     key: password
 ```
 
-Alternatively omit chart ExternalSecret generation and reference a pre-existing Secret. Repository clone authentication and server password references are independent. Use `runtime.env` only for non-sensitive environment values; pass provider credentials with `runtime.envFrom` Secret references or other Kubernetes secret references. Rendered Helm resources contain references and remote SecretStore keys, never remote secret payloads. OpenCode v2 always requires Basic Auth with the fixed user `opencode`. `server.passwordSecret` supplies the password as `OPENCODE_PASSWORD`; without it, the entrypoint generates one and stores it (`0600`) at `/home/takt/.local/state/takt-ai/server-password` without printing it to container logs. Either way the server and every web-terminal PTY inherit it, so `opencode --server http://localhost:4096` works from the web terminal without extra input. The HTTPRoute itself does not require a password Secret.
+Alternatively omit chart ExternalSecret generation and reference a pre-existing Secret. Repository clone authentication and server password references are independent. Rendered Helm resources contain references and remote SecretStore keys, never remote secret payloads. OpenCode v2 always requires Basic Auth with the fixed user `opencode`. `server.passwordSecret` supplies the password as `OPENCODE_PASSWORD`; without it, the entrypoint generates one and stores it (`0600`) at `/home/takt/.local/state/takt-ai/server-password` without printing it to container logs. Either way the server and every web-terminal PTY inherit it, so `opencode --server http://localhost:4096` works from the web terminal without extra input. The HTTPRoute itself does not require a password Secret.
+
+### Credentials the crew uses
+
+No Secret reaches the crew's container: every process in it, specialist shells included, could read it. A Secret reference in `server.env`, `server.envFrom`, `runtime.env` or `runtime.envFrom` fails the render; `server.passwordSecret` is the one exception. The crew uses credentials such as provider keys, Git tokens or API keys through an [agentgateway](https://agentgateway.dev) sidecar, the only container that receives them. Each route binds a credential to its destination, so the crew can call it but never reads the value.
+
+The sidecar is rendered only when `gateway.config` is set. `gateway.config` is agentgateway's own configuration, rendered as given, except that its admin interface is always off (`config.adminAddr: "off"`) and a `ui` section is refused: both are unauthenticated, and the crew shares the pod's network. Bind gateways to `127.0.0.1`; they are then reachable only from inside the pod. For example, a GitHub token reached at `http://127.0.0.1:15001`:
+
+```yaml
+gateway:
+  envFrom:
+    - secretRef:
+        name: demo-workspace-secrets   # holds GITHUB_TOKEN
+  config:
+    gateways:
+      default:
+        bindAddress: 127.0.0.1
+        port: 15001
+    routes:
+      - name: github
+        backends:
+          - host: api.github.com:443
+            policies:
+              backendTLS: {}
+              backendAuth:
+                key:
+                  value: $GITHUB_TOKEN
+```
+
+Point the client at the gateway with non-sensitive values in `runtime.env`, for example the provider's base URL in OpenCode's configuration, or a Git `url.<base>.insteadOf` rewrite. Databases and other protocols that are not HTTP are not covered: agentgateway forwards TCP unchanged and does not authenticate on the client's behalf.
 
 ## Networking and sizing
 

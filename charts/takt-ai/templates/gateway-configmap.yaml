@@ -1,0 +1,15 @@
+{{- if .Values.gateway.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "takt-ai.fullname" . }}-gateway
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takt-ai.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  config.yaml: |
+    {{- include "takt-ai.gatewayConfig" . | nindent 4 }}
+{{- end }}

@@ -32,3 +32,98 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- printf "%s:%v" $repository (required "image.tag, image.digest or the chart appVersion must name a published workspace image" (default .Chart.AppVersion .Values.image.tag)) -}}
 {{- end -}}
 {{- end -}}
+{{/*
+The crew's container never receives Secret material: every process in it,
+specialist shells included, could read it. Secrets go to the gateway sidecar,
+which uses them on the crew's behalf.
+*/}}
+{{- define "takt-ai.crewEnvGuard" -}}
+{{- if and (or .Values.gateway.env .Values.gateway.envFrom) (not .Values.gateway.config) -}}
+{{- fail "gateway.env/gateway.envFrom require gateway.config to render the gateway sidecar" -}}
+{{- end -}}
+{{- range .Values.gateway.env -}}
+{{- if eq (toString .name) "ADMIN_ADDR" -}}
+{{- $val := toString (default "" .value) -}}
+{{- if or .valueFrom (not (or (eq $val "off") (eq $val "false"))) -}}
+{{- fail "gateway.env ADMIN_ADDR is not allowed: the admin interface must stay off" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $source := list "server" "runtime" -}}
+{{- range (index $.Values $source).env -}}
+{{- if and (kindIs "map" .valueFrom) (hasKey .valueFrom "secretKeyRef") -}}
+{{- fail (printf "%s.env %s references a Secret; the crew's container must not receive Secrets: give it to gateway.env and reach it through gateway.config" $source .name) -}}
+{{- end -}}
+{{- end -}}
+{{- range (index $.Values $source).envFrom -}}
+{{- if hasKey . "secretRef" -}}
+{{- fail (printf "%s.envFrom references a Secret; the crew's container must not receive Secrets: use gateway.envFrom and reach it through gateway.config" $source) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{/*
+The gateway's native configuration. Its admin interface is always off: it has
+no authentication and the crew's container shares the pod's loopback, so
+/config_dump would hand the crew the credentials. The UI and binds are refused
+for the same reason, and gateways must bind loopback.
+*/}}
+{{- define "takt-ai.gatewayConfig" -}}
+{{- if not (kindIs "map" .Values.gateway.config) -}}
+{{- fail "gateway.config must be a map" -}}
+{{- end -}}
+{{- $config := deepCopy .Values.gateway.config -}}
+{{- if hasKey $config "ui" -}}
+{{- fail "gateway.config.ui is not supported: the UI is unauthenticated and the crew shares the pod's network" -}}
+{{- end -}}
+{{- if hasKey $config "binds" -}}
+{{- fail "gateway.config.binds is not supported: define listeners under gateway.config.gateways with bindAddress 127.0.0.1" -}}
+{{- end -}}
+{{- $settings := dict -}}
+{{- if hasKey $config "config" -}}
+{{- $raw := get $config "config" -}}
+{{- if ne $raw nil -}}
+{{- if not (kindIs "map" $raw) -}}
+{{- fail "gateway.config.config must be a map" -}}
+{{- end -}}
+{{- $settings = $raw -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $settings "adminAddr" -}}
+{{- $adminAddr := toString (get $settings "adminAddr") -}}
+{{- if not (or (eq $adminAddr "off") (eq $adminAddr "false")) -}}
+{{- fail "gateway.config.config.adminAddr must be \"off\": the admin interface is unauthenticated and the crew shares the pod's loopback" -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $settings "adminAddr" "off" -}}
+{{- if or (not (hasKey $settings "readinessAddr")) (eq (get $settings "readinessAddr") nil) (eq (toString (get $settings "readinessAddr")) "") -}}
+{{- $_ = set $settings "readinessAddr" "0.0.0.0:15021" -}}
+{{- end -}}
+{{- if hasKey $config "gateways" -}}
+{{- $gateways := get $config "gateways" -}}
+{{- if not (kindIs "map" $gateways) -}}
+{{- fail "gateway.config.gateways must be a map" -}}
+{{- end -}}
+{{- range $gwName, $gw := $gateways -}}
+{{- if not (kindIs "map" $gw) -}}
+{{- fail (printf "gateway.config.gateways.%s must be a map" $gwName) -}}
+{{- end -}}
+{{- $bind := toString (default "" (get $gw "bindAddress")) -}}
+{{- if not (or (eq $bind "127.0.0.1") (eq $bind "::1")) -}}
+{{- fail (printf "gateway.config.gateways.%s.bindAddress must be 127.0.0.1 or ::1" $gwName) -}}
+{{- end -}}
+{{- if eq (toString (default "" (get $gw "port"))) (toString $.Values.port) -}}
+{{- fail (printf "gateway.config.gateways.%s.port must not collide with port %v" $gwName $.Values.port) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $_ = set $config "config" $settings -}}
+{{- toYaml $config -}}
+{{- end -}}
+{{- define "takt-ai.gatewayImage" -}}
+{{- if .Values.gateway.image.digest -}}
+{{- printf "%s@%s" .Values.gateway.image.repository .Values.gateway.image.digest -}}
+{{- else -}}
+{{- printf "%s:%s" .Values.gateway.image.repository (required "gateway.image.tag or gateway.image.digest must name an agentgateway image" .Values.gateway.image.tag) -}}
+{{- end -}}
+{{- end -}}
