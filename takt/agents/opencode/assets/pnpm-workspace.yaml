@@ -1,10 +1,15 @@
-# Pins the transitive versions the plugin toolchain needs; pnpm 11 reads
-# overrides here, not from package.json.
+minimumReleaseAgeExclude:
+  - '@opencode/ai@2.4.3'
+  - '@opencode/client@2.4.3'
+  - '@opencode/plugin@2.4.3'
+  - '@opencode/protocol@2.4.3'
+  - '@opencode/schema@2.4.3'
+  - '@opencode/theme@2.4.3'
+  - '@opencode/util@2.4.3'
+  - glob@14.0.7
 overrides:
-  "@babel/core": 7.29.6
-  seroval: 1.6.11
-  seroval-plugins: 1.6.11
-  # @npmcli/map-workspaces pins glob ^11.0.3; 11.0.x has GHSA-5j98-mcp5-4vw2.
-  "glob@>=11.0.0 <11.1.0": ^11.1.0
-  # GHSA minimatch ReDoS/DoS via globparts amplification; fixed in 11.0.1.
-  "minimatch@>=7.0.0 <11.0.1": 11.0.1
+  "glob@10.5.0 || 13.0.5": 14.0.7
+  "minimatch@9.0.9 || 10.2.5 || 11.0.8": 11.0.9
+  # These consumers require their own peer versions, not the workspace tools.
+  "@opencode/client@2.4.3>effect": npm:effect@4.1.0
+  "bun-ffi-structs@0.3.1>typescript": npm:typescript@5.9.3

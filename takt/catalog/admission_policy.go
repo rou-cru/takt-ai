@@ -23,7 +23,7 @@ import (
 	"strconv"
 	"sync"
 
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 //go:embed admission_policy.yaml
@@ -75,7 +75,7 @@ func LoadAdmissionPolicy() (AdmissionPolicy, error) { return loadAdmissionPolicy
 // error names the limit and the policy entry to correct (PR-HAR-29).
 func parseAdmissionPolicy(data []byte) (AdmissionPolicy, error) {
 	var p AdmissionPolicy
-	if err := yaml.UnmarshalStrict(data, &p); err != nil {
+	if err := yaml.Load(data, &p, yaml.WithKnownFields()); err != nil {
 		return AdmissionPolicy{}, fmt.Errorf("admission policy YAML: %w", err)
 	}
 	if p.Version != 1 {

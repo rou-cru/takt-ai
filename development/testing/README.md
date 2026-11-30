@@ -10,7 +10,7 @@
   is container-only; the API adapter's injected-runner tests and logo transform
   tests are host-safe.
 - `make test-containerized` copies source through stdin into a disposable Go +
-  Node 24 container. No host bind mounts or Docker volumes are mounted; all
+  Node 26 container. No host bind mounts or Docker volumes are mounted; all
   module and build caches are disposable. Classification is checked inside the
   container (no host Go required).
   Images use the Docker daemon's native architecture rather than forcing amd64.

@@ -18,7 +18,7 @@ import (
 	"sync"
 
 	"github.com/rou-cru/takt-ai/takt/model"
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 //go:embed capabilities.yaml
@@ -52,7 +52,7 @@ func LoadCapabilities() (Capabilities, error) {
 // parseCapabilities rejects unknown fields and invalid manifests so broken builds fail early.
 func parseCapabilities(data []byte) (Capabilities, error) {
 	var manifest Capabilities
-	if err := yaml.UnmarshalStrict(data, &manifest); err != nil {
+	if err := yaml.Load(data, &manifest, yaml.WithKnownFields()); err != nil {
 		return Capabilities{}, fmt.Errorf("capabilities YAML: %w", err)
 	}
 	if err := validateCapabilities(manifest); err != nil {
