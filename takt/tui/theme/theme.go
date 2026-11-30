@@ -1,11 +1,8 @@
-// Package theme is the single source of visual truth for the TUI: renderers
-// ask for a role (TextPrimary, SuccessFg, Caption), never a hex or palette
-// name. Dark is the only theme; when the terminal cannot render color,
-// every role degrades to plain text while markers and labels carry the
-// semantics. Glyphs follow the same rule one capability up: when the
-// terminal cannot render Unicode, the central glyph map degrades to ASCII
-// while words and layout keep the meaning, so no screen shows a replacement
-// character (PR-UX-6).
+// Package theme is the single source of visual truth for the TUI: renderers ask
+// for a role (TextPrimary, SuccessFg, Caption), never a hex or palette name.
+// Dark is the only theme; without color every role degrades to plain text, and
+// without Unicode the glyph map degrades to ASCII while words and layout keep
+// the meaning, so no screen shows a replacement character (PR-UX-6).
 package theme
 
 import (
@@ -73,12 +70,11 @@ func Mono() bool { return mode == ModeMono }
 func Animation() bool { return os.Getenv("TAKT_NO_ANIMATION") == "" }
 
 // glyphsFromEnvironment picks the glyph map for the documented fallback
-// (PR-UX-6). TERM=dumb is explicit terminal-capability information that
-// proves an ASCII-only surface and prevails over the locale. Otherwise the
-// first set variable of LC_ALL, then LC_CTYPE, then LANG decides, and a
-// locale that does not declare the UTF-8 codeset falls back to ASCII: a
-// wrong Unicode guess draws replacement characters, while a wrong ASCII
-// guess only draws plainer text. NO_COLOR proves nothing about glyphs.
+// (PR-UX-6). TERM=dumb proves an ASCII-only surface and prevails over the
+// locale; otherwise LC_ALL, LC_CTYPE, then LANG decides, and a locale without
+// UTF-8 falls back to ASCII, since a wrong Unicode guess draws replacement
+// characters while a wrong ASCII guess only reads plainer. NO_COLOR says
+// nothing about glyphs.
 func glyphsFromEnvironment() Glyphs {
 	if os.Getenv("TERM") == "dumb" {
 		return asciiGlyphs
@@ -257,10 +253,9 @@ func resolve() {
 	ButtonDisabled = text(DisabledFg).Background(DisabledBg)
 }
 
-// Glyphs is the central glyph map: the one definition of every border,
-// marker and bar character the TUI renders, so one state never renders as
-// two marks and a capability change never edits a screen. Words and layout
-// carry the meaning whenever two glyphs of a set coincide.
+// Glyphs is the central glyph map: the one definition of every border, marker
+// and bar character, so one state never renders as two marks and a capability
+// change never edits a screen.
 type Glyphs struct {
 	// Cursor is the focus-gutter marker; FieldBar marks a focused text field.
 	Cursor, FieldBar string
@@ -295,11 +290,9 @@ var unicodeGlyphs = Glyphs{
 	},
 }
 
-// asciiGlyphs is the fallback set (PR-UX-6): every character is plain ASCII,
-// on the approved control vocabulary — > focus, [x]/[ ] multiple selection,
-// | field focus, x completed step, * active value — with borders, markers
-// and bars in their legible ASCII forms. Done and Failed keep distinct
-// marks, and the state words stay distinct beside them.
+// asciiGlyphs is the fallback set (PR-UX-6): plain ASCII for the approved
+// control vocabulary — > focus, [x]/[ ] selection, | field focus, x completed
+// step, * active value — with Done and Failed kept distinct.
 var asciiGlyphs = Glyphs{
 	Cursor:      "> ",
 	Done:        "x",

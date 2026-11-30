@@ -24,7 +24,9 @@ type RiskAcceptance struct {
 	Impact string `json:"impact"`
 }
 
-// RecordRiskAcceptances upserts accepted into rootDir's record by path.
+// RecordRiskAcceptances upserts each accepted file by path, keyed to the
+// content hash and impact the user saw, so only an identical conflict is not
+// asked again.
 func RecordRiskAcceptances(rootDir string, accepted []RiskAcceptance) error {
 	if len(accepted) == 0 {
 		return nil

@@ -15,19 +15,23 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// StoreFile is the name of the store file inside the memory directory.
+// StoreFile names the store inside the memory directory, so every command
+// finds it at the same path.
 const StoreFile = "memory.db"
 
 // busyWaitMillis bounds how long a write waits for the lock before it fails as retryable.
 const busyWaitMillis = 5000
 
-// driverName is the name modernc.org/sqlite registers with database/sql.
+// driverName is the name modernc.org/sqlite registers with database/sql;
+// opening the store goes through it, so the driver is chosen in one place.
 const driverName = "sqlite"
 
 // storeFileMode keeps the store private to the local user.
 const storeFileMode = 0o600
 
-// sqliteResultMask strips the extended bits from a SQLite result code.
+// sqliteResultMask strips the extended bits from a SQLite result code, so a
+// busy or corruption check matches the primary code whatever extended code is
+// set.
 const sqliteResultMask = 0xff
 
 var (
@@ -43,7 +47,9 @@ var (
 	ErrBusy = errors.New("the Takt memory store is busy; retry the call")
 )
 
-// Store is an open memory store: one writer connection and a pool of readers.
+// Store is an open memory store: one writer connection serializes every write
+// transaction, and a reader pool answers queries, so reads never wait on the
+// write lock and writes never interleave.
 type Store struct {
 	writer *sql.DB
 	reader *sql.DB
@@ -89,7 +95,8 @@ func openReader(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-// mapBusy turns a SQLite busy error into ErrBusy.
+// mapBusy turns SQLite's busy code into ErrBusy, so the caller knows the
+// write had no effect and can retry it.
 func mapBusy(err error) error {
 	var se *sqlite.Error
 	if errors.As(err, &se) && se.Code()&sqliteResultMask == sqlite3.SQLITE_BUSY {
@@ -231,9 +238,9 @@ func initSchema(path string) (err error) {
 	})
 }
 
-// Backup writes a consistent copy of the store with VACUUM INTO to path, which must be
-// absolute and must not exist yet, and returns the path and its size in bytes. The copy is private to the
-// local user like the store: the target is created exclusively with storeFileMode, which VACUUM INTO accepts empty.
+// Backup writes a consistent copy of the store to path, which must be absolute
+// and not yet exist, and returns its size. The copy stays as private as the
+// store: the file is created exclusively with storeFileMode.
 func (s *Store) Backup(ctx context.Context, path string) (string, int64, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, storeFileMode)
 	if err != nil {
@@ -252,7 +259,8 @@ func (s *Store) Backup(ctx context.Context, path string) (string, int64, error) 
 	return path, info.Size(), nil
 }
 
-// Close closes the writer and reader connections.
+// Close releases the writer and reader connections, reporting both failures
+// together so one close never hides the other.
 func (s *Store) Close() error {
 	return errors.Join(s.reader.Close(), s.writer.Close())
 }

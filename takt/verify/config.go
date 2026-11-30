@@ -17,7 +17,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/setup"
 )
 
-// serverConfig covers the native fields emitted by Takt's OpenCode installer.
+// serverConfig decodes the MCP fields Takt's installer emits, including the
+// legacy shapes validateServerConfig rejects.
 type serverConfig struct {
 	Command     json.RawMessage   `json:"command"`
 	Args        json.RawMessage   `json:"args"`

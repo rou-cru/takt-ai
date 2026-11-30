@@ -30,8 +30,9 @@ import (
 )
 
 // scopeExit is how an abandoned recovery scope goes on: the user decides, and
-// each decision is one call (PR-ORQ-13, PR-HAR-22). bound is the allowance the
-// abandonment spent.
+// each decision is one call (PR-ORQ-13, PR-HAR-22). Naming each decision
+// keeps the refusal actionable, so the orchestrator never improvises a way
+// out.
 func scopeExit(objective, bound string) string {
 	return fmt.Sprintf("ask the user: to map the real state first, the blind review pair over objective %[1]q; to continue, propose dispatch_exception on %[2]s for objective %[1]q with a finite allowance, which the harness confirms with them; to drop the scope, dispatch_restore for objective %[1]q", objective, bound)
 }
@@ -49,8 +50,9 @@ type RecoveryDeclaration struct {
 	Attempts int      `json:"attempts"`
 }
 
-// causeIncomplete records a recovery declaration that did not declare everything
-// PR-ORQ-13 requires: recorded as missing, and no proof of bounded recovery.
+// causeIncomplete records a recovery declaration that did not declare
+// everything PR-ORQ-13 requires; recording it as missing keeps an incomplete
+// declaration visible and never lets it pass as bounded recovery.
 const causeIncomplete = "declaration/recovery-incomplete"
 
 // causeRecoveryOverlap records a recovery declaration whose scope already
@@ -110,7 +112,9 @@ func scopeOwner(budgets history.Budgets, scope []string) (string, history.Recove
 	return "", history.Recovery{}
 }
 
-// overlapError says what resolves the recovery a declared scope collides with.
+// overlapError says what resolves the recovery a declared scope collides
+// with, so a refused declaration always names the exit instead of leaving
+// scope membership ambiguous.
 func overlapError(objective string, recovery history.Recovery) error {
 	if recovery.Open {
 		return fmt.Errorf("harness: the declared scope belongs to recovery %q, which is still open; close it with dispatch_close_recovery or declare disjoint units", objective)
@@ -204,7 +208,8 @@ func accountRecovery(h *history.History, entries []vfs.JournalEntry, scope recov
 
 // scopeActions counts the tool executions of session recorded past the
 // established cursor whose work unit the recovery scope declares, whichever
-// attempt performed them.
+// attempt performed them; a call ID counts once, so a repeated journal line
+// never consumes budget twice.
 func scopeActions(entries []vfs.JournalEntry, session string, recovery history.Recovery) int {
 	calls := map[string]bool{}
 	for _, entry := range entries {
@@ -247,8 +252,9 @@ func recordActions(h *history.History, session, objective string, recovery histo
 	})
 }
 
-// journalPosition names a bus position the way vfs.JournalEntry.Ref does; an
-// empty reference precedes every recorded action.
+// journalPosition names a bus position the way vfs.JournalEntry.Ref does, so
+// a record's reference resolves with the same parser replay uses; a negative
+// position reads as before every recorded action.
 func journalPosition(seq int) string {
 	if seq < 0 {
 		return ""
@@ -261,7 +267,9 @@ func journalPosition(seq int) string {
 // repeated.
 const restoreCallBytes = 8
 
-// restoreCall names one rollback of a recovery's staged work.
+// restoreCall names one rollback of a recovery's staged work; the random
+// suffix gives each attempt a fresh identity, so a rollback that failed after
+// consuming its call can be retried.
 func restoreCall(objective string) (string, error) {
 	random := make([]byte, restoreCallBytes)
 	if _, err := rand.Read(random); err != nil {
@@ -324,7 +332,9 @@ func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective stri
 	})
 }
 
-// inFlightDispatches names the dispatch of each unit among units still in flight.
+// inFlightDispatches names the dispatch of each unit still in flight, so a
+// refused restoration can point at the exact delegations that must return
+// first.
 func inFlightDispatches(projection history.Projection, session string, units []string) []string {
 	var dispatches []string
 	for _, unit := range units {

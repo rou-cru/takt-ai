@@ -95,7 +95,7 @@ Package memory is Takt's own memory store: a SQLite database owned by the memory
 
 ## Constants
 
-<a name="NatureProposal"></a>Natures of an entry.
+<a name="NatureProposal"></a>Natures of an entry. A nature is fixed for the entry's life, so a later entry, never an edit, changes what it is.
 
 ```go
 const (
@@ -106,7 +106,7 @@ const (
 )
 ```
 
-<a name="ScopeWorkspace"></a>Scopes of an entry; each names the tier the entry lives in.
+<a name="ScopeWorkspace"></a>Scopes of an entry; each names the tier the entry lives in, and the tier decides its partition and where it is visible, so a search never crosses tiers.
 
 ```go
 const (
@@ -115,7 +115,7 @@ const (
 )
 ```
 
-<a name="RelationCorrects"></a>Relation kinds between entries \(MEM\-SCP\-4\).
+<a name="RelationCorrects"></a>Relation kinds between entries \(MEM\-SCP\-4\); the kind decides whether the entry becomes the new current version or stands beside it, so a caller revises and annotates by choosing a kind.
 
 ```go
 const (
@@ -127,7 +127,7 @@ const (
 )
 ```
 
-<a name="PrincipalCrew"></a>Principals that reach the service.
+<a name="PrincipalCrew"></a>Principals that reach the service. The principal decides where a caller's identity comes from and which session it may close.
 
 ```go
 const (
@@ -136,7 +136,7 @@ const (
 )
 ```
 
-<a name="ModeLexical"></a>Search modes.
+<a name="ModeLexical"></a>Search modes. Lexical matches the full\-text index and always works; semantic matches vectors and needs the loaded model.
 
 ```go
 const (
@@ -145,7 +145,7 @@ const (
 )
 ```
 
-<a name="SocketFile"></a>Files of the memory directory beside the store.
+<a name="SocketFile"></a>Files of the memory directory beside the store: the socket that reaches the owner, and the lock that admits one owner per directory, so neither name is repeated at a call site.
 
 ```go
 const (
@@ -154,7 +154,7 @@ const (
 )
 ```
 
-<a name="PathCrew"></a>Request paths of the service, one per principal.
+<a name="PathCrew"></a>Request paths of the service. The path selects the principal: /crew and /external serve the same tools from a different identity source, and /admin serves Takt's own callers.
 
 ```go
 const (
@@ -177,7 +177,7 @@ const (
 )
 ```
 
-<a name="StateReady"></a>Readiness states \`status\` reports.
+<a name="StateReady"></a>Readiness states \`status\` reports. Any state but ready makes every tool refuse, so a caller reports the failure instead of recording into a store that cannot take it.
 
 ```go
 const (
@@ -188,7 +188,7 @@ const (
 )
 ```
 
-<a name="SessionClosed"></a>States of a listed session.
+<a name="SessionClosed"></a>States of a listed session, so a caller can tell a closed session from one it can still add to, and its own session from another's.
 
 ```go
 const (
@@ -228,7 +228,7 @@ const (
 )
 ```
 
-<a name="EnvDir"></a>EnvDir relocates the memory directory, as deployments do.
+<a name="EnvDir"></a>EnvDir is the one way to relocate the memory directory, so deployments and tests agree on where the store, socket and lock live.
 
 ```go
 const EnvDir = "TAKT_MEMORY_DIR"
@@ -250,7 +250,7 @@ const (
 const ServerKey = model.MemoryServerKey
 ```
 
-<a name="StoreFile"></a>StoreFile is the name of the store file inside the memory directory.
+<a name="StoreFile"></a>StoreFile names the store inside the memory directory, so every command finds it at the same path.
 
 ```go
 const StoreFile = "memory.db"
@@ -258,7 +258,7 @@ const StoreFile = "memory.db"
 
 ## Variables
 
-<a name="ErrUnreachable"></a>Outcomes of probing the service that the doctor reports apart \(PR\-MSV\-33\).
+<a name="ErrUnreachable"></a>Probe outcomes the doctor reports apart, so an unreachable service and a malformed answer get different corrections \(PR\-MSV\-33\).
 
 ```go
 var (
@@ -269,7 +269,7 @@ var (
 )
 ```
 
-<a name="Natures"></a>Natures and Relations list every valid value; the MCP input schema enums are built from them.
+<a name="Natures"></a>Natures and Relations list every valid value; the MCP input schema enums are built from them, so the tool schema and the documented set cannot drift.
 
 ```go
 var (
@@ -323,7 +323,7 @@ Assess probes the owner of dir without starting it \(PR\-MSV\-33\) and classifie
 func FormatSessions(list []SessionInfo) string
 ```
 
-FormatSessions renders a listing as the text the sessions tool returns.
+FormatSessions renders a listing as the text the sessions tool returns, including the count of omitted entries, so a caller knows the chronology is partial.
 
 <a name="Init"></a>
 ## func Init
@@ -341,7 +341,7 @@ Init creates the store in the existing memory directory dir. It returns ErrStore
 func PrefixedToolName(tool string) string
 ```
 
-PrefixedToolName is the name OpenCode gives a tool of the memory MCP server: the server key, an underscore, and the tool.
+PrefixedToolName names a memory tool as OpenCode presents it, delegating to model so the prefix has one owner.
 
 <a name="ResolveDir"></a>
 ## func ResolveDir
@@ -359,7 +359,7 @@ ResolveDir is the single definition of the memory directory: TAKT\_MEMORY\_DIR w
 func RunAdapter(ctx context.Context, dir string, opts AdapterOptions, in io.Reader, out io.Writer) error
 ```
 
-RunAdapter is the stdio MCP adapter: it ensures the owner, then relays each JSON\-RPC line of in to the owner as one POST and writes one line to out per JSON response. A notification produces no output. It returns when in ends.
+RunAdapter is the stdio MCP adapter: it ensures the owner, then relays each JSON\-RPC line as one POST, writing one response line per reply and nothing for a notification. It returns when in ends.
 
 <a name="Serve"></a>
 ## func Serve
@@ -386,7 +386,7 @@ SocketPath is the owner's socket inside dir. A path the platform cannot bind is 
 func StopOwner(ctx context.Context, dir string) (err error)
 ```
 
-StopOwner asks the owner of dir to stop through its own socket and waits, bounded, for the lock to be released. An owner that is already gone is not a failure. No PID is ever signaled: only the lock holder binds the socket, so the request reaches the owner and never a process that reused a stale PID. A lock that cannot be checked, or an owner that holds the lock but never answers, is reported and left alone.
+StopOwner asks the owner of dir to stop through its own socket and waits, bounded, for the lock to be released; an owner already gone is not a failure. No PID is ever signaled, because only the lock holder binds the socket, so the request never reaches a process that reused a stale PID. A lock that cannot be checked, or an owner that never answers, is reported and left alone.
 
 <a name="WorkspaceKey"></a>
 ## func WorkspaceKey
@@ -400,7 +400,7 @@ WorkspaceKey is the single definition of the workspace key of dir: the git origi
 <a name="AdapterOptions"></a>
 ## type AdapterOptions
 
-AdapterOptions are the flags of \`takt\-ai memory mcp\`.
+AdapterOptions is what \`takt\-ai memory mcp\` was asked to be: a crew relay that passes messages unchanged, or an external adapter that adds an identity of its own.
 
 ```go
 type AdapterOptions struct {
@@ -447,7 +447,7 @@ Backup writes a consistent copy of the store to a path that does not exist yet.
 func (a *Admin) Bind(ctx context.Context, in BindArgs) error
 ```
 
-Bind records a crew binding.
+Bind records a crew binding; the service upserts it and appends the approved grants, so a call can never use a grant the user did not approve.
 
 <a name="Admin.Close"></a>
 ### func \(\*Admin\) Close
@@ -456,7 +456,7 @@ Bind records a crew binding.
 func (a *Admin) Close() error
 ```
 
-Close ends the connection.
+Close releases the client session, so a caller that dialed the admin endpoint does not leak it.
 
 <a name="Admin.Continuations"></a>
 ### func \(\*Admin\) Continuations
@@ -465,7 +465,7 @@ Close ends the connection.
 func (a *Admin) Continuations(ctx context.Context, session string) ([]string, error)
 ```
 
-Continuations lists the crew root sessions the named root session continued, oldest first.
+Continuations lists the crew root sessions the named session continued, oldest first, so a caller can report the lineage.
 
 <a name="Admin.Describe"></a>
 ### func \(\*Admin\) Describe
@@ -474,7 +474,7 @@ Continuations lists the crew root sessions the named root session continued, old
 func (a *Admin) Describe(ctx context.Context, in DescribeInput) (DescribeResult, error)
 ```
 
-Describe reports on the named entries.
+Describe reports the named entries in one call, which is what Current and Validate need to check a path's IDs.
 
 <a name="Admin.Init"></a>
 ### func \(\*Admin\) Init
@@ -483,7 +483,7 @@ Describe reports on the named entries.
 func (a *Admin) Init(ctx context.Context) (StatusOutput, error)
 ```
 
-Init creates the store when there is none.
+Init creates the store only when there is none; an existing store is refused rather than replaced.
 
 <a name="Admin.Shutdown"></a>
 ### func \(\*Admin\) Shutdown
@@ -501,12 +501,12 @@ Shutdown asks the owner to stop. It returns once the owner accepted; the caller 
 func (a *Admin) Status(ctx context.Context) (StatusOutput, error)
 ```
 
-Status reports the service's state.
+Status reports the owner's readiness and semantic coverage, which is what a caller needs before it records.
 
 <a name="BackupInput"></a>
 ## type BackupInput
 
-BackupInput is the destination of \`backup\`: an absolute path that does not exist yet.
+BackupInput is the destination of \`backup\`, an absolute path that must not exist yet, so a backup never overwrites an earlier one.
 
 ```go
 type BackupInput struct {
@@ -517,7 +517,7 @@ type BackupInput struct {
 <a name="BackupOutput"></a>
 ## type BackupOutput
 
-BackupOutput is the written copy.
+BackupOutput reports the path and size of the written copy, which is what the caller has to report to the user.
 
 ```go
 type BackupOutput struct {
@@ -561,7 +561,7 @@ type CloseInput struct {
 <a name="ContinuationsInput"></a>
 ## type ContinuationsInput
 
-ContinuationsInput names the root session whose continued sessions \`continuations\` lists.
+ContinuationsInput names the root session whose continued sessions \`continuations\` walks, so a caller can report where that session came from.
 
 ```go
 type ContinuationsInput struct {
@@ -572,7 +572,7 @@ type ContinuationsInput struct {
 <a name="ContinuationsOutput"></a>
 ## type ContinuationsOutput
 
-ContinuationsOutput is the crew root sessions the named session continued, oldest first.
+ContinuationsOutput lists the crew root sessions the named session continued, oldest first, so the caller can read the chain in the order it happened.
 
 ```go
 type ContinuationsOutput struct {
@@ -594,7 +594,7 @@ type ContinueInput struct {
 <a name="DescribeInput"></a>
 ## type DescribeInput
 
-DescribeInput names the entries \`describe\` reports on.
+DescribeInput names the entries \`describe\` reports on; an unknown ID is answered as not existing, so a caller can refuse it by name.
 
 ```go
 type DescribeInput struct {
@@ -605,7 +605,7 @@ type DescribeInput struct {
 <a name="DescribeResult"></a>
 ## type DescribeResult
 
-DescribeResult holds one Described per requested ID, in order.
+DescribeResult holds one Described per requested ID in request order, so a caller can pair each answer with the ID it asked about.
 
 ```go
 type DescribeResult struct {
@@ -650,7 +650,7 @@ type Described struct {
 <a name="DescribedRelation"></a>
 ## type DescribedRelation
 
-DescribedRelation is the entry at the other end of a relation and its kind.
+DescribedRelation names the entry at the other end of a relation and its kind, so a caller can follow a chain without reading either entry.
 
 ```go
 type DescribedRelation struct {
@@ -690,7 +690,7 @@ const (
 <a name="Hit"></a>
 ## type Hit
 
-Hit is one search result.
+Hit is one search result, carrying the metadata a caller needs to choose an entry without reading it; SupersededBy points a retired entry at its current version.
 
 ```go
 type Hit struct {
@@ -710,7 +710,7 @@ type Hit struct {
 <a name="Identity"></a>
 ## type Identity
 
-Identity is what the service resolved for a call; the server fills it from MCP \_meta and the model never states it \(MEM\-AUT\-7\). For the crew, HostSession is the host session and Workspace is ignored \(the binding owns it\). For the external principal, HostSession is the adapter's session key and Workspace the \-\-workspace key, empty without the flag.
+Identity is what the service resolved for a call: the server fills it from MCP \_meta, never the model \(MEM\-AUT\-7\). For the crew, HostSession is the host session and Workspace comes from its binding; an external principal uses the adapter's session key and the \-\-workspace flag, empty without it.
 
 ```go
 type Identity struct {
@@ -723,7 +723,7 @@ type Identity struct {
 <a name="OutlineEntry"></a>
 ## type OutlineEntry
 
-OutlineEntry is one section of an outline: its heading and its size in bytes.
+OutlineEntry is one section of an outline with its size in bytes, so a caller can choose the section that fits its budget.
 
 ```go
 type OutlineEntry struct {
@@ -778,7 +778,7 @@ type ReadResult struct {
 func (r ReadResult) Text() string
 ```
 
-Text formats the entry as the text the read tool returns.
+Text renders a read as the text the read tool returns, so a caller never sees a raw struct and a superseded entry always points at its head.
 
 <a name="RecordArgs"></a>
 ## type RecordArgs
@@ -800,7 +800,7 @@ type RecordArgs struct {
 <a name="RecordResult"></a>
 ## type RecordResult
 
-RecordResult is the outcome of a record: Recorded \#ID.
+RecordResult is the outcome of a record; its ID is what a later entry or a caller cites, so it is returned at once.
 
 ```go
 type RecordResult struct {
@@ -811,7 +811,7 @@ type RecordResult struct {
 <a name="RecordedClose"></a>
 ## type RecordedClose
 
-RecordedClose is a recorded session close and the sequence range it covers.
+RecordedClose is a recorded close and the sequence range it covers, so a caller can see which entries its objective and state describe.
 
 ```go
 type RecordedClose struct {
@@ -826,7 +826,7 @@ type RecordedClose struct {
 <a name="RefusalError"></a>
 ## type RefusalError
 
-RefusalError is a refused call; its message names the correction.
+RefusalError is a refused call. Its message names the correction, and classify returns it as a tool error so the model reads the correction instead of an internal failure.
 
 ```go
 type RefusalError struct{ Message string }
@@ -856,7 +856,7 @@ type RelatesTo struct {
 <a name="RelationView"></a>
 ## type RelationView
 
-RelationView is one relation of an entry, seen from that entry.
+RelationView is one relation seen from the entry read; Outgoing tells whether this entry is the source or the target, so a reader can tell what it asserts from what others assert about it.
 
 ```go
 type RelationView struct {
@@ -873,7 +873,7 @@ type RelationView struct {
 <a name="Rule"></a>
 ## type Rule
 
-Rule is what a harness path demands of the entries it names. Every path demands that an entry exists and is current; the other demands apply when set.
+Rule is what one harness path demands of the entries an argument names: existing and current everywhere, and WrittenBy only when set.
 
 ```go
 type Rule struct {
@@ -923,7 +923,7 @@ Text formats the result as the text the search tool returns: one line per hit an
 <a name="SessionClose"></a>
 ## type SessionClose
 
-SessionClose is one close of a listed session.
+SessionClose is one close of a listed session: the objective and state recorded then, which the listing shows before the chronology.
 
 ```go
 type SessionClose struct {
@@ -935,7 +935,7 @@ type SessionClose struct {
 <a name="SessionInfo"></a>
 ## type SessionInfo
 
-SessionInfo is one session of a listing. ID is the value ContinueSession accepts.
+SessionInfo is one session of a listing. ID is the value ContinueSession accepts, and Chronology is bounded to the most recent entries with Omitted counting the rest, so a long session never floods the listing.
 
 ```go
 type SessionInfo struct {
@@ -979,7 +979,7 @@ type SessionsInput struct {
 <a name="StatusOutput"></a>
 ## type StatusOutput
 
-StatusOutput is what \`status\` reports in every state \(PR\-MSV\-32\). Covered and Total count the entries with a vector of the current model; Covered below Total is the coverage gap.
+StatusOutput is what \`status\` reports in every state, so doctor and verification can tell readiness and coverage apart without opening the store \(PR\-MSV\-32\). Covered and Total count the entries with a chunk of the current model; Covered below Total is the coverage gap.
 
 ```go
 type StatusOutput struct {
@@ -1021,7 +1021,7 @@ Start is \`takt\-ai memory start\`: it ensures the owner and returns its status 
 <a name="Store"></a>
 ## type Store
 
-Store is an open memory store: one writer connection and a pool of readers.
+Store is an open memory store: one writer connection serializes every write transaction, and a reader pool answers queries, so reads never wait on the write lock and writes never interleave.
 
 ```go
 type Store struct {
@@ -1045,7 +1045,7 @@ Open opens the existing store in the existing memory directory dir. It never cre
 func (s *Store) Backup(ctx context.Context, path string) (string, int64, error)
 ```
 
-Backup writes a consistent copy of the store with VACUUM INTO to path, which must be absolute and must not exist yet, and returns the path and its size in bytes. The copy is private to the local user like the store: the target is created exclusively with storeFileMode, which VACUUM INTO accepts empty.
+Backup writes a consistent copy of the store to path, which must be absolute and not yet exist, and returns its size. The copy stays as private as the store: the file is created exclusively with storeFileMode.
 
 <a name="Store.Bind"></a>
 ### func \(\*Store\) Bind
@@ -1063,7 +1063,7 @@ Bind upserts the crew binding of a host session and appends the approved grants 
 func (s *Store) Close() error
 ```
 
-Close closes the writer and reader connections.
+Close releases the writer and reader connections, reporting both failures together so one close never hides the other.
 
 <a name="Store.CloseSession"></a>
 ### func \(\*Store\) CloseSession
@@ -1072,7 +1072,7 @@ Close closes the writer and reader connections.
 func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state string) (RecordedClose, error)
 ```
 
-CloseSession records the objective, the state, and the sequence range of the caller's session entries committed since its previous close, and clears the unconsumed grants of its bindings. A crew caller must be the root of its own binding; an external caller closes its own session. Nothing new to close is refused and records nothing.
+CloseSession records the objective, state and sequence range of entries committed since the previous close, and clears its bindings' unconsumed grants. A crew caller must be its own binding's root; an external caller closes its own session. Nothing new to close is refused.
 
 <a name="Store.Continuations"></a>
 ### func \(\*Store\) Continuations
@@ -1090,7 +1090,7 @@ Continuations lists the crew root sessions that root continued, oldest first \(M
 func (s *Store) ContinueSession(ctx context.Context, id Identity, previousID string) (string, error)
 ```
 
-ContinueSession declares, replaces, or \(with an empty previousID\) withdraws the pending continuity of the caller's session, and returns the pending declaration \(MEM\-OPS\-5\). The target must be a closed session, of any workspace; the external principal cannot name a crew session. Once the caller's session has its first entry, the declaration is fixed and any further call is refused. An external caller keeps its pending declaration in a bindings row keyed by its own session key.
+ContinueSession declares, replaces, or \(with an empty previousID\) withdraws the pending continuity of the caller's session and returns the pending declaration \(MEM\-OPS\-5\). The target must be a closed session, of any workspace, and an external principal cannot name a crew session. Once the caller's session has its first entry the declaration is fixed; an external caller keeps it in a bindings row keyed by its own session.
 
 <a name="Store.Coverage"></a>
 ### func \(\*Store\) Coverage
@@ -1108,7 +1108,7 @@ Coverage returns how many entries have a chunk of the model identity search uses
 func (s *Store) Describe(ctx context.Context, ids []int64) (DescribeResult, error)
 ```
 
-Describe reports the metadata of each entry ID, with its outgoing relations and its current version. An unknown ID is reported as not existing.
+Describe answers each entry's metadata, outgoing relations and current version in one round trip, so Current and Validate check many IDs without reading bodies; an unknown ID is reported as not existing rather than refused.
 
 <a name="Store.EmbedPending"></a>
 ### func \(\*Store\) EmbedPending
@@ -1126,7 +1126,7 @@ EmbedPending embeds every body without a chunk of the loaded model's identity, a
 func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (ReadResult, error)
 ```
 
-Read returns the entry with the given ID: metadata, a pointer to the current version when it is superseded, relations, the body, and the head version of each supplement. When the body and supplements exceed the read budget it returns the outline, the section named by section \(the first when empty\), and the supplements by ID and title. An unknown ID or section is refused as such and never substituted \(MEM\-RET\-8\).
+Read returns an entry's metadata, relations, body and each supplement's head version, with a pointer to the current version when it is superseded. Past the read budget it returns the outline, the named section and the supplement titles instead. An unknown ID or section is refused, never substituted \(MEM\-RET\-8\).
 
 <a name="Store.Record"></a>
 ### func \(\*Store\) Record
@@ -1144,7 +1144,7 @@ Record writes one entry as the identity in a single write transaction. Every ref
 func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *embed.Model) (SearchResult, error)
 ```
 
-Search finds entries as the identity. Scope and applicability select the full\-text indexes or candidate sets before any ranking and before any body is read \(MEM\-RET\-6\); results are ordered by relevance, the higher sequence first on equal scores \(MEM\-AUT\-5\). Semantic mode needs the loaded model and is refused naming lexical mode when model is nil. Every refusal is a \*RefusalError.
+Search ranks the entries visible to the identity, with scope and applicability selecting the candidate set before any ranking or body read \(MEM\-RET\-6\) and ties broken by higher sequence \(MEM\-AUT\-5\). Semantic mode requires the loaded model; without it the refusal names lexical mode. Every refusal is a \*RefusalError.
 
 <a name="Store.Sessions"></a>
 ### func \(\*Store\) Sessions
@@ -1153,12 +1153,12 @@ Search finds entries as the identity. Scope and applicability select the full\-t
 func (s *Store) Sessions(ctx context.Context, id Identity, query string, allWorkspaces bool, limit int) ([]SessionInfo, error)
 ```
 
-Sessions lists the sessions that have records in the caller's workspace, or in every workspace, most recent first. A query keeps the session it names by ID, the sessions whose close objectives or states match, and those whose entry titles contain every query word; close matches come first, recency breaks ties. A limit of zero or less means defaultSearchLimit. Bindings, pending continuity, and grants are never listed.
+Sessions lists the sessions with records in the caller's workspace, or in every workspace, most recent first. A query keeps the session it names by ID and those whose close objectives, states or entry titles match, close matches first. Bindings, pending continuity and grants are never listed.
 
 <a name="SupplementView"></a>
 ## type SupplementView
 
-SupplementView is the head version of an entry that supplements the one read. Body is empty in an outline read.
+SupplementView is the head version of an entry that supplements the one read, so a reader sees the added artifact without a second call; Body is empty in an outline read, which lists titles only.
 
 ```go
 type SupplementView struct {
@@ -1171,7 +1171,7 @@ type SupplementView struct {
 <a name="Tool"></a>
 ## type Tool
 
-Tool is one tool's name and its caller\-facing description; argument descriptions are the jsonschema tags of its argument type.
+Tool is one tool's name and its caller\-facing description, which the service loads from the prompt catalog so the tool and the catalog cannot disagree; argument descriptions are the jsonschema tags of its argument type.
 
 ```go
 type Tool struct {

@@ -26,30 +26,32 @@ const (
 	NotVerifiable State = "not verifiable"
 )
 
-// CheckResult identifies a capability and explains the evidence obtained.
+// CheckResult pairs a capability ID with the evidence obtained, so a report
+// distinguishes proof from an inability to check.
 type CheckResult struct {
 	ID          string
 	State       State
 	Explanation string
 }
 
-// Report describes functional availability, independently of installation success.
+// Report states functional availability separately from installation success,
+// because installed files can still fail to load.
 type Report struct {
 	Checks    []CheckResult
 	Ready     bool
 	FinalNote string
 }
 
-// ReloadStatus carries the OpenCode handoff result into functional
-// verification. Deployment can succeed while reload evidence is negative.
+// ReloadStatus carries the reload attempt and its error, since a successful
+// deployment can still leave the running server unreloaded.
 type ReloadStatus struct {
 	Attempted bool
 	Err       error
 }
 
-// Collect checks managed integrations from their installed configuration and
-// OpenCode's native orchestrator inventory. It installs nothing and requires
-// no LLM credentials.
+// Collect gathers evidence from installed configuration and native inventory
+// only; it installs nothing and needs no credentials, so it is safe on a live
+// setup.
 func Collect(ctx context.Context, rootDir string) Report {
 	return CollectWithReload(ctx, rootDir, ReloadStatus{})
 }
@@ -106,8 +108,8 @@ func produceChecks(ctx context.Context, rootDir string, targets map[setup.Owners
 	return checks
 }
 
-// reloadCheck reports the post-deployment OpenCode reload outcome, or no
-// check at all when no reload was attempted.
+// reloadCheck turns the reload attempt into one check, or none when no reload
+// was attempted.
 func reloadCheck(reload ReloadStatus) []CheckResult {
 	if !reload.Attempted {
 		return nil
@@ -119,11 +121,9 @@ func reloadCheck(reload ReloadStatus) []CheckResult {
 }
 
 // reloadSettleTimeout and reloadSettleInterval bound settleAfterReload's wait
-// for OpenCode to finish connecting managed MCP servers and evaluating
-// plugins after a reload, mirroring the order of magnitude of
-// takt/memory/client.go's defaultAvailabilityTimeout/defaultHealthPollInterval
-// for the same "just asked a server to come up" wait. Package vars, not
-// exported configuration: tests shrink them, production never tunes them.
+// for OpenCode to connect managed MCP servers and evaluate plugins after a
+// reload, at the same order of magnitude as takt/memory/client.go's availability
+// polls. They are package vars only so tests can shrink them.
 var (
 	reloadSettleTimeout  = 5 * time.Second
 	reloadSettleInterval = 250 * time.Millisecond

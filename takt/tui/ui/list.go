@@ -69,10 +69,9 @@ func Selector(options []string, cursor, chosen int, focused bool) string {
 	return out.String()
 }
 
-// SelectorDescribed is Selector for a screen that holds one field: the chosen
-// value and the cursor stay visible, and the only description shown is the
-// focused option's, in one fixed slot below the list. The block is as wide as
-// its widest label or description, so moving the cursor never shifts it.
+// SelectorDescribed is Selector for a screen holding one field: the chosen
+// value and the cursor stay visible, and only the focused option's
+// description shows, in a fixed slot below the list.
 func SelectorDescribed(items []Item, cursor, chosen int) string {
 	indent := strings.Repeat(" ", lipgloss.Width(theme.Icon.Cursor))
 	width := 0

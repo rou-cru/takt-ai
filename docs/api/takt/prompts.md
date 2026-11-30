@@ -74,7 +74,7 @@ ToolParamKey returns the flat bundle key for a tool parameter's description.
 <a name="Entry"></a>
 ## type Entry
 
-Entry is one runtime prompt, directive, or refusal template.
+Entry is one runtime prompt with the metadata validation checks: surface, owner, audience, correlates\_with and declared variables.
 
 ```go
 type Entry struct {
@@ -91,7 +91,7 @@ type Entry struct {
 <a name="Registry"></a>
 ## type Registry
 
-Registry holds all validated harness prompt entries and tool specs.
+Registry is the validated prompt and tool set; LoadFS rejects duplicates and undeclared placeholders before any render.
 
 ```go
 type Registry struct {
@@ -108,7 +108,7 @@ type Registry struct {
 func Default() Registry
 ```
 
-Default returns the validated embedded harness prompt registry.
+Default returns the embedded registry, panicking if it fails validation, because a build with broken prompts must not run.
 
 <a name="Load"></a>
 ### func Load
@@ -117,7 +117,7 @@ Default returns the validated embedded harness prompt registry.
 func Load() (Registry, error)
 ```
 
-Load reads and validates the embedded harness prompt YAML files.
+Load validates the embedded YAML through LoadFS, so the shipped prompts are checked at first use.
 
 <a name="LoadFS"></a>
 ### func LoadFS
@@ -126,7 +126,7 @@ Load reads and validates the embedded harness prompt YAML files.
 func LoadFS(fsys fs.FS) (Registry, error)
 ```
 
-LoadFS reads and validates all \*.yaml files from fsys.
+LoadFS reads every \*.yaml in fsys and rejects duplicates, unknown fields and undeclared placeholders, so an invalid template never reaches a render.
 
 <a name="Registry.BundleForOwner"></a>
 ### func \(Registry\) BundleForOwner
@@ -144,7 +144,7 @@ BundleForOwner exports every prompt template owned by owner as a flat map suitab
 func (r Registry) Entry(id string) (Entry, bool)
 ```
 
-Entry looks up a prompt entry by ID.
+Entry returns the template and whether it exists; an unknown id is not an error here, so callers must handle absence.
 
 <a name="Registry.MustRender"></a>
 ### func \(Registry\) MustRender
@@ -162,7 +162,7 @@ MustRender is like Render but panics on error. Use only with compile\-time known
 func (r Registry) Render(id string, vars map[string]string) (string, error)
 ```
 
-Render interpolates vars into the entry identified by id. It fails if id is unknown, if any declared variable is missing, or if an undeclared variable is passed.
+Render fills only the entry's declared variables and rejects unknown or missing ones, so a typo or unfilled placeholder never ships. Inserted values are never rescanned.
 
 <a name="Registry.RenderToolDescription"></a>
 ### func \(Registry\) RenderToolDescription
@@ -171,7 +171,7 @@ Render interpolates vars into the entry identified by id. It fails if id is unkn
 func (r Registry) RenderToolDescription(name string, vars map[string]string) (string, error)
 ```
 
-RenderToolDescription interpolates vars into a tool's description.
+RenderToolDescription renders a tool's description with the variables it uses, refusing a missing description.
 
 <a name="Registry.Tool"></a>
 ### func \(Registry\) Tool
@@ -180,12 +180,12 @@ RenderToolDescription interpolates vars into a tool's description.
 func (r Registry) Tool(name string) (ToolSpec, bool)
 ```
 
-Tool looks up a tool specification by name.
+Tool returns the spec and whether it exists, for the same absence handling as Entry.
 
 <a name="Surface"></a>
 ## type Surface
 
-Surface classifies the runtime mechanism through which a harness prompt reaches an LLM.
+Surface names the mechanism a prompt reaches the model through; validateEntry admits only the declared set, so a template cannot claim a channel the harness does not render.
 
 ```go
 type Surface string
@@ -207,7 +207,7 @@ const (
 <a name="ToolSpec"></a>
 ## type ToolSpec
 
-ToolSpec groups a harness\-registered tool's description and parameter descriptions.
+ToolSpec keeps a tool's description and parameter descriptions together, so one registry validates and renders both.
 
 ```go
 type ToolSpec struct {

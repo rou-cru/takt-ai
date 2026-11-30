@@ -45,7 +45,9 @@ var chineseRanges = unicode.RangeTable{R32: []unicode.Range32{
 	{Lo: 0x2F800, Hi: 0x2FA1F, Stride: 1},
 }}
 
-// tokenizer is the BERT WordPiece tokenizer described by a tokenizer.json.
+// tokenizer is the BERT WordPiece tokenizer of the pinned tokenizer.json; the
+// model's vectors are only meaningful when text is tokenized exactly as the
+// reference does.
 type tokenizer struct {
 	vocab         map[string]int
 	unk           int
@@ -54,7 +56,9 @@ type tokenizer struct {
 	specialTokens []string
 }
 
-// tokenizerFileJSON holds the tokenizer.json fields the implementation honors.
+// tokenizerFileJSON holds the tokenizer.json fields this implementation
+// reads, so fields the reference does not need are ignored rather than
+// rejected.
 type tokenizerFileJSON struct {
 	AddedTokens []struct {
 		Content string `json:"content"`
@@ -119,7 +123,8 @@ func (t *tokenizer) encode(text string) []int {
 	}
 }
 
-// nextSpecial finds the leftmost, then longest, special token in text.
+// nextSpecial finds the leftmost, then longest, special token, so overlapping
+// special tokens resolve the way the reference resolves them.
 func (t *tokenizer) nextSpecial(text string) (int, string) {
 	best, found := -1, ""
 	for _, special := range t.specialTokens {
@@ -131,7 +136,9 @@ func (t *tokenizer) nextSpecial(text string) (int, string) {
 	return best, found
 }
 
-// encodeText normalizes, pre-tokenizes, and WordPiece-encodes text free of special tokens.
+// encodeText runs the reference pipeline in order, normalize then
+// pre-tokenize then WordPiece, so the ids match the tokenization the model
+// was trained with.
 func (t *tokenizer) encodeText(text string) []int {
 	var ids []int
 	for _, word := range preTokenize(normalize(text)) {
@@ -140,7 +147,9 @@ func (t *tokenizer) encodeText(text string) []int {
 	return ids
 }
 
-// normalize cleans control characters, pads ideographs, strips accents, and lowercases.
+// normalize reproduces the BERT normalizer, cleaning control characters,
+// padding ideographs, stripping accents and lowercasing, so every token
+// matches the vocabulary's form.
 func normalize(text string) string {
 	var cleaned strings.Builder
 	for _, r := range text {
@@ -164,12 +173,14 @@ func normalize(text string) string {
 	return out.String()
 }
 
-// isControl matches BERT cleaning: control, format, and private-use characters other than tab, newline, and carriage return.
+// isControl matches BERT cleaning and keeps tab, newline and carriage return,
+// so line breaks survive normalization as spaces.
 func isControl(r rune) bool {
 	return r != '\t' && r != '\n' && r != '\r' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Co)
 }
 
-// preTokenize splits on whitespace and isolates each punctuation character.
+// preTokenize splits on whitespace and isolates punctuation, because
+// WordPiece matches vocabulary pieces only within single words.
 func preTokenize(text string) []string {
 	var words []string
 	var word []rune
@@ -194,7 +205,8 @@ func preTokenize(text string) []string {
 	return words
 }
 
-// isPunctuation is BERT's definition: all ASCII non-alphanumerics plus Unicode category P.
+// isPunctuation is BERT's definition, all ASCII non-alphanumerics plus
+// Unicode category P, so a piece boundary falls where the reference puts it.
 func isPunctuation(r rune) bool {
 	return (r >= 33 && r <= 47) || (r >= 58 && r <= 64) || (r >= 91 && r <= 96) || (r >= 123 && r <= 126) || unicode.IsPunct(r)
 }

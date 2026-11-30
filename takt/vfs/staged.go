@@ -21,7 +21,9 @@ import (
 	"slices"
 )
 
-// stagedLocked reports whether key holds at least one staged change.
+// stagedLocked reports whether key holds at least one staged change; a delta
+// with no files counts as no work, so release and consolidation treat an
+// emptied delta as done.
 func (f *FS) stagedLocked(key AgentID) bool {
 	d := f.staged[key]
 	return d != nil && len(d.files) > 0
@@ -37,7 +39,9 @@ func (f *FS) deltaHashLocked(key AgentID) string {
 	return hashOf(b, true)
 }
 
-// revisionOf is the staged revision of key, zero when it has no delta.
+// revisionOf is the staged revision of key and zero when it has no delta, so
+// a caller's expected revision compares against one value whether or not the
+// key staged work.
 func (f *FS) revisionOf(key AgentID) uint64 {
 	if d := f.staged[key]; d != nil {
 		return d.revision
@@ -45,7 +49,9 @@ func (f *FS) revisionOf(key AgentID) uint64 {
 	return 0
 }
 
-// rollbackLocked discards key's staged delta, journaling each dropped path.
+// rollbackLocked discards key's staged delta and journals each dropped path
+// before releasing the claim, so a discard is as visible as the writes it
+// undoes.
 func (f *FS) rollbackLocked(key AgentID) {
 	if d := f.staged[key]; d != nil {
 		for _, p := range slices.Sorted(maps.Keys(d.files)) {

@@ -54,8 +54,9 @@ func nativeOrchestratorCheck(ctx context.Context, client *opencodeapi.Client) Ch
 	return CheckResult{id, NotVerified, "Native OpenCode API does not expose a selectable Takt orchestrator."}
 }
 
-// nativeAgentsCheck verifies every catalog subagent is registered with OpenCode.
-// The orchestrator is excluded here; nativeOrchestratorCheck covers it.
+// nativeAgentsCheck verifies every catalog subagent reached OpenCode as
+// delegatable; the orchestrator is excluded because nativeOrchestratorCheck
+// covers it.
 func nativeAgentsCheck(ctx context.Context, client *opencodeapi.Client) CheckResult {
 	const id = "agents:opencode"
 	expected, err := catalog.LoadNativeContent()

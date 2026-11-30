@@ -5,7 +5,8 @@ import (
 	"time"
 )
 
-// Default execution timeouts when gc.json omits them.
+// Default execution timeouts used when gc.json omits them, so a hung check,
+// analyzer or version probe is stopped instead of stalling a cycle.
 const (
 	// DefaultCheckTimeout bounds one acceptance check command.
 	DefaultCheckTimeout = 15 * time.Minute

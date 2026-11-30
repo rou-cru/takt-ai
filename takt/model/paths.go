@@ -79,7 +79,8 @@ const EnvXDGStateHome = "XDG_STATE_HOME"
 // EnvXDGStateHome is unset, as the XDG Base Directory specification defines it.
 const DefaultStateHome = ".local/state"
 
-// StateAppDirName is Takt's directory under the user's state base directory.
+// StateAppDirName keeps every Takt state path under one application
+// directory, so the layout has one root.
 const StateAppDirName = "takt-ai"
 
 // WorkspacesDirName is the directory under the state root that holds each
@@ -89,7 +90,8 @@ const WorkspacesDirName = "workspaces"
 // workspaceStateHashLen is the hex length of a WorkspacePathHash key.
 const workspaceStateHashLen = 16
 
-// StateDirName is the workspace-local state directory shared across Takt components.
+// StateDirName names the workspace-local state directory every component
+// reads, so none invents a private location.
 const StateDirName = ".takt-ai"
 
 // OutboxDirName is the single workspace-relative directory where specialists
@@ -97,7 +99,8 @@ const StateDirName = ".takt-ai"
 // multimedia binaries) awaiting orchestrator review and promotion.
 const OutboxDirName = ".takt-outbox"
 
-// EventStoreFileName is the workspace event database filename under the workspace state root.
+// EventStoreFileName fixes the store's name under the workspace state root,
+// so writers and readers find it without a second path definition.
 const EventStoreFileName = "events.db"
 
 // StateRoot returns the base directory for Takt's private per-workspace state,
@@ -141,8 +144,9 @@ func WorkspaceStateRoot(workspace string) (string, error) {
 	return stateDir, nil
 }
 
-// WorkspacePathHash returns the deterministic 16-hex-character key derived from
-// the canonical path of workspace.
+// WorkspacePathHash keys a workspace's private state by its canonical path,
+// so the same workspace resolves to one directory however its path was
+// written.
 func WorkspacePathHash(workspace string) string {
 	canonical := canonicalWorkspacePath(workspace)
 	sum := sha256.Sum256([]byte(canonical))
@@ -184,22 +188,26 @@ func CodegraphManagedPrefix(root string) string {
 	return filepath.Join(root, filepath.FromSlash(CodegraphManagedPrefixKey))
 }
 
-// ArchifySkillDir returns <root>/.opencode/skills/archify.
+// ArchifySkillDir resolves the installed Archify tree, so acquisition,
+// ownership and removal address the same location.
 func ArchifySkillDir(root string) string {
 	return filepath.Join(root, filepath.FromSlash(ArchifySkillRelDir))
 }
 
-// ArchifyBinaryPath returns <root>/.opencode/skills/archify/bin/archify.mjs.
+// ArchifyBinaryPath resolves the Archify CLI exactly where extraction wrote
+// it, so callers never guess the entrypoint.
 func ArchifyBinaryPath(root string) string {
 	return filepath.Join(root, filepath.FromSlash(ArchifyBinaryRelPath))
 }
 
-// OpenCodeConfigPath returns <home>/.config/opencode/opencode.json.
+// OpenCodeConfigPath resolves the config OpenCode loads, so every writer and
+// reader targets that file rather than a second guess.
 func OpenCodeConfigPath(home string) string {
 	return filepath.Join(home, OpenCodeConfigDir, OpenCodeConfigFile)
 }
 
-// OpenCodePluginPath returns <home>/.config/opencode/plugins/<file>.
+// OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it,
+// so deployment and loading agree.
 func OpenCodePluginPath(home, file string) string {
 	return filepath.Join(home, OpenCodeConfigDir, OpenCodePluginsDir, file)
 }

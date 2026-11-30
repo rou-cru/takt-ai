@@ -25,18 +25,20 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// InvariantSet is the reference the verification gate judges a staged delta
-// against, in the precedence order PR-VFS-CSL-3 fixes (user goal and
-// directives, the work unit's contract, the framework's planning artifacts).
-// An entry is either a memory reference (see MemoryInvariant), which pins
-// itself because an entry is immutable and a revision is another entry, or a
-// workspace-relative path pinned by its content on disk.
+// InvariantSet is what the verification gate judges a staged delta against, in
+// the precedence PR-VFS-CSL-3 fixes: user goal and directives, the work unit's
+// contract, then the framework's planning artifacts. An entry is a memory
+// reference, which pins itself because entries are immutable, or a
+// workspace-relative path pinned by its on-disk content.
 type InvariantSet []string
 
-// memoryInvariantPrefix marks an invariant that is a Takt memory entry.
+// memoryInvariantPrefix marks an invariant that is a Takt memory entry, so
+// the string is read as a memory ID rather than a workspace path.
 const memoryInvariantPrefix = "takt_memory:"
 
-// MemoryInvariant is the invariant that names the memory entry id.
+// MemoryInvariant spells the invariant that names memory entry id; the one
+// spelling is what invariantsVersionLocked and errForeignAuthor parse, so a
+// reference cannot be written one way and read another.
 func MemoryInvariant(id int64) string {
 	return memoryInvariantPrefix + strconv.FormatInt(id, 10)
 }
@@ -177,10 +179,9 @@ func (f *FS) verdictDescribesLocked(key AgentID, v *VerificationVerdict) bool {
 }
 
 // currentVerdictsLocked returns key's verdicts that still describe its staged
-// work: the same delta and the same invariant set as when they were judged,
-// and the same unit, attempt and revision. A verdict whose invariants can no
-// longer be read, or whose subject is another attempt or revision, cannot be
-// shown to be current.
+// work: the same delta, invariant set, unit, attempt and revision as when
+// judged. A verdict whose invariants can no longer be read cannot be shown
+// current.
 func (f *FS) currentVerdictsLocked(key AgentID) []VerdictSummary {
 	d := f.staged[key]
 	if d == nil {

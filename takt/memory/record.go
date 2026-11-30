@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-// Natures of an entry.
+// Natures of an entry. A nature is fixed for the entry's life, so a later
+// entry, never an edit, changes what it is.
 const (
 	NatureProposal    = "proposal"
 	NatureDecision    = "decision"
@@ -19,13 +20,17 @@ const (
 	NatureHypothesis  = "hypothesis"
 )
 
-// Scopes of an entry; each names the tier the entry lives in.
+// Scopes of an entry; each names the tier the entry lives in, and the tier
+// decides its partition and where it is visible, so a search never crosses
+// tiers.
 const (
 	ScopeWorkspace = "workspace"
 	ScopeGlobal    = "global"
 )
 
-// Relation kinds between entries (MEM-SCP-4).
+// Relation kinds between entries (MEM-SCP-4); the kind decides whether the
+// entry becomes the new current version or stands beside it, so a caller
+// revises and annotates by choosing a kind.
 const (
 	RelationCorrects    = "corrects"
 	RelationSupersedes  = "supersedes"
@@ -34,22 +39,24 @@ const (
 	RelationDisputes    = "disputes"
 )
 
-// Principals that reach the service.
+// Principals that reach the service. The principal decides where a caller's
+// identity comes from and which session it may close.
 const (
 	PrincipalCrew     = "crew"
 	PrincipalExternal = "external"
 )
 
-// authorExternal attributes every external record.
+// authorExternal is the author every external record carries, so a reader can
+// tell an adapter-written entry from a crew agent's.
 const authorExternal = "external"
 
 // workspaceFlag is the flag an external client passes to get the workspace tier.
 const workspaceFlag = "--workspace"
 
-// Identity is what the service resolved for a call; the server fills it from MCP _meta and
-// the model never states it (MEM-AUT-7). For the crew, HostSession is the host session and
-// Workspace is ignored (the binding owns it). For the external principal, HostSession is
-// the adapter's session key and Workspace the --workspace key, empty without the flag.
+// Identity is what the service resolved for a call: the server fills it from MCP
+// _meta, never the model (MEM-AUT-7). For the crew, HostSession is the host
+// session and Workspace comes from its binding; an external principal uses the
+// adapter's session key and the --workspace flag, empty without it.
 type Identity struct {
 	Principal   string
 	HostSession string
@@ -74,12 +81,15 @@ type RecordArgs struct {
 	UserOrder bool       `json:"user_order,omitempty" jsonschema:"Set only when the user directly ordered recording this entry; the user is asked to confirm it. An assigned artifact never sets it. Such an entry may record a plan, next step, or prediction, attributed to that order."`
 }
 
-// RecordResult is the outcome of a record: Recorded #ID.
+// RecordResult is the outcome of a record; its ID is what a later entry or a
+// caller cites, so it is returned at once.
 type RecordResult struct {
 	ID int64
 }
 
-// RefusalError is a refused call; its message names the correction.
+// RefusalError is a refused call. Its message names the correction, and
+// classify returns it as a tool error so the model reads the correction
+// instead of an internal failure.
 type RefusalError struct{ Message string }
 
 func (e *RefusalError) Error() string { return e.Message }
@@ -98,7 +108,8 @@ func partitionKey(tier, workspace string) string {
 	return workspace
 }
 
-// Natures and Relations list every valid value; the MCP input schema enums are built from them.
+// Natures and Relations list every valid value; the MCP input schema enums are
+// built from them, so the tool schema and the documented set cannot drift.
 var (
 	Natures   = []string{NatureProposal, NatureDecision, NatureObservation, NatureHypothesis}
 	Relations = []string{RelationCorrects, RelationSupersedes, RelationSupplements, RelationExceptionTo, RelationDisputes}
@@ -108,7 +119,8 @@ func revises(r *RelatesTo) bool {
 	return r != nil && (r.Relation == RelationCorrects || r.Relation == RelationSupersedes)
 }
 
-// validateArgs applies the argument rules that need no stored fact.
+// validateArgs applies the argument rules that need no stored fact, so a
+// malformed call is refused before it takes the write lock.
 func validateArgs(a RecordArgs) error {
 	if strings.TrimSpace(a.Title) == "" {
 		return refuse("title is required; give the entry a short descriptive title")
@@ -226,8 +238,9 @@ func checkHead(ctx context.Context, tx *sql.Tx, r *RelatesTo) error {
 	return nil
 }
 
-// consumeGrant requires and consumes the matching pending grant of a crew global-tier or
-// user-order record, and returns it as stored on the entry; other records need none.
+// consumeGrant requires and consumes the one pending grant that matches these
+// exact arguments, so a global-tier or user-order record can only follow the
+// user's confirmation of that same call.
 func consumeGrant(ctx context.Context, tx *sql.Tx, id Identity, w writer, a RecordArgs) (string, error) {
 	if id.Principal == PrincipalExternal || (a.Scope != ScopeGlobal && !a.UserOrder) {
 		return "", nil
@@ -325,7 +338,9 @@ func retire(ctx context.Context, tx *sql.Tx, t *entryRef) error {
 	return nil
 }
 
-// partitionFor returns the partition of a tier and workspace key, creating it with its first entry.
+// partitionFor returns the partition of a tier and workspace key, creating it
+// on the first entry, so partitions exist only where entries do and every
+// search selects one set.
 func partitionFor(ctx context.Context, tx *sql.Tx, tier, key string) (int64, error) {
 	var id int64
 	err := tx.QueryRowContext(ctx, `SELECT id FROM partitions WHERE tier = ? AND workspace_key = ?`, tier, key).Scan(&id)

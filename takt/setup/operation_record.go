@@ -28,7 +28,8 @@ import (
 // Written before the first change and removed on return; a leftover means the process ended mid-operation.
 const OperationRecordFilename = ".takt-operation.json"
 
-// OperationRecord describes the mutating operation that was in progress.
+// OperationRecord describes the mutating operation that was in progress, so a
+// leftover record can tell the user what stopped and which build ran it.
 type OperationRecord struct {
 	// Action is the operation that was running: install, sync, uninstall, correct-drift, or reassign-models.
 	Action string `json:"action"`
@@ -38,8 +39,9 @@ type OperationRecord struct {
 	TaktVersion string `json:"takt_version"`
 }
 
-// BeginOperation records action as in progress under rootDir and returns the
-// func that clears the record once the operation has returned.
+// BeginOperation writes the record before the first change and returns the
+// func that clears it, so a leftover record means the process ended
+// mid-operation and the caller knows to check files.
 func BeginOperation(rootDir, action string) (func(), error) {
 	data, err := json.Marshal(OperationRecord{Action: action, Started: time.Now(), TaktVersion: BuildVersion})
 	if err != nil {
@@ -58,7 +60,9 @@ func BeginOperation(rootDir, action string) (func(), error) {
 }
 
 // IncompleteOperation returns the record an abruptly ended operation left
-// under rootDir. An unreadable record still reports an unfinished operation.
+// under rootDir; an unreadable record still reports an unfinished operation,
+// because a corrupt record is evidence of an interrupted write, not of no
+// operation.
 func IncompleteOperation(rootDir string) (OperationRecord, bool) {
 	data, err := os.ReadFile(filepath.Join(rootDir, OperationRecordFilename))
 	if err != nil {

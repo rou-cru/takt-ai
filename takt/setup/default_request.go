@@ -9,8 +9,8 @@ package setup
 
 import "fmt"
 
-// DefaultPlanRequest returns a PlanRequest selecting every applicable
-// component; component choice is resolved in BuildTargetPlans.
+// DefaultPlanRequest selects every applicable component, so a fresh install
+// starts complete; component choice is still resolved in BuildTargetPlans.
 func DefaultPlanRequest() (PlanRequest, error) {
 	allComponents, err := AllComponents()
 	if err != nil {

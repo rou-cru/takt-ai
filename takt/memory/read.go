@@ -8,10 +8,12 @@ import (
 	"strings"
 )
 
-// readBudgetBytes bounds one read: about 16k tokens. A body larger than this is read by section.
+// readBudgetBytes bounds one read at about 16k tokens, so a large body
+// arrives as an outline and a section instead of flooding the caller.
 const readBudgetBytes = 64 * 1024
 
-// maxHeadingLevel is the deepest markdown ATX heading level (#### ... ######).
+// maxHeadingLevel is the deepest markdown ATX heading level, so a longer run
+// of # stays body text and never opens a section.
 const maxHeadingLevel = 6
 
 // untitledSection names the text before the first heading in an outline.
@@ -24,7 +26,8 @@ type section struct {
 	Text    string
 }
 
-// headingOf returns the heading text of an ATX heading line, and whether the line is one.
+// headingOf returns an ATX heading's text, requiring whitespace after the
+// hashes, so a #hashtag is body text rather than a section boundary.
 func headingOf(line string) (string, bool) {
 	hashes := len(line) - len(strings.TrimLeft(line, "#"))
 	if hashes == 0 || hashes > maxHeadingLevel {
@@ -69,13 +72,16 @@ func splitSections(body string) []section {
 	return out
 }
 
-// OutlineEntry is one section of an outline: its heading and its size in bytes.
+// OutlineEntry is one section of an outline with its size in bytes, so a
+// caller can choose the section that fits its budget.
 type OutlineEntry struct {
 	Heading string
 	Size    int
 }
 
-// RelationView is one relation of an entry, seen from that entry.
+// RelationView is one relation seen from the entry read; Outgoing tells
+// whether this entry is the source or the target, so a reader can tell what
+// it asserts from what others assert about it.
 type RelationView struct {
 	// Kind is the relation kind.
 	Kind string
@@ -86,7 +92,9 @@ type RelationView struct {
 	OtherTitle string
 }
 
-// SupplementView is the head version of an entry that supplements the one read. Body is empty in an outline read.
+// SupplementView is the head version of an entry that supplements the one
+// read, so a reader sees the added artifact without a second call; Body is
+// empty in an outline read, which lists titles only.
 type SupplementView struct {
 	ID    int64
 	Title string
@@ -115,10 +123,11 @@ type ReadResult struct {
 	Body         string
 }
 
-// Read returns the entry with the given ID: metadata, a pointer to the current version when it is superseded, relations,
-// the body, and the head version of each supplement. When the body and supplements exceed the read budget it
-// returns the outline, the section named by section (the first when empty), and the supplements by ID and
-// title. An unknown ID or section is refused as such and never substituted (MEM-RET-8).
+// Read returns an entry's metadata, relations, body and each supplement's head
+// version, with a pointer to the current version when it is superseded. Past the
+// read budget it returns the outline, the named section and the supplement
+// titles instead. An unknown ID or section is refused, never substituted
+// (MEM-RET-8).
 func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (ReadResult, error) {
 	tx, err := s.reader.BeginTx(ctx, nil)
 	if err != nil {
@@ -290,7 +299,8 @@ func loadSupplements(ctx context.Context, tx *sql.Tx, id int64) ([]SupplementVie
 	return out, nil
 }
 
-// Text formats the entry as the text the read tool returns.
+// Text renders a read as the text the read tool returns, so a caller never
+// sees a raw struct and a superseded entry always points at its head.
 func (r ReadResult) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "#%d | %s | %s | %s\n", r.ID, r.Nature, r.Tier, r.Title)

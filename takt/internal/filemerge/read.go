@@ -23,9 +23,9 @@ import (
 	"os"
 )
 
-// MergeJSONFile reads the JSON file at path (treating a missing file as
-// empty/absent input), merges overlay into it, and atomically writes the
-// result back to path.
+// MergeJSONFile merges overlay into the JSON file at path atomically,
+// treating a missing file as an empty base, so a failed write never leaves a
+// half-merged config.
 func MergeJSONFile(path string, overlay []byte) (WriteResult, error) {
 	baseJSON, err := ReadRegularFile(path)
 	if err != nil {

@@ -7,7 +7,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/rou-cru/takt-ai.git",
-      "revision": "558e51674a18d0fc3dbc0d319449e15af482130b",
+      "revision": "5c3214a8f676a86dd7f94c949b008f0f9c018f87",
       "link_mode": "local-only"
     }
   },
@@ -42,16 +42,16 @@
       "sources": [
         {
           "path": "takt/model/paths.go",
-          "line": 26,
-          "end_line": 32
+          "line": 33,
+          "end_line": 39
         },
         {
           "path": "takt/agents/opencode/layout.go",
-          "line": 27
+          "line": 30
         },
         {
           "path": "takt/skills/skills.go",
-          "line": 73
+          "line": 76
         }
       ]
     },
@@ -135,13 +135,13 @@
       "sources": [
         {
           "path": "takt/agents/opencode/assets/takt-memory.ts",
-          "line": 72,
-          "end_line": 73
+          "line": 79,
+          "end_line": 80
         },
         {
           "path": "takt/agents/opencode/assets/takt-dag.tsx",
-          "line": 1443,
-          "end_line": 1444
+          "line": 1440,
+          "end_line": 1441
         }
       ]
     },
@@ -161,8 +161,8 @@
       "sources": [
         {
           "path": "takt/history/history.go",
-          "line": 33,
-          "end_line": 35
+          "line": 34,
+          "end_line": 36
         },
         {
           "path": "takt/obs/store.go",
@@ -208,8 +208,8 @@
       "sources": [
         {
           "path": "takt/memory/serve.go",
-          "line": 73,
-          "end_line": 98
+          "line": 77,
+          "end_line": 102
         },
         {
           "path": "takt/memory/server.go",
@@ -234,8 +234,8 @@
       "sources": [
         {
           "path": "takt/memory/store.go",
-          "line": 172,
-          "end_line": 195
+          "line": 179,
+          "end_line": 202
         }
       ]
     },

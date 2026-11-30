@@ -25,7 +25,7 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 
 ## Constants
 
-<a name="CodegraphVersion"></a>CodegraphVersion is the minimum codegraph release Takt configures and the one it installs.
+<a name="CodegraphVersion"></a>CodegraphVersion pins the oldest release Takt accepts and installs, so resolution and installation cannot drift apart.
 
 ```go
 const CodegraphVersion = "1.6.5"
@@ -56,7 +56,7 @@ EnsureIndexed initializes CodeGraph once for a workspace before its MCP server i
 func Inject(homeDir, command string) (model.InjectionResult, error)
 ```
 
-Inject wires the codegraph MCP server in; command is the resolved absolute binary, written verbatim. Args start codegraph as a stdio MCP server \("serve \-\-mcp"\).
+Inject registers codegraph as a local stdio server at the resolved absolute binary, so the MCP entry does not depend on the agent's PATH.
 
 <a name="ManagedBinaryPath"></a>
 ## func ManagedBinaryPath
@@ -65,7 +65,7 @@ Inject wires the codegraph MCP server in; command is the resolved absolute binar
 func ManagedBinaryPath(root string) string
 ```
 
-ManagedBinaryPath is the launcher npm links inside the managed prefix.
+ManagedBinaryPath names the launcher npm links, the absolute command injection writes into the MCP entry.
 
 <a name="ManagedMarkerKey"></a>
 ## func ManagedMarkerKey
@@ -92,7 +92,7 @@ ManagedPrefix is where Takt installs its own copy: \<root\>/.takt\-ai/codegraph
 func ManagedPrefixKey() string
 ```
 
-ManagedPrefixKey returns the root\-relative slash path of the managed install.
+ManagedPrefixKey exposes the managed location to callers that must record or assert the same slash path.
 
 <a name="Remove"></a>
 ## func Remove

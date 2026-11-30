@@ -16,7 +16,8 @@ import (
 // State is the temporal state of PR-DAG-TMP-1. Every work unit holds exactly one.
 type State string
 
-// States are the closed set of temporal states (PR-DAG-TMP-1).
+// States are the closed set of temporal states; every work unit holds exactly
+// one, so lifecycle queries read one value (PR-DAG-TMP-1).
 const (
 	// StatePlanned is declared work that has not been admitted.
 	StatePlanned State = "planned"
@@ -32,7 +33,8 @@ const (
 // Reservation is not proof of execution.
 type Flight string
 
-// Flights are the closed set of in-flight conditions.
+// Flights are the closed set of in-flight conditions, keeping a reservation
+// distinct from observed execution (PR-DAG-TMP-1).
 const (
 	// FlightPendingLaunch holds a reserved slot without observed execution.
 	FlightPendingLaunch Flight = "admitted pending launch"
@@ -49,7 +51,8 @@ const (
 	FlightUnmonitored Flight = "capture unmonitored"
 )
 
-// flightOf maps the in-flight transitions.
+// flightOf maps each in-flight kind to its condition, so the transition
+// resolves through one table instead of repeating the mapping.
 var flightOf = map[Kind]Flight{
 	KindAdmitted:        FlightPendingLaunch,
 	KindLaunched:        FlightRunning,
@@ -59,10 +62,12 @@ var flightOf = map[Kind]Flight{
 	KindUnmonitored:     FlightUnmonitored,
 }
 
-// Outcome is the prevailing outcome of settled work.
+// Outcome is the prevailing outcome of settled work; it is set only once a
+// unit settles, so in-flight work never carries one.
 type Outcome string
 
-// Outcomes are the closed set of settled results.
+// Outcomes are the closed set of settled results, so a terminal entry states
+// one known result.
 const (
 	// OutcomeCompleted is work that ended with a result.
 	OutcomeCompleted Outcome = "completed"
@@ -78,7 +83,9 @@ const (
 // missing result never implies success: the absence of one is not a status.
 type ResultStatus string
 
-// ResultStatuses are the closed set of result statuses.
+// ResultStatuses are the closed set of result statuses; the absence of a
+// result is not a status, so missing assurance never reads as success
+// (PR-OBS-RES-1).
 const (
 	ResultVerified   ResultStatus = "verified"
 	ResultFailed     ResultStatus = "failed"
@@ -88,14 +95,16 @@ const (
 	ResultUnverified ResultStatus = "unverified"
 )
 
-// resultStatuses enumerates the statuses a result may carry.
+// resultStatuses enumerates the statuses a result may carry, so a result
+// naming an unknown status is refused at append.
 var resultStatuses = map[ResultStatus]bool{
 	ResultVerified: true, ResultFailed: true, ResultBlocked: true, ResultImpossible: true, ResultUnverified: true,
 }
 
 // Assurance is the prevailing result of a unit's current attempt, recorded
-// apart from its delivery outcome (PR-DAG-TMP-9). Revision is nil when no
-// revision was evaluated.
+// apart from its delivery outcome so evidence can land after settlement
+// without rewriting it (PR-DAG-TMP-9); Revision is nil when no revision was
+// evaluated.
 type Assurance struct {
 	Status   ResultStatus `json:"status"`
 	Revision *uint64      `json:"revision,omitempty"`
@@ -110,8 +119,9 @@ func (a *Assurance) prevails(incoming Entry) bool {
 	return a == nil || a.Revision == nil || incoming.Revision != nil && *incoming.Revision >= *a.Revision
 }
 
-// Bound names a deterministic budget: the cause recorded on a denial, and the
-// limit a user exception scopes (PR-HAR-22).
+// Bound names a deterministic budget, both the cause recorded on a denial and
+// the limit a user exception scopes, so a refusal and its remedy name the same
+// bound (PR-HAR-22).
 const (
 	// BoundConcurrency caps concurrently admitted specialists.
 	BoundConcurrency = "ceiling/concurrent-specialists"
@@ -129,7 +139,9 @@ const (
 	BoundQARounds = "budget/qa-strengthening-rounds"
 )
 
-// bounds enumerates the limits a user exception may scope.
+// bounds enumerates the limits a user exception may scope, so an exception
+// naming an unknown bound is refused instead of granting an allowance over
+// nothing.
 var bounds = map[string]bool{
 	BoundConcurrency: true, BoundUnplanned: true, BoundContests: true,
 	BoundRecovery: true, BoundRecoveryActions: true, BoundRecoveryAttempts: true,
@@ -143,14 +155,17 @@ type QARound struct {
 	Units     []string `json:"units"`
 }
 
-// Strengthening is one declared round as replay derives it. The first admitted
-// member starts it; siblings and later attempts continue the same round.
+// Strengthening is one declared round as replay derives it; the first
+// admitted member starts it and siblings and later attempts continue it, so
+// usage counts rounds rather than attempts.
 type Strengthening struct {
 	QARound
 	Started bool `json:"started"`
 }
 
-// QARoundFor finds a unit's declared membership from this session's history.
+// QARoundFor finds a unit's declared membership in this session's rounds, so
+// an admission marks the round it belongs to from the declaration rather than
+// from timing.
 func (b Budgets) QARoundFor(unit string) (string, Strengthening) {
 	for version, round := range b.QARounds {
 		if slices.Contains(round.Units, unit) {
@@ -160,7 +175,8 @@ func (b Budgets) QARoundFor(unit string) (string, Strengthening) {
 	return "", Strengthening{}
 }
 
-// StrengtheningUsed counts started rounds, not attempts or plan revisions.
+// StrengtheningUsed counts started rounds, because the bound limits rounds,
+// so retries and plan revisions cannot spend it.
 func (b Budgets) StrengtheningUsed(objective string) int {
 	used := 0
 	for _, round := range b.QARounds {
@@ -181,7 +197,8 @@ func AllowanceKey(bound, objective string) string {
 	return bound + "/" + objective
 }
 
-// Unit is a work unit as the replay derives it.
+// Unit is one work unit as replay derives it; every field comes from recorded
+// entries, so the view never holds a fact the record lacks.
 type Unit struct {
 	SessionID string `json:"session_id"`
 	// WorkUnitID is the unit's name within its root session.
@@ -231,7 +248,8 @@ type Activity struct {
 	Owner string `json:"owner,omitempty"`
 }
 
-// Recovery is one objective's bounded-recovery accounting.
+// Recovery is one objective's bounded-recovery accounting; both budgets are
+// derived from recorded facts, so neither is reset by a runtime restart.
 type Recovery struct {
 	// Open marks a declared recovery that has not closed.
 	Open bool `json:"open"`
@@ -269,8 +287,9 @@ type Recovery struct {
 	Cause string `json:"cause,omitempty"`
 }
 
-// Unresolved reports a recovery that still governs its declared scope: open, or
-// abandoned by forced backtracking and not yet restored.
+// Unresolved reports a recovery that still governs its declared scope: open,
+// or abandoned and not yet restored. Both keep admission waiting until the
+// scope is resolved.
 func (r Recovery) Unresolved() bool { return r.Open || (r.Backtracked && !r.Restored) }
 
 // Scope returns the objective of the unresolved recovery whose declared scope
@@ -285,8 +304,9 @@ func (b Budgets) Scope(unit string) (string, Recovery) {
 	return "", Recovery{}
 }
 
-// refSeq reads the bus position a JournalRef names; an empty reference precedes
-// every recorded action.
+// refSeq reads the bus position a JournalRef names; an empty or malformed
+// reference reads as -1, before every recorded action, so an interval without
+// a position consumes nothing.
 func refSeq(ref string) int {
 	seq, err := strconv.Atoi(strings.TrimPrefix(ref, "journal/"))
 	if ref == "" || err != nil {
@@ -346,19 +366,22 @@ type Projection struct {
 	Sessions map[string]*Budgets `json:"sessions"`
 }
 
-// UnitKey names session's work unit unit in Projection.Units.
+// UnitKey names session's work unit in Projection.Units, so two roots may
+// reuse a unit name without sharing state.
 func UnitKey(session, unit string) string {
 	return session + "\x00" + unit
 }
 
-// Unit returns session's work unit named unit, and whether it is known.
+// Unit returns session's work unit named unit and whether it is known; the
+// session is part of the lookup, so a name from another root never matches.
 func (p Projection) Unit(session, unit string) (Unit, bool) {
 	u, known := p.Units[UnitKey(session, unit)]
 	return u, known
 }
 
-// Budgets returns a session's consumption; a session with nothing recorded has
-// consumed nothing.
+// Budgets returns a session's consumption, and a session with nothing
+// recorded returns the zero value, so callers never handle a missing session
+// separately.
 func (p Projection) Budgets(session string) Budgets {
 	if b := p.Sessions[session]; b != nil {
 		return *b
@@ -366,7 +389,8 @@ func (p Projection) Budgets(session string) Budgets {
 	return Budgets{}
 }
 
-// budgets returns the session's mutable accounting, creating it on first sight.
+// budgets returns the session's mutable accounting, creating it with its maps
+// on first sight, so folding never writes to a nil map.
 func (p Projection) budgets(session string) *Budgets {
 	b := p.Sessions[session]
 	if b == nil {
@@ -378,7 +402,7 @@ func (p Projection) budgets(session string) *Budgets {
 
 // InFlight counts the units holding a concurrency slot: admitted pending
 // launch, running, suspended, cancellation-pending and uncertain alike
-// (PR-HAR-16, PR-HAR-18).
+// (PR-HAR-16, PR-HAR-18), so the count never understates admitted work.
 func (p Projection) InFlight() int {
 	n := 0
 	for _, u := range p.Units {
@@ -403,8 +427,9 @@ func newProjection() Projection {
 	return Projection{Inputs: map[string][]int64{}, Undelivered: map[string][]string{}, Executions: map[string]Execution{}, Leases: map[string]int64{}, Units: map[string]Unit{}, Activities: map[string]Activity{}, Sessions: map[string]*Budgets{}}
 }
 
-// fold applies one recorded entry. Project is the fold of every entry in
-// order; a caller that needs the state between entries folds them itself.
+// fold applies one recorded entry; Project is the fold of every entry in
+// order, and a caller that needs the state between entries folds them itself,
+// so the prefix projection keeps one definition.
 func (p *Projection) fold(e Entry) {
 	if executionKind(e.Kind) {
 		p.foldExecution(e)
@@ -671,8 +696,9 @@ func accepts(u Unit, known bool, k Kind) bool {
 	}
 }
 
-// HeldRoot returns the root whose interlocutor holder is session; ok is false
-// when session holds no root.
+// HeldRoot returns the root whose interlocutor holder is session, so a caller
+// can tell from a false result that the base still holds the interface itself
+// (IR-14..17).
 func (p Projection) HeldRoot(session string) (root string, ok bool) {
 	if session == "" {
 		return "", false

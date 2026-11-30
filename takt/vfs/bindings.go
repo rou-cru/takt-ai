@@ -87,7 +87,9 @@ type Caller struct {
 	AttemptID  string
 }
 
-// holds reports whether c holds b: same root, host session and agent.
+// holds reports whether c holds b: same root, host session, agent, unit and
+// attempt, and not prelaunch, so a caller acts only through the binding its
+// own execution received.
 func (c Caller) holds(b Identity) bool {
 	return c.HostSession != "" && b.HostSession == c.HostSession && b.SessionID == c.SessionID && b.AgentID == c.Agent && b.WorkUnitID == c.WorkUnitID && b.AttemptID == c.AttemptID && !b.Prelaunch
 }
@@ -103,10 +105,9 @@ func (a Identity) sameAttempt(b Identity) bool {
 }
 
 // verifies reports whether v is the gate linked to the author binding aKey and
-// judges it against the same frozen invariants. Every verifier binding is a
-// preassigned gate (Bind refuses any other), linked by the author key alone, so
-// it runs as its own work unit. The explicit verify grant is checked at the FS
-// admission boundary.
+// judging the same frozen invariants. A verifier is always a preassigned gate
+// linked by author key, so it runs as its own work unit; the explicit verify
+// grant is checked at admission.
 func (v Identity) verifies(aKey AgentID, a Identity) bool {
 	return v.GateAuthorKey == aKey && v.SessionID == a.SessionID && v.InvariantsHash == a.InvariantsHash
 }
@@ -152,10 +153,9 @@ func (f *FS) bindLocked(identity Identity, scope []string) (AgentID, error) {
 	return f.claimLocked(identity, scope)
 }
 
-// adoptPrelaunchLocked adopts the prelaunch assignment matching identity, if
-// any, for identity.HostSession. It reports adopted=false when no assignment
-// matches. A delegated assignment carries no attempt: adoption stamps the one
-// identity brings, which the execution history issued.
+// adoptPrelaunchLocked adopts the prelaunch assignment matching identity for
+// its host session. A delegated assignment carries no attempt, so adoption
+// stamps the one the execution history issued.
 func (f *FS) adoptPrelaunchLocked(identity Identity, scope []string) (AgentID, bool, error) {
 	for assignedKey, assigned := range f.bindings {
 		if !assigned.Prelaunch || assigned.SessionID != identity.SessionID || assigned.WorkUnitID != identity.WorkUnitID || assigned.AgentID != identity.AgentID {
@@ -285,9 +285,9 @@ func (f *FS) pendingGateLocked(identity Identity, authorKey AgentID) (AgentID, b
 	return "", false
 }
 
-// validateVerifierAuthorLocked requires authorKey to name a binding of another
-// specialist in the verifier's session that may write and was issued the same
-// invariant set the verifier is judged against.
+// validateVerifierAuthorLocked requires authorKey to name a writer in the
+// verifier's session issued the same invariant set, so a gate can never judge
+// work outside the contract it was given.
 func (f *FS) validateVerifierAuthorLocked(verifier Identity, authorKey AgentID) error {
 	author, ok := f.bindings[authorKey]
 	if !ok || author.SessionID != verifier.SessionID || author.AgentID == verifier.AgentID {
@@ -302,7 +302,9 @@ func (f *FS) validateVerifierAuthorLocked(verifier Identity, authorKey AgentID) 
 	return nil
 }
 
-// SpecialistRole resolves the role a catalog instance declares.
+// SpecialistRole resolves the role a catalog instance declares. Role
+// describes the agent for prompts and Git policy but never authorizes VFS
+// access, which comes only from the instance's exact capability grant.
 func SpecialistRole(instance string) (model.RoleClass, error) {
 	definitions, err := catalog.LoadNativeContent()
 	if err != nil {
@@ -350,8 +352,9 @@ func instanceVFSCapabilities(instance string) ([]model.VFSCapability, bool, erro
 	return nil, false, fmt.Errorf("%w: %q is not a catalog specialist instance", ErrIdentity, instance)
 }
 
-// bindableIdentity completes role metadata and enforces explicit bind/write
-// capabilities, rejecting identities that may not bind or bind twice.
+// bindableIdentity completes an identity's role metadata and enforces its
+// bind and write grants, so an identity that may not bind or would bind twice
+// is rejected before any claim is recorded.
 func (f *FS) bindableIdentity(identity Identity, scope []string) (Identity, error) {
 	if !completeIdentity(identity) {
 		return identity, errIncompleteIdentity
@@ -455,12 +458,9 @@ func (f *FS) duplicateIdentity(identity Identity, self AgentID) bool {
 }
 
 // sameLiveIdentityLocked reports whether existing (under key) holds identity's
-// attempt for the same agent and author link. A delegated binding's attempt is
-// empty while prelaunch, or the one the history issued; an empty attempt that
-// is neither prelaunch nor owning paths was released before adoption and
-// holds nothing. A superseded gate holds nothing either, and a delegated gate
-// assignment supersedes the judge's earlier gate over its author instead of
-// colliding with it.
+// attempt for the same agent and author link. An attempt that is neither
+// prelaunch nor owning paths was released before adoption and holds nothing,
+// and a superseded gate holds nothing either.
 func (f *FS) sameLiveIdentityLocked(key AgentID, existing, identity Identity) bool {
 	if !existing.sameAttempt(identity) || existing.AgentID != identity.AgentID || existing.GateAuthorKey != identity.GateAuthorKey || existing.Superseded {
 		return false

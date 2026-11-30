@@ -110,7 +110,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
 
 ## Constants
 
-<a name="ReadAll"></a>Read selectors an assignment may state. Anything else is an exact path.
+<a name="ReadAll"></a>Read selectors an assignment may state. all and free are the two that cover more than their name, and anything else is an exact path, so a grant cannot widen by accident.
 
 ```go
 const (
@@ -134,7 +134,7 @@ const (
 )
 ```
 
-<a name="MaxJournalPageSize"></a>MaxJournalPageSize bounds the number of entries JournalPage returns.
+<a name="MaxJournalPageSize"></a>MaxJournalPageSize bounds one journal page and aliases history's limit, so the VFS and its callers agree on the largest page.
 
 ```go
 const MaxJournalPageSize = history.MaxPageSize
@@ -201,7 +201,7 @@ var (
 )
 ```
 
-<a name="ErrGitMutationDenied"></a>Sentinel errors returned by FS operations.
+<a name="ErrGitMutationDenied"></a>Sentinel errors of FS operations; callers distinguish refusals with errors.Is, so each error states one cause they can act on.
 
 ```go
 var (
@@ -266,7 +266,7 @@ var ErrWorkspaceBusy = errors.New("workspace busy")
 func GitShellDecision(role model.RoleClass, command string) (decision, reason string)
 ```
 
-GitShellDecision is the disposition of the Git a command runs for role in the VFS shell plan, which serves bound identities. It runs nothing. A command that executes no Git mutation is ShellAllow with an empty reason, so read\-only inspection stays available \(PR\-VFS\-GIT\-2\); any mutating, destructive or unclassifiable Git command is ShellDeny for every role but the orchestrator \(PR\-VFS\-GIT\-1\). The orchestrator's native shell follows GitPermissionRules instead.
+GitShellDecision is the disposition of the Git a command runs for role in the VFS shell plan, which serves bound identities; it runs nothing. A command executing no Git mutation is ShellAllow, so read\-only inspection stays available \(PR\-VFS\-GIT\-2\); any other Git command is ShellDeny for every role but the orchestrator \(PR\-VFS\-GIT\-1\), whose native shell follows GitPermissionRules.
 
 <a name="GuardGitMutation"></a>
 ## func GuardGitMutation
@@ -302,7 +302,7 @@ GuardShellSensitive refuses a command that references a secret\-bearing path in 
 func MemoryInvariant(id int64) string
 ```
 
-MemoryInvariant is the invariant that names the memory entry id.
+MemoryInvariant spells the invariant that names memory entry id; the one spelling is what invariantsVersionLocked and errForeignAuthor parse, so a reference cannot be written one way and read another.
 
 <a name="ReadOnlyGitSubcommands"></a>
 ## func ReadOnlyGitSubcommands
@@ -329,7 +329,7 @@ RequireVFSCapability consults the canonical exact\-instance catalog grant. RoleC
 func SpecialistRole(instance string) (model.RoleClass, error)
 ```
 
-SpecialistRole resolves the role a catalog instance declares.
+SpecialistRole resolves the role a catalog instance declares. Role describes the agent for prompts and Git policy but never authorizes VFS access, which comes only from the instance's exact capability grant.
 
 <a name="StateHash"></a>
 ## func StateHash
@@ -338,7 +338,7 @@ SpecialistRole resolves the role a catalog instance declares.
 func StateHash(value any) string
 ```
 
-StateHash is the hex sha256 of value's JSON encoding: the exact state a repair approval names.
+StateHash hashes value's JSON encoding, so a repair approval names the exact state it was granted for and a stale approval matches nothing.
 
 <a name="ValidateReads"></a>
 ## func ValidateReads
@@ -352,7 +352,7 @@ ValidateReads rejects a selector that names nothing it can match.
 <a name="AdoptedGate"></a>
 ## type AdoptedGate
 
-AdoptedGate is one gate a judge holds: its key, the author it judges, the author's scope, and why it could not be adopted when it was not.
+AdoptedGate is one gate a judge holds or was offered: its key, the author it judges, the author's scope, and why adoption failed when it did, so the caller can act on each gate separately.
 
 ```go
 type AdoptedGate struct {
@@ -366,7 +366,7 @@ type AdoptedGate struct {
 <a name="AgentID"></a>
 ## type AgentID
 
-AgentID identifies the actor behind a VFS operation.
+AgentID identifies the actor behind a VFS operation; bindings, ownership and the journal are keyed by it, so every effect is attributable to one agent.
 
 ```go
 type AgentID string
@@ -427,7 +427,7 @@ type CallerOperation struct {
 <a name="CollisionError"></a>
 ## type CollisionError
 
-CollisionError is a refused ownership request with the exact requested path and both dispatch identities. It is a denial observation, not unresolved in\-flight work; callers can still use errors.Is\(err, ErrCollision\).
+CollisionError is a refused ownership request. It carries the requested path and both dispatch identities, so the caller can continue the existing work or narrow its scope, and errors.Is still reports ErrCollision.
 
 ```go
 type CollisionError struct {
@@ -449,7 +449,7 @@ type CollisionError struct {
 func (e *CollisionError) Error() string
 ```
 
-Error renders the refused path and both dispatch identities behind it.
+Error renders the refused path and both dispatch identities and names the calls that free the path, so the caller can correct the claim instead of guessing.
 
 <a name="CollisionError.Unwrap"></a>
 ### func \(\*CollisionError\) Unwrap
@@ -463,7 +463,7 @@ Unwrap preserves errors.Is\(err, ErrCollision\) for typed refusals.
 <a name="CollisionEvent"></a>
 ## type CollisionEvent
 
-CollisionEvent is emitted when the VFS intercepts a cross\-agent write collision.
+CollisionEvent is the observation a refused cross\-agent write emits; it names both dispatch identities so telemetry can show who met whom, and it blocks nothing.
 
 ```go
 type CollisionEvent struct {
@@ -508,7 +508,7 @@ Open opens durable staging under an advisory lock on the workspace directory, wa
 func (f *FS) AdoptGates(c Caller) (gates []AdoptedGate, err error)
 ```
 
-AdoptGates adopts every pending gate of c's root, unit and agent into c's host session and lists them with the gates that session already holds. A delegated gate takes the attempt the execution history admitted.
+AdoptGates moves every pending gate of the caller's root, unit and agent into the caller's host session, so a restarted judge attaches verdicts through the gate the orchestrator issued instead of a stale one. Gates that cannot be adopted are listed with the reason.
 
 <a name="FS.Apply"></a>
 ### func \(\*FS\) Apply
@@ -526,7 +526,7 @@ Apply validates identity, revision and replay, then persists the result.
 func (f *FS) AssignScope(identity Identity, scope []string) (key AgentID, err error)
 ```
 
-AssignScope atomically reserves explicit exclusive ownership for a target before its VFS session starts. The target instance must have explicit bind and write grants in the catalog; role alone never authorizes an assignment. A fresh assignment never takes a path another claim holds: any overlap, of this root or another, refuses before anything is captured. A refusal over another root's claim names its exit; continuing that work is ReassignScope.
+AssignScope atomically reserves explicit exclusive ownership for a target before its VFS session starts. The catalog must grant the instance bind and write; role alone never authorizes an assignment. Overlapping another claim, of this root or another, refuses before anything is captured; a refusal over another root's work names ReassignScope as its exit.
 
 <a name="FS.AssignVerifier"></a>
 ### func \(\*FS\) AssignVerifier
@@ -553,7 +553,7 @@ Bind registers a dispatch identity and acquires its explicit file scope. Role me
 func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result BindResult, err error)
 ```
 
-BindAs binds c's delegated unit. It adopts the unit's prelaunch claim for c's host session, stamping the attempt the execution history admitted; otherwise it answers the binding c already holds, takes over the unit's binding of that attempt no host session holds, or claims scope afresh. A unit without an in\-flight admission is refused.
+BindAs binds c's delegated unit by adopting its prelaunch claim for c's host session, answering the binding c already holds, taking over an unheld binding of the admitted attempt, or claiming scope afresh. A unit without an in\-flight admission is refused.
 
 <a name="FS.BindingIdentity"></a>
 ### func \(\*FS\) BindingIdentity
@@ -598,7 +598,7 @@ CompleteCycle releases cycleID's discard state after it closed without regressin
 func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err error)
 ```
 
-CompleteShell consumes a host completion of the command prepared under callID. Only the core's recorded plan decides whether it imports a captured delta or just releases an inspection. A capture is admitted as one VFS transaction into the binding recorded at preparation, which c must still hold: the captured projection becomes staged content through the same path the file tools use. Staged work that changed since preparation is refused, never overwritten. A failing command keeps its delta, retained and unverified \(PR\-VFS\-CSL\-5\).
+CompleteShell settles a host completion for the command prepared under callID, importing the captured delta as one VFS transaction into the binding recorded at preparation, or releasing an inspection. Work staged since preparation is refused, never overwritten, and a failing command keeps its delta retained and unverified \(PR\-VFS\-CSL\-5\).
 
 <a name="FS.ConsolidateAs"></a>
 ### func \(\*FS\) ConsolidateAs
@@ -616,7 +616,7 @@ ConsolidateAs consolidates author's staged work at its current revision for the 
 func (f *FS) ConsolidateCheckpoint(key AgentID, checkpoint string, expected uint64, acceptFailing bool) (err error)
 ```
 
-ConsolidateCheckpoint is a trusted coordinator operation that consolidates authorized staged changes. Verdicts inform: a current failing one refuses unless acceptFailing carries the user's explicit acceptance, and a stale one is ignored. A maintenance cycle's current verdicts stay a gate that must pass. An empty checkpoint label defaults to the author key and revision.
+ConsolidateCheckpoint consolidates an author's staged work for its coordinator. A current failing verdict refuses unless acceptFailing carries the user's explicit acceptance; a stale verdict is ignored; a maintenance cycle's current verdicts must all pass.
 
 <a name="FS.ContinueShell"></a>
 ### func \(\*FS\) ContinueShell
@@ -634,7 +634,7 @@ ContinueShell consumes the next native hook against the current caller, binding,
 func (f *FS) CycleInterrupted(cycle string) bool
 ```
 
-CycleInterrupted distinguishes approved interrupted closure from acceptance.
+CycleInterrupted reports whether cycle was closed as interrupted with approval, so a caller can tell that closure from an accepted consolidation.
 
 <a name="FS.CycleKeys"></a>
 ### func \(\*FS\) CycleKeys
@@ -715,7 +715,7 @@ GuardNativeEditFor decides whether caller may edit resources natively: VFS autho
 func (f *FS) InspectDelta(key AgentID) StagedView
 ```
 
-InspectDelta returns a detached view; nil contents mean deletion.
+InspectDelta returns a detached view of key's staged work, with nil contents marking deletions, so a verifier judges the exact candidate without a handle on the live delta.
 
 <a name="FS.JournalPage"></a>
 ### func \(\*FS\) JournalPage
@@ -724,7 +724,7 @@ InspectDelta returns a detached view; nil contents mean deletion.
 func (f *FS) JournalPage(sessionID, unitID string, after, limit int) []JournalEntry
 ```
 
-JournalPage returns bounded, content\-free journal entries.
+JournalPage returns bounded, content\-free entries from the persisted prefix, so a caller reads a consistent slice without seeing entries this process has not committed.
 
 <a name="FS.JudgeDelta"></a>
 ### func \(\*FS\) JudgeDelta
@@ -778,7 +778,7 @@ OnJournal registers a handler called for every journal entry appended, in order 
 func (f *FS) Operate(c Caller, op CallerOperation) (result OperationResult, err error)
 ```
 
-Operate applies op through the binding c holds, at the current revision. A gate read records the author's state it read and reports the paths the gate read under an earlier one.
+Operate performs one operation through the binding the caller holds at the current revision, resolving the binding and authorizing the action under the same lock so no caller\-supplied identity can act. A gate read also records the author state it judged.
 
 <a name="FS.OwnershipClaims"></a>
 ### func \(\*FS\) OwnershipClaims
@@ -805,7 +805,7 @@ PendingOrdinaryDeltaIdentities names the identity behind each unresolved ordinar
 func (f *FS) PendingOrdinaryDeltas() int
 ```
 
-PendingOrdinaryDeltas counts unresolved ordinary deltas across the workspace, not just the requesting session or the proposed maintenance scope.
+PendingOrdinaryDeltas counts unresolved ordinary deltas across the workspace, not just the session or scope asking, so a maintenance barrier sees every write it must wait for.
 
 <a name="FS.PrepareDelegation"></a>
 ### func \(\*FS\) PrepareDelegation
@@ -814,7 +814,7 @@ PendingOrdinaryDeltas counts unresolved ordinary deltas across the workspace, no
 func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim bool, admit func() (string, error)) (err error)
 ```
 
-PrepareDelegation validates live claims/authors and issues all gates as one core mutation. Failure restores every binding, including superseded gates. The caller holds the same workspace lock as the admission/history writer.
+PrepareDelegation issues every gate of one delegation as a single core mutation, so a failure restores all bindings, superseded gates included, and leaves no gate for an attempt that never started. The caller holds the same workspace lock as the admission/history writer.
 
 <a name="FS.PrepareMaintenance"></a>
 ### func \(\*FS\) PrepareMaintenance
@@ -832,7 +832,7 @@ PrepareMaintenance reserves the collector scope and independent verifier togethe
 func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error)
 ```
 
-PrepareShell classifies one command for the author binding c holds and prepares its shell files. A caller holding none gets an unbound plan: it may inspect or write VFS\-incompatible generated assets exclusively under OutboxDirName, and cannot otherwise mutate the workspace. Non\-denied plans create scratch; only allowed workspace mutations outside the outbox create a projection. Preparation does not execute the command; a policy denial returns a ShellDeny plan with a nil error. A capturing plan records, under callID, the binding and its staged state, which the import requires unchanged. Identity problems, and store or filesystem errors, propagate.
+PrepareShell reserves the shell files for one command under the author binding c holds, without running it. A caller holding no binding may only touch VFS\-incompatible generated assets under OutboxDirName; a policy denial returns a ShellDeny plan with a nil error. A capturing plan records, under callID, the binding and staged state its import still requires unchanged.
 
 <a name="FS.PreserveInterruptedCycle"></a>
 ### func \(\*FS\) PreserveInterruptedCycle
@@ -850,7 +850,7 @@ PreserveInterruptedCycle records the approved closure before releasing any owner
 func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next AgentID, err error)
 ```
 
-ReassignScope gives the work of an existing author key a new exact scope for the target's next adoption, keeping the staged delta, and hands it to the unit, agent and specialist the request names. A scope that leaves out some of the delta's staged paths hands over only the paths it names, under a new key it returns; the rest stays with its work. Only the added paths are checked for collisions, and the paths that leave it were never written. The verdict, bound to the old revision, is cleared.
+ReassignScope hands the staged work of an existing author key to the unit, agent and specialist the request names, under a new exact scope. Paths left out of that scope stay with the old key, and only added paths are checked for collisions. The verdict, bound to the old revision, is cleared.
 
 <a name="FS.Recover"></a>
 ### func \(\*FS\) Recover
@@ -877,7 +877,7 @@ RecoveryRepair can diagnose an incomplete manifest while ordinary mutations rema
 func (f *FS) ReleaseClaim(session string, key AgentID, inFlight func(Identity) (dispatch string, running bool)) (err error)
 ```
 
-ReleaseClaim frees the paths claim key holds for session's orchestrator. A claim holding staged work is refused, and so is a claim without staged work whose unit inFlight reports still running: release needs the unit's effective termination. inFlight runs under the FS lock with the claim's own identity and returns the running unit's dispatch, which the refusal names.
+ReleaseClaim frees the paths claim key holds for session's orchestrator. A claim holding staged work, or whose unit inFlight still reports running, is refused: release needs effective termination. inFlight runs under the FS lock with the claim's own identity, and the refusal names the running dispatch.
 
 <a name="FS.ReleaseShell"></a>
 ### func \(\*FS\) ReleaseShell
@@ -993,7 +993,7 @@ func (e *FailingVerdictError) Unwrap() error
 <a name="GitPermissionRule"></a>
 ## type GitPermissionRule
 
-GitPermissionRule is one native shell permission over a Git command pattern, where "\*" matches any text.
+GitPermissionRule aliases model.GitPermissionRule for VFS callers.
 
 ```go
 type GitPermissionRule = model.GitPermissionRule
@@ -1006,7 +1006,7 @@ type GitPermissionRule = model.GitPermissionRule
 func GitPermissionRules(role model.RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, in evaluation order for a host where the last matching rule wins. Every role but the orchestrator denies every git command, then allows each read\-only subcommand, and a read\-only subcommand carrying one of its writing options returns to the deny; a form the patterns cannot tell apart from a mutation keeps the deny. The orchestrator allows git and asks only for the actions in orchestratorGatedGit, for an amended commit and for a hard reset \(PR\-VFS\-GIT\-5\); every other Git mutation, a plain local commit included, is its conduct.
+GitPermissionRules delegates to model, which owns the Git policy, so VFS callers read the same rules the native permission set uses.
 
 <a name="Identity"></a>
 ## type Identity
@@ -1064,7 +1064,7 @@ type Identity struct {
 <a name="InvariantSet"></a>
 ## type InvariantSet
 
-InvariantSet is the reference the verification gate judges a staged delta against, in the precedence order PR\-VFS\-CSL\-3 fixes \(user goal and directives, the work unit's contract, the framework's planning artifacts\). An entry is either a memory reference \(see MemoryInvariant\), which pins itself because an entry is immutable and a revision is another entry, or a workspace\-relative path pinned by its content on disk.
+InvariantSet is what the verification gate judges a staged delta against, in the precedence PR\-VFS\-CSL\-3 fixes: user goal and directives, the work unit's contract, then the framework's planning artifacts. An entry is a memory reference, which pins itself because entries are immutable, or a workspace\-relative path pinned by its on\-disk content.
 
 ```go
 type InvariantSet []string
@@ -1169,7 +1169,7 @@ type Operation struct {
 <a name="OperationResult"></a>
 ## type OperationResult
 
-OperationResult returns the merged view content an operation produced.
+OperationResult carries what the operation produced and the revision and delta hash a caller needs for its next call; OutdatedPaths tells a gate which earlier reads the author's change invalidated.
 
 ```go
 type OperationResult struct {
@@ -1185,13 +1185,13 @@ type OperationResult struct {
 <a name="OperationType"></a>
 ## type OperationType
 
-OperationType classifies a VFS journal entry.
+OperationType classifies a journal entry; the set is closed, so a reader can switch on it and a new kind is a visible change to the journal contract.
 
 ```go
 type OperationType string
 ```
 
-<a name="OpRead"></a>Operation types are the closed set of journal entries.
+<a name="OpRead"></a>Operation types are the closed set of journal entries, so every effect the VFS records has one name and no untyped entry reaches the journal.
 
 ```go
 const (
@@ -1306,7 +1306,7 @@ type ShellPlan struct {
 <a name="StagedState"></a>
 ## type StagedState
 
-StagedState names one exact staged state of an author key.
+StagedState names one exact staged state of an author key, so the user's acceptance of a failing verdict covers the revision and delta it was given for and nothing later.
 
 ```go
 type StagedState struct {
@@ -1331,7 +1331,7 @@ type StagedView struct {
 <a name="VerdictSummary"></a>
 ## type VerdictSummary
 
-VerdictSummary is one judge's current verdict as the orchestrator reads it.
+VerdictSummary is one judge's current verdict as the orchestrator reads it; it folds the judge's gates into the agent instance, so the orchestrator sees one current verdict per judge.
 
 ```go
 type VerdictSummary struct {
@@ -1345,7 +1345,7 @@ type VerdictSummary struct {
 <a name="VerificationVerdict"></a>
 ## type VerificationVerdict
 
-VerificationVerdict carries the gate verifier's result.
+VerificationVerdict is one gate's verdict on an exact staged state. It carries the revision, delta hash, invariant set and the author's unit and attempt, so a verdict on other work can never be read as governing the current one.
 
 ```go
 type VerificationVerdict struct {

@@ -29,9 +29,10 @@ var injectedConfigPaths = map[string]bool{
 	opencode.ConfigPath(): true,
 }
 
-// classifyConflict rates a conflict by what install/sync would do with the path kept as-is.
-// Files memory setup recreates and unmergeable JSON are incompatible; paths the operation
-// would not change are unrelated; everything else is uncertain.
+// classifyConflict rates what keeping a conflict means: incompatible when
+// setup would recreate or cannot merge it, unrelated when the operation would
+// not change it, and uncertain otherwise, so the user decides with the
+// consequence stated.
 func classifyConflict(conflict *ConflictEntry, artifact Artifact, entry OwnershipEntry, managed bool, current []byte) {
 	conflict.Affects = capabilityFor(artifact.Path)
 	switch {
@@ -114,7 +115,9 @@ func hashOf(content []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// capabilityFor names the capability a planned path defines, in user terms.
+// capabilityFor names the capability a planned path defines in user terms, so
+// a conflict says which capability is at stake rather than showing only a
+// path.
 func capabilityFor(artifactPath string) string {
 	harness := "OpenCode"
 	switch {

@@ -86,15 +86,16 @@ var version = "dev"
 // runTUI runs the interactive UI so tests can replace it without a terminal.
 var runTUI = tui.Run
 
-// isInteractive checks both streams so the TUI never starts where no one can see it.
-// isTerminal reports whether r is a terminal, so a missing --input on a
-// terminal means the recorded installation, or the recommended setup when none
-// exists, rather than a request to read.
+// isTerminal reports whether r is a terminal. On one, a missing --input means
+// the recorded installation, or the recommended setup when none exists, rather
+// than a request to read.
 var isTerminal = func(r io.Reader) bool {
 	file, ok := r.(*os.File)
 	return ok && term.IsTerminal(file.Fd())
 }
 
+// isInteractive checks both streams so the TUI never starts where no one can
+// see it.
 var isInteractive = func(in io.Reader, out io.Writer) bool {
 	inFile, inOK := in.(*os.File)
 	outFile, outOK := out.(*os.File)

@@ -54,9 +54,9 @@ const (
 )
 
 // FooterActions renders the action row (VDS §3): only the focused button is
-// filled; the others are text.secondary without fill, destructive ones keep
-// danger.fg, and unavailable ones keep the disabled pair even when focused.
-// Unavailable reasons go on their own line under the row, never inside it.
+// filled, destructive buttons keep danger.fg, and unavailable ones keep the
+// disabled pair even when focused. Unavailable reasons go on their own line
+// below.
 func FooterActions(actions []FooterAction, cursor int, focused bool) string {
 	if !focused {
 		cursor = -1

@@ -17,7 +17,7 @@ Package flock takes exclusive advisory file locks with a bounded wait.
 
 ## Constants
 
-<a name="PollInterval"></a>PollInterval is how often a waiting Exclusive retries the lock.
+<a name="PollInterval"></a>PollInterval is how often a waiting Exclusive retries the lock; a short interval keeps the wait responsive without spinning on the lock.
 
 ```go
 const PollInterval = 20 * time.Millisecond

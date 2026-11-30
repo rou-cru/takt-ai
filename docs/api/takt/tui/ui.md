@@ -477,7 +477,7 @@ Fields renders a summary with labels in one secondary column and values aligned 
 func FooterActions(actions []FooterAction, cursor int, focused bool) string
 ```
 
-FooterActions renders the action row \(VDS §3\): only the focused button is filled; the others are text.secondary without fill, destructive ones keep danger.fg, and unavailable ones keep the disabled pair even when focused. Unavailable reasons go on their own line under the row, never inside it.
+FooterActions renders the action row \(VDS §3\): only the focused button is filled, destructive buttons keep danger.fg, and unavailable ones keep the disabled pair even when focused. Unavailable reasons go on their own line below.
 
 <a name="Group"></a>
 ## func Group
@@ -585,7 +585,7 @@ Selector renders one single\-choice field on a screen that holds several: each f
 func SelectorDescribed(items []Item, cursor, chosen int) string
 ```
 
-SelectorDescribed is Selector for a screen that holds one field: the chosen value and the cursor stay visible, and the only description shown is the focused option's, in one fixed slot below the list. The block is as wide as its widest label or description, so moving the cursor never shifts it.
+SelectorDescribed is Selector for a screen holding one field: the chosen value and the cursor stay visible, and only the focused option's description shows, in a fixed slot below the list.
 
 <a name="Shell"></a>
 ## func Shell

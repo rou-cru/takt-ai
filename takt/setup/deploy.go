@@ -37,7 +37,8 @@ import (
 // renameFile swaps staged content into place; tests override it to inject mid-commit failures.
 var renameFile = os.Rename
 
-// Deployment modes make deployed artifacts user-readable and traversable.
+// Deployment modes keep deployed artifacts user-readable and traversable, so
+// the user can inspect and edit what Takt installed.
 const (
 	// ManagedFileMode is the mode used for deployed user-readable artifacts.
 	ManagedFileMode os.FileMode = 0o644
@@ -53,7 +54,9 @@ type Artifact struct {
 	Content []byte
 }
 
-// DeploymentResult reports the normalized paths changed or left untouched.
+// DeploymentResult reports what a deployment changed and what it could not,
+// keeping committed, unapplied, incomplete and retained work apart so no
+// caller reports partial work as full success.
 type DeploymentResult struct {
 	// Changed lists normalized paths written by this deployment.
 	Changed []string `json:"changed"`
@@ -77,7 +80,9 @@ type DeploymentResult struct {
 	BackedUp []Backup `json:"backedUp,omitempty"`
 }
 
-// Backup pairs a replaced path with the copy of its earlier content.
+// Backup pairs a replaced path with the copy of its earlier content, so a
+// replacement is never silent and the caller can name where that content went
+// (PR-INS-18).
 type Backup struct {
 	// Path is the replaced managed path.
 	Path string `json:"path"`
@@ -145,7 +150,8 @@ func deployObserved(ctx context.Context, rootDir string, managedPaths []string, 
 }
 
 // prepareDeployment validates the deployment inputs once and resolves the
-// absolute deployment root.
+// absolute deployment root, so an invalid plan is refused before any file is
+// staged or written.
 func prepareDeployment(rootDir string, managedPaths []string, artifacts []Artifact) (string, []Artifact, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		return "", nil, fmt.Errorf("deployment root is required")
@@ -314,7 +320,9 @@ func (p pendingDeployment) holds(want string, unchanged bool, content []byte) bo
 	}
 }
 
-// changedDuringApply reports a destination edited while the apply ran.
+// changedDuringApply reports a destination edited while the apply ran and
+// names that edit as the reason the installation stopped and rolled back, so
+// the user reviews instead of retrying blindly.
 func changedDuringApply(path string) error {
 	return fmt.Errorf("%q changed while the installation was being applied; the installation was stopped and rolled back, review and apply again", path)
 }
@@ -353,7 +361,9 @@ type deploymentTransaction struct {
 	createdOrder []string
 }
 
-// abort restores installed files and reports the original error with any rollback failure.
+// abort restores installed files and reports the original error together with
+// any rollback failure, so neither the original failure nor a failed rollback
+// is hidden.
 func (tx *deploymentTransaction) abort(err error) error {
 	if rollbackErr := tx.rollback(); rollbackErr != nil {
 		return fmt.Errorf("%w; rollback failed: %v", err, rollbackErr)
@@ -361,7 +371,9 @@ func (tx *deploymentTransaction) abort(err error) error {
 	return err
 }
 
-// commit renames staged files into place in order, stopping early when ctx is cancelled.
+// commit renames staged files into place in order, checking each destination
+// is still what inspection saw and stopping when ctx is cancelled, so an edit
+// made during the commit stops it instead of being overwritten.
 func (tx *deploymentTransaction) commit(ctx context.Context, progress func(DeploymentProgress)) error {
 	for index, file := range tx.files {
 		if err := ctx.Err(); err != nil {
@@ -412,7 +424,9 @@ func (tx *deploymentTransaction) stopCancelled(result DeploymentResult, cause er
 	return result, cause
 }
 
-// rollback restores backups, removes new files, and deletes created directories in reverse order.
+// rollback restores backups and removes new files in reverse order, then
+// deletes the directories the transaction created, so a partial install
+// leaves no trace of itself.
 func (tx *deploymentTransaction) rollback() error {
 	var rollbackErrors []error
 	for index := len(tx.files) - 1; index >= 0; index-- {
@@ -436,8 +450,9 @@ func (tx *deploymentTransaction) rollback() error {
 	return errors.Join(rollbackErrors...)
 }
 
-// restore undoes one installed artifact: existing files get their backup
-// back, brand-new files are removed.
+// restore undoes one installed artifact; whether it restores a backup or
+// removes a new file comes from whether the file existed before, so an
+// overwritten file is never deleted and a created file is never replaced.
 func (file *stagedDeployment) restore() error {
 	if !file.installed {
 		return nil
@@ -448,7 +463,8 @@ func (file *stagedDeployment) restore() error {
 	return file.removeInstalled()
 }
 
-// restoreExisting puts back one overwritten file from backup and syncs its parent.
+// restoreExisting puts back one overwritten file from backup and syncs its
+// parent, so the restored content survives a crash.
 func (file *stagedDeployment) restoreExisting() error {
 	if err := restoreBackup(file); err != nil {
 		return fmt.Errorf("restore managed artifact %q: %w", file.path, err)
@@ -459,7 +475,8 @@ func (file *stagedDeployment) restoreExisting() error {
 	return nil
 }
 
-// removeInstalled deletes one newly installed file and syncs its parent.
+// removeInstalled deletes one newly installed file and syncs its parent; an
+// absent file is already removed, so a retried rollback succeeds.
 func (file *stagedDeployment) removeInstalled() error {
 	if err := os.Remove(file.destination); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -473,7 +490,8 @@ func (file *stagedDeployment) removeInstalled() error {
 	return nil
 }
 
-// cleanupTemps removes staged temp files left by a commit, abort, or cancellation.
+// cleanupTemps removes staged temporary files after a commit, abort or
+// cancellation, so no staged temporary survives the transaction.
 func (tx *deploymentTransaction) cleanupTemps() error {
 	var cleanupErrors []error
 	for _, file := range tx.files {
@@ -505,8 +523,9 @@ func restoreBackup(file *stagedDeployment) error {
 	return nil
 }
 
-// validateArtifactPathConflicts checks whether any artifact path is a parent of another artifact path.
-// It returns an error describing the conflicting paths when a conflict is found.
+// validateArtifactPathConflicts refuses nested artifact paths: a deployment
+// cannot write a file and a directory at the same path, so the plan is
+// rejected before anything lands.
 func validateArtifactPathConflicts(artifacts []Artifact) error {
 	seen := make(map[string]struct{}, len(artifacts))
 	for _, artifact := range artifacts {
@@ -520,8 +539,9 @@ func validateArtifactPathConflicts(artifacts []Artifact) error {
 	return nil
 }
 
-// inspectDeploymentPath checks a deployment path and returns missing ancestors in creation order.
-// Symlinks and non-directory parents are an error.
+// inspectDeploymentPath checks a deployment path and returns the ancestors
+// that do not exist yet in creation order, because a rollback must remove
+// only directories it created; a symlink or non-directory parent is refused.
 func inspectDeploymentPath(root, relativePath string) ([]string, error) {
 	var missing []string
 	current := root
@@ -603,7 +623,9 @@ func validateArtifacts(managed map[string]struct{}, input []Artifact) ([]Artifac
 	return normalized, nil
 }
 
-// stageFile creates a temp file with the given mode and content, removing it when any step fails.
+// stageFile creates a temporary file with the given mode and content in the
+// destination directory, so the later rename stays on one filesystem, and
+// removes it when any step fails.
 func stageFile(directory string, content []byte, mode os.FileMode) (string, error) {
 	return filemerge.StageTempFile(directory, ".takt-setup-*", content, mode)
 }

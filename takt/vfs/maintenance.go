@@ -5,8 +5,9 @@ import (
 	"slices"
 )
 
-// PendingOrdinaryDeltas counts unresolved ordinary deltas across the workspace,
-// not just the requesting session or the proposed maintenance scope.
+// PendingOrdinaryDeltas counts unresolved ordinary deltas across the
+// workspace, not just the session or scope asking, so a maintenance barrier
+// sees every write it must wait for.
 func (f *FS) PendingOrdinaryDeltas() int {
 	return len(f.PendingOrdinaryDeltaIdentities())
 }
@@ -35,7 +36,9 @@ type StagedView struct {
 	Files    map[string]*string `json:"files"`
 }
 
-// InspectDelta returns a detached view; nil contents mean deletion.
+// InspectDelta returns a detached view of key's staged work, with nil
+// contents marking deletions, so a verifier judges the exact candidate
+// without a handle on the live delta.
 func (f *FS) InspectDelta(key AgentID) StagedView {
 	f.mu.RLock()
 	defer f.mu.RUnlock()

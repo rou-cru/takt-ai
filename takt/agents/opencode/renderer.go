@@ -313,10 +313,9 @@ func sensitiveEditDenies() []permissionRule {
 	return rules
 }
 
-// subagentRules keeps a single blanket allow when there is nothing to exclude.
-// Otherwise the blanket allow comes first and the per-id denies follow, because
-// V2 evaluates the array in order and the last match wins. Maintenance cycles
-// are harness-run, never dispatched by the orchestrator as ordinary work.
+// subagentRules allows every subagent except the harness-run maintenance
+// cycles, which the orchestrator never dispatches as ordinary work. The
+// denies follow the blanket allow so the last match wins.
 func subagentRules(maintenance []string) []permissionRule {
 	rules := []permissionRule{{"subagent", allResources, "allow"}}
 	ids := append([]string(nil), maintenance...)
@@ -365,11 +364,10 @@ func skillRules(designed []string, role model.RoleClass, archifyEnabled bool) []
 	return rules
 }
 
-// shellRules merges the Git permission rules and the VFS-CLI guard into one
-// ordered rule list. The broad "git *" deny comes first so the read-only
-// subcommand allows that follow can win as the last match, and the
-// writing-option denies after them catch a read-like form that writes. No specialist drives the VFS CLI
-// directly: its tools inject the harness identity.
+// shellRules orders the Git rules, the VFS-CLI guard and the native-shell gate:
+// the broad "git *" deny precedes its read-only allows, writing-option denies
+// follow, and no specialist drives the VFS CLI directly because its tools inject
+// the harness identity.
 func shellRules(role model.RoleClass, archifyReadOnly bool) []permissionRule {
 	rules := append(gitRules(role), vfsShellRules()...)
 	if role != model.RolePlanningAuthor && role != model.RoleDirectInterlocutor {
@@ -388,15 +386,12 @@ func shellRules(role model.RoleClass, archifyReadOnly bool) []permissionRule {
 	return append(gated, harnessCLIShellDenies()...)
 }
 
-// archifyReadOnlyShellRules lets planning/direct interlocutors run Archify's
-// read-only analysis and scenario guide through the Takt launcher without
-// approval. The launcher owns every analysis output location and refuses
-// baseline changes. These shells run natively, so after the allows, any
-// character the shell rewrites or redirects with asks again: what remains
-// allowed reaches the launcher as written, apart from * and ? globs, which
-// expand only to existing paths. Each pattern is anchored at the start of the
-// command, so the launcher named only as another program's argument, and the
-// upstream CLI run directly, keep the preceding "ask".
+// archifyReadOnlyShellRules lets planning and direct interlocutors run Archify's
+// read-only analysis and guide through the Takt launcher without approval, since
+// the launcher owns its outputs and refuses baseline changes. These shells run
+// natively, so any shell syntax after an allow asks again: only the launcher as
+// written stays allowed, glob characters aside, and anchoring at the command
+// start keeps an argument mention and the upstream CLI under the preceding ask.
 func archifyReadOnlyShellRules() []permissionRule {
 	launcher := "node ~/" + model.ArchifyLauncherRelPath
 	rules := []permissionRule{{"shell", launcher + " guide", "allow"}}
@@ -447,12 +442,9 @@ func vfsPermissionRules(capabilities []model.VFSCapability) []permissionRule {
 	return rules
 }
 
-// gitRules copies model.GitPermissionRules for role into OpenCode's native rule
-// shape, never re-deriving it: every role but the orchestrator (an undeclared
-// one included) denies git except read-only subcommands, and the orchestrator
-// allows git except the PR-VFS-GIT-5 actions it asks the user to approve. GitPermissionRule effects are the
-// native strings and its slice order is the evaluation order for a host
-// where the last matching rule wins, so both are copied exactly.
+// gitRules projects model.GitPermissionRules into OpenCode's native rule shape
+// without re-deriving the policy: an undeclared role keeps the deny, and effects
+// and slice order are copied exactly because the last matching rule wins.
 func gitRules(role model.RoleClass) []permissionRule {
 	projected := model.GitPermissionRules(role)
 	rules := make([]permissionRule, 0, len(projected))

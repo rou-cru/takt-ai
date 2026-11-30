@@ -23,14 +23,16 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 )
 
-// CauseNoFailure denies a contest of work with no recorded terminal failure.
+// CauseNoFailure denies a contest of work with no recorded terminal failure;
+// the cause records why a contest was refused instead of dropping it
+// silently.
 const CauseNoFailure = "control/no-terminal-failure"
 
-// Contest records the contest of a unit attempt that ended without a result,
+// Contest records the contest of an attempt that ended without a result,
 // admitting at most the policy's distinct contests per session, upheld ones
-// included. Judging the contested work is the orchestrator's Verify delegation.
-// A transport duplicate of the same targeted failure returns its recorded
-// disposition without consuming again (PR-HAR-17, PR-HAR-20).
+// included; judging the work belongs to the orchestrator's Verify delegation.
+// A transport duplicate returns its recorded disposition without consuming
+// again (PR-HAR-17, PR-HAR-20).
 func Contest(h *history.History, p AdmissionPolicy, journalRef, event, session, attempt string) error {
 	if event == "" || session == "" {
 		return errors.New("dispatch: contest identity required")

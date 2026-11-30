@@ -45,25 +45,25 @@ Package catalog is the single declarative source of Takt's installable content: 
 
 ## Constants
 
-<a name="AdmissionPolicyRef"></a>AdmissionPolicyRef names the admission rule on every record.
+<a name="AdmissionPolicyRef"></a>AdmissionPolicyRef names the admission rule on every record, so a record names the rule without copying its values.
 
 ```go
 const AdmissionPolicyRef = "harness.admission"
 ```
 
-<a name="BaselinePath"></a>BaselinePath is the shared prompt prefix every agent composes on top of.
+<a name="BaselinePath"></a>BaselinePath is the shared prompt prefix every agent composes on top of; one shared file keeps every agent's prompt starting from the same rules.
 
 ```go
 const BaselinePath = "shared/BASELINE.md"
 ```
 
-<a name="GuidelinesPath"></a>GuidelinesPath is the shared standing guidelines every OpenCode session loads.
+<a name="GuidelinesPath"></a>GuidelinesPath is the shared standing guidelines every OpenCode session loads; one path keeps every session loading the same text.
 
 ```go
 const GuidelinesPath = "shared/GUIDELINES.md"
 ```
 
-<a name="SkillFileName"></a>SkillFileName is the descriptor filename every skill package carries.
+<a name="SkillFileName"></a>SkillFileName is the descriptor filename every skill package carries, so the loader finds a package's descriptor without guessing.
 
 ```go
 const SkillFileName = "SKILL.md"
@@ -71,7 +71,7 @@ const SkillFileName = "SKILL.md"
 
 ## Variables
 
-<a name="AgentGroups"></a>AgentGroups lists every group in presentation order.
+<a name="AgentGroups"></a>AgentGroups lists every group in presentation order, so listings show agents in that order and a group outside it is refused.
 
 ```go
 var AgentGroups = []AgentGroup{"orchestrator", "planning", "building", "testing", "review"}
@@ -111,7 +111,7 @@ LoadNativeContent returns specialist prose keyed by instance ID for joining with
 func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
 ```
 
-ResolvePolicyPlaceholders replaces each \{\{policy.\<name\>\}\} marker in catalog prose with the admission policy's value. A marker left unresolved is an error: unresolved prose would hand an agent a limit that does not exist.
+ResolvePolicyPlaceholders replaces each \{\{policy.\<name\>\}\} marker in catalog prose with the admission policy's value. An unresolved marker is an error, because prose carrying a missing limit would hand an agent a rule that does not exist.
 
 <a name="SelectableOrder"></a>
 ## func SelectableOrder
@@ -209,7 +209,7 @@ type AgentDefinition struct {
 func (a AgentDefinition) ComposeText(fsys fs.FS) (string, error)
 ```
 
-ComposeText joins this agent's context files \(see ContextPaths\) into one flat prompt body.
+ComposeText joins this agent's context files \(see ContextPaths\) into one flat prompt body; the fixed order is the composition contract, so an adapter never assembles a prompt differently.
 
 <a name="AgentDefinition.ContextPaths"></a>
 ### func \(AgentDefinition\) ContextPaths
@@ -232,7 +232,7 @@ VFSCapabilities returns the grants declared for this exact instance ID. The bool
 <a name="AgentGroup"></a>
 ## type AgentGroup
 
-AgentGroup is the logical block an agent is listed under.
+AgentGroup is the logical block an agent is listed under, so a listing shows the agent where its work belongs rather than where its directory sorts.
 
 ```go
 type AgentGroup string
@@ -241,7 +241,7 @@ type AgentGroup string
 <a name="Capabilities"></a>
 ## type Capabilities
 
-Capabilities is the versioned install manifest installers reconcile user selections against.
+Capabilities is the versioned install manifest installers reconcile user selections against; the version lets an installer refuse a manifest it does not understand instead of guessing.
 
 ```go
 type Capabilities struct {
@@ -277,7 +277,7 @@ type Capability struct {
 <a name="Catalog"></a>
 ## type Catalog
 
-Catalog is the validated declarative content Takt deploys: agent definitions, skill packages, and free files shared across agents.
+Catalog is the validated declarative content Takt deploys: agent definitions, skill packages, and free files shared across agents. Everything deployable comes from here, so no installer invents content of its own.
 
 ```go
 type Catalog struct {
@@ -306,7 +306,7 @@ LoadFS validates the entire package before any deployment can be planned; skill 
 func LoadPackages() (Catalog, error)
 ```
 
-LoadPackages loads and validates the embedded declarative catalog.
+LoadPackages loads and validates the embedded declarative catalog, so the binary validates exactly the content it ships.
 
 <a name="Catalog.ActiveAgentSkills"></a>
 ### func \(Catalog\) ActiveAgentSkills
@@ -333,12 +333,12 @@ SkillComponent returns the optional component owning skillID, or empty for core 
 func (c Catalog) VFSAuthors() []string
 ```
 
-VFSAuthors lists, sorted, every instance granted VFS writes: the authors whose native inspections reserve their read scope.
+VFSAuthors lists, sorted, every instance granted VFS writes: the authors whose native inspections reserve their read scope. Sorting keeps the list stable, so two runs over the same catalog reserve the same scopes.
 
 <a name="ContextFiles"></a>
 ## type ContextFiles
 
-ContextFiles names the agent context markdown files one agent definition references.
+ContextFiles names the agent context markdown files one agent definition references; keeping names instead of bodies lets composition read the files the package actually ships.
 
 ```go
 type ContextFiles struct {
@@ -365,7 +365,7 @@ type NativeSubAgentContent struct {
 <a name="PackageFile"></a>
 ## type PackageFile
 
-PackageFile preserves binary bytes and an explicit deployment mode.
+PackageFile preserves binary bytes and an explicit deployment mode; carrying both means deployment writes exactly what the catalog authored, executables included.
 
 ```go
 type PackageFile struct {
@@ -411,7 +411,7 @@ ReconcileSelection reconciles a selection against the embedded manifest for call
 <a name="SkillPackage"></a>
 ## type SkillPackage
 
-SkillPackage is one validated skill: its package ID, optional component owner, and deployed files.
+SkillPackage is one validated skill: its package ID, optional component owner, and deployed files. The package is the unit installation deploys, so its files and owner travel together.
 
 ```go
 type SkillPackage struct {

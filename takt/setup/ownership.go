@@ -32,7 +32,9 @@ import (
 // OwnershipManifestVersion is the schema this build writes; other versions are never misread.
 const OwnershipManifestVersion = 1
 
-// OwnershipManifestFilename records every file Takt manages with hashes, takeover state, and owners.
+// OwnershipManifestFilename is where Takt records every file it manages,
+// which is what sync and uninstall read to decide what to preserve, restore
+// or remove.
 const OwnershipManifestFilename = ".takt-manifest.json"
 
 // OwnershipTarget names a deployment target that owns managed files.
@@ -47,7 +49,8 @@ const (
 	TargetSkills OwnershipTarget = "skills"
 )
 
-// ownershipTargets is the set of identifiers Uninstall and ownership accept.
+// ownershipTargets is the set of identifiers Uninstall and ownership accept,
+// so an unknown target is refused instead of silently uninstalling nothing.
 var ownershipTargets = map[OwnershipTarget]bool{
 	TargetOpenCode: true,
 	TargetSkills:   true,
@@ -62,8 +65,9 @@ func OwnershipTargetFor(id string) (OwnershipTarget, error) {
 	return "", fmt.Errorf("unsupported target %q", id)
 }
 
-// OwnershipEntry records one managed file: its current digest, takeover
-// history, mode, and owners.
+// OwnershipEntry records one managed file with the digest Takt wrote, what it
+// overwrote, and who owns it, so sync and uninstall can tell an untouched
+// file from an edited one and restore a takeover.
 type OwnershipEntry struct {
 	// Path is the slash-relative managed path under the deployment root.
 	Path string `json:"path"`
@@ -178,8 +182,9 @@ func (m *OwnershipManifest) Save(rootDir string) error {
 	return saveRecord(rootDir, OwnershipManifestFilename, "ownership manifest", m)
 }
 
-// LoadOwnershipManifest reads and validates the manifest from rootDir.
-// A missing file, malformed JSON, or foreign version is an error callers handle distinctly.
+// LoadOwnershipManifest reads and validates the manifest: a foreign version,
+// malformed JSON, or an entry path that escapes the deployment root is an
+// error, so later phases never act on paths outside root.
 func LoadOwnershipManifest(rootDir string) (*OwnershipManifest, error) {
 	raw, err := os.ReadFile(filepath.Join(rootDir, OwnershipManifestFilename))
 	if err != nil {
@@ -261,7 +266,8 @@ func verifyNoSymlinkEscape(joined, rootReal string) error {
 	}
 }
 
-// isWithin reports whether path is the same as or nested beneath root.
+// isWithin reports whether path is the same as or nested beneath root, so a
+// resolved ancestor outside the root is caught before a join trusts it.
 func isWithin(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
@@ -282,8 +288,9 @@ const (
 	managedNotRegular
 )
 
-// managedFileState classifies destination against entry's installed digest
-// and returns the current bytes of a regular file.
+// managedFileState classifies a destination against the digest Takt installed
+// and returns a regular file's bytes; an unknown installed digest is never
+// treated as equality, so an unverifiable file counts as changed.
 func managedFileState(destination string, entry OwnershipEntry) (managedState, []byte, error) {
 	info, err := os.Lstat(destination)
 	if errors.Is(err, os.ErrNotExist) {

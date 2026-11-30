@@ -56,7 +56,7 @@ BuildSkillPlan creates a TargetPlan for deploying active skills to the .opencode
 <a name="SkillDefinition"></a>
 ## type SkillDefinition
 
-SkillDefinition holds the raw content of a skill loaded from the catalog.
+SkillDefinition carries one skill file's bytes from the catalog to deployment, with the name and relative filename its deployment path needs.
 
 ```go
 type SkillDefinition struct {

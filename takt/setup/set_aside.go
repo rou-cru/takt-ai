@@ -54,8 +54,9 @@ func SetAside(root, rel string) (SetAsideEntry, error) {
 	return entry, nil
 }
 
-// Restore removes whatever now occupies the set-aside path, such as a partial
-// replacement, and renames the copy back into place.
+// Restore removes whatever now occupies the path, such as a partial
+// replacement, and renames the set-aside copy back, so a failed install
+// leaves the user's original content in place.
 func (entry SetAsideEntry) Restore() error {
 	source := filepath.Join(entry.root, filepath.FromSlash(entry.path))
 	if err := os.RemoveAll(source); err != nil {
@@ -67,7 +68,8 @@ func (entry SetAsideEntry) Restore() error {
 	return syncDir(filepath.Dir(source))
 }
 
-// Backup reports the set-aside path with the copy that holds its content.
+// Backup reports the set-aside path with the copy that holds its content, so
+// a result never hides that a file was moved.
 func (entry SetAsideEntry) Backup() Backup {
 	return Backup{Path: entry.path, Copy: entry.copy}
 }

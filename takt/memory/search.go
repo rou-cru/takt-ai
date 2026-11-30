@@ -13,16 +13,20 @@ import (
 	"github.com/rou-cru/takt-ai/takt/memory/embed"
 )
 
-// Search modes.
+// Search modes. Lexical matches the full-text index and always works; semantic
+// matches vectors and needs the loaded model.
 const (
 	ModeLexical  = "lexical"
 	ModeSemantic = "semantic"
 )
 
-// dateLayout is how hit and read lines show an entry's date.
+// dateLayout is the one date format of hit and read lines, so both outputs
+// agree.
 const dateLayout = "2006-01-02"
 
-// Kinds of full-text index and of candidate set: the current set, and the superseded history.
+// Kinds of full-text index and of candidate set: the current set a caller gets
+// by default, and the superseded history only when asked for, so retired
+// guidance never ranks with current guidance.
 const (
 	kindCurrent    = "current"
 	kindSuperseded = "superseded"
@@ -39,7 +43,9 @@ type SearchArgs struct {
 	AllWorkspaces  bool   `json:"all_workspaces,omitempty" jsonschema:"With workspace scope, search every workspace instead of the active one."`
 }
 
-// Hit is one search result.
+// Hit is one search result, carrying the metadata a caller needs to choose an
+// entry without reading it; SupersededBy points a retired entry at its
+// current version.
 type Hit struct {
 	ID        int64
 	Nature    string
@@ -68,7 +74,8 @@ type candidate struct {
 
 func formatDate(ms int64) string { return time.UnixMilli(ms).UTC().Format(dateLayout) }
 
-// terms splits a query into the words the full-text index would tokenize it into.
+// terms splits a query into the words the full-text index tokenizes it into,
+// so an FTS5 operator a caller types is matched as a word.
 func terms(query string) []string {
 	return strings.FieldsFunc(query, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
@@ -99,10 +106,11 @@ func validateSearch(a SearchArgs) error {
 	return nil
 }
 
-// Search finds entries as the identity. Scope and applicability select the full-text
-// indexes or candidate sets before any ranking and before any body is read (MEM-RET-6); results are
-// ordered by relevance, the higher sequence first on equal scores (MEM-AUT-5). Semantic mode needs
-// the loaded model and is refused naming lexical mode when model is nil. Every refusal is a *RefusalError.
+// Search ranks the entries visible to the identity, with scope and
+// applicability selecting the candidate set before any ranking or body read
+// (MEM-RET-6) and ties broken by higher sequence (MEM-AUT-5). Semantic mode
+// requires the loaded model; without it the refusal names lexical mode. Every
+// refusal is a *RefusalError.
 func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *embed.Model) (SearchResult, error) {
 	if err := validateSearch(a); err != nil {
 		return SearchResult{}, err
@@ -224,7 +232,8 @@ func scanCandidates(rows *sql.Rows, err error) (out []candidate, scanErr error) 
 	return out, rows.Err()
 }
 
-// lexicalCandidates ranks one full-text index by BM25 (higher score is better).
+// lexicalCandidates ranks one full-text index by BM25 and negates it, so a
+// higher score is better and a tie falls to the newer entry.
 func lexicalCandidates(ctx context.Context, tx *sql.Tx, partition int64, kind, match string, limit int) ([]candidate, error) {
 	table := fmt.Sprintf("fts_%s_%d", kind, partition)
 	q := fmt.Sprintf(`SELECT rowid, -bm25(%[1]s) AS score FROM %[1]s WHERE %[1]s MATCH ? ORDER BY score DESC, rowid DESC LIMIT ?`, table)
@@ -232,7 +241,9 @@ func lexicalCandidates(ctx context.Context, tx *sql.Tx, partition int64, kind, m
 	return scanCandidates(rows, err)
 }
 
-// candidateSource is the set of entry IDs of a partition's current set or its superseded history.
+// candidateSource names the entry IDs of a partition's current set or its
+// superseded history, so semantic ranking and coverage count the same set the
+// lexical index holds.
 func candidateSource(kind string, partition int64) string {
 	if kind == kindCurrent {
 		return fmt.Sprintf(`SELECT entry_id AS id FROM current WHERE partition_id = %d`, partition)
@@ -252,7 +263,9 @@ func semanticCandidates(ctx context.Context, tx *sql.Tx, partition int64, kind s
 	return scanCandidates(rows, err)
 }
 
-// countUncovered counts the candidate entries with no chunk of the model (MEM-RET-9).
+// countUncovered counts the candidate entries with no chunk of the model, so
+// semantic mode can report what it cannot rank and point to lexical
+// (MEM-RET-9).
 func countUncovered(ctx context.Context, tx *sql.Tx, partition int64, kind string) (int64, error) {
 	q := fmt.Sprintf(`SELECT COUNT(*) FROM (%s) s JOIN entries e ON e.id = s.id
 		WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.entry_id = e.id AND c.model_identity = ?)`, candidateSource(kind, partition))

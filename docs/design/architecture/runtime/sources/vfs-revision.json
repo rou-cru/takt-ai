@@ -7,7 +7,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "git@github.com:rou-cru/takt-ai.git",
-      "revision": "558e51674a18d0fc3dbc0d319449e15af482130b",
+      "revision": "5c3214a8f676a86dd7f94c949b008f0f9c018f87",
       "link_mode": "local-only"
     }
   },
@@ -26,8 +26,8 @@
       "sources": [
         {
           "path": "takt/vfs/claims.go",
-          "line": 34,
-          "end_line": 94
+          "line": 33,
+          "end_line": 93
         }
       ]
     },
@@ -39,8 +39,8 @@
       "sources": [
         {
           "path": "takt/vfs/claims.go",
-          "line": 62,
-          "end_line": 93
+          "line": 61,
+          "end_line": 92
         }
       ]
     },
@@ -52,8 +52,8 @@
       "sources": [
         {
           "path": "takt/vfs/bindings.go",
-          "line": 127,
-          "end_line": 153
+          "line": 126,
+          "end_line": 152
         }
       ]
     },
@@ -65,8 +65,8 @@
       "sources": [
         {
           "path": "takt/vfs/vfs.go",
-          "line": 345,
-          "end_line": 395
+          "line": 349,
+          "end_line": 399
         }
       ]
     },
@@ -78,8 +78,8 @@
       "sources": [
         {
           "path": "takt/vfs/verdict.go",
-          "line": 67,
-          "end_line": 125
+          "line": 66,
+          "end_line": 124
         }
       ]
     },
@@ -109,8 +109,8 @@
         },
         {
           "path": "takt/vfs/verdict.go",
-          "line": 143,
-          "end_line": 167
+          "line": 142,
+          "end_line": 166
         }
       ]
     },
@@ -122,8 +122,8 @@
       "sources": [
         {
           "path": "takt/vfs/verdict.go",
-          "line": 67,
-          "end_line": 125
+          "line": 66,
+          "end_line": 124
         }
       ]
     },
@@ -184,8 +184,8 @@
       "sources": [
         {
           "path": "takt/vfs/vfs.go",
-          "line": 443,
-          "end_line": 470
+          "line": 449,
+          "end_line": 476
         }
       ]
     }

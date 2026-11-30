@@ -266,10 +266,9 @@ func indent(block string, width int) string {
 	return pad + strings.ReplaceAll(block, "\n", "\n"+pad)
 }
 
-// paint sizes the block to the terminal: every line is truncated to width
-// and padded with spaces, and short blocks grow to height. Color is never
-// injected here: the controller paints the owned backgrounds through the
-// declarative view fields, so Content stays geometry plus content styling.
+// paint sizes the block to the terminal by truncating and padding to width
+// and height. It adds no color: the controller paints owned backgrounds
+// through the declarative view fields.
 func paint(block string, width, height int) string {
 	lines := strings.Split(block, "\n")
 	for len(lines) < height {

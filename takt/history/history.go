@@ -28,8 +28,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// History storage lives in the private state directory; FirstAttempt is the
-// attempt identity of a work unit's first attempt.
+// History storage lives in the private state directory and FirstAttempt names
+// a unit's first attempt, so history stays outside the workspace and an
+// attempt always has one baseline.
 const (
 	// historyFile lives in the same private state directory as the VFS store:
 	// the execution history is not hot telemetry (PR-DAG-REP-2).
@@ -53,7 +54,9 @@ const schema = `PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;
 // the entry records, never who physically appended it.
 type Author string
 
-// Authors are the closed set of semantic authors (PR-DAG-REP-5).
+// Authors are the closed set of semantic authors; every kind names exactly
+// one, so an entry states whose act it records rather than who appended it
+// (PR-DAG-REP-5).
 const (
 	// AuthorOrchestrator authors commitment, dispatch, revision and consolidation.
 	AuthorOrchestrator Author = "orchestrator"
@@ -80,7 +83,8 @@ const (
 // facts, never dispatch eligibility.
 type Kind string
 
-// Kinds are the closed set of recorded acts.
+// Kinds are the closed set of recorded acts; each describes a lifecycle fact
+// and carries no authority, so no kind ever grants dispatch eligibility.
 const (
 	// KindPlanned declares committed work that has not been admitted.
 	KindPlanned Kind = "planned"
@@ -391,7 +395,8 @@ func Open(stateDir string) (*History, error) {
 }
 
 // StateDir is the private state directory of a workspace, shared by the VFS
-// store and the execution history, located outside the workspace tree.
+// store and the execution history and located outside the workspace tree, so
+// one private directory holds both and none of it lands in the repository.
 func StateDir(workspace string) (string, error) {
 	root, err := model.WorkspaceStateRoot(workspace)
 	if err != nil {
@@ -437,8 +442,8 @@ func ReadEntries(stateDir string) (_ []Entry, err error) {
 	return h.entries, nil
 }
 
-// MaxPageSize bounds the entries one page of the recorded order holds; the VFS
-// journal pages by the same bound.
+// MaxPageSize bounds the entries one page of the recorded order holds, and
+// the VFS journal pages by the same bound, so both readers cap a page alike.
 const MaxPageSize = 500
 
 // ReadPage pages the recorded order read-only, oldest first: entries after the
@@ -461,10 +466,13 @@ func ReadPage(stateDir, sessionID, unitID string, after, limit int) ([]Entry, er
 	return page, nil
 }
 
-// Close releases the store handle.
+// Close releases the store handle, so the owner that opened the private store
+// is the one that closes it.
 func (h *History) Close() error { return h.db.Close() }
 
-// replay reads the whole recorded order, rejecting a gap or a short read.
+// replay reads the whole recorded order and rejects a gap or an undecodable
+// entry, so a damaged record is reported rather than silently truncated into
+// a shorter history.
 func (h *History) replay() (err error) {
 	rows, err := h.db.Query("SELECT data FROM history ORDER BY seq")
 	if err != nil {
@@ -488,10 +496,14 @@ func (h *History) replay() (err error) {
 	return rows.Err()
 }
 
-// Entries returns the recorded prefix in its total order.
+// Entries returns the recorded prefix in its total order; every projection is
+// derived from that prefix, so callers read the same sequence the store
+// recorded.
 func (h *History) Entries() []Entry { return h.entries }
 
-// Project derives the current projection from the whole recorded prefix.
+// Project derives the current projection from the whole recorded prefix; it
+// reads no clock or external state, so the same prefix always yields the same
+// projection.
 func (h *History) Project() Projection { return Project(h.entries) }
 
 // Append assigns the next position and durably records the entry. A rejected
@@ -500,8 +512,9 @@ func (h *History) Append(e Entry) error {
 	return h.AppendBatch([]Entry{e})
 }
 
-// AppendBatch makes a declaration and all of its plan effects indivisible.
-// Validation or persistence failure leaves both the store and replay unchanged.
+// AppendBatch makes a declaration and all of its plan effects indivisible, so
+// either every entry lands or none does; validation or persistence failure
+// leaves both the store and replay unchanged.
 func (h *History) AppendBatch(entries []Entry) (err error) {
 	entries = slices.Clone(entries)
 	raws := make([][]byte, len(entries))

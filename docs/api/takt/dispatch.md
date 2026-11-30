@@ -60,13 +60,13 @@ Package dispatch is the generic admission and lifecycle protocol for any unit of
 
 ## Constants
 
-<a name="AdmissionPolicyRef"></a>AdmissionPolicyRef names the admission rule on every record.
+<a name="AdmissionPolicyRef"></a>AdmissionPolicyRef names the admission rule on every record, so an admission can always be traced to the policy that decided it.
 
 ```go
 const AdmissionPolicyRef = catalog.AdmissionPolicyRef
 ```
 
-<a name="CauseNoFailure"></a>CauseNoFailure denies a contest of work with no recorded terminal failure.
+<a name="CauseNoFailure"></a>CauseNoFailure denies a contest of work with no recorded terminal failure; the cause records why a contest was refused instead of dropping it silently.
 
 ```go
 const CauseNoFailure = "control/no-terminal-failure"
@@ -78,13 +78,13 @@ const CauseNoFailure = "control/no-terminal-failure"
 const CauseRepetition = "control/unit-in-flight"
 ```
 
-<a name="CauseUnitName"></a>CauseUnitName denies admitting a new unit whose name breaks the unit\-name contract \(PR\-DAG\-REP\-8\).
+<a name="CauseUnitName"></a>CauseUnitName denies admitting a new unit whose name breaks the unit\-name contract \(PR\-DAG\-REP\-8\); the distinct cause lets a caller tell a malformed name from a policy bound.
 
 ```go
 const CauseUnitName = "control/unit-name"
 ```
 
-<a name="CauseWithdrawn"></a>CauseWithdrawn denies delegating a unit its plan withdrew.
+<a name="CauseWithdrawn"></a>CauseWithdrawn denies delegating a unit its plan withdrew; the distinct cause keeps that refusal legible in history instead of reading as a repetition.
 
 ```go
 const CauseWithdrawn = "control/unit-withdrawn"
@@ -148,7 +148,7 @@ Commit records a plan commitment: the units it covers become planned, so a later
 func Contest(h *history.History, p AdmissionPolicy, journalRef, event, session, attempt string) error
 ```
 
-Contest records the contest of a unit attempt that ended without a result, admitting at most the policy's distinct contests per session, upheld ones included. Judging the contested work is the orchestrator's Verify delegation. A transport duplicate of the same targeted failure returns its recorded disposition without consuming again \(PR\-HAR\-17, PR\-HAR\-20\).
+Contest records the contest of an attempt that ended without a result, admitting at most the policy's distinct contests per session, upheld ones included; judging the work belongs to the orchestrator's Verify delegation. A transport duplicate returns its recorded disposition without consuming again \(PR\-HAR\-17, PR\-HAR\-20\).
 
 <a name="CurrentAgent"></a>
 ## func CurrentAgent
@@ -157,7 +157,7 @@ Contest records the contest of a unit attempt that ended without a result, admit
 func CurrentAgent(h *history.History, root string) string
 ```
 
-CurrentAgent returns the specialist holding root's interlocutor role, read from its owner; empty when no switch is active.
+CurrentAgent returns the specialist holding root's interlocutor role, read from its owner; empty when no switch is active, so the answer can never come from a cached holder.
 
 <a name="CurrentAttempt"></a>
 ## func CurrentAttempt
@@ -175,7 +175,7 @@ CurrentAttempt is the attempt a lifecycle fact belongs to: the one session's uni
 func CurrentHolder(h *history.History, root string) string
 ```
 
-CurrentHolder returns the session holding root's interlocutor role, read from its owner; empty when no switch is active.
+CurrentHolder returns the session holding root's interlocutor role, read from its owner; empty when no switch is active, so the answer can never come from a cached holder.
 
 <a name="Declare"></a>
 ## func Declare
@@ -202,7 +202,7 @@ DeclareRecovery admits bounded recovery of an objective. Consecutive failed reco
 func DeliveryRefusal(cause error, retry string) error
 ```
 
-DeliveryRefusal words a refused delivery: the cause and the continuation that makes a delivery valid \(PR\-HAR\-24\). retry is the call that delivers.
+DeliveryRefusal words a refused delivery: the cause and the continuation that makes a delivery valid \(PR\-HAR\-24\). Naming the call keeps the refusal actionable, so a refused delivery is corrected rather than abandoned.
 
 <a name="Except"></a>
 ## func Except
@@ -211,7 +211,7 @@ DeliveryRefusal words a refused delivery: the cause and the continuation that ma
 func Except(h *history.History, journalRef, event, session, bound, objective string, allowance int) error
 ```
 
-Except records a scoped user exception before it enables further work: the bound, the scope and a finite additional allowance \(consumption already recorded stands, PR\-HAR\-22\). An exception that could enable nothing is refused with the one that would. event only labels the record, defaulting to the objective or the bound when there is none.
+Except records a scoped user exception before it enables further work: the bound, the scope and a finite allowance, since consumption already recorded stands \(PR\-HAR\-22\). An exception that could enable nothing is refused with the one that would; event only labels the record, defaulting to the objective or the bound.
 
 <a name="Finish"></a>
 ## func Finish
@@ -220,7 +220,7 @@ Except records a scoped user exception before it enables further work: the bound
 func Finish(h *history.History, journalRef, event, session string) error
 ```
 
-Finish records the observed effective termination of a dispatched unit, releasing its reserved slot. Cancellation\-pending or uncertain execution ends without a work result, so its outcome is interrupted \(PR\-DAG\-TMP\-1\). A completed finish whose attempt has no evaluated result is recorded in the same batch as unverified delivery, never as accepted work \(PR\-DAG\-TMP\-9\).
+Finish records the observed effective termination of a dispatched unit and releases its slot. Execution that was cancellation\-pending or uncertain ends interrupted \(PR\-DAG\-TMP\-1\), and a completed finish with no evaluated result is recorded as unverified delivery, never accepted work \(PR\-DAG\-TMP\-9\).
 
 <a name="FinishActivity"></a>
 ## func FinishActivity
@@ -274,7 +274,7 @@ Reconcile establishes what an uncertain launch did: execution observed running, 
 func Record(h *history.History, journalRef, event, session string, kind history.Kind) error
 ```
 
-Record appends an observed lifecycle fact or an orchestrator declaration that consumes no budget and needs no disposition: launch, uncertainty, suspension, a cancellation request, a withdrawal, a stop declaration, an escalation.
+Record appends an observed lifecycle fact or an orchestrator declaration that consumes no budget and needs no disposition: launch, uncertainty, suspension, a cancellation request, a withdrawal, a stop declaration, an escalation. It is the one path for facts that only need recording.
 
 <a name="ResolvePolicyPlaceholders"></a>
 ## func ResolvePolicyPlaceholders
@@ -283,7 +283,7 @@ Record appends an observed lifecycle fact or an orchestrator declaration that co
 func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
 ```
 
-ResolvePolicyPlaceholders replaces each \{\{policy.\<name\>\}\} marker in catalog prose with the admission policy's value. A marker left unresolved is an error: unresolved prose would hand an agent a limit that does not exist.
+ResolvePolicyPlaceholders delegates to catalog.ResolvePolicyPlaceholders, so the marker contract has one owner and dispatch adds no second parser.
 
 <a name="Restore"></a>
 ## func Restore
@@ -301,7 +301,7 @@ Restore confirms restoration of an abandoned recovery scope's virtual state: it 
 func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error
 ```
 
-Revise records a plan revision against its expected prior valid version \(PR\-DAG\-MUT\-6\). A valid revision is classified strategic or tactical by comparing the old and new plans \(PR\-DAG\-MUT\-4\) and applies as a whole; an invalid one is rejected with its reason recorded, touching no per\-unit state, so the last valid plan is untouched by construction.
+Revise records a plan revision against its expected prior valid version \(PR\-DAG\-MUT\-6\). A valid one is classified strategic or tactical by comparing the old and new plans \(PR\-DAG\-MUT\-4\) and applies whole; an invalid one records its reason and touches no per\-unit state.
 
 <a name="SeatEntry"></a>
 ## func SeatEntry
@@ -310,7 +310,7 @@ Revise records a plan revision against its expected prior valid version \(PR\-DA
 func SeatEntry(root, unit, attempt string, s Seat) history.Entry
 ```
 
-SeatEntry is the execution\-history record of an admitted restoration.
+SeatEntry is the execution\-history record of an admitted restoration; building it in one place keeps every restoration carrying the facts the projection reads.
 
 <a name="StartActivity"></a>
 ## func StartActivity
@@ -319,7 +319,7 @@ SeatEntry is the execution\-history record of an admitted restoration.
 func StartActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, owner string) error
 ```
 
-StartActivity records non\-work\-unit orchestrator activity. Activity identity stays in ActivityID, never in WorkUnitID; delegated work continues to use Admit and the ordinary unit lifecycle. owner is the harness instance that captures it, so another instance can tell once that capture is lost; empty when the activity has no capturing instance. Another instance that starts the activity again takes over its capture.
+StartActivity records non\-work\-unit orchestrator activity. Its identity lives in ActivityID, never WorkUnitID, because delegated work keeps the ordinary unit lifecycle. owner names the capturing harness instance so a takeover is visible; empty when none captures.
 
 <a name="SubstituteIdentity"></a>
 ## func SubstituteIdentity
@@ -328,7 +328,7 @@ StartActivity records non\-work\-unit orchestrator activity. Activity identity s
 func SubstituteIdentity(agent string) ([]string, error)
 ```
 
-SubstituteIdentity returns the installed PERSONA and SOUL texts of agent's instance: what a substitute's composed prompt leaves out.
+SubstituteIdentity returns the installed PERSONA and SOUL texts of agent's instance, so a substitute's composed prompt can omit the specialist identity it stands in for.
 
 <a name="Switch"></a>
 ## func Switch
@@ -337,7 +337,7 @@ SubstituteIdentity returns the installed PERSONA and SOUL texts of agent's insta
 func Switch(h *history.History, journalRef, root, childSession, targetAgent string, bind func() error) error
 ```
 
-Switch registers a new temporary interlocutor\-stack holder for root. Only a targetAgent whose catalog role resolves to model.RoleDirectInterlocutor is eligible \(IR\-1\); a root with an active holder refuses a second one \(IR\-19: no chaining\). A refused switch is recorded as a denial and never calls bind; bind runs once the checks pass, and its failure fails the switch and records nothing.
+Switch registers a new temporary interlocutor\-stack holder for root. Only a targetAgent resolving to model.RoleDirectInterlocutor is eligible \(IR\-1\), and a root with an active holder refuses a second one \(IR\-19: no chaining\). A refusal is recorded and never calls bind; once the checks pass, a failing bind fails the switch and records nothing.
 
 <a name="UncertainFlight"></a>
 ## func UncertainFlight
@@ -364,7 +364,7 @@ ValidateDelivery checks the entry IDs a session delivers: written by that exact 
 func ValidateHandoff(ctx context.Context, h *history.History, check MemoryCheck, root, callerSession string, outcome HandoffOutcome) error
 ```
 
-ValidateHandoff is the check a handoff passes before it is recorded, and before the user is asked \(PR\-HAR\-23\): only the holder may hand off; a result is within its enumeration and every extra artifact is a resolvable reference \(PR\-HAR\-25\); a completed result delivers valid IDs; an early close with no result passes without a placeholder, and any IDs it declares are still validated \(PR\-HAR\-24\).
+ValidateHandoff runs the checks a handoff must pass before it is recorded and the user asked \(PR\-HAR\-23\): only the holder hands off; a result lies within its enumeration and every extra artifact resolves \(PR\-HAR\-25\); a completed result carries valid IDs, while an early close needs none but still has its declared IDs checked \(PR\-HAR\-24\).
 
 <a name="ValidateSeat"></a>
 ## func ValidateSeat
@@ -396,7 +396,7 @@ Withdraw revokes still\-planned work. Admitted work's contract and prerequisites
 <a name="AdmissionPolicy"></a>
 ## type AdmissionPolicy
 
-AdmissionPolicy holds the ceiling and the session budgets so every fixed value is canonical policy data rather than a literal in an execution path \(PR\-HAR\-16, PR\-HAR\-19..22, PR\-HAR\-29\).
+AdmissionPolicy aliases catalog.AdmissionPolicy, which owns the policy data and its rationale.
 
 ```go
 type AdmissionPolicy = catalog.AdmissionPolicy
@@ -446,7 +446,7 @@ type Envelope struct {
 func BuildAbortEnvelope(h *history.History, journalRef, root, childSession, reason, origin string) (Envelope, string, error)
 ```
 
-BuildAbortEnvelope ends the temporary holder's turn \(IR\-24\) and synthesizes its envelope: no negotiated result, the abort's evidence as additional context, and no memory entries. It also returns the aborted session.
+BuildAbortEnvelope ends the temporary holder's turn \(IR\-24\) and synthesizes its envelope: no negotiated result, the abort's evidence as additional context, and no memory entries. Synthesizing it here keeps an abort's wire shape identical to a negotiated handoff's. It also returns the aborted session.
 
 <a name="BuildHandoffEnvelope"></a>
 ### func BuildHandoffEnvelope
@@ -474,7 +474,7 @@ type HandoffOutcome struct {
 <a name="MemoryCheck"></a>
 ## type MemoryCheck
 
-MemoryCheck validates entry IDs against a rule through the memory service's one validator.
+MemoryCheck validates entry IDs against a rule through the memory service's one validator; the function shape is the seam that keeps delivery validation on that single validator.
 
 ```go
 type MemoryCheck func(ctx context.Context, ids []int64, rule memory.Rule) (memory.DescribeResult, error)

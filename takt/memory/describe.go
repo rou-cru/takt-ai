@@ -6,7 +6,8 @@ import (
 	"errors"
 )
 
-// DescribedRelation is the entry at the other end of a relation and its kind.
+// DescribedRelation names the entry at the other end of a relation and its
+// kind, so a caller can follow a chain without reading either entry.
 type DescribedRelation struct {
 	Entry int64  `json:"entry"`
 	Kind  string `json:"kind"`
@@ -23,13 +24,16 @@ type Described struct {
 	CurrentVersion    int64               `json:"current_version,omitempty"`
 }
 
-// DescribeResult holds one Described per requested ID, in order.
+// DescribeResult holds one Described per requested ID in request order, so a
+// caller can pair each answer with the ID it asked about.
 type DescribeResult struct {
 	Entries []Described `json:"entries"`
 }
 
-// Describe reports the metadata of each entry ID, with its outgoing relations and its
-// current version. An unknown ID is reported as not existing.
+// Describe answers each entry's metadata, outgoing relations and current
+// version in one round trip, so Current and Validate check many IDs without
+// reading bodies; an unknown ID is reported as not existing rather than
+// refused.
 func (s *Store) Describe(ctx context.Context, ids []int64) (DescribeResult, error) {
 	tx, err := s.reader.BeginTx(ctx, nil)
 	if err != nil {

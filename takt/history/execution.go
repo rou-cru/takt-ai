@@ -165,7 +165,8 @@ func (p Projection) ExecutionForChild(child, agent string) (Execution, bool) {
 }
 
 // ReturnedExecution is the latest settled ordinary execution that ran in
-// child: the delegation a continuation of that session would resume.
+// child, so a continuation of that session resumes the delegation that last
+// ran in it.
 func (p Projection) ReturnedExecution(child string) (Execution, bool) {
 	var latest Execution
 	found := false
@@ -195,7 +196,8 @@ func (h *History) ExecutionFact(d Execution, kind Kind, child, phase string, ids
 }
 
 // Deliver records the result IDs a running execution delivers and whether
-// they record a blocker.
+// they record a blocker, so only a blocked delivery can later justify
+// continuing the same session (PR-HAR-38).
 func (h *History) Deliver(d Execution, ids []int64, blocker bool) error {
 	return h.appendExecutionFact(d, Entry{Kind: KindDelivery, ResultIDs: ids, Blocker: blocker})
 }
@@ -267,7 +269,9 @@ func LaneUnit(cycle, role string) (unit, agent string) {
 	return cycle, "simplify"
 }
 
-// AttachMaintenance records a native lane under the cycle the core authorized.
+// AttachMaintenance records a native lane under the cycle the core authorized
+// and holds each child to one role, so the collector and verifier never share
+// a session and each lane stays resumable on its own.
 func (h *History) AttachMaintenance(root, cycle, role, child, owner string) error {
 	if cycle == "" || root == "" || child == "" || (role != "collector" && role != "verifier") {
 		return errors.New("gc: no active cycle or valid child role")

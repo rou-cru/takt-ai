@@ -21,6 +21,9 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+// capabilitiesYAML embeds the install manifest with the binary, so installers
+// reconcile selections against the manifest the build shipped.
+//
 //go:embed capabilities.yaml
 var capabilitiesYAML []byte
 
@@ -38,7 +41,9 @@ type Capability struct {
 	Deps       []string `yaml:"deps"`
 }
 
-// Capabilities is the versioned install manifest installers reconcile user selections against.
+// Capabilities is the versioned install manifest installers reconcile user
+// selections against; the version lets an installer refuse a manifest it does
+// not understand instead of guessing.
 type Capabilities struct {
 	Version    int          `yaml:"version"`
 	Components []Capability `yaml:"components"`

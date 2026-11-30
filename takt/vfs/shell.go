@@ -111,7 +111,9 @@ func authorRoot(base string, key AgentID) string {
 	return filepath.Join(base, shortHash(string(key)))
 }
 
-// callRoot holds one command's projection and its supervisor's confirmation.
+// callRoot holds one command's projection and its supervisor's confirmation;
+// hashing the call keeps each command's projection separate, so a retry
+// cannot read another call's files.
 func callRoot(base string, key AgentID, callID string) string {
 	return filepath.Join(authorRoot(base, key), "calls", shortHash(callID))
 }
@@ -128,8 +130,9 @@ func (f *FS) dropAuthorRootLocked(key AgentID) {
 	}
 }
 
-// shellCall is what a prepared command was planned against: the binding it
-// captures into and that binding's staged state at preparation.
+// shellCall is what a prepared command was planned against, so CompleteShell
+// can refuse an import whose staged work changed after preparation instead of
+// overwriting it.
 type shellCall struct {
 	Inspection *nativeInspection `json:",omitempty"`
 	HostCallID string            `json:"host_call_id,omitempty"`
@@ -147,15 +150,11 @@ type shellCall struct {
 // command was prepared: importing would overwrite that change.
 var errShellMoved = fmt.Errorf("%w: the staged work changed while the command ran; run the command again", ErrStaleRevision)
 
-// PrepareShell classifies one command for the author binding c holds and
-// prepares its shell files. A caller holding none gets an unbound plan: it
-// may inspect or write VFS-incompatible generated assets exclusively under
-// OutboxDirName, and cannot otherwise mutate the workspace. Non-denied plans
-// create scratch; only allowed workspace mutations outside the outbox create a
-// projection. Preparation does not execute the command; a policy denial returns
-// a ShellDeny plan with a nil error. A capturing plan records, under callID,
-// the binding and its staged state, which the import requires unchanged.
-// Identity problems, and store or filesystem errors, propagate.
+// PrepareShell reserves the shell files for one command under the author
+// binding c holds, without running it. A caller holding no binding may only
+// touch VFS-incompatible generated assets under OutboxDirName; a policy denial
+// returns a ShellDeny plan with a nil error. A capturing plan records, under
+// callID, the binding and staged state its import still requires unchanged.
 func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -260,8 +259,9 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string) (ShellPlan,
 	return plan, nil
 }
 
-// projectLocked materializes the binding's scope, as the merged view shows it,
-// into the private projection the command will mutate and the import reads back.
+// projectLocked writes the binding's merged view of its scope into a private
+// projection, so the command mutates a copy the VFS can import as one
+// transaction rather than the workspace itself.
 func (f *FS) projectLocked(key AgentID, call string, scope []string, plan ShellPlan) (ShellPlan, error) {
 	projection := filepath.Join(call, "projection")
 	if err := os.MkdirAll(projection, shellDirMode); err != nil {
@@ -287,14 +287,11 @@ func (f *FS) projectLocked(key AgentID, call string, scope []string, plan ShellP
 	return plan, nil
 }
 
-// CompleteShell consumes a host completion of the command prepared under
-// callID. Only the core's recorded plan decides whether it imports a captured
-// delta or just releases an inspection. A capture is admitted as one VFS
-// transaction into the binding recorded at preparation, which c must still
-// hold: the captured projection becomes staged content through the same path
-// the file tools use. Staged work that changed since preparation is refused,
-// never overwritten. A failing command keeps its delta, retained and
-// unverified (PR-VFS-CSL-5).
+// CompleteShell settles a host completion for the command prepared under
+// callID, importing the captured delta as one VFS transaction into the binding
+// recorded at preparation, or releasing an inspection. Work staged since
+// preparation is refused, never overwritten, and a failing command keeps its
+// delta retained and unverified (PR-VFS-CSL-5).
 func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -360,11 +357,10 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	return result, os.RemoveAll(call)
 }
 
-// captureLocked stages every scope path whose projection copy diverged from the
-// merged view and materializes projection outbox artifacts via anchored
-// O_NOFOLLOW writes. All inputs are validated and read before any staged delta
-// or workspace outbox file is modified; unclaimed outputs or read errors abort
-// without partial staging or mistaking an error for deletion.
+// captureLocked stages the scope paths whose projection copy diverged, plus
+// the projection's outbox artifacts, after validating and reading every
+// input. A failure therefore leaves no partial staging and no error mistaken
+// for a deletion.
 func (f *FS) captureLocked(key AgentID, projection string) error {
 	if _, err := os.Stat(projection); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -546,7 +542,9 @@ func (f *FS) classify(key AgentID, command string, mutates, captured, scoped boo
 	return ShellAllow, "inspection: " + command
 }
 
-// mutatesWorkspace reports whether the command writes files.
+// mutatesWorkspace decides whether a command writes files, which is what
+// makes its effects capturable; a redirection to a file, a mutating word, or
+// an in-place flag counts.
 func mutatesWorkspace(command string) bool {
 	words := shellWords(command)
 	return capturableRedirect(command) || containsAny(words, mutatingWords) ||
@@ -1122,8 +1120,8 @@ func unquoted(command string) string {
 	return out.String()
 }
 
-// capturableRedirect reports a redirection whose target is a file, ignoring
-// descriptor duplication and the null device.
+// capturableRedirect reports a redirection whose target is a file, so 2>&1
+// and >/dev/null do not make a read-only command look like a mutation.
 func capturableRedirect(command string) bool {
 	for _, discarded := range discardedWrites {
 		command = strings.ReplaceAll(command, discarded, "")
@@ -1209,8 +1207,9 @@ func isReadOnlyGitCommand(command string) bool {
 	return true
 }
 
-// writesOutside reports an absolute or home-relative path that is not inside
-// the workspace.
+// writesOutside reports an absolute or home-relative path outside the
+// workspace; the VFS cannot capture such a write, so the plan asks for
+// approval instead of pretending to capture it.
 func writesOutside(words []string, rootDir string) bool {
 	for _, word := range words {
 		word = strings.TrimLeft(word, "0123456789<>&")
@@ -1227,12 +1226,11 @@ func writesOutside(words []string, rootDir string) bool {
 	return false
 }
 
-// gitMutation returns the first git invocation, as "git <subcommand>", that a
-// command the line executes runs with a subcommand outside the read-only set,
-// or "" when there is none: each chained or piped command, behind wrappers
-// such as `command` or `env`, and the scripts `sh -c`, `eval`, `$(…)` and
-// `find -exec` run. A git that is only an argument, such as a grep pattern,
-// executes nothing and is not a mutation.
+// gitMutation returns the first mutating git invocation on the line as
+// "git <subcommand>", following chained and piped commands, wrappers, and the
+// scripts `sh -c`, `eval`, `$(…)` and `find -exec` run, or "" when none
+// mutates. A git named only as an argument, such as a grep pattern, executes
+// nothing.
 func gitMutation(command string) string {
 	for _, words := range shellCommands(command) {
 		if git := executedGitMutation(words); git != "" {
@@ -1242,10 +1240,12 @@ func gitMutation(command string) string {
 	return ""
 }
 
-// gitWrappers run their remaining words as a command.
+// gitWrappers run their remaining words as a command, so unwrapCommand sees
+// the git a wrapper launches instead of treating the wrapper as the command.
 var gitWrappers = []string{"command", "env", "exec", "sudo", "doas", "nohup", "time", "nice", "timeout", "stdbuf", "xargs", "builtin"}
 
-// gitWrapperValueFlags are the wrapper options whose value is the next word.
+// gitWrapperValueFlags name each wrapper option whose value is the next word,
+// so a value such as a sudo user is not mistaken for the command.
 var gitWrapperValueFlags = map[string][]string{
 	"env":     {"-u", "-C", "--unset", "--chdir"},
 	"sudo":    {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user"},
@@ -1256,11 +1256,12 @@ var gitWrapperValueFlags = map[string][]string{
 	"xargs":   {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a", "--max-args", "--max-lines", "--max-procs", "--delimiter", "--eof", "--max-chars", "--arg-file"},
 }
 
-// shellReservedWords open a compound command or negate a pipeline; the
-// command that follows them still runs.
+// shellReservedWords open a compound command or negate a pipeline, so the
+// command that follows them is still read as the command that runs.
 var shellReservedWords = []string{"{", "!", "if", "then", "else", "elif", "do", "while", "until"}
 
-// gitShells run the script that follows -c.
+// gitShells run the script that follows -c, so that script is classified as
+// its own command line.
 var gitShells = []string{"sh", "bash", "zsh", "dash", "ksh"}
 
 func unwrapCommand(words []string) []string {
@@ -1314,7 +1315,9 @@ func executedGitMutation(words []string) string {
 	return ""
 }
 
-// gitValueOptions are git's global options whose value is the next word.
+// gitValueOptions are git's global options whose value is the next word;
+// skipping them reaches the subcommand, so an option value cannot hide which
+// git command runs.
 var gitValueOptions = []string{"-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--attr-source"}
 
 // gitArgsMutation classifies git's arguments: "" for a read-only invocation,
@@ -1389,8 +1392,8 @@ func gitOptionMatches(option, arg string) bool {
 	return strings.HasPrefix(name, "--") && len(name) >= minGitLongOptionPrefix && strings.HasPrefix(option, name)
 }
 
-// minGitLongOptionPrefix is the shortest "--" abbreviation matched: "--" plus
-// one letter would match every option that starts with it.
+// minGitLongOptionPrefix is the shortest "--" abbreviation matched, so one
+// letter after "--" cannot match every option beginning with it.
 const minGitLongOptionPrefix = 3
 
 // shellScript returns the script a shell runs with -c, or "" when it runs
@@ -1425,12 +1428,14 @@ func shellScript(args []string) string {
 	return ""
 }
 
-// startsWithDigit reports a numeric wrapper argument, such as timeout's duration.
+// startsWithDigit reports a numeric wrapper argument, such as timeout's
+// duration, so it is skipped on the way to the command it follows.
 func startsWithDigit(word string) bool {
 	return word != "" && unicode.IsDigit(rune(word[0]))
 }
 
-// shellAssignment reports a NAME=value prefix word.
+// shellAssignment reports a NAME=value prefix word, so an environment
+// assignment is skipped and the command after it is still found.
 func shellAssignment(word string) bool {
 	i := strings.IndexByte(word, '=')
 	return i > 0 && strings.IndexFunc(word[:i], func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }) < 0
@@ -1506,8 +1511,9 @@ func shellCommands(command string) [][]string {
 	return commands
 }
 
-// substitutions returns the commands of each `$(…)` or backtick span inside a
-// double-quoted string, which the shell executes despite the quotes.
+// substitutions returns the commands of each `$(...)` or backtick span inside
+// a double-quoted string, so a mutation hidden in a substitution the shell
+// still executes is seen.
 func substitutions(quoted string) [][]string {
 	var commands [][]string
 	for _, script := range substitutionScripts(quoted) {

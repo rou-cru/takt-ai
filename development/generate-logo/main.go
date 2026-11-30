@@ -208,10 +208,10 @@ func markCrop(sourceSide int) (side int, origin float64) {
 }
 
 // classify reduces the square source to palette inks. The rings are drawn
-// geometrically from the radii measured on the canonical PNG, so their
-// shading never mottles them; inside the inner ring each pixel takes the
-// nearest interior ink, and everything beyond the outer band is clear. The
-// result is cropped to the outer band, so the mark is centered and symmetric.
+// geometrically from the measured radii, so shading never mottles them;
+// inside the inner ring each pixel takes the nearest interior ink, and beyond
+// the outer band is clear. The result is cropped to the band, keeping the
+// mark centered and symmetric.
 func classify(source image.Image) (*grid, error) {
 	bounds := source.Bounds()
 	if bounds.Dx() != bounds.Dy() || bounds.Dx() == 0 {
@@ -332,11 +332,11 @@ func solidCell(i ink) string {
 	return "█"
 }
 
-// renderQuadrants draws one cell per 2×2 pixels with the quadrant block
-// characters, which every terminal font has: each cell keeps its two most
-// common inks, as foreground and background, and folds any other pixel into
-// the closer of the two. A cell is about twice as tall as wide, so its
-// pixels are too: art must be twice as wide as it is tall to stay round.
+// renderQuadrants draws one cell per 2×2 pixels with quadrant block
+// characters every terminal font has: each cell keeps its two most common
+// inks as foreground and background and folds the rest into the nearer. Cells
+// are about twice as tall as wide, so art must be twice as wide as tall to
+// stay round.
 func renderQuadrants(art *grid) [][]span {
 	lines := make([][]span, 0, art.height/2)
 	for y := 0; y+1 < art.height; y += 2 {

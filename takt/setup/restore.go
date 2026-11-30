@@ -49,7 +49,9 @@ type FileConflict struct {
 	Reason string `json:"reason"`
 }
 
-// RestoreResult reports the per-file disposition of a restore.
+// RestoreResult reports each file's disposition — restored, preserved,
+// conflicted, incomplete — so a caller can show what changed and what was
+// deliberately left alone.
 type RestoreResult struct {
 	// Restored lists managed paths whose backed-up pre-existing content was put back.
 	Restored []string `json:"restored"`
@@ -73,7 +75,8 @@ const (
 	restoreConflicted
 )
 
-// restorePlan is one classified backed-up entry.
+// restorePlan is one backed-up entry classified before any write, so a
+// destination that is unsafe to overwrite is known before restore touches it.
 type restorePlan struct {
 	// path is the normalized managed path, slash-relative.
 	path string
@@ -252,7 +255,8 @@ func restoreMode(mode uint32) os.FileMode {
 }
 
 // normalizeRestorePaths validates an entry's managed and backup paths as
-// root-relative locations.
+// root-relative locations, so neither can address outside the deployment
+// root.
 func normalizeRestorePaths(entry OwnershipEntry) (string, string, error) {
 	cleanPath, err := artifacts.NormalizeRelPath(entry.Path)
 	if err != nil {

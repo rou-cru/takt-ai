@@ -61,7 +61,7 @@ const (
 )
 ```
 
-<a name="MemoryAdminBind"></a>Names of the /admin memory tools referenced by host integrations.
+<a name="MemoryAdminBind"></a>Names of the /admin memory tools, so host integrations and the service refer to the same operations.
 
 ```go
 const (
@@ -149,13 +149,13 @@ const EnvStateDir = "TAKT_STATE_DIR"
 const EnvXDGStateHome = "XDG_STATE_HOME"
 ```
 
-<a name="EventStoreFileName"></a>EventStoreFileName is the workspace event database filename under the workspace state root.
+<a name="EventStoreFileName"></a>EventStoreFileName fixes the store's name under the workspace state root, so writers and readers find it without a second path definition.
 
 ```go
 const EventStoreFileName = "events.db"
 ```
 
-<a name="MemoryPathAdmin"></a>MemoryPathAdmin is the admin HTTP path of the Takt memory service.
+<a name="MemoryPathAdmin"></a>MemoryPathAdmin names the admin route the service serves and clients call, so both sides share one string.
 
 ```go
 const MemoryPathAdmin = "/admin"
@@ -173,13 +173,13 @@ const MemoryServerKey = "takt_memory"
 const OutboxDirName = ".takt-outbox"
 ```
 
-<a name="StateAppDirName"></a>StateAppDirName is Takt's directory under the user's state base directory.
+<a name="StateAppDirName"></a>StateAppDirName keeps every Takt state path under one application directory, so the layout has one root.
 
 ```go
 const StateAppDirName = "takt-ai"
 ```
 
-<a name="StateDirName"></a>StateDirName is the workspace\-local state directory shared across Takt components.
+<a name="StateDirName"></a>StateDirName names the workspace\-local state directory every component reads, so none invents a private location.
 
 ```go
 const StateDirName = ".takt-ai"
@@ -218,7 +218,7 @@ var SensitivePathGlobs = []string{
 func ArchifyBinaryPath(root string) string
 ```
 
-ArchifyBinaryPath returns \<root\>/.opencode/skills/archify/bin/archify.mjs.
+ArchifyBinaryPath resolves the Archify CLI exactly where extraction wrote it, so callers never guess the entrypoint.
 
 <a name="ArchifySkillDir"></a>
 ## func ArchifySkillDir
@@ -227,7 +227,7 @@ ArchifyBinaryPath returns \<root\>/.opencode/skills/archify/bin/archify.mjs.
 func ArchifySkillDir(root string) string
 ```
 
-ArchifySkillDir returns \<root\>/.opencode/skills/archify.
+ArchifySkillDir resolves the installed Archify tree, so acquisition, ownership and removal address the same location.
 
 <a name="CodegraphManagedPrefix"></a>
 ## func CodegraphManagedPrefix
@@ -254,7 +254,7 @@ GitWritingOptions returns the writing options for a read\-only git subcommand.
 func MemoryPrefixedToolName(tool string) string
 ```
 
-MemoryPrefixedToolName is the name OpenCode gives a tool of the memory MCP server: the server key, an underscore, and the tool.
+MemoryPrefixedToolName derives the name OpenCode exposes from the server key that registers it, so callers never assemble the prefix themselves.
 
 <a name="OpenCodeConfigPath"></a>
 ## func OpenCodeConfigPath
@@ -263,7 +263,7 @@ MemoryPrefixedToolName is the name OpenCode gives a tool of the memory MCP serve
 func OpenCodeConfigPath(home string) string
 ```
 
-OpenCodeConfigPath returns \<home\>/.config/opencode/opencode.json.
+OpenCodeConfigPath resolves the config OpenCode loads, so every writer and reader targets that file rather than a second guess.
 
 <a name="OpenCodePluginPath"></a>
 ## func OpenCodePluginPath
@@ -272,7 +272,7 @@ OpenCodeConfigPath returns \<home\>/.config/opencode/opencode.json.
 func OpenCodePluginPath(home, file string) string
 ```
 
-OpenCodePluginPath returns \<home\>/.config/opencode/plugins/\<file\>.
+OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it, so deployment and loading agree.
 
 <a name="ReadOnlyGitSubcommands"></a>
 ## func ReadOnlyGitSubcommands
@@ -308,7 +308,7 @@ ValidateRoleClass fails fast on missing or unknown classes so bad configs surfac
 func WorkspacePathHash(workspace string) string
 ```
 
-WorkspacePathHash returns the deterministic 16\-hex\-character key derived from the canonical path of workspace.
+WorkspacePathHash keys a workspace's private state by its canonical path, so the same workspace resolves to one directory however its path was written.
 
 <a name="WorkspaceStateRoot"></a>
 ## func WorkspaceStateRoot
@@ -346,7 +346,7 @@ const (
 <a name="GitPermissionRule"></a>
 ## type GitPermissionRule
 
-GitPermissionRule is one native shell permission over a Git command pattern, where "\*" matches any text.
+GitPermissionRule expresses one Git policy decision in a host's native permission shape, so adapters project policy instead of re\-deriving it.
 
 ```go
 type GitPermissionRule struct {
@@ -362,7 +362,7 @@ type GitPermissionRule struct {
 func GitPermissionRules(role RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, in evaluation order for a host where the last matching rule wins. Every role but the orchestrator denies every git command, then allows each read\-only subcommand, and a read\-only subcommand carrying one of its writing options returns to the deny; a form the patterns cannot tell apart from a mutation keeps the deny. The orchestrator allows git and asks only for the actions in orchestratorGatedGit, for an amended commit and for a hard reset \(PR\-VFS\-GIT\-5\); every other Git mutation, a plain local commit included, is its conduct.
+GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Every role but the orchestrator denies git and re\-allows read\-only subcommands, except those carrying a writing option; forms the patterns cannot tell from a mutation keep the deny. The orchestrator allows git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\).
 
 <a name="InjectionResult"></a>
 ## type InjectionResult

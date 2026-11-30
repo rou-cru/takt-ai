@@ -29,7 +29,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/setup"
 )
 
-// SkillDefinition holds the raw content of a skill loaded from the catalog.
+// SkillDefinition carries one skill file's bytes from the catalog to
+// deployment, with the name and relative filename its deployment path needs.
 type SkillDefinition struct {
 	Name     string // catalog skill ID (e.g., "takt-sdd-workflow")
 	FileName string // file name (e.g., "SKILL.md")

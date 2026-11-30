@@ -317,14 +317,12 @@ func archifyInstalled(home string) bool {
 // shorten it (export_test.go).
 var archifyProbeTimeout = 30 * time.Second
 
-// archifyChecks verifies an installed Archify skill satisfies the pinned minimum
-// version and passes `node bin/archify.mjs doctor` when ComponentArchify is selected.
-// The remedy follows what would actually repair the copy: sync replaces a
-// Takt-managed tree that is missing or no longer matches its receipt, a copy
-// installed outside Takt is the user's to repair, an unreadable ownership
-// manifest must be repaired before either can be told apart, and a managed tree
-// that still matches its receipt points at the Node.js runtime, since sync
-// would keep that tree as is.
+// archifyChecks verifies, when ComponentArchify is selected, that the installed
+// skill meets the pinned minimum version and passes `node bin/archify.mjs
+// doctor`. The remedy follows what would repair the copy: sync for a managed
+// tree missing or off its receipt, the user for a copy installed outside Takt,
+// the manifest first when it is unreadable, and Node.js when the managed tree
+// still matches.
 func archifyChecks(home string) []CheckResult {
 	const name = "archify:skill"
 	fail := func(detail, remedy string) []CheckResult {

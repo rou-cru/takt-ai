@@ -85,10 +85,10 @@ func (f *FS) validatePath(rel string) error {
 	return f.validatePathParts(parts, false)
 }
 
-// isOutboxPath reports whether raw resolves canonically strictly inside
-// <rootDir>/.takt-outbox/ (or is .takt-outbox itself when dirOK is true) using
-// the exact canonical OutboxDirName spelling, with no symlink components or
-// case-folded aliases, and is not a sensitive path.
+// isOutboxPath reports whether raw resolves to the exact .takt-outbox/
+// subtree under the canonical workspace root. Promotion trusts this answer,
+// so it refuses aliases, symlink components and sensitive paths rather than
+// accept a path that only looks like the outbox.
 func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
 	if raw == "" || strings.HasPrefix(raw, "~") {
 		return false
@@ -133,17 +133,17 @@ func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
 	return !sensitiveInspection(slash, false) && !sensitiveInspection(slash, true)
 }
 
-// outboxFile pairs a canonical .takt-outbox/ workspace-relative path with its content.
+// outboxFile pairs a validated .takt-outbox/ path with the content to publish
+// there, so a batch is prepared from complete pairs before any rename.
 type outboxFile struct {
 	rel     string
 	content []byte
 }
 
-// publishOutboxFilesLocked atomically publishes every file in files under the
-// workspace outbox using anchored directory descriptors, O_NOFOLLOW, and sibling
-// temp files renamed in place. All destinations are validated and prepared before
-// any rename occurs, and any mid-publish failure rolls back earlier destinations
-// and newly created directories.
+// publishOutboxFilesLocked publishes files under the workspace outbox
+// all-or-nothing: every destination is validated and prepared before the
+// first rename, and a mid-publish failure rolls back earlier destinations and
+// created directories.
 func (f *FS) publishOutboxFilesLocked(files []outboxFile) (err error) {
 	if len(files) == 0 {
 		return nil
@@ -367,8 +367,8 @@ func lexicallyCanonical(rel string) bool {
 	return !strings.ContainsAny(rel, "\\\x00\r\n") && norm.NFC.IsNormalString(rel)
 }
 
-// validatePathParts checks each existing component; dirOK also accepts a
-// directory as the last one.
+// validatePathParts checks every existing component of a path, not only the
+// last, so no part can be reached through an aliased or symlinked directory.
 func (f *FS) validatePathParts(parts []string, dirOK bool) error {
 	for i, part := range parts {
 		parent := strings.Join(parts[:i], "/")
@@ -486,7 +486,8 @@ func sameFile(a, b baseFile) bool {
 	return a.Present == b.Present && a.Mode == b.Mode && hashOf(a.Content, a.Present) == hashOf(b.Content, b.Present)
 }
 
-// syncParent makes a rename or unlink durable on supported native targets.
+// syncParent makes a rename or unlink durable on supported native targets, so
+// a crash cannot lose the directory entry the operation just changed.
 func (f *FS) syncParent(rel string) (err error) {
 	dir, err := f.root.Open(path.Dir(rel))
 	if err != nil {

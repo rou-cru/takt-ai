@@ -8,7 +8,8 @@ import (
 	"strings"
 )
 
-// States of a listed session.
+// States of a listed session, so a caller can tell a closed session from one it
+// can still add to, and its own session from another's.
 const (
 	SessionClosed  = "closed"
 	SessionOpen    = "open"
@@ -19,10 +20,12 @@ const (
 // the most recent entries are shown and the earlier ones are counted.
 const chronologyLimit = 20
 
-// defaultSearchLimit is the result limit when a caller sends none.
+// defaultSearchLimit is the limit a caller gets when it sends none, so an
+// unbounded query never returns the whole store.
 const defaultSearchLimit = 10
 
-// RecordedClose is a recorded session close and the sequence range it covers.
+// RecordedClose is a recorded close and the sequence range it covers, so a
+// caller can see which entries its objective and state describe.
 type RecordedClose struct {
 	Session       string
 	FirstSequence int64
@@ -35,10 +38,10 @@ type RecordedClose struct {
 // so a new entry reopens it.
 func isClosed(lastClose, lastEntry int64) bool { return lastClose > 0 && lastClose >= lastEntry }
 
-// CloseSession records the objective, the state, and the sequence range of the caller's session
-// entries committed since its previous close, and clears the unconsumed grants of its bindings.
-// A crew caller must be the root of its own binding; an external caller
-// closes its own session. Nothing new to close is refused and records nothing.
+// CloseSession records the objective, state and sequence range of entries
+// committed since the previous close, and clears its bindings' unconsumed
+// grants. A crew caller must be its own binding's root; an external caller
+// closes its own session. Nothing new to close is refused.
 func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state string) (RecordedClose, error) {
 	if strings.TrimSpace(objective) == "" || strings.TrimSpace(state) == "" {
 		return RecordedClose{}, refuse("objective and state are both required; state what the session set out to do and where it stands")
@@ -91,12 +94,12 @@ func requireRoot(id Identity, w writer, tool string) error {
 	return nil
 }
 
-// ContinueSession declares, replaces, or (with an empty previousID) withdraws the pending
-// continuity of the caller's session, and returns the pending declaration
-// (MEM-OPS-5). The target must be a closed session, of any workspace; the external principal
-// cannot name a crew session. Once the caller's session has its first entry, the declaration is fixed
-// and any further call is refused. An external caller keeps its pending declaration in a
-// bindings row keyed by its own session key.
+// ContinueSession declares, replaces, or (with an empty previousID) withdraws
+// the pending continuity of the caller's session and returns the pending
+// declaration (MEM-OPS-5). The target must be a closed session, of any
+// workspace, and an external principal cannot name a crew session. Once the
+// caller's session has its first entry the declaration is fixed; an external
+// caller keeps it in a bindings row keyed by its own session.
 func (s *Store) ContinueSession(ctx context.Context, id Identity, previousID string) (string, error) {
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		w, err := resolveWriter(ctx, tx, id)
@@ -158,8 +161,9 @@ func (s *Store) Continuations(ctx context.Context, root string) ([]string, error
 	}
 }
 
-// continuityOf is the session a crew root continues: the target its first entry fixed, else its pending
-// declaration, else none.
+// continuityOf is the session a crew root continues: the target its first
+// entry fixed, else its pending declaration, else none. The first entry wins,
+// so a declared link cannot change once the session has history.
 func continuityOf(ctx context.Context, tx *sql.Tx, root string) (string, error) {
 	var target string
 	err := tx.QueryRowContext(ctx, `SELECT continuity_target FROM sessions WHERE id = ?`, sessionKey(PrincipalCrew, root)).Scan(&target)
@@ -192,7 +196,8 @@ func checkContinuationTarget(ctx context.Context, tx *sql.Tx, id Identity, targe
 	return nil
 }
 
-// SessionClose is one close of a listed session.
+// SessionClose is one close of a listed session: the objective and state
+// recorded then, which the listing shows before the chronology.
 type SessionClose struct {
 	Objective string
 	State     string
@@ -207,7 +212,9 @@ type SessionLine struct {
 	Current bool // false when a corrects or supersedes relation retired the entry
 }
 
-// SessionInfo is one session of a listing. ID is the value ContinueSession accepts.
+// SessionInfo is one session of a listing. ID is the value ContinueSession
+// accepts, and Chronology is bounded to the most recent entries with Omitted
+// counting the rest, so a long session never floods the listing.
 type SessionInfo struct {
 	ID         string
 	Workspace  string
@@ -217,10 +224,10 @@ type SessionInfo struct {
 	Chronology []SessionLine
 }
 
-// Sessions lists the sessions that have records in the caller's workspace, or in every workspace,
-// most recent first. A query keeps the session it names by ID, the sessions whose close objectives
-// or states match, and those whose entry titles contain every query word; close matches come first, recency breaks ties. A
-// limit of zero or less means defaultSearchLimit. Bindings, pending continuity, and grants are never listed.
+// Sessions lists the sessions with records in the caller's workspace, or in
+// every workspace, most recent first. A query keeps the session it names by ID
+// and those whose close objectives, states or entry titles match, close matches
+// first. Bindings, pending continuity and grants are never listed.
 func (s *Store) Sessions(ctx context.Context, id Identity, query string, allWorkspaces bool, limit int) ([]SessionInfo, error) {
 	if limit <= 0 {
 		limit = defaultSearchLimit
@@ -261,7 +268,9 @@ func (s *Store) Sessions(ctx context.Context, id Identity, query string, allWork
 	return out, nil
 }
 
-// sessionsQuery builds the listing query: columns are session, workspace, close-match flag, last entry.
+// sessionsQuery builds the listing query so a close match outranks a title
+// match, which keeps the sessions a caller described by its objective at the
+// top; columns are session, workspace, close-match flag, last entry.
 func sessionsQuery(query string, all bool, workspace string, limit int) (string, []any) {
 	words := strings.Fields(query)
 	hit := "0"
@@ -289,7 +298,9 @@ func sessionsQuery(query string, all bool, workspace string, limit int) (string,
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// fillSession loads the closes and the bounded chronology of a listed session and sets its state.
+// fillSession loads a listed session's closes and bounded chronology and
+// derives its state, so Sessions never returns an ID without what a caller
+// needs to choose it.
 func fillSession(ctx context.Context, tx *sql.Tx, info *SessionInfo, lastEntry int64, own string) error {
 	var lastClose int64
 	rows, err := tx.QueryContext(ctx, `SELECT objective, state, last_sequence FROM closes WHERE session = ? ORDER BY rowid`, info.ID)
@@ -337,7 +348,9 @@ func fillSession(ctx context.Context, tx *sql.Tx, info *SessionInfo, lastEntry i
 	return nil
 }
 
-// FormatSessions renders a listing as the text the sessions tool returns.
+// FormatSessions renders a listing as the text the sessions tool returns,
+// including the count of omitted entries, so a caller knows the chronology is
+// partial.
 func FormatSessions(list []SessionInfo) string {
 	if len(list) == 0 {
 		return "No sessions."

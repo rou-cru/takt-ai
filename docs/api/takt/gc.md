@@ -113,7 +113,7 @@ const (
 )
 ```
 
-<a name="StatusDead"></a>Dead\-code statuses as reported by analyzers.
+<a name="StatusDead"></a>Dead\-code statuses as reported by analyzers; only dead is actionable, so a pending finding never authorizes mutation \(PR\-MNT\-26\).
 
 ```go
 const (
@@ -124,7 +124,7 @@ const (
 )
 ```
 
-<a name="DefaultCheckTimeout"></a>Default execution timeouts when gc.json omits them.
+<a name="DefaultCheckTimeout"></a>Default execution timeouts used when gc.json omits them, so a hung check, analyzer or version probe is stopped instead of stalling a cycle.
 
 ```go
 const (
@@ -139,7 +139,7 @@ const (
 )
 ```
 
-<a name="ReachCodegraph"></a>Reachability labels how far the closure could be computed.
+<a name="ReachCodegraph"></a>Reachability labels how far the closure could be computed, and a fallback always records a Gap, so a partial closure is never read as complete \(PR\-MNT\-24\).
 
 ```go
 const (
@@ -163,13 +163,13 @@ const (
 )
 ```
 
-<a name="AcceptancePolicyRef"></a>AcceptancePolicyRef names the rule closing a cycle.
+<a name="AcceptancePolicyRef"></a>AcceptancePolicyRef names the rule closing a cycle, so every closure record names the policy that closed it.
 
 ```go
 const AcceptancePolicyRef = "gc.acceptance"
 ```
 
-<a name="BarrierPolicyRef"></a>BarrierPolicyRef names the barrier rule on every record.
+<a name="BarrierPolicyRef"></a>BarrierPolicyRef names the barrier rule on every record, so a stopped barrier can be traced to the policy it applied.
 
 ```go
 const BarrierPolicyRef = "gc.barrier"
@@ -181,7 +181,7 @@ const BarrierPolicyRef = "gc.barrier"
 const ReasonAcceptanceRegression = "acceptance_regression"
 ```
 
-<a name="TriggerPolicyRef"></a>TriggerPolicyRef names the policy on every record.
+<a name="TriggerPolicyRef"></a>TriggerPolicyRef names the policy on every record, so every trigger record names the policy that produced it.
 
 ```go
 const TriggerPolicyRef = "gc.trigger"
@@ -201,7 +201,7 @@ var (
 )
 ```
 
-<a name="DeclaredCoverage"></a>DeclaredCoverage describes the production RTA analysis, not CodeGraph's index.
+<a name="DeclaredCoverage"></a>DeclaredCoverage describes the production RTA analysis, not CodeGraph's index; its Blind field states what the analysis cannot see, so a report never implies coverage it does not have.
 
 ```go
 var DeclaredCoverage = Coverage{
@@ -267,13 +267,13 @@ SaveRefutations replaces the cycle's refutations. Callers serialize writers \(th
 <a name="AcceptanceResult"></a>
 ## type AcceptanceResult
 
-AcceptanceResult is how the acceptance checks stood.
+AcceptanceResult is how the closing checks stood; regress discards the cycle, so the value decides whether consolidated work stands.
 
 ```go
 type AcceptanceResult string
 ```
 
-<a name="AcceptancePass"></a>Acceptance results are how the closing checks stood.
+<a name="AcceptancePass"></a>Acceptance results are the closed set of closing outcomes, so a cycle either stands on passing checks or is undone on a regression.
 
 ```go
 const (
@@ -296,7 +296,7 @@ ParseAcceptanceResult rejects anything outside the closed set, so a typo never r
 <a name="Analyzer"></a>
 ## type Analyzer
 
-Analyzer is one project\-declared analysis tool with the exact version and commands that produce and report its version.
+Analyzer is one project\-declared tool with the exact version and the commands that run it and report that version, so preparation can refuse a different tool than the project reviewed.
 
 ```go
 type Analyzer struct {
@@ -363,7 +363,7 @@ type BarrierVerdict struct {
 func Barrier(in BarrierInput) BarrierVerdict
 ```
 
-Barrier gates a due cycle on the maintenance barrier.
+Barrier gates a due cycle on unfinished work: only a run decision is checked, and a held cycle increments deferrals toward the policy's limit, so the workspace is never mutated during in\-flight work.
 
 <a name="BarrierVerdict.ControlRecord"></a>
 ### func \(BarrierVerdict\) ControlRecord
@@ -381,12 +381,12 @@ ControlRecord renders a stopped barrier for the control bus.
 func (v BarrierVerdict) Held() bool
 ```
 
-Held says whether the barrier itself stopped a due cycle.
+Held says whether the barrier itself stopped a due cycle; a verdict without a reason did not hold it, so callers can tell a barrier stop from a decision that was never due.
 
 <a name="Change"></a>
 ## type Change
 
-Change is one path of the session's delta.
+Change is one path of the session's delta; Introduced marks a path the session created, so with no consumer yet it counts as pending rather than dead \(PR\-MNT\-26\).
 
 ```go
 type Change struct {
@@ -405,12 +405,12 @@ type Change struct {
 func SessionDelta(entries []vfs.JournalEntry, sessionID string) []Change
 ```
 
-SessionDelta returns the paths the session changed and did not roll back.
+SessionDelta returns the paths the session changed and did not roll back; rolled\-back paths are excluded and a path both introduced and deleted is dropped, so the delta only holds effects that still stand.
 
 <a name="CheckEvidence"></a>
 ## type CheckEvidence
 
-CheckEvidence is the recorded outcome of one acceptance check command.
+CheckEvidence is the recorded outcome of one acceptance check, kept with its command, output and exit so a later acceptance compares like with like and can explain a failure.
 
 ```go
 type CheckEvidence struct {
@@ -438,12 +438,12 @@ type CheckEvidence struct {
 func RunChecks(ctx context.Context, workspace string, p Preparation) []CheckEvidence
 ```
 
-RunChecks executes the project's acceptance checks against the workspace and returns one evidence record per check.
+RunChecks executes the project's acceptance checks and returns one evidence record per check; a bad timeout configuration returns a failing record instead of no evidence, so an acceptance check can never pass by omission.
 
 <a name="Closure"></a>
 ## type Closure
 
-Closure is how a cycle ended once acceptance ran.
+Closure is how a cycle ended once acceptance ran; Restored is populated only when regress discards the cycle, so a standing cycle never claims to have undone anything.
 
 ```go
 type Closure struct {
@@ -493,7 +493,7 @@ type Codegraph struct {
 func NewCodegraph(run Runner) *Codegraph
 ```
 
-NewCodegraph builds the adapter over run.
+NewCodegraph builds the adapter over run, so graph queries depend on an injected runner rather than the installed binary.
 
 <a name="Codegraph.Dependents"></a>
 ### func \(\*Codegraph\) Dependents
@@ -502,7 +502,7 @@ NewCodegraph builds the adapter over run.
 func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, error)
 ```
 
-Dependents returns the files reachable outward from path's symbols, sorted and deduplicated; unresolvable files or symbols yield nothing.
+Dependents returns the files reachable outward from path's symbols, sorted and deduplicated; an unresolvable file or symbol yields nothing rather than failing, so one unindexed file cannot stop a cycle's closure.
 
 <a name="Coordinator"></a>
 ## type Coordinator
@@ -578,7 +578,7 @@ Close retains closure evidence; rotation advances only for an actual cycle.
 func (c *Coordinator) Demote(m MandateClass)
 ```
 
-Demote records that m lost autonomous mutation \(PR\-MNT\-32\).
+Demote records that m lost autonomous mutation \(PR\-MNT\-32\) idempotently, so every later authorization reads one durable record and a repeated decision changes nothing.
 
 <a name="Coordinator.Held"></a>
 ### func \(\*Coordinator\) Held
@@ -587,7 +587,7 @@ Demote records that m lost autonomous mutation \(PR\-MNT\-32\).
 func (c *Coordinator) Held() bool
 ```
 
-Held reports whether a maintenance cycle is in flight.
+Held reports whether a maintenance cycle is in flight, so a caller never starts a second cycle over one still running.
 
 <a name="Coordinator.Observe"></a>
 ### func \(\*Coordinator\) Observe
@@ -605,7 +605,7 @@ Observe consumes each effective ordinary journal mutation exactly once. Only the
 func (c *Coordinator) ObserveExecutions(h *history.History)
 ```
 
-Execution sessions come exclusively from history, including GC lanes.
+ObserveExecutions recounts units from history and maps the active cycle's lanes from the same projection, so no session or lane state is persisted as a second authority.
 
 <a name="Coordinator.Require"></a>
 ### func \(\*Coordinator\) Require
@@ -634,7 +634,7 @@ type Coverage struct {
 <a name="Cycle"></a>
 ## type Cycle
 
-Cycle persists the declaration independently of mutations, including no\-op cycles.
+Cycle persists the declaration independently of mutations, so a cycle that changes nothing is still recorded and accountable.
 
 ```go
 type Cycle struct {
@@ -701,13 +701,13 @@ Recorded says whether the decision must land on the control bus.
 <a name="EvidenceClass"></a>
 ## type EvidenceClass
 
-EvidenceClass names what the analysis could not see.
+EvidenceClass names a blind spot the analysis could not see; the closed set is what a refutation may cite, so a refutation always states a recognized reason.
 
 ```go
 type EvidenceClass string
 ```
 
-<a name="EvidenceDynamicDispatch"></a>Evidence classes are the closed set of blind spots a refutation may cite.
+<a name="EvidenceDynamicDispatch"></a>Evidence classes are the closed set of blind spots a refutation may cite, so a refutation always states a recognized reason.
 
 ```go
 const (
@@ -774,12 +774,12 @@ type Finding struct {
 func Actionable(findings []Finding, refs []Refutation) []Finding
 ```
 
-Actionable returns findings judged dead and not refuted.
+Actionable returns findings judged dead and not refuted; only these may reach mutation, so a pending or refuted candidate never authorizes an edit.
 
 <a name="Gap"></a>
 ## type Gap
 
-Gap is one coverage hole: a path, its language and why it was skipped.
+Gap is one coverage hole: a path, its language and why it was skipped; recording it keeps a skipped path visible instead of letting it read as clean.
 
 ```go
 type Gap struct {
@@ -819,13 +819,13 @@ Investigate validates r against the report, stamps it with the cycle identity an
 <a name="MandateClass"></a>
 ## type MandateClass
 
-MandateClass is one family of work in the collector's mandate.
+MandateClass is one family of work in the collector's mandate; rotation and authorization both key on it, so a class is the unit of what a cycle may do.
 
 ```go
 type MandateClass string
 ```
 
-<a name="MandateDeadCode"></a>Mandate classes are the closed set of work families a cycle can declare.
+<a name="MandateDeadCode"></a>Mandate classes are the closed set of work families a cycle can declare, so a cycle states exactly one and authorization reads a known class.
 
 ```go
 const (
@@ -869,7 +869,7 @@ EvaluateMandateReversionRate counts distinct consolidated cycle/path pairs and t
 <a name="MandateReversionRateInput"></a>
 ## type MandateReversionRateInput
 
-MandateReversionRateInput is what EvaluateMandateReversionRate measures: the class and session, and the acting agent and work unit recorded on any CONTAIN effect.
+MandateReversionRateInput identifies what EvaluateMandateReversionRate measures: the class and session, plus the acting agent and work unit recorded on any containment effect, so the measurement reads exactly those facts.
 
 ```go
 type MandateReversionRateInput struct {
@@ -930,7 +930,7 @@ type Plan struct {
 func Declare(ctx context.Context, entries []vfs.JournalEntry, req Request, reach Reach) (Plan, error)
 ```
 
-Declare builds the cycle declaration.
+Declare builds the cycle declaration from the session delta and the code graph, validating that exactly one known mandate class is named; a missing graph falls back to the delta and records why, so the plan is always usable and never silently partial \(PR\-MNT\-24\).
 
 <a name="Preparation"></a>
 ## type Preparation
@@ -995,7 +995,7 @@ type Reach func(ctx context.Context, path string) ([]string, error)
 <a name="Refutation"></a>
 ## type Refutation
 
-Refutation is the outcome of investigating one finding.
+Refutation records what an investigator found that the analysis missed; it is only accepted for a finding the cycle produced and with a stated class and evidence, so a typo cannot silently excuse a candidate.
 
 ```go
 type Refutation struct {
@@ -1028,12 +1028,12 @@ LoadRefutations returns the refutations attached to a cycle. A missing file is a
 func Refute(plan Plan, report Report, existing []Refutation, r Refutation) ([]Refutation, error)
 ```
 
-Refute records r against plan's cycle and returns the cycle's refutations.
+Refute records r against plan's cycle and returns the cycle's refutations; a repeated refutation of the same finding changes nothing, so a retried call cannot duplicate evidence.
 
 <a name="Report"></a>
 ## type Report
 
-Report is one analysis pass: findings plus the coverage they rest on.
+Report is one analysis pass: findings plus the coverage and gaps they rest on, so a short report is never mistaken for a clean one.
 
 ```go
 type Report struct {
@@ -1077,7 +1077,7 @@ type Request struct {
 <a name="Runner"></a>
 ## type Runner
 
-Runner runs one codegraph subcommand against the workspace and returns stdout.
+Runner runs one codegraph subcommand against the workspace and returns stdout; the function shape is the seam that lets tests and the CLI substitute the binary without the adapter knowing.
 
 ```go
 type Runner func(ctx context.Context, args ...string) ([]byte, error)
@@ -1090,12 +1090,12 @@ type Runner func(ctx context.Context, args ...string) ([]byte, error)
 func ExecRunner(binary, workspace string) Runner
 ```
 
-ExecRunner runs the codegraph binary with the workspace as its project.
+ExecRunner runs the codegraph binary with the workspace as its project, passing the path positionally for the subcommands that reject \-p, so every call reaches the same project.
 
 <a name="SourceSnapshot"></a>
 ## type SourceSnapshot
 
-SourceSnapshot is one retained file: its pre\-session content plus the function symbols parsed out of it.
+SourceSnapshot is one file's pre\-session content and the function symbols parsed from it, so a later analysis can tell a declaration that predates the session from one the session introduced.
 
 ```go
 type SourceSnapshot struct {
@@ -1121,7 +1121,7 @@ type SymbolSnapshot struct {
 <a name="TriggerInput"></a>
 ## type TriggerInput
 
-TriggerInput carries the pace counters and state the decision depends on. The user request is data here, not a channel.
+TriggerInput carries the pace counters and state the decision depends on; all of it is data supplied by the caller, so Decide stays pure and a user request is an input rather than a side channel.
 
 ```go
 type TriggerInput struct {

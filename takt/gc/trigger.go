@@ -20,7 +20,8 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-//go:embed trigger_policy.yaml
+// triggerPolicyYAML is the embedded policy, so cadence parameters ship with
+// the binary and execution paths read data instead of constants.
 var triggerPolicyYAML []byte
 
 // loadTriggerPolicy shares one parsed policy because the embedded content never changes at runtime.
@@ -77,7 +78,8 @@ func parseTriggerPolicy(data []byte) (TriggerPolicy, error) {
 	return p, nil
 }
 
-// TriggerPolicyRef names the policy on every record.
+// TriggerPolicyRef names the policy on every record, so every trigger record
+// names the policy that produced it.
 const TriggerPolicyRef = "gc.trigger"
 
 // TriggerKind says what asked for the cycle.
@@ -116,8 +118,9 @@ const (
 	ReasonDeferralLimit = "deferral_limit"
 )
 
-// TriggerInput carries the pace counters and state the decision depends on.
-// The user request is data here, not a channel.
+// TriggerInput carries the pace counters and state the decision depends on;
+// all of it is data supplied by the caller, so Decide stays pure and a user
+// request is an input rather than a side channel.
 type TriggerInput struct {
 	// UnitsDispatched counts work units dispatched since the last cycle.
 	UnitsDispatched int

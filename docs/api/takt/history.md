@@ -112,7 +112,7 @@ const (
 )
 ```
 
-<a name="BoundConcurrency"></a>Bound names a deterministic budget: the cause recorded on a denial, and the limit a user exception scopes \(PR\-HAR\-22\).
+<a name="BoundConcurrency"></a>Bound names a deterministic budget, both the cause recorded on a denial and the limit a user exception scopes, so a refusal and its remedy name the same bound \(PR\-HAR\-22\).
 
 ```go
 const (
@@ -133,7 +133,7 @@ const (
 )
 ```
 
-<a name="CaptureCurrent"></a>Capture states the snapshot contract distinguishes \(PRD\_DAG\_TUI.md §7.4, §11\). CaptureUnavailable is deliberately not produced by Snapshot itself: a failed workspace/history read never reaches Project, so it never reaches a Snapshot value either. The command that opens the history \(runDag in takt/cli/dag.go\) builds that JSON object itself on a read failure; the constant lives here only so both sides name the same string.
+<a name="CaptureCurrent"></a>Capture states the snapshot contract distinguishes \(PRD\_DAG\_TUI.md §7.4, §11\). CaptureUnavailable names a control\-plane read failure and never appears on a Snapshot: a failed read never reaches Project. The command that opens the history builds that JSON itself and shares the constant only for the wire name.
 
 ```go
 const (
@@ -151,7 +151,7 @@ const (
 )
 ```
 
-<a name="FirstAttempt"></a>History storage lives in the private state directory; FirstAttempt is the attempt identity of a work unit's first attempt.
+<a name="FirstAttempt"></a>History storage lives in the private state directory and FirstAttempt names a unit's first attempt, so history stays outside the workspace and an attempt always has one baseline.
 
 ```go
 const (
@@ -167,7 +167,7 @@ const (
 const LeaseTTL = 90 * time.Second
 ```
 
-<a name="MaxPageSize"></a>MaxPageSize bounds the entries one page of the recorded order holds; the VFS journal pages by the same bound.
+<a name="MaxPageSize"></a>MaxPageSize bounds the entries one page of the recorded order holds, and the VFS journal pages by the same bound, so both readers cap a page alike.
 
 ```go
 const MaxPageSize = 500
@@ -210,7 +210,7 @@ LaneUnit is the work unit and catalog agent of a maintenance cycle's lane for ro
 func StateDir(workspace string) (string, error)
 ```
 
-StateDir is the private state directory of a workspace, shared by the VFS store and the execution history, located outside the workspace tree.
+StateDir is the private state directory of a workspace, shared by the VFS store and the execution history and located outside the workspace tree, so one private directory holds both and none of it lands in the repository.
 
 <a name="UnitKey"></a>
 ## func UnitKey
@@ -219,7 +219,7 @@ StateDir is the private state directory of a workspace, shared by the VFS store 
 func UnitKey(session, unit string) string
 ```
 
-UnitKey names session's work unit unit in Projection.Units.
+UnitKey names session's work unit in Projection.Units, so two roots may reuse a unit name without sharing state.
 
 <a name="ValidateUnitName"></a>
 ## func ValidateUnitName
@@ -228,7 +228,7 @@ UnitKey names session's work unit unit in Projection.Units.
 func ValidateUnitName(name string) error
 ```
 
-ValidateUnitName is the one contract a unit name keeps, in a plan declaration and in the admission of work without a plan \(PR\-DAG\-REP\-8\): a single line of at most MaxUnitNameCells display cells with no control characters or Unicode line and paragraph separators. The refusal names the rule and how to satisfy it.
+ValidateUnitName is the contract a unit name keeps in a plan declaration and in the admission of work without a plan \(PR\-DAG\-REP\-8\): one line of at most MaxUnitNameCells display cells, without control characters or Unicode line and paragraph separators. The refusal names the rule and how to satisfy it.
 
 <a name="Activity"></a>
 ## type Activity
@@ -266,7 +266,7 @@ type ActivityNode struct {
 <a name="Assurance"></a>
 ## type Assurance
 
-Assurance is the prevailing result of a unit's current attempt, recorded apart from its delivery outcome \(PR\-DAG\-TMP\-9\). Revision is nil when no revision was evaluated.
+Assurance is the prevailing result of a unit's current attempt, recorded apart from its delivery outcome so evidence can land after settlement without rewriting it \(PR\-DAG\-TMP\-9\); Revision is nil when no revision was evaluated.
 
 ```go
 type Assurance struct {
@@ -286,7 +286,7 @@ Author is the semantic author of an entry \(PR\-DAG\-REP\-5\). It says whose act
 type Author string
 ```
 
-<a name="AuthorOrchestrator"></a>Authors are the closed set of semantic authors \(PR\-DAG\-REP\-5\).
+<a name="AuthorOrchestrator"></a>Authors are the closed set of semantic authors; every kind names exactly one, so an entry states whose act it records rather than who appended it \(PR\-DAG\-REP\-5\).
 
 ```go
 const (
@@ -350,7 +350,7 @@ type Budgets struct {
 func (b Budgets) QARoundFor(unit string) (string, Strengthening)
 ```
 
-QARoundFor finds a unit's declared membership from this session's history.
+QARoundFor finds a unit's declared membership in this session's rounds, so an admission marks the round it belongs to from the declaration rather than from timing.
 
 <a name="Budgets.Scope"></a>
 ### func \(Budgets\) Scope
@@ -368,12 +368,12 @@ Scope returns the objective of the unresolved recovery whose declared scope cont
 func (b Budgets) StrengtheningUsed(objective string) int
 ```
 
-StrengtheningUsed counts started rounds, not attempts or plan revisions.
+StrengtheningUsed counts started rounds, because the bound limits rounds, so retries and plan revisions cannot spend it.
 
 <a name="Counts"></a>
 ## type Counts
 
-Counts is the number of units in each state the view tells apart.
+Counts is the number of units in each state the view tells apart; withdrawn units are counted apart from settled ones, so revoked work never reads as completed.
 
 ```go
 type Counts struct {
@@ -583,7 +583,7 @@ Flight distinguishes the in\-flight conditions PR\-DAG\-TMP\-1 keeps visible. Re
 type Flight string
 ```
 
-<a name="FlightPendingLaunch"></a>Flights are the closed set of in\-flight conditions.
+<a name="FlightPendingLaunch"></a>Flights are the closed set of in\-flight conditions, keeping a reservation distinct from observed execution \(PR\-DAG\-TMP\-1\).
 
 ```go
 const (
@@ -610,7 +610,7 @@ const (
 func (f Flight) MarshalJSON() ([]byte, error)
 ```
 
-MarshalJSON emits the flight's wire name.
+MarshalJSON emits the flight's snake\_case wire name, so the JSON contract stays stable while in\-memory comparisons keep the projection's prose values.
 
 <a name="History"></a>
 ## type History
@@ -648,7 +648,7 @@ Append assigns the next position and durably records the entry. A rejected entry
 func (h *History) AppendBatch(entries []Entry) (err error)
 ```
 
-AppendBatch makes a declaration and all of its plan effects indivisible. Validation or persistence failure leaves both the store and replay unchanged.
+AppendBatch makes a declaration and all of its plan effects indivisible, so either every entry lands or none does; validation or persistence failure leaves both the store and replay unchanged.
 
 <a name="History.AttachChild"></a>
 ### func \(\*History\) AttachChild
@@ -666,7 +666,7 @@ func (h *History) AttachChild(dispatch, child, agent string) (Execution, error)
 func (h *History) AttachMaintenance(root, cycle, role, child, owner string) error
 ```
 
-AttachMaintenance records a native lane under the cycle the core authorized.
+AttachMaintenance records a native lane under the cycle the core authorized and holds each child to one role, so the collector and verifier never share a session and each lane stays resumable on its own.
 
 <a name="History.Close"></a>
 ### func \(\*History\) Close
@@ -675,7 +675,7 @@ AttachMaintenance records a native lane under the cycle the core authorized.
 func (h *History) Close() error
 ```
 
-Close releases the store handle.
+Close releases the store handle, so the owner that opened the private store is the one that closes it.
 
 <a name="History.Deliver"></a>
 ### func \(\*History\) Deliver
@@ -684,7 +684,7 @@ Close releases the store handle.
 func (h *History) Deliver(d Execution, ids []int64, blocker bool) error
 ```
 
-Deliver records the result IDs a running execution delivers and whether they record a blocker.
+Deliver records the result IDs a running execution delivers and whether they record a blocker, so only a blocked delivery can later justify continuing the same session \(PR\-HAR\-38\).
 
 <a name="History.Entries"></a>
 ### func \(\*History\) Entries
@@ -693,7 +693,7 @@ Deliver records the result IDs a running execution delivers and whether they rec
 func (h *History) Entries() []Entry
 ```
 
-Entries returns the recorded prefix in its total order.
+Entries returns the recorded prefix in its total order; every projection is derived from that prefix, so callers read the same sequence the store recorded.
 
 <a name="History.ExecutionFact"></a>
 ### func \(\*History\) ExecutionFact
@@ -711,7 +711,7 @@ func (h *History) ExecutionFact(d Execution, kind Kind, child, phase string, ids
 func (h *History) Project() Projection
 ```
 
-Project derives the current projection from the whole recorded prefix.
+Project derives the current projection from the whole recorded prefix; it reads no clock or external state, so the same prefix always yields the same projection.
 
 <a name="Kind"></a>
 ## type Kind
@@ -740,7 +740,7 @@ const (
 )
 ```
 
-<a name="KindPlanned"></a>Kinds are the closed set of recorded acts.
+<a name="KindPlanned"></a>Kinds are the closed set of recorded acts; each describes a lifecycle fact and carries no authority, so no kind ever grants dispatch eligibility.
 
 ```go
 const (
@@ -886,13 +886,13 @@ const (
 <a name="Outcome"></a>
 ## type Outcome
 
-Outcome is the prevailing outcome of settled work.
+Outcome is the prevailing outcome of settled work; it is set only once a unit settles, so in\-flight work never carries one.
 
 ```go
 type Outcome string
 ```
 
-<a name="OutcomeCompleted"></a>Outcomes are the closed set of settled results.
+<a name="OutcomeCompleted"></a>Outcomes are the closed set of settled results, so a terminal entry states one known result.
 
 ```go
 const (
@@ -958,7 +958,7 @@ ReadProjection reads the existing history without creating a store or schema. An
 func (p Projection) Budgets(session string) Budgets
 ```
 
-Budgets returns a session's consumption; a session with nothing recorded has consumed nothing.
+Budgets returns a session's consumption, and a session with nothing recorded returns the zero value, so callers never handle a missing session separately.
 
 <a name="Projection.Delivered"></a>
 ### func \(Projection\) Delivered
@@ -985,7 +985,7 @@ ExecutionForChild never uses a host title as authority. Titles only propose the 
 func (p Projection) HeldRoot(session string) (root string, ok bool)
 ```
 
-HeldRoot returns the root whose interlocutor holder is session; ok is false when session holds no root.
+HeldRoot returns the root whose interlocutor holder is session, so a caller can tell from a false result that the base still holds the interface itself \(IR\-14..17\).
 
 <a name="Projection.InFlight"></a>
 ### func \(Projection\) InFlight
@@ -994,7 +994,7 @@ HeldRoot returns the root whose interlocutor holder is session; ok is false when
 func (p Projection) InFlight() int
 ```
 
-InFlight counts the units holding a concurrency slot: admitted pending launch, running, suspended, cancellation\-pending and uncertain alike \(PR\-HAR\-16, PR\-HAR\-18\).
+InFlight counts the units holding a concurrency slot: admitted pending launch, running, suspended, cancellation\-pending and uncertain alike \(PR\-HAR\-16, PR\-HAR\-18\), so the count never understates admitted work.
 
 <a name="Projection.LeaseLapsed"></a>
 ### func \(Projection\) LeaseLapsed
@@ -1030,7 +1030,7 @@ Orphaned reports whether d's owner has stopped renewing its lease by now, so ano
 func (p Projection) ReturnedExecution(child string) (Execution, bool)
 ```
 
-ReturnedExecution is the latest settled ordinary execution that ran in child: the delegation a continuation of that session would resume.
+ReturnedExecution is the latest settled ordinary execution that ran in child, so a continuation of that session resumes the delegation that last ran in it.
 
 <a name="Projection.Unit"></a>
 ### func \(Projection\) Unit
@@ -1039,7 +1039,7 @@ ReturnedExecution is the latest settled ordinary execution that ran in child: th
 func (p Projection) Unit(session, unit string) (Unit, bool)
 ```
 
-Unit returns session's work unit named unit, and whether it is known.
+Unit returns session's work unit named unit and whether it is known; the session is part of the lookup, so a name from another root never matches.
 
 <a name="QARound"></a>
 ## type QARound
@@ -1056,7 +1056,7 @@ type QARound struct {
 <a name="Recovery"></a>
 ## type Recovery
 
-Recovery is one objective's bounded\-recovery accounting.
+Recovery is one objective's bounded\-recovery accounting; both budgets are derived from recorded facts, so neither is reset by a runtime restart.
 
 ```go
 type Recovery struct {
@@ -1104,7 +1104,7 @@ type Recovery struct {
 func (r Recovery) Unresolved() bool
 ```
 
-Unresolved reports a recovery that still governs its declared scope: open, or abandoned by forced backtracking and not yet restored.
+Unresolved reports a recovery that still governs its declared scope: open, or abandoned and not yet restored. Both keep admission waiting until the scope is resolved.
 
 <a name="ResultStatus"></a>
 ## type ResultStatus
@@ -1115,7 +1115,7 @@ ResultStatus is the typed status of a recorded result \(PR\-OBS\-RES\-1\). A mis
 type ResultStatus string
 ```
 
-<a name="ResultVerified"></a>ResultStatuses are the closed set of result statuses.
+<a name="ResultVerified"></a>ResultStatuses are the closed set of result statuses; the absence of a result is not a status, so missing assurance never reads as success \(PR\-OBS\-RES\-1\).
 
 ```go
 const (
@@ -1165,9 +1165,7 @@ type Snapshot struct {
 func BuildSnapshot(entries []Entry, continued ...string) Snapshot
 ```
 
-BuildSnapshot derives the content\-free DAG snapshot from the recorded prefix, mapping Project's output; layers and counts are the only facts it derives, so every view reads them from here \(PR\-DTUI\-3\). Work delegated without a committed plan is a node with no edges: the projection records observed work, never invented prerequisites \(PR\-DAG\-REP\-3\). Because Project is a pure fold over entries \(PR\-DAG\-REP\-1\), entry count alone gives a deterministic, monotonic projection\_revision equal to history\_position. The plan belongs to one root session, named as the earliest\-appearing SessionID in Seq order, and only that session's units and activities are drawn: a unit name is unique within its root, so another root's units would collide. A caller that wants another root filters the entries to it first.
-
-A root that declared continuity with earlier roots \(PR\-DAG\-USE\-1\) passes them, oldest first, as continued: the snapshot is then scoped to that root and the sessions it continued, the earlier history preceding the new entries, and a unit name the root reuses shows the root's own unit, not the earlier one.
+BuildSnapshot projects recorded entries into the content\-free DAG snapshot every view reads \(PR\-DTUI\-3\), scoped to one root: the earliest recorded, or, with continued, the newest root in that chain \(PR\-DAG\-USE\-1\). The entry count is a monotonic projection\_revision because Project is a pure fold \(PR\-DAG\-REP\-1\). Delegated work without a committed plan stays a node with no edges, since the projection records observed work and never invents prerequisites \(PR\-DAG\-REP\-3\). Units are scoped to one root because a name is unique only within it.
 
 <a name="State"></a>
 ## type State
@@ -1178,7 +1176,7 @@ State is the temporal state of PR\-DAG\-TMP\-1. Every work unit holds exactly on
 type State string
 ```
 
-<a name="StatePlanned"></a>States are the closed set of temporal states \(PR\-DAG\-TMP\-1\).
+<a name="StatePlanned"></a>States are the closed set of temporal states; every work unit holds exactly one, so lifecycle queries read one value \(PR\-DAG\-TMP\-1\).
 
 ```go
 const (
@@ -1200,12 +1198,12 @@ const (
 func (s State) MarshalJSON() ([]byte, error)
 ```
 
-MarshalJSON emits the state's wire name.
+MarshalJSON emits the state's snake\_case wire name, so the JSON contract stays stable while in\-memory comparisons keep the projection's prose values.
 
 <a name="Strengthening"></a>
 ## type Strengthening
 
-Strengthening is one declared round as replay derives it. The first admitted member starts it; siblings and later attempts continue the same round.
+Strengthening is one declared round as replay derives it; the first admitted member starts it and siblings and later attempts continue it, so usage counts rounds rather than attempts.
 
 ```go
 type Strengthening struct {
@@ -1217,7 +1215,7 @@ type Strengthening struct {
 <a name="Unit"></a>
 ## type Unit
 
-Unit is a work unit as the replay derives it.
+Unit is one work unit as replay derives it; every field comes from recorded entries, so the view never holds a fact the record lacks.
 
 ```go
 type Unit struct {

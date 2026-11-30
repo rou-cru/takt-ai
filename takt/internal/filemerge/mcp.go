@@ -23,10 +23,9 @@ import (
 )
 
 // InjectMCPServer registers a local stdio MCP server under name in the OpenCode
-// config at path. OpenCode requires command as an array for type:local servers
-// (a separate "args" field is rejected); ReplaceSentinel swaps the whole server
-// object so upgrades from the old shape converge instead of accumulating both,
-// and the merge patch leaves shared configs' user keys untouched.
+// config at path, with command as an array because OpenCode rejects the separate
+// "args" shape. ReplaceSentinel converges a server from an older shape instead
+// of accumulating both, and other user keys stay untouched.
 func InjectMCPServer(path, name string, command []string) (model.InjectionResult, error) {
 	overlay := map[string]any{
 		model.MCPKeyOpenCode: map[string]any{

@@ -20,8 +20,8 @@ type ModelRef struct {
 }
 
 // String renders the reference in OpenCode's canonical "provider/model" or
-// "provider/model#variant" form, matching what "opencode models" prints and
-// what configuration files accept.
+// "provider/model#variant" form; one rendering keeps it identical to what the
+// CLI prints and configuration accepts.
 func (r ModelRef) String() string {
 	if r.Variant == "" {
 		return r.ProviderID + "/" + r.ModelID
@@ -57,7 +57,8 @@ type CostTier struct {
 	Input, Output, CacheRead, CacheWrite float64
 }
 
-// Provider is a model provider the server registered; Name is its display label.
+// Provider is a model provider the server registered, with its display label,
+// so a listing shows the provider's own name rather than its id.
 type Provider struct {
 	ID, Name string
 }
@@ -67,7 +68,8 @@ type Provider struct {
 // server for a working one.
 type MCPState string
 
-// MCP states as reported by GET /api/mcp.
+// MCP states as reported by GET /api/mcp; the set is closed, so an
+// unrecognized state fails parsing instead of reading as healthy.
 const (
 	// MCPConnected means the server responded to OpenCode.
 	MCPConnected MCPState = "connected"
@@ -82,21 +84,25 @@ const (
 )
 
 // MCPServer is one configured MCP server with the connection state OpenCode
-// actually observes — not what configuration files claim.
+// actually observes, so a configured but unreachable server never reads as
+// ready.
 type MCPServer struct {
 	Name  string
 	State MCPState
 	Error string // why the server failed or needs auth; empty when healthy
 }
 
-// Agent is one agent OpenCode has registered.
+// Agent is one agent OpenCode has registered; registration is what counts, so
+// an agent written to disk but not registered never reads as ready.
 type Agent struct {
 	ID     string
 	Mode   string // "subagent", "primary" or "all"
 	Hidden bool
 }
 
-// Skill is one skill OpenCode has discovered and made loadable.
+// Skill is one skill OpenCode has discovered and can load; it appears only
+// once the server can load it, so a skill merely present on disk is not
+// counted.
 type Skill struct {
 	ID string
 }

@@ -28,10 +28,13 @@ import (
 // InstalledConfigFilename records the PlanRequest last applied, so later operations reapply real custom choices.
 const InstalledConfigFilename = ".takt-installed-config.json"
 
-// BuildVersion is the running Takt build's version, recorded as the installed version by RecordInstallation.
+// BuildVersion is the version this build records on installation, so upgrade
+// and drift decisions compare against the build that actually ran.
 var BuildVersion = "dev"
 
-// installedRecord is the on-disk shape: the applied PlanRequest plus the version that produced it.
+// installedRecord is the on-disk shape: the applied PlanRequest plus the
+// version that produced it, so a later operation can reapply the real custom
+// choices and know which build made them.
 type installedRecord struct {
 	PlanRequest
 	TaktVersion string `json:"takt_version,omitempty"`
@@ -43,8 +46,9 @@ func SaveInstalledConfig(rootDir string, request PlanRequest) error {
 	return saveInstalledRecord(rootDir, installedRecord{PlanRequest: request, TaktVersion: InstalledVersion(rootDir)})
 }
 
-// RecordInstallation persists request as the installed configuration a full
-// install or sync produced with this build's definitions.
+// RecordInstallation persists the request a full install or sync applied
+// together with this build's version, so later operations can tell a complete
+// reapply from a partial change.
 func RecordInstallation(rootDir string, request PlanRequest) error {
 	return saveInstalledRecord(rootDir, installedRecord{PlanRequest: request, TaktVersion: BuildVersion})
 }
@@ -60,7 +64,8 @@ func LoadInstalledConfig(rootDir string) (PlanRequest, error) {
 	return record.PlanRequest, err
 }
 
-// loadInstalledRecord reads and parses the installed record, preserving version history.
+// loadInstalledRecord reads and parses the installed record; a missing file
+// keeps os.ErrNotExist wrapped so callers can fall back to defaults.
 func loadInstalledRecord(rootDir string) (installedRecord, error) {
 	raw, err := os.ReadFile(filepath.Join(rootDir, InstalledConfigFilename))
 	if err != nil {
@@ -73,7 +78,8 @@ func loadInstalledRecord(rootDir string) (installedRecord, error) {
 	return record, nil
 }
 
-// InstalledVersion returns rootDir's recorded Takt version, or "" when absent or untracked.
+// InstalledVersion returns rootDir's recorded Takt version; empty means no
+// recorded version, so upgrade logic reads it as predating tracking.
 func InstalledVersion(rootDir string) string {
 	record, _ := loadInstalledRecord(rootDir)
 	return record.TaktVersion
@@ -97,8 +103,9 @@ func UpgradeAvailable(installed string) bool {
 	return installed == "" || semver.Compare(build, "v"+installed) > 0
 }
 
-// ForgetInstallation drops rootDir's installed record and the risk acceptances
-// recorded with it: uninstalling OpenCode leaves nothing installed.
+// ForgetInstallation drops the installed record and the risk acceptances
+// recorded with it, so an uninstalled OpenCode leaves no claim that anything
+// is installed.
 func ForgetInstallation(rootDir string) error {
 	for _, name := range []string{InstalledConfigFilename, RiskAcceptanceFilename} {
 		if err := os.Remove(filepath.Join(rootDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -108,13 +115,14 @@ func ForgetInstallation(rootDir string) error {
 	return nil
 }
 
-// IsInstalled reports whether rootDir holds a prior installation; an unreadable
-// record means "nothing installed".
+// IsInstalled reports whether a prior installation is recorded; an unreadable
+// record counts as nothing installed, so callers prompt an install instead of
+// acting on unverifiable state.
 func IsInstalled(rootDir string) bool {
 	_, err := LoadInstalledConfig(rootDir)
 	return err == nil
 }
 
-// NotInstalledMessage is the full sentence shown by screens (Diagnostics,
-// Drift, Uninstall) that require a prior installation and found none.
+// NotInstalledMessage is the full sentence shown by screens that require a
+// prior installation, so every such screen shows the same wording.
 const NotInstalledMessage = "Nothing installed yet — install first."

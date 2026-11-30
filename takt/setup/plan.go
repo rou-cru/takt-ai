@@ -26,7 +26,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// OpenCodePlanOptions contains explicit OpenCode global projection inputs.
+// OpenCodePlanOptions contains explicit OpenCode global projection inputs, so
+// a caller can project only models by leaving GlobalPrompt empty.
 type OpenCodePlanOptions struct {
 	// Model is the fallback model for sub-agents without an override.
 	Model string `json:"model"`
@@ -35,8 +36,9 @@ type OpenCodePlanOptions struct {
 	GlobalPrompt string `json:"global_prompt"`
 }
 
-// PlanRequest contains explicit native content and model overrides;
-// assignments resolve from the semantic catalog.
+// PlanRequest carries the user's explicit content and model choices; an empty
+// selection means the defaults, so a caller states intent rather than a
+// complete plan.
 type PlanRequest struct {
 	// OpenCode holds the OpenCode fallback model.
 	OpenCode OpenCodePlanOptions `json:"opencode"`
@@ -46,9 +48,10 @@ type PlanRequest struct {
 	Components []string `json:"components"`
 }
 
-// BuildTargetPlans validates the request and builds the OpenCode plan with
-// path-sorted artifacts. The returned removals are the manifest dependencies
-// dropped from the selection, if any.
+// BuildTargetPlans validates the request and resolves the component selection
+// before building OpenCode's plan, so an invalid or unsatisfiable selection
+// is refused before deployment; the returned removals are dependencies
+// dropped from it.
 func BuildTargetPlans(request PlanRequest) ([]TargetPlan, []catalog.Removal, error) {
 	components, removals, err := ResolveComponents(request.Components)
 	if err != nil {
@@ -142,7 +145,8 @@ func buildOpenCodePlan(options OpenCodePlanOptions, overrides map[string]model.M
 	return TargetPlan{Target: model.AgentOpenCode, ManagedPaths: managedPaths, Artifacts: artifacts}, nil
 }
 
-// sortArtifacts orders artifacts lexicographically by their relative path.
+// sortArtifacts orders artifacts by path, so deployment and the ownership
+// manifest are deterministic for the same plan.
 func sortArtifacts(artifacts []Artifact) {
 	slices.SortFunc(artifacts, func(a, b Artifact) int { return cmp.Compare(a.Path, b.Path) })
 }

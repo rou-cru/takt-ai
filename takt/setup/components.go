@@ -99,5 +99,7 @@ func openCodeComponentArtifacts(components []model.ComponentID, config *opencode
 	return artifacts, nil
 }
 
-// taktAIExecutable is the absolute takt-ai path rendered into the session-start hooks and plugins; tests replace it.
+// taktAIExecutable is the absolute takt-ai path rendered into the
+// session-start hooks and plugins; resolving it once keeps every hook
+// pointing at the same installed binary, and tests replace the variable.
 var taktAIExecutable = os.Executable

@@ -29,7 +29,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// interlocutorRole resolves agent's catalog role.
+// interlocutorRole resolves agent's catalog role, so a switch checks the
+// catalog rather than trusting the requested agent name.
 func interlocutorRole(agent string) (model.RoleClass, error) {
 	content, e := catalog.LoadNativeContent()
 	if e != nil {
@@ -42,8 +43,10 @@ func interlocutorRole(agent string) (model.RoleClass, error) {
 	return entry.Role, nil
 }
 
-// switchRefusal is the one place the switch checks live: the history cause that
-// records the refusal and the refusal itself, both empty when the switch is allowed.
+// switchRefusal is the one place the switch checks live: the history cause
+// that records the refusal and the refusal itself, both empty when the switch
+// is allowed. Keeping both together means a denial and its cause can never
+// disagree.
 func switchRefusal(h *history.History, root, targetAgent string) (string, error) {
 	role, roleErr := interlocutorRole(targetAgent)
 	switch {
@@ -64,11 +67,10 @@ func ValidateSwitch(h *history.History, root, targetAgent string) error {
 }
 
 // Switch registers a new temporary interlocutor-stack holder for root. Only a
-// targetAgent whose catalog role resolves to model.RoleDirectInterlocutor is
-// eligible (IR-1); a root with an active holder refuses a second one (IR-19: no
-// chaining). A refused switch is recorded as a denial and never calls bind;
-// bind runs once the checks pass, and its failure fails the switch and records
-// nothing.
+// targetAgent resolving to model.RoleDirectInterlocutor is eligible (IR-1), and
+// a root with an active holder refuses a second one (IR-19: no chaining). A
+// refusal is recorded and never calls bind; once the checks pass, a failing
+// bind fails the switch and records nothing.
 func Switch(h *history.History, journalRef, root, childSession, targetAgent string, bind func() error) error {
 	entry := history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindInterlocutorSwitched,
@@ -139,29 +141,37 @@ func Abort(h *history.History, journalRef, root, childSession, reason, origin st
 }
 
 // CurrentAgent returns the specialist holding root's interlocutor role, read
-// from its owner; empty when no switch is active.
+// from its owner; empty when no switch is active, so the answer can never
+// come from a cached holder.
 func CurrentAgent(h *history.History, root string) string {
 	return h.Project().Budgets(root).InterlocutorAgent
 }
 
 // CurrentHolder returns the session holding root's interlocutor role, read
-// from its owner; empty when no switch is active.
+// from its owner; empty when no switch is active, so the answer can never
+// come from a cached holder.
 func CurrentHolder(h *history.History, root string) string {
 	return h.Project().Budgets(root).InterlocutorHolder
 }
 
-// completedResult is the handoff result that delivers the holder's work (IR-23); every other
-// result closes early and needs no entry.
+// completedResult is the handoff result that delivers the holder's work
+// (IR-23); every other result closes early, so only this one requires
+// delivered memory IDs.
 const completedResult = "Standard"
 
-// handoffResults is the closed set of IR-23 handoff results.
+// handoffResults is the closed set of IR-23 handoff results; a result outside
+// it is refused, so every recorded handoff states a negotiated outcome.
 var handoffResults = []string{completedResult, "EarlyHandoff", "TechFault", "Outraged"}
 
-// entryRefPrefix marks an extra-artifact reference as a memory entry reference (#<id>).
+// entryRefPrefix marks an extra-artifact reference as a memory entry
+// reference (#<id>), so the reference resolves as an entry ID instead of a
+// path.
 const entryRefPrefix = "#"
 
-// validArtifactRef reports whether ref is syntactically resolvable (PR-HAR-25): an entry
-// reference "#<positive integer>" or a non-empty path that does not start with "#".
+// validArtifactRef reports whether ref is syntactically resolvable
+// (PR-HAR-25): an entry reference "#<positive integer>" or a non-empty path
+// that does not start with "#". The two forms keep an entry reference from
+// being mistaken for a path.
 func validArtifactRef(ref string) bool {
 	if id, ok := strings.CutPrefix(ref, entryRefPrefix); ok {
 		n, err := strconv.ParseUint(id, 10, 63)
@@ -190,11 +200,13 @@ type Envelope struct {
 }
 
 // MemoryCheck validates entry IDs against a rule through the memory service's
-// one validator.
+// one validator; the function shape is the seam that keeps delivery
+// validation on that single validator.
 type MemoryCheck func(ctx context.Context, ids []int64, rule memory.Rule) (memory.DescribeResult, error)
 
-// DeliveryRefusal words a refused delivery: the cause and the continuation that
-// makes a delivery valid (PR-HAR-24). retry is the call that delivers.
+// DeliveryRefusal words a refused delivery: the cause and the continuation
+// that makes a delivery valid (PR-HAR-24). Naming the call keeps the refusal
+// actionable, so a refused delivery is corrected rather than abandoned.
 func DeliveryRefusal(cause error, retry string) error {
 	return fmt.Errorf("%w; call %s again with the current IDs of Takt memory entries recorded in this session, recording with %s first only a result not yet recorded here", cause, retry, memory.PrefixedToolName(memory.ToolRecord))
 }
@@ -209,14 +221,15 @@ func ValidateDelivery(ctx context.Context, check MemoryCheck, session string, id
 	return e
 }
 
-// handoffRetry is the call a refused handoff continues with.
+// handoffRetry is the call a refused handoff continues with, so every handoff
+// refusal points at the same continuation.
 const handoffRetry = "dispatch_handoff"
 
-// ValidateHandoff is the check a handoff passes before it is recorded, and
-// before the user is asked (PR-HAR-23): only the holder may hand off; a
-// result is within its enumeration and every extra artifact is a resolvable reference
-// (PR-HAR-25); a completed result delivers valid IDs; an early close with no result passes
-// without a placeholder, and any IDs it declares are still validated (PR-HAR-24).
+// ValidateHandoff runs the checks a handoff must pass before it is recorded and
+// the user asked (PR-HAR-23): only the holder hands off; a result lies within
+// its enumeration and every extra artifact resolves (PR-HAR-25); a completed
+// result carries valid IDs, while an early close needs none but still has its
+// declared IDs checked (PR-HAR-24).
 func ValidateHandoff(ctx context.Context, h *history.History, check MemoryCheck, root, callerSession string, outcome HandoffOutcome) error {
 	b := h.Project().Budgets(root)
 	if callerSession != b.InterlocutorHolder {
@@ -266,7 +279,9 @@ func BuildHandoffEnvelope(ctx context.Context, h *history.History, journalRef st
 
 // BuildAbortEnvelope ends the temporary holder's turn (IR-24) and synthesizes
 // its envelope: no negotiated result, the abort's evidence as additional
-// context, and no memory entries. It also returns the aborted session.
+// context, and no memory entries. Synthesizing it here keeps an abort's wire
+// shape identical to a negotiated handoff's. It also returns the aborted
+// session.
 func BuildAbortEnvelope(h *history.History, journalRef, root, childSession, reason, origin string) (Envelope, string, error) {
 	aborted := h.Project().Budgets(root).InterlocutorHolder
 	if childSession != "" {

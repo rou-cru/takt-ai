@@ -111,7 +111,9 @@ func unchangedPaths(paths []string, changed map[string]bool) []string {
 	return preserve
 }
 
-// mergedOverrides copies existing and applies changes: set each override, or clear it when Model is empty.
+// mergedOverrides copies the installed overrides and applies changes, with an
+// empty Model clearing one, so a reassignment states only what changed and
+// never discards the rest.
 func mergedOverrides(existing, changes map[string]model.ModelAssignment) map[string]model.ModelAssignment {
 	merged := make(map[string]model.ModelAssignment, len(existing)+len(changes))
 	maps.Copy(merged, existing)

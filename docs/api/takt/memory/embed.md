@@ -67,7 +67,7 @@ ModelDir is the single definition of where the model lives under home.
 <a name="File"></a>
 ## type File
 
-File is one manifest entry: a file name with its expected digest and size.
+File is one manifest entry: a name with the digest and size that pin its content, so only a file matching the shipped model is accepted.
 
 ```go
 type File struct {
@@ -80,7 +80,7 @@ type File struct {
 <a name="Manifest"></a>
 ## type Manifest
 
-Manifest lists the files of a model and the URL prefix they resolve from.
+Manifest is what Acquire installs: the files of one model and the base URL they resolve from, so the pinned revision and the download base come from one place.
 
 ```go
 type Manifest struct {
@@ -96,7 +96,7 @@ type Manifest struct {
 func Pinned() Manifest
 ```
 
-Pinned returns the manifest of the model Takt ships.
+Pinned returns the manifest of the model Takt ships; the digests pin the exact files, so an install never trusts a moving ref.
 
 <a name="Manifest.Acquire"></a>
 ### func \(Manifest\) Acquire
@@ -125,7 +125,7 @@ type Model struct {
 func Load(dir string) (*Model, error)
 ```
 
-Load reads the model files from dir, rejecting any that do not form a coherent model.
+Load reads and cross\-checks the model files from dir, so a partial or mismatched install leaves semantic search off rather than producing vectors that mean nothing.
 
 <a name="Model.Embed"></a>
 ### func \(\*Model\) Embed

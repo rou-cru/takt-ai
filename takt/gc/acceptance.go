@@ -22,16 +22,19 @@ import (
 	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
-// AcceptancePolicyRef names the rule closing a cycle.
+// AcceptancePolicyRef names the rule closing a cycle, so every closure record
+// names the policy that closed it.
 const AcceptancePolicyRef = "gc.acceptance"
 
 // ReasonAcceptanceRegression explains a cycle undone after it consolidated.
 const ReasonAcceptanceRegression = "acceptance_regression"
 
-// AcceptanceResult is how the acceptance checks stood.
+// AcceptanceResult is how the closing checks stood; regress discards the
+// cycle, so the value decides whether consolidated work stands.
 type AcceptanceResult string
 
-// Acceptance results are how the closing checks stood.
+// Acceptance results are the closed set of closing outcomes, so a cycle either
+// stands on passing checks or is undone on a regression.
 const (
 	// AcceptancePass means the checks held, so the cycle stands.
 	AcceptancePass AcceptanceResult = "pass"
@@ -62,7 +65,9 @@ func joinResults() string {
 	return strings.Join(names, ", ")
 }
 
-// Closure is how a cycle ended once acceptance ran.
+// Closure is how a cycle ended once acceptance ran; Restored is populated
+// only when regress discards the cycle, so a standing cycle never claims to
+// have undone anything.
 type Closure struct {
 	CycleID string       `json:"cycle_id"`
 	Mandate MandateClass `json:"mandate_class,omitempty"`

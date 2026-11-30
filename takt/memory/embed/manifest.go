@@ -51,20 +51,24 @@ const (
 	weightsFile   = "model.safetensors"
 )
 
-// File is one manifest entry: a file name with its expected digest and size.
+// File is one manifest entry: a name with the digest and size that pin its
+// content, so only a file matching the shipped model is accepted.
 type File struct {
 	Name   string
 	SHA256 string
 	Size   int64
 }
 
-// Manifest lists the files of a model and the URL prefix they resolve from.
+// Manifest is what Acquire installs: the files of one model and the base URL
+// they resolve from, so the pinned revision and the download base come from
+// one place.
 type Manifest struct {
 	BaseURL string
 	Files   []File
 }
 
-// Pinned returns the manifest of the model Takt ships.
+// Pinned returns the manifest of the model Takt ships; the digests pin the
+// exact files, so an install never trusts a moving ref.
 func Pinned() Manifest {
 	return Manifest{
 		BaseURL: modelBaseURL,
@@ -103,7 +107,8 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, dir string) 
 	return nil
 }
 
-// verify checks content against the manifest size and digest.
+// verify checks content against the manifest size and digest, so a truncated
+// or substituted download never reaches the model directory.
 func (f File) verify(content []byte) error {
 	if int64(len(content)) != f.Size {
 		return fmt.Errorf("model file %s has %d bytes, want %d", f.Name, len(content), f.Size)
@@ -115,7 +120,8 @@ func (f File) verify(content []byte) error {
 	return nil
 }
 
-// download fetches one file within downloadTimeout, refusing bodies larger than limit.
+// download fetches one file within downloadTimeout and caps the body at
+// limit, so a wrong or hostile response cannot exhaust memory.
 func download(ctx context.Context, client *http.Client, url string, limit int64) (body []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, downloadTimeout)
 	defer cancel()

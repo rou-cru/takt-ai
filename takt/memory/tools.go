@@ -9,8 +9,8 @@ import (
 // replaces or collides with a user's server under a generic key such as "memory".
 const ServerKey = model.MemoryServerKey
 
-// PrefixedToolName is the name OpenCode gives a tool of the memory MCP server: the server key, an
-// underscore, and the tool.
+// PrefixedToolName names a memory tool as OpenCode presents it, delegating to
+// model so the prefix has one owner.
 func PrefixedToolName(tool string) string { return model.MemoryPrefixedToolName(tool) }
 
 // Names of the six tools served identically on /crew and /external, the single source of tool names.
@@ -37,7 +37,10 @@ const (
 	AdminShutdown = "shutdown"
 )
 
-// Tool is one tool's name and its caller-facing description; argument descriptions are the jsonschema tags of its argument type.
+// Tool is one tool's name and its caller-facing description, which the
+// service loads from the prompt catalog so the tool and the catalog cannot
+// disagree; argument descriptions are the jsonschema tags of its argument
+// type.
 type Tool struct {
 	Name        string
 	Description string

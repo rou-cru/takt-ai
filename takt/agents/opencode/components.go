@@ -33,9 +33,8 @@ func context7Config() map[string]any {
 	}
 }
 
-// permissionsConfig returns the canonical permission rules. V2 applies the
-// array in order and the last match wins, so blanket allows precede the
-// narrower rules that override them.
+// permissionsConfig returns the canonical permission rules; blanket allows
+// precede the narrower rules that override them under last-match-wins.
 func permissionsConfig() []permissionRule {
 	rules := []permissionRule{
 		{"shell", allResources, "allow"},
@@ -98,10 +97,9 @@ func harnessCLIShellDenies() []permissionRule {
 //go:embed assets/takt-memory.ts
 var taktMemoryPluginSource string
 
-// TaktMemoryPluginArtifact returns the OpenCode plugin that binds each crew
-// memory call to its caller; taktAIBinary is the absolute takt-ai
-// path the plugin runs to start the memory service; the plugin learns the
-// service socket from what `memory start` prints.
+// TaktMemoryPluginArtifact returns the plugin that binds each crew memory
+// call to its caller, given the takt-ai path it runs to start the service and
+// learn its socket.
 func TaktMemoryPluginArtifact(taktAIBinary string) Artifact {
 	artifact := taktPluginArtifact(taktMemoryPluginSource, "takt-memory.ts", taktAIBinary)
 	rosterJSON, _ := json.Marshal(crewRosterIDs()) // a string slice always marshals

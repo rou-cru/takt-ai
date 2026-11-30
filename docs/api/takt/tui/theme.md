@@ -6,7 +6,7 @@
 import "github.com/rou-cru/takt-ai/takt/tui/theme"
 ```
 
-Package theme is the single source of visual truth for the TUI: renderers ask for a role \(TextPrimary, SuccessFg, Caption\), never a hex or palette name. Dark is the only theme; when the terminal cannot render color, every role degrades to plain text while markers and labels carry the semantics. Glyphs follow the same rule one capability up: when the terminal cannot render Unicode, the central glyph map degrades to ASCII while words and layout keep the meaning, so no screen shows a replacement character \(PR\-UX\-6\).
+Package theme is the single source of visual truth for the TUI: renderers ask for a role \(TextPrimary, SuccessFg, Caption\), never a hex or palette name. Dark is the only theme; without color every role degrades to plain text, and without Unicode the glyph map degrades to ASCII while words and layout keep the meaning, so no screen shows a replacement character \(PR\-UX\-6\).
 
 ## Index
 
@@ -136,7 +136,7 @@ SetMode switches the capability and rebuilds every style.
 <a name="Glyphs"></a>
 ## type Glyphs
 
-Glyphs is the central glyph map: the one definition of every border, marker and bar character the TUI renders, so one state never renders as two marks and a capability change never edits a screen. Words and layout carry the meaning whenever two glyphs of a set coincide.
+Glyphs is the central glyph map: the one definition of every border, marker and bar character, so one state never renders as two marks and a capability change never edits a screen.
 
 ```go
 type Glyphs struct {

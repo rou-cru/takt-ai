@@ -6,11 +6,9 @@
 import "github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 ```
 
-Package opencodeapi is Takt's single adapter to the OpenCode v2 HTTP API. That API is experimental \(routes under /api/\*, response shapes that can gain fields\), so model listing, setup verification and configuration reload all go through here and Takt moves in exactly one place when OpenCode does.
+Package opencodeapi is Takt's single adapter to the experimental OpenCode v2 HTTP API, so model listing, setup verification and configuration reload move in one place when that API changes. It shells out to the installed "opencode" binary to reuse OpenCode's own server discovery, authentication and startup.
 
-The adapter shells out to the installed "opencode" binary \("opencode api"\) rather than speaking HTTP directly, reusing OpenCode's own server discovery, authentication and startup instead of duplicating and drifting from it.
-
-Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never mutate on a broken foundation\): ErrBinaryMissing \(not installed\), ErrUnavailable \(not verifiable\), ErrVersion \(too old; abort before mutating\) and ErrInvalidResponse \(drift\).
+Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never mutate on a broken foundation\): a missing binary, an unavailable API, a version too old to proceed, and a response that no longer matches the documented shape.
 
 ## Index
 
@@ -97,7 +95,7 @@ RedactError removes credentials and prompt contents before an API error is inclu
 <a name="Agent"></a>
 ## type Agent
 
-Agent is one agent OpenCode has registered.
+Agent is one agent OpenCode has registered; registration is what counts, so an agent written to disk but not registered never reads as ready.
 
 ```go
 type Agent struct {
@@ -145,7 +143,7 @@ Route: GET /api/agent \(agent.list\).
 func (c *Client) DefaultModel(ctx context.Context) (*Model, error)
 ```
 
-DefaultModel returns the model used when a session has no explicit model selection, or nil when the server has no default configured. The nil is a meaningful answer, not an error.
+DefaultModel returns the model used when a session has no explicit model selection, or nil when the server has no default configured. The nil is a meaningful answer, so a server without a default is reported instead of hidden.
 
 <a name="Client.Handshake"></a>
 ### func \(\*Client\) Handshake
@@ -163,7 +161,7 @@ Handshake proves the local OpenCode is functional for Takt, walking the failure 
 func (c *Client) Info(ctx context.Context) (Info, error)
 ```
 
-Info returns the exact version of the server the CLI resolves. It is the cheapest call and doubles as the availability probe of the handshake.
+Info returns the exact version of the server the CLI resolves; it is the cheapest call, so it doubles as the availability probe of the handshake.
 
 Route: GET /api/info \(server.info\).
 
@@ -194,7 +192,7 @@ Models returns the models the server currently exposes, in API order. An empty l
 func (c *Client) Plugins(ctx context.Context) ([]Plugin, error)
 ```
 
-Plugins returns the enabled server plugins and whether each one loaded.
+Plugins returns the enabled server plugins and whether each one loaded; the loading result is what verification reads, so an enabled plugin that failed never counts as installed.
 
 Route: GET /api/plugin \(plugin.list\).
 
@@ -205,7 +203,7 @@ Route: GET /api/plugin \(plugin.list\).
 func (c *Client) Providers(ctx context.Context) ([]Provider, error)
 ```
 
-Providers returns the model providers the server registered, in API order.
+Providers returns the model providers the server registered, in API order, so a caller shows providers as the server ranks them.
 
 Route: GET /api/provider.
 
@@ -225,7 +223,7 @@ Reload restarts the background server, then asks it to rebuild every loaded loca
 func (c *Client) Skills(ctx context.Context) ([]Skill, error)
 ```
 
-Skills returns the skills the server discovered and can load on demand.
+Skills returns the skills the server discovered and can load on demand; one it cannot load yet never appears, so the list is what is actually available.
 
 Route: GET /api/skill \(skill.list\).
 
@@ -267,7 +265,7 @@ type Info struct {
 <a name="MCPServer"></a>
 ## type MCPServer
 
-MCPServer is one configured MCP server with the connection state OpenCode actually observes — not what configuration files claim.
+MCPServer is one configured MCP server with the connection state OpenCode actually observes, so a configured but unreachable server never reads as ready.
 
 ```go
 type MCPServer struct {
@@ -286,7 +284,7 @@ MCPState is the connection state OpenCode reports for an MCP server. An unknown 
 type MCPState string
 ```
 
-<a name="MCPConnected"></a>MCP states as reported by GET /api/mcp.
+<a name="MCPConnected"></a>MCP states as reported by GET /api/mcp; the set is closed, so an unrecognized state fails parsing instead of reading as healthy.
 
 ```go
 const (
@@ -348,12 +346,12 @@ type ModelRef struct {
 func (r ModelRef) String() string
 ```
 
-String renders the reference in OpenCode's canonical "provider/model" or "provider/model\#variant" form, matching what "opencode models" prints and what configuration files accept.
+String renders the reference in OpenCode's canonical "provider/model" or "provider/model\#variant" form; one rendering keeps it identical to what the CLI prints and configuration accepts.
 
 <a name="Option"></a>
 ## type Option
 
-Option customises a Client at construction time.
+Option customises a Client at construction time, so applying options only while building keeps the client immutable and safe to share.
 
 ```go
 type Option func(*Client)
@@ -403,7 +401,7 @@ type Plugin struct {
 <a name="Provider"></a>
 ## type Provider
 
-Provider is a model provider the server registered; Name is its display label.
+Provider is a model provider the server registered, with its display label, so a listing shows the provider's own name rather than its id.
 
 ```go
 type Provider struct {
@@ -414,7 +412,7 @@ type Provider struct {
 <a name="Skill"></a>
 ## type Skill
 
-Skill is one skill OpenCode has discovered and made loadable.
+Skill is one skill OpenCode has discovered and can load; it appears only once the server can load it, so a skill merely present on disk is not counted.
 
 ```go
 type Skill struct {

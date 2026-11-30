@@ -32,7 +32,9 @@ type ProviderAction struct {
 	Args []string
 }
 
-// ProviderRuntime supplies executable lookup and command execution seams.
+// ProviderRuntime supplies the executable lookup and command execution seams,
+// so a caller can run actions against a test double while a zero value still
+// uses the real ones.
 type ProviderRuntime struct {
 	// LookPath resolves the program; defaults to exec.LookPath.
 	LookPath func(string) (string, error)
@@ -130,7 +132,8 @@ func executeProviderActions(result DeploymentResult, actions []ProviderAction, r
 	return result, nil
 }
 
-// runProviderCommand runs one action with bounded combined output, preferring ctx errors on timeout.
+// runProviderCommand runs one action with bounded combined output; a timeout
+// reports ctx's error rather than the signal that killed the process.
 func runProviderCommand(ctx context.Context, program string, args ...string) ([]byte, error) {
 	output := &boundedOutput{remaining: providerOutputLimit}
 	command := exec.CommandContext(ctx, program, args...)

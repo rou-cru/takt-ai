@@ -7,7 +7,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "git@github.com:rou-cru/takt-ai.git",
-      "revision": "558e51674a18d0fc3dbc0d319449e15af482130b",
+      "revision": "5c3214a8f676a86dd7f94c949b008f0f9c018f87",
       "link_mode": "local-only"
     }
   },
@@ -21,7 +21,7 @@
     { "id": "suspended", "type": "waiting", "label": "Suspended", "sublabel": "in flight, held", "sources": [{ "path": "takt/history/projection.go", "line": 35, "end_line": 60 }] },
     { "id": "cancelling", "type": "waiting", "label": "Cancellation pending", "sublabel": "in flight, not yet effective", "sources": [{ "path": "takt/history/projection.go", "line": 35, "end_line": 60 }] },
     { "id": "unmonitored", "type": "waiting", "label": "Capture unmonitored", "sublabel": "in flight, reservation held", "sources": [{ "path": "takt/history/projection.go", "line": 47, "end_line": 49 }] },
-    { "id": "withdrawn", "type": "neutral", "label": "Withdrawn", "sublabel": "revoked while planned", "sources": [{ "path": "takt/history/projection.go", "line": 484, "end_line": 485 }] }
+    { "id": "withdrawn", "type": "neutral", "label": "Withdrawn", "sublabel": "revoked while planned", "sources": [{ "path": "takt/history/projection.go", "line": 497, "end_line": 498 }] }
   ],
   "transitions": [
     { "from": "planned", "to": "pending", "label": "admitted", "variant": "emphasis" },

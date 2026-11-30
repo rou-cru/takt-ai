@@ -13,7 +13,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
-// BarrierPolicyRef names the barrier rule on every record.
+// BarrierPolicyRef names the barrier rule on every record, so a stopped
+// barrier can be traced to the policy it applied.
 const BarrierPolicyRef = "gc.barrier"
 
 // Hold reasons keep a stopped barrier explainable in the record.
@@ -60,10 +61,14 @@ type BarrierVerdict struct {
 	PendingDeltaIdentities []string `json:"pending_delta_identities,omitempty"`
 }
 
-// Held says whether the barrier itself stopped a due cycle.
+// Held says whether the barrier itself stopped a due cycle; a verdict without
+// a reason did not hold it, so callers can tell a barrier stop from a
+// decision that was never due.
 func (v BarrierVerdict) Held() bool { return v.Reason != "" }
 
-// Barrier gates a due cycle on the maintenance barrier.
+// Barrier gates a due cycle on unfinished work: only a run decision is
+// checked, and a held cycle increments deferrals toward the policy's limit,
+// so the workspace is never mutated during in-flight work.
 func Barrier(in BarrierInput) BarrierVerdict {
 	v := BarrierVerdict{Decision: in.Decision, Deferrals: in.Deferrals}
 	if in.Decision.Outcome != OutcomeRun {

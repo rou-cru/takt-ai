@@ -22,7 +22,7 @@ Package verify collects functional evidence without invoking agent tools or auth
 <a name="CheckResult"></a>
 ## type CheckResult
 
-CheckResult identifies a capability and explains the evidence obtained.
+CheckResult pairs a capability ID with the evidence obtained, so a report distinguishes proof from an inability to check.
 
 ```go
 type CheckResult struct {
@@ -35,7 +35,7 @@ type CheckResult struct {
 <a name="ReloadStatus"></a>
 ## type ReloadStatus
 
-ReloadStatus carries the OpenCode handoff result into functional verification. Deployment can succeed while reload evidence is negative.
+ReloadStatus carries the reload attempt and its error, since a successful deployment can still leave the running server unreloaded.
 
 ```go
 type ReloadStatus struct {
@@ -47,7 +47,7 @@ type ReloadStatus struct {
 <a name="Report"></a>
 ## type Report
 
-Report describes functional availability, independently of installation success.
+Report states functional availability separately from installation success, because installed files can still fail to load.
 
 ```go
 type Report struct {
@@ -64,7 +64,7 @@ type Report struct {
 func Collect(ctx context.Context, rootDir string) Report
 ```
 
-Collect checks managed integrations from their installed configuration and OpenCode's native orchestrator inventory. It installs nothing and requires no LLM credentials.
+Collect gathers evidence from installed configuration and native inventory only; it installs nothing and needs no credentials, so it is safe on a live setup.
 
 <a name="CollectWithReload"></a>
 ### func CollectWithReload

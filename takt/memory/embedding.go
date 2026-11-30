@@ -16,10 +16,13 @@ import (
 // embedBatch bounds the bodies embedded per write transaction, so each write holds the lock briefly.
 const embedBatch = 64
 
-// float32Bytes is the width of one vector component in the stored BLOB.
+// float32Bytes is the stride of one vector component in the stored BLOB, so
+// encodeVector and sqlite-vec read the same layout.
 const float32Bytes = 4
 
-// encodeVector returns the little-endian float32 BLOB sqlite-vec's scalar functions take.
+// encodeVector writes a vector in the little-endian float32 BLOB that
+// sqlite-vec's distance functions read, so stored chunks and query vectors
+// share one layout.
 func encodeVector(v []float32) []byte {
 	out := make([]byte, float32Bytes*len(v))
 	for i, x := range v {

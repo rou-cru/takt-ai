@@ -35,10 +35,13 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// OperationType classifies a VFS journal entry.
+// OperationType classifies a journal entry; the set is closed, so a reader
+// can switch on it and a new kind is a visible change to the journal
+// contract.
 type OperationType string
 
-// Operation types are the closed set of journal entries.
+// Operation types are the closed set of journal entries, so every effect the
+// VFS records has one name and no untyped entry reaches the journal.
 const (
 	// OpRead records a read against the merged VFS view.
 	OpRead OperationType = "read"
@@ -60,10 +63,13 @@ const (
 	OpRecovery OperationType = "recovery"
 )
 
-// AgentID identifies the actor behind a VFS operation.
+// AgentID identifies the actor behind a VFS operation; bindings, ownership
+// and the journal are keyed by it, so every effect is attributable to one
+// agent.
 type AgentID string
 
-// Sentinel errors returned by FS operations.
+// Sentinel errors of FS operations; callers distinguish refusals with
+// errors.Is, so each error states one cause they can act on.
 var (
 	// ErrGitMutationDenied is returned when a non-orchestrator role attempts a
 	// mutating Git command.
@@ -145,7 +151,10 @@ type JournalEntry struct {
 // Ref returns the entry's stable reference for telemetry.
 func (e JournalEntry) Ref() string { return "journal/" + strconv.Itoa(e.Seq) }
 
-// VerificationVerdict carries the gate verifier's result.
+// VerificationVerdict is one gate's verdict on an exact staged state. It
+// carries the revision, delta hash, invariant set and the author's unit and
+// attempt, so a verdict on other work can never be read as governing the
+// current one.
 type VerificationVerdict struct {
 	VerifierRole model.RoleClass
 	Revision     uint64
@@ -168,7 +177,9 @@ type VerificationVerdict struct {
 	AttemptID  string
 }
 
-// CollisionEvent is emitted when the VFS intercepts a cross-agent write collision.
+// CollisionEvent is the observation a refused cross-agent write emits; it
+// names both dispatch identities so telemetry can show who met whom, and it
+// blocks nothing.
 type CollisionEvent struct {
 	SessionID  string `json:"session_id,omitempty"`
 	AttemptID  string `json:"attempt_id,omitempty"`
@@ -183,9 +194,9 @@ type CollisionEvent struct {
 	Timestamp time.Time
 }
 
-// CollisionError is a refused ownership request with the exact requested path
-// and both dispatch identities. It is a denial observation, not unresolved
-// in-flight work; callers can still use errors.Is(err, ErrCollision).
+// CollisionError is a refused ownership request. It carries the requested
+// path and both dispatch identities, so the caller can continue the existing
+// work or narrow its scope, and errors.Is still reports ErrCollision.
 type CollisionError struct {
 	RequestedPath  string  `json:"requested_path"`
 	TargetAgent    AgentID `json:"target_agent"`
@@ -197,7 +208,9 @@ type CollisionError struct {
 	OwnerUnit      string  `json:"owner_unit"`
 }
 
-// Error renders the refused path and both dispatch identities behind it.
+// Error renders the refused path and both dispatch identities and names the
+// calls that free the path, so the caller can correct the claim instead of
+// guessing.
 func (e *CollisionError) Error() string {
 	return fmt.Sprintf("%v: requested path %q for target %q (instance %q, session %q, unit %q) is owned by agent %q (session %q, unit %q); consult claim_list; continue the existing work with claim_assign and its author_key, wait for delivery, or narrow the scope",
 		ErrCollision, e.RequestedPath, e.TargetAgent, e.TargetInstance, e.TargetSession, e.TargetUnit,
@@ -229,7 +242,9 @@ type OwnershipClaim struct {
 	Verdicts []VerdictSummary `json:"verdicts,omitempty"`
 }
 
-// VerdictSummary is one judge's current verdict as the orchestrator reads it.
+// VerdictSummary is one judge's current verdict as the orchestrator reads it;
+// it folds the judge's gates into the agent instance, so the orchestrator
+// sees one current verdict per judge.
 type VerdictSummary struct {
 	// VerifierKey names the judge: its agent instance, not one of its gates.
 	VerifierKey AgentID `json:"verifier_key"`
@@ -510,13 +525,12 @@ func GuardGitMutation(role model.RoleClass) error {
 	return nil
 }
 
-// GitShellDecision is the disposition of the Git a command runs for role in
-// the VFS shell plan, which serves bound identities. It runs nothing. A
-// command that executes no Git mutation is ShellAllow with an empty reason,
-// so read-only inspection stays available (PR-VFS-GIT-2); any mutating,
-// destructive or unclassifiable Git command is ShellDeny for every role but
-// the orchestrator (PR-VFS-GIT-1). The orchestrator's native shell follows
-// GitPermissionRules instead.
+// GitShellDecision is the disposition of the Git a command runs for role in the
+// VFS shell plan, which serves bound identities; it runs nothing. A command
+// executing no Git mutation is ShellAllow, so read-only inspection stays
+// available (PR-VFS-GIT-2); any other Git command is ShellDeny for every role
+// but the orchestrator (PR-VFS-GIT-1), whose native shell follows
+// GitPermissionRules.
 func GitShellDecision(role model.RoleClass, command string) (decision, reason string) {
 	git := gitMutation(command)
 	if git == "" {
@@ -528,24 +542,18 @@ func GitShellDecision(role model.RoleClass, command string) (decision, reason st
 	return ShellAsk, "mutating git command: " + command
 }
 
-// GitPermissionRule is one native shell permission over a Git command
-// pattern, where "*" matches any text.
+// GitPermissionRule aliases model.GitPermissionRule for VFS callers.
 type GitPermissionRule = model.GitPermissionRule
 
-// GitPermissionRules is role's Git policy as native shell permission
-// patterns, in evaluation order for a host where the last matching rule wins. Every role but the orchestrator denies every git command, then
-// allows each read-only subcommand, and a read-only subcommand carrying one
-// of its writing options returns to the deny; a form the patterns cannot tell
-// apart from a mutation keeps the deny. The orchestrator allows git and asks
-// only for the actions in orchestratorGatedGit, for an amended commit and
-// for a hard reset (PR-VFS-GIT-5); every other Git mutation, a plain local
-// commit included, is its conduct.
+// GitPermissionRules delegates to model, which owns the Git policy, so VFS
+// callers read the same rules the native permission set uses.
 func GitPermissionRules(role model.RoleClass) []GitPermissionRule {
 	return model.GitPermissionRules(role)
 }
 
-// readOnlyGitHint names the git a denied caller may still run, and where any
-// other git goes.
+// readOnlyGitHint names the git a denied caller may still run and where any
+// other git goes, so the refusal states a replacement instead of only a
+// prohibition.
 func readOnlyGitHint() string {
 	return "read-only git subcommands: " + strings.Join(model.ReadOnlyGitSubcommands(), ", ") + "; return any other git to the orchestrator in your result"
 }
@@ -567,7 +575,8 @@ func (f *FS) ensureDelta(agent AgentID) *agentDelta {
 	return d
 }
 
-// releaseOwnershipLocked drops every ownership claim held by agent.
+// releaseOwnershipLocked drops every ownership claim held by agent, so the
+// paths become claimable again the moment the agent's work ends.
 func (f *FS) releaseOwnershipLocked(agent AgentID) {
 	maps.DeleteFunc(f.owners, func(_ string, owner AgentID) bool {
 		return owner == agent
@@ -650,7 +659,9 @@ func (f *FS) readMergedLocked(agent AgentID, rel string) ([]byte, bool, error) {
 	return base.Content, base.Present, nil
 }
 
-// hashOf returns the hex-encoded SHA-256 of content, or "" when absent.
+// hashOf returns the hex SHA-256 of content and empty for absent content, so
+// a deletion is distinguishable from an empty file in the journal and in
+// recovery comparisons.
 func hashOf(content []byte, present bool) string {
 	if !present {
 		return ""

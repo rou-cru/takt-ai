@@ -15,7 +15,9 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// Request paths of the service, one per principal.
+// Request paths of the service. The path selects the principal: /crew and
+// /external serve the same tools from a different identity source, and /admin
+// serves Takt's own callers.
 const (
 	PathCrew     = "/crew"
 	PathExternal = "/external"
@@ -32,7 +34,9 @@ const (
 	MetaExternalWorkspace = "takt/workspace"
 )
 
-// Readiness states `status` reports.
+// Readiness states `status` reports. Any state but ready makes every tool
+// refuse, so a caller reports the failure instead of recording into a store
+// that cannot take it.
 const (
 	StateReady      = "ready"
 	StateNoStore    = "no_store"
@@ -40,8 +44,10 @@ const (
 	StateNewerStore = "newer_store"
 )
 
-// StatusOutput is what `status` reports in every state (PR-MSV-32). Covered and Total
-// count the entries with a vector of the current model; Covered below Total is the coverage gap.
+// StatusOutput is what `status` reports in every state, so doctor and
+// verification can tell readiness and coverage apart without opening the
+// store (PR-MSV-32). Covered and Total count the entries with a chunk of the
+// current model; Covered below Total is the coverage gap.
 type StatusOutput struct {
 	Version string `json:"version"`
 	State   string `json:"state"`
@@ -50,27 +56,33 @@ type StatusOutput struct {
 	Total   int64  `json:"total"`
 }
 
-// DescribeInput names the entries `describe` reports on.
+// DescribeInput names the entries `describe` reports on; an unknown ID is
+// answered as not existing, so a caller can refuse it by name.
 type DescribeInput struct {
 	IDs []int64 `json:"ids"`
 }
 
-// ContinuationsInput names the root session whose continued sessions `continuations` lists.
+// ContinuationsInput names the root session whose continued sessions
+// `continuations` walks, so a caller can report where that session came from.
 type ContinuationsInput struct {
 	Session string `json:"session"`
 }
 
-// ContinuationsOutput is the crew root sessions the named session continued, oldest first.
+// ContinuationsOutput lists the crew root sessions the named session
+// continued, oldest first, so the caller can read the chain in the order it
+// happened.
 type ContinuationsOutput struct {
 	Sessions []string `json:"sessions"`
 }
 
-// BackupInput is the destination of `backup`: an absolute path that does not exist yet.
+// BackupInput is the destination of `backup`, an absolute path that must not
+// exist yet, so a backup never overwrites an earlier one.
 type BackupInput struct {
 	Path string `json:"path"`
 }
 
-// BackupOutput is the written copy.
+// BackupOutput reports the path and size of the written copy, which is what
+// the caller has to report to the user.
 type BackupOutput struct {
 	Path string `json:"path"`
 	Size int64  `json:"size"`
@@ -156,8 +168,10 @@ func (s *service) ready() (*Store, error) {
 	return s.store, nil
 }
 
-// identityFrom resolves the caller from the request `_meta`. A missing key is a refusal naming the
-// integration that supplies it.
+// identityFrom reads the caller's identity from the request `_meta`, never
+// from the tool arguments, so a model cannot claim another session
+// (MEM-AUT-7). A missing key is a refusal naming the integration that
+// supplies it.
 func identityFrom(principal string, meta map[string]any) (Identity, error) {
 	text := func(key string) string { v, _ := meta[key].(string); return v }
 	if principal == PrincipalCrew {
@@ -213,7 +227,9 @@ func memoryTool[In any](s *service, principal string, call memoryCall[In]) mcp.T
 	}
 }
 
-// adminTool is one /admin tool that needs the open store.
+// adminTool adapts a store call to an /admin tool, so every admin tool takes
+// the open store under the same readiness check and turns failures into the
+// same errors.
 func adminTool[In, Out any](s *service, call func(ctx context.Context, st *Store, in In) (Out, error)) mcp.ToolHandlerFor[In, Out] {
 	return func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		var zero Out
@@ -282,7 +298,9 @@ func toolText(tools []Tool, name string) Tool {
 	panic("memory: no tool text for " + name)
 }
 
-// schemaProperty finds the property a dotted Args key names; an array property is entered through its items.
+// schemaProperty resolves the schema a dotted argument path names, entering
+// arrays through their items, so inputSchema can attach an enum to a nested
+// field.
 func schemaProperty(root *jsonschema.Schema, path string) (*jsonschema.Schema, error) {
 	cur := root
 	for _, part := range strings.Split(path, ".") {
