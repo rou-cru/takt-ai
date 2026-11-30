@@ -7,7 +7,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/rou-cru/takt-ai.git",
-      "revision": "558e51674a18d0fc3dbc0d319449e15af482130b",
+      "revision": "5c3214a8f676a86dd7f94c949b008f0f9c018f87",
       "link_mode": "local-only"
     },
     "viewBox": [
@@ -64,13 +64,13 @@
       "sources": [
         {
           "path": "takt/memory/server.go",
-          "line": 331,
-          "end_line": 352
+          "line": 350,
+          "end_line": 371
         },
         {
           "path": "takt/memory/server.go",
-          "line": 382,
-          "end_line": 400
+          "line": 401,
+          "end_line": 419
         }
       ]
     },
@@ -82,8 +82,8 @@
       "sources": [
         {
           "path": "takt/memory/record.go",
-          "line": 127,
-          "end_line": 163
+          "line": 139,
+          "end_line": 175
         },
         {
           "path": "takt/memory/session.go",

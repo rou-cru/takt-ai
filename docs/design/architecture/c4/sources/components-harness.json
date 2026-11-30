@@ -7,7 +7,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/rou-cru/takt-ai.git",
-      "revision": "558e51674a18d0fc3dbc0d319449e15af482130b",
+      "revision": "5c3214a8f676a86dd7f94c949b008f0f9c018f87",
       "link_mode": "local-only"
     }
   },
@@ -28,13 +28,13 @@
       "sources": [
         {
           "path": "takt/memory/client.go",
-          "line": 41,
-          "end_line": 57
+          "line": 44,
+          "end_line": 60
         },
         {
           "path": "takt/memory/client.go",
-          "line": 92,
-          "end_line": 100
+          "line": 96,
+          "end_line": 107
         }
       ]
     },
@@ -174,15 +174,15 @@
       "sources": [
         {
           "path": "takt/agents/opencode/assets/takt-vfs.ts",
-          "line": 920
+          "line": 969
         },
         {
           "path": "takt/agents/opencode/assets/takt-vfs.ts",
-          "line": 1127
+          "line": 1175
         },
         {
           "path": "takt/agents/opencode/assets/takt-vfs.ts",
-          "line": 1334
+          "line": 1382
         }
       ]
     },
@@ -235,7 +235,7 @@
         },
         {
           "path": "takt/agents/opencode/assets/takt-vfs.ts",
-          "line": 373
+          "line": 417
         }
       ]
     },
@@ -255,13 +255,13 @@
       "sources": [
         {
           "path": "takt/memory/serve.go",
-          "line": 73,
-          "end_line": 98
+          "line": 77,
+          "end_line": 102
         },
         {
           "path": "takt/memory/server.go",
-          "line": 331,
-          "end_line": 352
+          "line": 350,
+          "end_line": 371
         }
       ]
     },
@@ -281,8 +281,8 @@
       "sources": [
         {
           "path": "takt/memory/store.go",
-          "line": 172,
-          "end_line": 195
+          "line": 179,
+          "end_line": 202
         }
       ]
     }
@@ -317,12 +317,6 @@
     {
       "id": "gc-obs",
       "from": "gc",
-      "to": "obs",
-      "label": "events"
-    },
-    {
-      "id": "vfs-obs",
-      "from": "vfs",
       "to": "obs",
       "label": "events"
     },

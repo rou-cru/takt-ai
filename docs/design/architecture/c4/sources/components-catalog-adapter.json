@@ -7,7 +7,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/rou-cru/takt-ai.git",
-      "revision": "558e51674a18d0fc3dbc0d319449e15af482130b",
+      "revision": "5c3214a8f676a86dd7f94c949b008f0f9c018f87",
       "link_mode": "local-only"
     }
   },
@@ -115,8 +115,8 @@
       "sources": [
         {
           "path": "takt/agents/opencode/renderer.go",
-          "line": 78,
-          "end_line": 79
+          "line": 77,
+          "end_line": 78
         }
       ]
     },
@@ -136,12 +136,12 @@
       "sources": [
         {
           "path": "takt/agents/opencode/components.go",
-          "line": 96
+          "line": 93
         },
         {
           "path": "takt/agents/opencode/components.go",
-          "line": 222,
-          "end_line": 236
+          "line": 227,
+          "end_line": 241
         },
         {
           "path": "takt/agents/opencode/components.go",

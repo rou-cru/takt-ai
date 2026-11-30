@@ -7,7 +7,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "git@github.com:rou-cru/takt-ai.git",
-      "revision": "558e51674a18d0fc3dbc0d319449e15af482130b",
+      "revision": "5c3214a8f676a86dd7f94c949b008f0f9c018f87",
       "link_mode": "local-only"
     }
   },
@@ -141,8 +141,8 @@
       "sources": [
         {
           "path": "takt/cli/gc_coordinate.go",
-          "line": 462,
-          "end_line": 510
+          "line": 461,
+          "end_line": 509
         }
       ]
     },
@@ -167,8 +167,8 @@
       "sources": [
         {
           "path": "takt/cli/gc_coordinate.go",
-          "line": 483,
-          "end_line": 493
+          "line": 482,
+          "end_line": 492
         }
       ]
     },
