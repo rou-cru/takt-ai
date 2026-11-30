@@ -1,4 +1,4 @@
-{{- if ne .Values.execution.mode "coder" }}
+{{- include "takt-ai.crewEnvGuard" . -}}
 {{- $passwordSecret := .Values.server.passwordSecret.name -}}
 {{- if and (not $passwordSecret) .Values.externalSecret.enabled -}}
 {{- $passwordSecret = default (include "takt-ai.fullname" .) .Values.externalSecret.target.name -}}
@@ -25,8 +25,13 @@ spec:
       labels:
         {{- include "takt-ai.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
-      {{- with .Values.podAnnotations }}
-      annotations: {{ toYaml . | nindent 8 }}
+      {{- if or .Values.podAnnotations .Values.gateway.config }}
+      annotations:
+        {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
+        {{- if .Values.gateway.config }}
+        # A changed gateway configuration restarts the pod, which loads it.
+        checksum/gateway-config: {{ include "takt-ai.gatewayConfig" . | sha256sum }}
+        {{- end }}
       {{- end }}
     spec:
       {{- with .Values.priorityClassName }}
@@ -69,7 +74,23 @@ spec:
                 chmod 0700 "$GIT_ASKPASS"
               fi
               git -C "$clone_dir" fetch --depth 1 origin "$REPOSITORY_REVISION"
-              git -C "$clone_dir" checkout --detach FETCH_HEAD
+              branch_name=""
+              if [ "$REPOSITORY_REVISION" = "HEAD" ]; then
+                branch_name=$(git -C "$clone_dir" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p' | head -n 1 || true)
+              else
+                case "$REPOSITORY_REVISION" in
+                  refs/heads/*) candidate="${REPOSITORY_REVISION#refs/heads/}" ;;
+                  refs/*|-*) candidate="" ;;
+                  *) candidate="$REPOSITORY_REVISION" ;;
+                esac
+                if [ -n "$candidate" ] \
+                  && git -C "$clone_dir" check-ref-format --branch "$candidate" >/dev/null 2>&1 \
+                  && git -C "$clone_dir" ls-remote --exit-code --heads origin "refs/heads/$candidate" >/dev/null 2>&1; then
+                  branch_name="$candidate"
+                fi
+              fi
+              : "${branch_name:=takt/work}"
+              git -C "$clone_dir" checkout -B "$branch_name" FETCH_HEAD
               cp -a "$clone_dir"/. "$WORKSPACE_DIR"/
               rm -rf "$clone_dir"
           env:
@@ -136,6 +157,8 @@ spec:
               value: /home/takt/.local/share
             - name: XDG_STATE_HOME
               value: /home/takt/.local/state
+            - name: TAKT_STATE_DIR
+              value: /home/takt/.local/state/takt-ai
             - name: XDG_CACHE_HOME
               value: /home/takt/.cache
             - name: UV_CACHE_DIR
@@ -215,10 +238,57 @@ spec:
             - name: workspace
               mountPath: /tmp
               subPath: tmp
+        {{- if .Values.gateway.config }}
+        # The only container that receives Secrets. It shares the pod's network,
+        # never its processes or volumes, so the crew reaches credentials only
+        # through the routes gateway.config declares.
+        - name: gateway
+          image: {{ include "takt-ai.gatewayImage" . | quote }}
+          imagePullPolicy: {{ .Values.gateway.image.pullPolicy }}
+          args: ["-f", "/etc/agentgateway/config.yaml"]
+          ports:
+            - name: gw-ready
+              containerPort: {{ include "takt-ai.gatewayReadinessPort" . }}
+              protocol: TCP
+          # Set here, not in the configuration: agentgateway prefers these variables
+          # over it, and an explicit env entry wins over envFrom imports.
+          env:
+            - name: ADMIN_ADDR
+              value: "off"
+            - name: READINESS_ADDR
+              value: {{ printf "0.0.0.0:%s" (include "takt-ai.gatewayReadinessPort" .) | quote }}
+            {{- with .Values.gateway.env }}{{ toYaml . | nindent 12 }}{{- end }}
+          {{- with .Values.gateway.envFrom }}
+          envFrom: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext: {{- toYaml (merge (dict "readOnlyRootFilesystem" true) (deepCopy .Values.containerSecurityContext)) | nindent 12 }}
+          resources: {{- toYaml .Values.gateway.resources | nindent 12 }}
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: gw-ready
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: gw-ready
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - name: gateway-config
+              mountPath: /etc/agentgateway
+              readOnly: true
+        {{- end }}
       volumes:
         - name: workspace
           persistentVolumeClaim:
             claimName: {{ include "takt-ai.fullname" . }}
+        {{- if .Values.gateway.config }}
+        - name: gateway-config
+          configMap:
+            name: {{ include "takt-ai.fullname" . }}-gateway
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{ toYaml . | nindent 8 }}
       {{- end }}
@@ -231,4 +301,3 @@ spec:
       {{- with .Values.topologySpreadConstraints }}
       topologySpreadConstraints: {{ toYaml . | nindent 8 }}
       {{- end }}
-{{- end }}

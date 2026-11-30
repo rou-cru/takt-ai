@@ -152,7 +152,7 @@
       "id": "npm",
       "type": "cloud",
       "label": "npm registry",
-      "sublabel": "CodeGraph, sandbox runtime",
+      "sublabel": "CodeGraph",
       "pos": [
         130,
         360

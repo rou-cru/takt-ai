@@ -25,7 +25,8 @@ service:
 
 # OpenCode v2's HTTP server always requires Basic Auth as user "opencode"; it
 # generates a random password unless OPENCODE_PASSWORD is set. Supply it via a
-# pre-existing Secret; never put credential material in values.
+# pre-existing Secret; never put credential material in values. server.env and
+# server.envFrom reach the crew's container, so they take no Secret references.
 server:
   passwordSecret:
     name: ""
@@ -33,59 +34,42 @@ server:
   env: []
   envFrom: []
 
+# Non-sensitive configuration for the crew's container. Every process in it,
+# specialist shells included, can read this environment, so a Secret reference
+# here fails the render: give credentials to gateway.env instead.
 runtime:
   env: []
   envFrom: []
 
-execution:
-  mode: direct
-coder:
-  enabled: false
-  coder:
-    service:
-      type: ClusterIP
-    envUseClusterAccessURL: false
-    serviceAccount:
-      workspacePerms: true
-      enableDeployments: false
-      extraRules:
-        - apiGroups:
-            - networking.k8s.io
-          resources:
-            - networkpolicies
-          verbs:
-            - get
-            - list
-            - watch
-            - create
-            - update
-            - patch
-            - delete
-    env:
-      - name: CODER_PG_CONNECTION_URL
-        valueFrom:
-          secretKeyRef:
-            name: ""
-            key: ""
-      - name: CODER_OIDC_ISSUER_URL
-        value: ""
-      - name: CODER_OIDC_CLIENT_ID
-        value: ""
-      - name: CODER_OIDC_CLIENT_SECRET
-        valueFrom:
-          secretKeyRef:
-            name: ""
-            key: ""
-      - name: CODER_DISABLE_PASSWORD_AUTH
-        value: "true"
-      - name: CODER_OAUTH2_PROVIDER_ENABLE
-        value: "true"
-      - name: CODER_ACCESS_URL
-        value: ""
+# agentgateway sidecar: the only container that receives Secrets. It uses them
+# on the crew's behalf, bound to the destinations its routes declare, so the
+# crew never reads their values. It is rendered only when config is set.
+gateway:
+  image:
+    repository: cr.agentgateway.dev/agentgateway
+    tag: v1.7.0
+    # Optional sha256:... digest; when set it pins the image and takes precedence over tag.
+    digest: ""
+    pullPolicy: IfNotPresent
+  # Native agentgateway configuration (gateways, routes, backends, policies),
+  # rendered as given. The chart keeps the admin interface off and owns the
+  # readiness address its probes check: the admin interface is unauthenticated
+  # and the crew shares the pod's loopback. The ui and binds sections and
+  # internal (admin) backends are refused for the same reason. Bind gateways
+  # to 127.0.0.1.
+  config: {}
+  # Credentials the routes reference as $NAME, e.g. from a Secret.
+  env: []
+  envFrom: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+      ephemeral-storage: 64Mi
+    limits:
+      memory: 256Mi
+      ephemeral-storage: 256Mi
 
-# Direct-mode workspace configuration. In Coder mode, workspace settings
-# (namespace, image, storage, resources, owner credentials) are publication
-# inputs defined in deploy/coder/variables.tf, not chart values.
 workspace:
   mountPath: /workspace
   repository:

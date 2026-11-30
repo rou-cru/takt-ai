@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/model"
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 //go:embed all:assets
@@ -280,7 +280,7 @@ func parseSkillMeta(p string, descriptor []byte) (skillMeta, error) {
 		return skillMeta{}, fmt.Errorf("missing skill frontmatter %q", p)
 	}
 	var meta skillMeta
-	err := yaml.Unmarshal([]byte(parts[1]), &meta)
+	err := yaml.Load([]byte(parts[1]), &meta)
 	return meta, err
 }
 
@@ -370,7 +370,7 @@ func loadAgent(files pkgFiles, id string, skills, instances map[string]bool) (Ag
 	if err := files.require(p); err != nil {
 		return a, err
 	}
-	if err := yaml.UnmarshalStrict(files.byPath[p].Content, &a); err != nil {
+	if err := yaml.Load(files.byPath[p].Content, &a, yaml.WithKnownFields()); err != nil {
 		return a, fmt.Errorf("%s: %w", p, err)
 	}
 	if !validAgentDefinition(a, id) {

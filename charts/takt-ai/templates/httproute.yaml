@@ -1,4 +1,3 @@
-{{- if ne .Values.execution.mode "coder" }}
 {{- if .Values.httpRoute.enabled }}
 apiVersion: {{ .Values.httpRoute.apiVersion }}
 kind: HTTPRoute
@@ -25,5 +24,4 @@ spec:
         - name: {{ include "takt-ai.fullname" $ }}
           port: {{ $.Values.service.port }}
     {{- end }}
-{{- end }}
 {{- end }}

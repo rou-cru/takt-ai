@@ -61,7 +61,7 @@ updates:
     target-branch: trunk
     schedule:
       interval: weekly
-    # Node's major is pinned by CONTRIBUTING.md and the Node 24 plugin tests;
+    # Node's major is pinned by CONTRIBUTING.md and the Node 26 plugin tests;
     # moving it is a deliberate change across CI, tests and docs.
     ignore:
       - dependency-name: node
@@ -76,7 +76,7 @@ updates:
     target-branch: trunk
     schedule:
       interval: weekly
-    # Node's major is pinned by CONTRIBUTING.md and the Node 24 plugin tests;
+    # Node's major is pinned by CONTRIBUTING.md and the Node 26 plugin tests;
     # moving it is a deliberate change across CI, tests and docs.
     ignore:
       - dependency-name: node

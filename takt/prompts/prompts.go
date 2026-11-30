@@ -27,7 +27,7 @@ import (
 	"strings"
 	"sync"
 
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 //go:embed assets/*.yaml
@@ -156,7 +156,7 @@ func LoadFS(fsys fs.FS) (Registry, error) {
 			return Registry{}, fmt.Errorf("read %s: %w", de.Name(), err)
 		}
 		var doc assetFile
-		if err := yaml.UnmarshalStrict(raw, &doc); err != nil {
+		if err := yaml.Load(raw, &doc, yaml.WithKnownFields()); err != nil {
 			return Registry{}, fmt.Errorf("parse %s: %w", de.Name(), err)
 		}
 		if len(doc.Entries) == 0 && len(doc.Tools) == 0 {

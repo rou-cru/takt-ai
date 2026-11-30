@@ -14,7 +14,7 @@
 # Release CI builds each architecture on a native runner.
 
 ARG GO_VERSION=1.27.4
-FROM golang:${GO_VERSION}-bookworm AS builder
+FROM golang:${GO_VERSION}-trixie AS builder
 # Keep GO_VERSION in sync with the `go` directive in go.mod (CI builds with
 # go-version-file: go.mod). Dev tool pins live in development/quality/go.mod.
 ARG VERSION=dev
@@ -34,8 +34,8 @@ FROM ubuntu:26.04 AS toolchain
 # quality/docs tools), Python (uv + ruff + pytest + pdoc), Node (pnpm +
 # vitest + eslint + prettier + typedoc). No OpenCode and no final user or
 # entrypoint here — those are stage-specific, added by `workspace`/`dev`.
-ARG PYTHON_VERSION=3.14
-ARG NODE_MAJOR=24
+ARG PYTHON_VERSION=3.14.10
+ARG NODE_VERSION=26.13.1
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     COLORTERM=truecolor \
@@ -44,7 +44,7 @@ ENV LANG=C.UTF-8 \
     UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python \
     PATH="/usr/local/go/bin:${PATH}"
 # Pinned by digest so image builds are reproducible; bump deliberately.
-COPY --from=ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /uvx /bin/
 COPY --from=builder /usr/local/go /usr/local/go
 COPY --from=builder /out/tools/ /usr/local/bin/
 RUN set -eux; \
@@ -65,30 +65,30 @@ RUN set -eux; \
     chmod 644 /usr/share/keyrings/nodesource.gpg; \
     printf '%s\n' \
       'Types: deb' \
-      "URIs: https://deb.nodesource.com/node_${NODE_MAJOR}.x" \
+      "URIs: https://deb.nodesource.com/node_${NODE_VERSION%%.*}.x" \
       'Suites: nodistro' \
       'Components: main' \
       "Architectures: $(dpkg --print-architecture)" \
       'Signed-By: /usr/share/keyrings/nodesource.gpg' \
       > /etc/apt/sources.list.d/nodesource.sources; \
     apt-get update; \
-    apt-get install -y --no-install-recommends nodejs; \
+    apt-get install -y --no-install-recommends "nodejs=${NODE_VERSION}-1nodesource1"; \
     uv python install "${PYTHON_VERSION}"; \
     py="$(uv python find "${PYTHON_VERSION}")"; \
-    ln -sf "${py}" /usr/local/bin/python"${PYTHON_VERSION}"; \
+    ln -sf "${py}" /usr/local/bin/python"${PYTHON_VERSION%.*}"; \
     ln -sf "${py}" /usr/local/bin/python3; \
     ln -sf "${py}" /usr/local/bin/python; \
     # ruff covers lint+format; pytest+pytest-cov covers UT+coverage;
     # pdoc generates docs from docstrings.
-    uv tool install ruff==0.16.9 --no-build; \
-    uv tool install pytest==9.1.1 --with pytest-cov==7.1.0 --no-build; \
-    uv tool install pdoc==16.0.0 --no-build; \
+    uv tool install --python "${py}" ruff==0.17.6 --no-build; \
+    uv tool install --python "${py}" pytest==9.2.0 --with pytest-cov==7.1.0 --no-build; \
+    uv tool install --python "${py}" pdoc==16.0.0 --no-build; \
     # npm owns the globals so no PNPM_HOME perms to manage; pnpm stays for
     # projects. typedoc generates docs from TSDoc comments. npm updates itself
     # first: the copy bundled with Node lags behind its own dependency fixes.
-    npm install -g --no-fund --no-audit --ignore-scripts npm@12.2.2; \
+    npm install -g --no-fund --no-audit --ignore-scripts npm@12.2.3; \
     npm install -g --no-fund --no-audit --ignore-scripts \
-      pnpm@12.21.0 vitest@5.0.3 @vitest/coverage-v8@5.0.3 eslint@10.15.0 prettier@3.9.9 typedoc@0.28.20; \
+      pnpm@12.23.0 vitest@5.1.2 @vitest/coverage-v8@5.1.2 eslint@10.16.0 prettier@3.10.1 typedoc@0.28.20; \
     rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache; \
     ln -s "$(command -v fdfind)" /usr/local/bin/fd; \
     python --version; \
@@ -123,7 +123,7 @@ LABEL org.opencontainers.image.source="https://github.com/rou-cru/takt-ai" \
       org.opencontainers.image.title="takt-ai" \
       org.opencontainers.image.description="Prepared Takt AI + OpenCode v2 workspace runtime"
 # Pinned to OpenCode 2.x on purpose; never "latest".
-ARG OPENCODE_VERSION=2.3.0
+ARG OPENCODE_VERSION=2.4.3
 # SHA-256 of https://opencode.ai/v2/install. The installer endpoint is shared
 # across all CLI versions and carries no vendor-published checksum of its own,
 # so this pin substitutes one and the build verifies it before ever executing
@@ -131,8 +131,8 @@ ARG OPENCODE_VERSION=2.3.0
 # this check fails closed: re-download, review the diff, refresh the pin.
 ARG OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
 ENV PATH="/usr/local/go/bin:/home/takt/.opencode/bin:/home/takt/.local/bin:/home/takt/.takt-ai/bin:/home/takt/.takt-ai/codegraph/node_modules/.bin:${PATH}"
-# The memory store lives on the persisted XDG data mount of chart and Coder
-# workspaces; setup image renders the crew configuration against the same path.
+# The memory store lives on the persisted XDG data mount of chart workspaces;
+# setup image renders the crew configuration against the same path.
 ENV TAKT_MEMORY_DIR=/home/takt/.local/share/takt-ai/memory
 RUN useradd --create-home --uid 10001 --shell /bin/bash takt; \
     install -d -o takt -g takt \
@@ -185,7 +185,7 @@ LABEL org.opencontainers.image.source="https://github.com/rou-cru/takt-ai" \
       org.opencontainers.image.vendor="Takt AI Contributors" \
       org.opencontainers.image.title="takt-ai (dev)" \
       org.opencontainers.image.description="Takt AI + OpenCode v2, ready for interactive Go/TS/Python work"
-ARG OPENCODE_VERSION=2.3.0
+ARG OPENCODE_VERSION=2.4.3
 ARG OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
 ARG DEV_UID=1000
 ARG DEV_GID=1000

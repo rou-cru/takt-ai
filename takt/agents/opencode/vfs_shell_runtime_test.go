@@ -17,15 +17,15 @@ import (
 // plugin path — permission decision, supervised wrapping, and delta import.
 func TestTaktVFSPluginShellCapture(t *testing.T) {
 	if testing.Short() {
-		t.Skip("Node 24 plugin integration test")
+		t.Skip("Node 26 plugin integration test")
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {
-		t.Fatal("full plugin tests require Node 24 on PATH (use -short to skip)")
+		t.Fatal("full plugin tests require Node 26 on PATH (use -short to skip)")
 	}
 	version, err := exec.Command(node, "--version").CombinedOutput()
-	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(version)), "v24.") {
-		t.Fatalf("full plugin tests require Node 24; got %q (%v)", version, err)
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(version)), "v26.") {
+		t.Fatalf("full plugin tests require Node 26; got %q (%v)", version, err)
 	}
 	for _, enforced := range []bool{true, false} {
 		t.Run(fmt.Sprintf("enforced=%t", enforced), func(t *testing.T) {

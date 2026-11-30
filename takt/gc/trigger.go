@@ -17,7 +17,7 @@ import (
 	"sync"
 
 	"github.com/rou-cru/takt-ai/takt/obs"
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 //go:embed trigger_policy.yaml
@@ -59,7 +59,7 @@ func LoadTriggerPolicy() (TriggerPolicy, error) {
 // parseTriggerPolicy rejects unknown fields and non-positive parameters so a broken policy fails early instead of silently disabling GC.
 func parseTriggerPolicy(data []byte) (TriggerPolicy, error) {
 	var p TriggerPolicy
-	if err := yaml.UnmarshalStrict(data, &p); err != nil {
+	if err := yaml.Load(data, &p, yaml.WithKnownFields()); err != nil {
 		return TriggerPolicy{}, fmt.Errorf("gc trigger policy YAML: %w", err)
 	}
 	if p.Version != 1 {

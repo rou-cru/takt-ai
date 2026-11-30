@@ -110,7 +110,7 @@ func isolate(t *testing.T) string {
 }
 
 func TestResolveAcceptsOnlyCompatibleVersions(t *testing.T) {
-	for version, want := range map[string]bool{"1.6.1": false, "1.6.2": true, "2.0.0": true, "1.3.1": false, "1.5.9": false, "1.0.0": false, "0.9.9": false, "dev": false, "1.6.0-beta": false, "": false} {
+	for version, want := range map[string]bool{"1.6.1": false, "1.6.2": false, "1.6.4": false, "1.6.5": true, "2.0.0": true, "1.3.1": false, "1.5.9": false, "1.0.0": false, "0.9.9": false, "dev": false, "1.6.0-beta": false, "": false} {
 		t.Run(version, func(t *testing.T) {
 			bin := isolate(t)
 			script(t, filepath.Join(bin, "codegraph"), `echo "`+version+`"`)

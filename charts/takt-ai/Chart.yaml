@@ -1,6 +1,6 @@
 apiVersion: v2
 name: takt-ai
-description: Takt AI and OpenCode v2 workspace, deployed directly or through an optional Coder dependency
+description: Takt AI and OpenCode v2 workspace
 type: application
 # Placeholders: the release workflow packages the chart with
 # --version/--app-version set to the release, so main never needs a bump commit.
@@ -19,13 +19,8 @@ maintainers:
   - name: Takt AI Contributors
     url: https://github.com/rou-cru/takt-ai
 annotations:
-  takt-ai/opencode-version: "2.3.0"
+  takt-ai/opencode-version: "2.4.3"
   artifacthub.io/license: AGPL-3.0-or-later
   artifacthub.io/images: |
     - name: takt-ai
       image: docker.io/roucru/takt-ai
-dependencies:
-  - name: coder
-    version: 2.38.0
-    repository: https://helm.coder.com/v2
-    condition: coder.enabled

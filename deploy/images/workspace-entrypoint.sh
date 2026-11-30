@@ -10,10 +10,26 @@ cd "$workspace_dir"
 # OpenCode v2 always requires Basic Auth as the fixed user "opencode". Own the
 # password here instead of letting the server generate it, so the server and
 # every PTY it spawns inherit it: `opencode --server` inside the web terminal
-# reads OPENCODE_PASSWORD. Without a Secret, print it the way the server would.
+# reads OPENCODE_PASSWORD. Without a Secret, persist it mode 0600 in private
+# state and never print credential material to logs (brand.md §11).
 if [[ -z "${OPENCODE_PASSWORD:-}" ]]; then
-	OPENCODE_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
-	printf 'server password %s\n' "$OPENCODE_PASSWORD"
+	state_dir="${TAKT_STATE_DIR:-${XDG_STATE_HOME:-/home/takt/.local/state}/takt-ai}"
+	pw_file="${state_dir}/server-password"
+	mkdir -p "$state_dir"
+	chmod 0700 "$state_dir"
+	if [[ -L "$pw_file" ]]; then
+		printf 'workspace bootstrap: refusing symlink at %s\n' "$pw_file" >&2
+		exit 1
+	fi
+	if [[ -s "$pw_file" ]]; then
+		OPENCODE_PASSWORD=$(tr -d '\r\n' < "$pw_file")
+	fi
+	if [[ -z "${OPENCODE_PASSWORD:-}" ]]; then
+		OPENCODE_PASSWORD=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
+		(umask 077 && printf '%s\n' "$OPENCODE_PASSWORD" > "$pw_file")
+	fi
+	chmod 0600 "$pw_file"
+	printf 'workspace bootstrap: server password stored at %s (mode 0600)\n' "$pw_file"
 fi
 export OPENCODE_PASSWORD
 

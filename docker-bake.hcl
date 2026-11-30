@@ -5,7 +5,7 @@
 # reimplementing the Dockerfile references, so there is exactly one
 # definition of each image.
 variable "OPENCODE_VERSION" {
-  default = "2.3.0"
+  default = "2.4.3"
 }
 variable "GO_VERSION" {
   default = "1.27.1"
