@@ -706,7 +706,7 @@ GuardNativeEdit decides against current ownership, including prior roots. The pl
 func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error
 ```
 
-GuardNativeEditFor decides whether caller may edit resources natively: VFS authors may edit natively only inside OutboxDirName \(for VFS\-incompatible generated assets\); all other allowed roles follow the claim\-ownership guard.
+GuardNativeEditFor decides whether caller may edit resources natively: VFS authors cannot use native edit anywhere \(including OutboxDirName\) because host native opens happen outside VFS's anchored writers; all other allowed roles follow the claim\-ownership guard.
 
 <a name="FS.InspectDelta"></a>
 ### func \(\*FS\) InspectDelta
