@@ -66,7 +66,7 @@ export function toolInput<T extends ToolInput = ToolInput>(value: unknown): T {
   return value as T
 }
 
-type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; writable?: string[]; scratch?: string; protected?: string[]; private?: string[]; unreadable?: string[]; readable?: string[]; allowedDomains?: string[]; capture?: boolean; cwd?: string; confirm?: string }
+type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; scratch?: string; capture?: boolean; cwd?: string; confirm?: string }
 // AdoptedGate is one gate the core adopted for the calling host session.
 type AdoptedGate = { key: string; author_key: string; scope: string[]; error?: string }
 type Repair = { kind: "manifest"; id: string; author: string; paths: string[]; state: string; preserve: boolean; reason: string }
@@ -130,18 +130,11 @@ export const isBoolean = (value: unknown): value is boolean => typeof value === 
 export function parseVFSShell(value: unknown): VFSShellResponse | undefined {
   if (!isResponseObject(value) || (value.decision !== "allow" && value.decision !== "ask" && value.decision !== "deny") ||
       !isString(value.reason) || !isOptional(value.cwd, isString) || !isOptional(value.scratch, isString) ||
-      !isOptional(value.confirm, isString) || !isOptional(value.capture, isBoolean) ||
-      !isOptional(value.writable, isStringArray) || !isOptional(value.protected, isStringArray) || !isOptional(value.private, isStringArray) ||
-      !isOptional(value.unreadable, isStringArray) || !isOptional(value.readable, isStringArray) ||
-      !isOptional(value.allowedDomains, isStringArray)) return undefined
-  const { decision, reason, cwd, scratch, confirm, capture, writable, protected: protectedPaths, private: privatePaths, unreadable, readable, allowedDomains } = value
+      !isOptional(value.confirm, isString) || !isOptional(value.capture, isBoolean)) return undefined
+  const { decision, reason, cwd, scratch, confirm, capture } = value
   return { decision, reason, ...(isString(cwd) ? { cwd } : {}),
     ...(isString(scratch) ? { scratch } : {}), ...(isString(confirm) ? { confirm } : {}),
-    ...(isBoolean(capture) ? { capture } : {}),
-    ...(isStringArray(writable) ? { writable } : {}),
-    ...(isStringArray(protectedPaths) ? { protected: protectedPaths } : {}), ...(isStringArray(privatePaths) ? { private: privatePaths } : {}) ,
-    ...(isStringArray(unreadable) ? { unreadable } : {}), ...(isStringArray(readable) ? { readable } : {}),
-    ...(isStringArray(allowedDomains) ? { allowedDomains } : {}) }
+    ...(isBoolean(capture) ? { capture } : {}) }
 }
 export function responseObject(value: unknown, command: string): Record<string, unknown> {
   if (!isResponseObject(value)) throw new Error(`takt-ai ${command} returned a non-object response`)
@@ -301,14 +294,43 @@ const truthfulSubagentContent = (content: ToolContent): ToolContent =>
     ? content.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP)
     : content?.map(part => part.type === "text" ? { ...part, text: part.text.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP) } : part)
 
-// SANDBOX_ADAPTER is the sibling module takt-ai deploys next to this plugin. It
-// wraps a command with @anthropic-ai/sandbox-runtime; without it no shell
-// command runs at all, because running one unwrapped would be a way around the
-// VFS (PR-HAR-15).
-const SANDBOX_ADAPTER = "./takt-sandbox.mjs"
-
 // QUOTED_QUOTE closes a single-quoted shell word, emits a literal quote and reopens it.
 const QUOTED_QUOTE = String.raw`'\''`
+const shellQuote = (s: string) => `'${s.replaceAll("'", QUOTED_QUOTE)}'`
+
+// SHELL_ESCAPED_DESCENDANTS is the status a supervised command exits with when a
+// descendant outlived it: nothing confirms the projection is settled, so the
+// delta must stay unimported.
+export const SHELL_ESCAPED_DESCENDANTS = 121
+
+// DESCENDANT_SWEEPS bounds the wait for the process group to disappear, at one
+// tenth of a second each.
+const DESCENDANT_SWEEPS = 30
+
+// SUPERVISOR_SHELL interprets supervise's script. It must be bash: dash refuses
+// `set -m` without a terminal, and without job control the command would share
+// the supervisor's process group, so its descendants would survive the sweep.
+export const SUPERVISOR_SHELL = "/bin/bash"
+
+// supervise runs command with scratch as its temporary directory, in its own
+// process group so a cancellation reaches every descendant, and records the
+// status at confirmPath only once the group is gone. Without that record the
+// coordinator refuses to import the delta: a surviving process could still be
+// writing into the projection.
+export function supervise(command: string, scratch: string, confirmPath: string): string {
+  // Monitor mode is switched off again once the job exists: it is only needed to
+  // give the command its own process group, and leaving it on would print job
+  // notices into the command's own stderr.
+  return `set -m; {\nexport TMPDIR=${shellQuote(scratch)}\n${command}\n} & __takt_group=$!; set +m; ` +
+    `trap 'kill -TERM -$__takt_group 2>/dev/null' INT TERM HUP; ` +
+    `wait $__takt_group; __takt_status=$?; ` +
+    `kill -TERM -$__takt_group 2>/dev/null; __takt_sweep=0; ` +
+    `while kill -0 -$__takt_group 2>/dev/null; do ` +
+    `__takt_sweep=$((__takt_sweep+1)); ` +
+    `[ $__takt_sweep -gt ${DESCENDANT_SWEEPS} ] && exit ${SHELL_ESCAPED_DESCENDANTS}; ` +
+    `kill -KILL -$__takt_group 2>/dev/null; sleep 0.1; done; ` +
+    `printf %s "$__takt_status" > ${shellQuote(confirmPath)}; exit $__takt_status`
+}
 
 // SHELL_ACTIONS are the permission actions shell execution resolves under; the
 // command itself is the resource the rules and the approval match.
@@ -331,7 +353,7 @@ const LEASE_RENEW_INTERVAL_MS = 30_000
 const SHELL_MARKER_PATTERN = new RegExp(`${SHELL_MARKER_PREFIX}([0-9a-f]{${SHELL_TOKEN_LENGTH}})$`)
 
 // VFS_SHELL_ENFORCED decides whether specialist shell commands are admitted
-// through the VFS and run in the sandbox. When false every shell command runs
+// through the VFS and run against its projection. When false every shell command runs
 // natively under its OpenCode permission profile; file edits stay governed.
 const VFS_SHELL_ENFORCED: boolean = "__TAKT_VFS_SHELL_ENFORCED__" as unknown as boolean
 
@@ -571,10 +593,6 @@ export default Plugin.define({
       }
       await sequentially(await unsettledExecutions(), reconcileDelegation)
     }
-    function stateDir(): string {
-      return resolve(workspace, ".takt-ai", "vfs")
-    }
-
     async function delegatedUnit(sessionID: string): Promise<string> {
       const d = await executionFor(sessionID)
       if (!d) throw new Error(renderPrompt("refusal.vfs.no_running_delegation", { session_id: sessionID }))
@@ -692,7 +710,7 @@ export default Plugin.define({
     }
 
     async function taktUnlocked(command: string, request: Record<string, unknown>): Promise<VFSResponse> {
-      const proc = Bun.spawn([TAKT_AI, "vfs", command, "--workspace", workspace, "--state", stateDir()], {
+      const proc = Bun.spawn([TAKT_AI, "vfs", command, "--workspace", workspace], {
         detached:true, stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: workspace,
       })
       proc.stdin.write(JSON.stringify({ ipc_version: IPC_VERSION, ...request }))
@@ -718,7 +736,7 @@ export default Plugin.define({
 
     // ─── shell capture ────────────────────────────────────────────────────────
     // Specialist shell execution is governed by VFS: the harness resolves a
-    // sandbox plan from the binding's own scope, then imports workspace mutations
+    // shell plan from the binding's own scope, then imports workspace mutations
     // as a staged delta. The orchestrator instead uses OpenCode's native shell
     // permissions and is never required to bind or route through VFS.
     //
@@ -727,12 +745,27 @@ export default Plugin.define({
     // permission evaluate (carries the tool call it belongs to). execute.before
     // admits the call and appends an unguessable per-call token to the command as
     // a trailing shell comment; create.before finds the call by that token,
-    // strips it and swaps the shell executable for a sandboxed one without
+    // strips it and swaps the shell executable for a supervised one without
     // touching the command text; evaluate finds the call by its tool call id and
     // only applies the decision admission already took.
-    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; cwd: string; scratch: string; confirm: string; writable: string[]; protected: string[]; private: string[]; unreadable: string[]; readable: string[]; allowedDomains?: string[]; capture: boolean }
+    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; cwd: string; scratch: string; confirm: string; capture: boolean }
+    const SAFE_ENV_KEYS = new Set([
+      "PATH", "LANG", "TERM", "COLORTERM", "TZ", "USER", "LOGNAME", "SHELL",
+      "XDG_CACHE_HOME", "UV_CACHE_DIR", "UV_TOOL_BIN_DIR", "UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR",
+      "npm_config_cache", "GOMODCACHE", "GOCACHE", "GOPATH", "CARGO_HOME", "RUSTUP_HOME",
+      "VIRTUAL_ENV", "NO_COLOR", "CI",
+      "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    ])
+    const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string): string[] => {
+      const args: string[] = [`HOME=${home}`]
+      for (const [key, value] of Object.entries(source)) {
+        if (typeof value !== "string") continue
+        if (SAFE_ENV_KEYS.has(key) || key.startsWith("LC_")) args.push(`${key}=${value}`)
+      }
+      return args
+    }
     // ready is false while the transport request is still running.
-    // started claims the call for create.before; wrapped says the sandbox is armed.
+    // started claims the call for create.before; wrapped says the supervised shell is armed.
     type AdmittedShell = {
       ready?: boolean; callID: string; session: string; agent?: string; toolKey: string
       started: boolean; wrapped: boolean; evaluated: boolean; wrapper?: string
@@ -758,7 +791,7 @@ export default Plugin.define({
     const admitDirect = async (agent: string | undefined, sessionID: string, command: string, toolKey: string, token: string) => {
       const entry: DirectShell = { toolKey, ready: agent === ORCHESTRATOR_ID }
       directShell.set(token, entry)
-      // A result agent's native shell has no sandbox; its Git mutation is
+      // A result agent's native shell has no projection; its Git mutation is
       // refused by the same classifier the shell plan applies (PR-CRW-5).
       if (agent !== ORCHESTRATOR_ID) {
         try {
@@ -775,9 +808,8 @@ export default Plugin.define({
     const shellPlanOf = (shell: VFSShellResponse | undefined, agent: string | undefined, sessionID: string): ShellPlan => {
       if (!shell) throw new Error("takt-ai vfs shell-prepare response omitted shell plan")
       if (shell.decision === "deny") throw refused("shell_denied", agent ?? "", sessionID, new Error(renderPrompt("refusal.vfs.shell_refused", { reason: shell.reason })))
-      if (typeof shell.cwd !== "string" || typeof shell.scratch !== "string" || typeof shell.confirm !== "string" || typeof shell.capture !== "boolean" || !shell.writable || !shell.protected || !shell.private || !shell.unreadable) throw new Error("takt-ai vfs shell-prepare response omitted an allowed shell plan field")
-      // readable is empty when nothing inside a denied path needs re-allowing.
-      return { decision: shell.decision, reason: shell.reason, cwd: shell.cwd, scratch: shell.scratch, confirm: shell.confirm, capture: shell.capture, writable: shell.writable, protected: shell.protected, private: shell.private, unreadable: shell.unreadable, readable: shell.readable ?? [], ...(shell.allowedDomains ? { allowedDomains: shell.allowedDomains } : {}) }
+      if (typeof shell.cwd !== "string" || typeof shell.scratch !== "string" || typeof shell.confirm !== "string" || typeof shell.capture !== "boolean") throw new Error("takt-ai vfs shell-prepare response omitted an allowed shell plan field")
+      return { decision: shell.decision, reason: shell.reason, cwd: shell.cwd, scratch: shell.scratch, confirm: shell.confirm, capture: shell.capture }
     }
 
     // The first execute.before pins the tool call to the execution its session
@@ -844,34 +876,29 @@ export default Plugin.define({
         const { callID } = admitted
         try {
           const plan = shellPlanOf((await takt("shell-continue",{sessionID:admitted.session,agent:admitted.agent},{call_id:callID,phase:"start"})).shell,admitted.agent,admitted.session)
-          const { wrap, supervise } = await import(SANDBOX_ADAPTER)
-          const run = supervise(await wrap(text, {
-            writable: plan.writable, scratch: plan.scratch,
-            protectedPaths: plan.protected, privatePaths: plan.private, unreadablePaths: plan.unreadable, readablePaths: plan.readable,
-            ...(plan.allowedDomains ? { allowedDomains: plan.allowedDomains } : {}), callID,
-          }), plan.confirm)
+          const run = supervise(text, plan.scratch, plan.confirm)
           // The command text stays as admitted: OpenCode parses it for its own
-          // permission check after this hook. The sandbox lives in the shell
-          // executable instead, which ignores the arguments it is handed and runs
-          // the supervised command against its projection. Every command gets the
-          // scratch as its temporary directory, set by the adapter inside the
-          // sandbox; a command that mutates also gets it as home, while
-          // inspection runs in the workspace and keeps the real home.
-          const quote = (s: string) => `'${s.replaceAll("'", QUOTED_QUOTE)}'`
+          // permission check after this hook. The shell executable instead
+          // ignores the arguments it is handed and runs the supervised command
+          // against its projection. Every command gets the scratch as its
+          // temporary directory and runs under env -i with a closed non-secret
+          // allowlist so server, inference, and publication credentials never
+          // reach specialists; a command that mutates also gets scratch as home,
+          // while inspection keeps the real home.
           const dir = await mkdtemp(join(tmpdir(), "takt-shell-"))
           admitted.wrapper = dir
           const wrapper = join(dir, "sh")
+          const envArgs = safeEnvArgs(process.env, plan.cwd === workspace ? (process.env.HOME ?? homedir()) : plan.scratch)
           await writeFile(wrapper, [
             "#!/bin/sh",
-            `cd ${quote(plan.cwd)} || exit ${SHELL_NOT_ADMITTED}`,
-            ...(plan.cwd === workspace ? [] : [`export HOME=${quote(plan.scratch)}`]),
-            `exec /bin/sh -c ${quote(run)}`,
+            `cd ${shellQuote(plan.cwd)} || exit ${SHELL_NOT_ADMITTED}`,
+            `exec env -i ${envArgs.map(shellQuote).join(" ")} ${SUPERVISOR_SHELL} -c ${shellQuote(run)}`,
             "",
           ].join("\n"), { mode: 0o700 })
           input.shell = wrapper
           admitted.wrapped = true
         } catch (e) {
-          refuse(`sandbox unavailable, shell denied: ${e}`)
+          refuse(`shell plan unavailable, shell denied: ${e}`)
         }
       })
 
@@ -940,8 +967,7 @@ export default Plugin.define({
     }
 
     async function spawnCoordination(verb: string[], request: Record<string, unknown>): Promise<DispatchResponse> {
-      const proc = Bun.spawn([TAKT_AI, ...verb, "--workspace", workspace,
-        "--state", stateDir(), "--request", JSON.stringify(request)], {
+      const proc = Bun.spawn([TAKT_AI, ...verb, "--workspace", workspace, "--request", JSON.stringify(request)], {
         detached:true, stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: workspace,
       })
       const [out, err, code] = await ipcOutput(proc, verb.join(" "), 60_000)
@@ -1663,7 +1689,7 @@ export default Plugin.define({
             ...args.after !== undefined ? ["--after", String(args.after)] : [],
             ...args.limit !== undefined ? ["--limit", String(args.limit)] : [],
           ]
-          const proc = Bun.spawn([TAKT_AI, "vfs", args.source, "--workspace", workspace, "--state", stateDir(), ...flags], {
+          const proc = Bun.spawn([TAKT_AI, "vfs", args.source, "--workspace", workspace, ...flags], {
             detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: workspace,
           })
           const [out, err, code] = await ipcOutput(proc, `vfs ${args.source}`)

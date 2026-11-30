@@ -19,11 +19,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
 	// modernc.org/sqlite registers the "sqlite" database/sql driver via init.
 	_ "modernc.org/sqlite"
@@ -31,6 +33,9 @@ import (
 
 func openStore(t *testing.T, ws string) *obs.Store {
 	t.Helper()
+	if os.Getenv(model.EnvStateDir) == "" {
+		t.Setenv(model.EnvStateDir, t.TempDir())
+	}
 	s, err := obs.OpenStore(ws)
 	if err != nil {
 		t.Fatal(err)
@@ -154,9 +159,19 @@ func TestStorePersistsAcrossReopenInIDOrder(t *testing.T) {
 	if other := queryEvents(t, ws, "s2", 0, 0); len(other) != 0 {
 		t.Fatalf("session s2 saw %d events", len(other))
 	}
-	// The file lives in the workspace state dir.
-	if p, _ := obs.StorePath(ws); p != filepath.Join(ws, ".takt-ai", "events.db") {
-		t.Errorf("StorePath = %q", p)
+	// The file lives in the external workspace state dir, never inside ws.
+	p, err := obs.StorePath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(p) != obs.StoreFileName {
+		t.Errorf("StorePath = %q; want filename %q", p, obs.StoreFileName)
+	}
+	if rel, relErr := filepath.Rel(ws, p); relErr == nil && (rel == "." || filepath.IsLocal(rel)) {
+		t.Errorf("StorePath = %q must reside outside workspace %q", p, ws)
+	}
+	if _, statErr := os.Stat(filepath.Join(ws, obs.StateDirName)); !os.IsNotExist(statErr) {
+		t.Errorf("OpenStore created %s inside workspace: stat err = %v", obs.StateDirName, statErr)
 	}
 }
 

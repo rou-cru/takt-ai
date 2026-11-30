@@ -8,13 +8,8 @@
 package opencode
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -76,10 +71,11 @@ func permissionsConfig() []permissionRule {
 	for _, glob := range model.SensitivePathGlobs {
 		rules = append(rules, permissionRule{"read", "**/" + glob, "deny"})
 	}
-	// Native write tools are denied: every workspace mutation must go
-	// through the takt-vfs plugin tools so staging and the verdict gate
-	// cannot be bypassed. V2 folds write and patch into edit.
-	return append(rules, permissionRule{"edit", allResources, "deny"})
+	// Native write tools stay denied globally so VFS authors cannot bypass VFS
+	// or perform unanchored native opens in .takt-outbox/; orchestrator and
+	// direct-edit roles receive explicit edit rules in agentPermissionRules().
+	rules = append(rules, permissionRule{"edit", allResources, "deny"})
+	return append(rules, sensitiveEditDenies()...)
 }
 
 // harnessCLIShellDenies keep agents off the harness CLIs the plugins drive.
@@ -209,18 +205,13 @@ func OpenCodePluginPackageArtifact() Artifact {
 		Private      bool              `json:"private"`
 		Type         string            `json:"type"`
 		Dependencies map[string]string `json:"dependencies"`
-		Overrides    map[string]string `json:"overrides"`
 	}{
 		Private: true,
 		Type:    "module",
 		Dependencies: map[string]string{
-			"@anthropic-ai/sandbox-runtime": SandboxRuntimeVersion,
-			"@opencode/client":              pluginDevDependency("@opencode/client"),
-			"@opencode/plugin":              pluginDevDependency("@opencode/plugin"),
+			"@opencode/client": pluginDevDependency("@opencode/client"),
+			"@opencode/plugin": pluginDevDependency("@opencode/plugin"),
 		},
-		// npm install here uses no lockfile, so the pin kept in
-		// takt/runtime/sandbox/pnpm-workspace.yaml must also travel in the manifest.
-		Overrides: map[string]string{"zod": SandboxZodVersion},
 	}
 	content, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -264,73 +255,6 @@ func taktPluginArtifact(source, file, taktAIBinary string) Artifact {
 		Path:    ConfigDir() + "/plugins/" + file,
 		Content: []byte(content),
 	}
-}
-
-//go:embed assets/takt-sandbox.mjs
-var taktSandboxAdapterSource string
-
-// TaktSandboxAdapterArtifact returns the sandbox adapter module the VFS
-// plugin loads (as "./takt-sandbox.mjs", a sibling of the VFS plugin file) to
-// wrap shell commands with @anthropic-ai/sandbox-runtime before they run
-// (PR-HAR-15). Without this deployed, every shell command is denied.
-func TaktSandboxAdapterArtifact() Artifact {
-	return Artifact{
-		Path:    ConfigDir() + "/plugins/takt-sandbox.mjs",
-		Content: []byte(taktSandboxAdapterSource),
-	}
-}
-
-// SandboxRuntimeVersion is the @anthropic-ai/sandbox-runtime version pinned
-// in takt/runtime/sandbox/package.json — the same dependency the adapter's
-// probe test runs against.
-const SandboxRuntimeVersion = "0.0.83"
-
-// SandboxZodVersion is the zod release that fixes GHSA-mrhx-c7xc-m3w5 for
-// sandbox-runtime, pinned in takt/runtime/sandbox/pnpm-workspace.yaml.
-const SandboxZodVersion = "4.6.6"
-
-// sandboxPluginsDir is the absolute directory the sandbox adapter and its
-// node_modules/ sibling deploy into, so a bare `from
-// '@anthropic-ai/sandbox-runtime'` import resolves via Node's normal
-// module lookup.
-func sandboxPluginsDir(rootDir string) string {
-	return filepath.Join(rootDir, filepath.FromSlash(ConfigDir()), "plugins")
-}
-
-// sandboxDependencyInstalled reports whether the pinned version is installed,
-// so a repeat install/sync skips npm and any other version is replaced.
-func sandboxDependencyInstalled(rootDir string) bool {
-	data, err := os.ReadFile(filepath.Join(sandboxPluginsDir(rootDir), "node_modules", "@anthropic-ai", "sandbox-runtime", "package.json"))
-	if err != nil {
-		return false
-	}
-	var pkg struct {
-		Version string `json:"version"`
-	}
-	return json.Unmarshal(data, &pkg) == nil && pkg.Version == SandboxRuntimeVersion
-}
-
-// InstallSandboxDependency npm-installs the sandbox adapter's one dependency
-// next to its deployed location. The adapter remains an optional component:
-// absence of npm degrades shell capture but does not block other setup work.
-func InstallSandboxDependency(ctx context.Context, rootDir string) error {
-	if sandboxDependencyInstalled(rootDir) {
-		return nil
-	}
-	dir := sandboxPluginsDir(rootDir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("prepare sandbox plugin dir: %w", err)
-	}
-	output, err := exec.CommandContext(ctx, "npm", "install", "--prefix", dir,
-		"--no-fund", "--no-audit", "--no-package-lock", "--no-save", "--loglevel=error",
-		"@anthropic-ai/sandbox-runtime@"+SandboxRuntimeVersion).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("install @anthropic-ai/sandbox-runtime %s with npm: %w: %s", SandboxRuntimeVersion, err, strings.TrimSpace(string(output)))
-	}
-	if !sandboxDependencyInstalled(rootDir) {
-		return fmt.Errorf("@anthropic-ai/sandbox-runtime %s not usable after npm install at %s", SandboxRuntimeVersion, dir)
-	}
-	return nil
 }
 
 //go:embed assets/takt-dag.tsx

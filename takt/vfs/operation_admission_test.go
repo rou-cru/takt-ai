@@ -57,6 +57,9 @@ func ident(agent, unit, specialist string) vfs.Identity {
 // newStore opens a store over a fresh workspace and returns it with both directories.
 func newStore(t *testing.T) (f *vfs.FS, root, state string) {
 	t.Helper()
+	if os.Getenv(model.EnvStateDir) == "" {
+		t.Setenv(model.EnvStateDir, filepath.Join(t.TempDir(), "state-root"))
+	}
 	root = t.TempDir()
 	state = filepath.Join(t.TempDir(), "private")
 	f, err := vfs.Open(root, state)
@@ -1143,13 +1146,18 @@ func TestWorkspaceLocalStoreIsPrivate(t *testing.T) {
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
-	state := filepath.Join(root, ".takt-ai", "vfs")
+	stateRoot := t.TempDir()
+	t.Setenv(model.EnvStateDir, stateRoot)
+	if _, err := vfs.Open(root, filepath.Join(root, ".takt-ai", "vfs")); err == nil || !strings.Contains(err.Error(), "outside workspace") {
+		t.Fatalf("vfs.Open inside workspace = %v; want outside workspace error", err)
+	}
+	state := filepath.Join(stateRoot, "local", "vfs")
 	f, err := vfs.Open(root, state)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	for _, path := range []string{".takt-ai/vfs/state.db", ".takt-ai/other", ".TAKT-AI/vfs/new"} {
+	for _, path := range []string{".takt-ai/vfs/state.db", ".takt-ai/other", ".TAKT-AI/vfs/new", ".takt-outbox/asset.png", ".TAKT-OUTBOX/asset.png"} {
 		_, err := f.AssignScope(ident("a", "u", "dev"), []string{path})
 		refused(t, "private path "+path, err, vfs.ErrInvalidPath)
 	}
@@ -1159,6 +1167,29 @@ func TestWorkspaceLocalStoreIsPrivate(t *testing.T) {
 	}
 	if len(f.OwnershipClaims(testSession)) != 0 {
 		t.Fatal("new local store imported claims")
+	}
+}
+
+func TestOpenAcceptsGlobCharactersInPaths(t *testing.T) {
+	base := t.TempDir()
+	ws := filepath.Join(base, "ws[1]?*")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stateRoot := filepath.Join(base, "state?root[0]*")
+	t.Setenv(model.EnvStateDir, stateRoot)
+	state := filepath.Join(stateRoot, "vfs?dir[2]*")
+	f, err := vfs.Open(ws, state)
+	if err != nil {
+		t.Fatalf("vfs.Open with glob characters = %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "hello.txt")
+	if _, err := f.Apply(vfs.Operation{Key: key, CallID: "c1", Action: vfs.OpCreate, Path: "hello.txt", Content: []byte("ok")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAs(t, f, c, "read", "hello.txt", ""); string(got.Content) != "ok" {
+		t.Fatalf("read = %q, want ok", got.Content)
 	}
 }
 

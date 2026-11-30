@@ -16,24 +16,18 @@
 package vfs_test
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/rou-cru/takt-ai/takt/model"
-	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// everythingWritable is the write grant of an approved out-of-workspace command.
-const everythingWritable = "/"
-
-// shellRun stands in for the sandboxed command: it writes into the projection
+// shellRun stands in for the supervised command: it writes into the projection
 // the coordinator prepared and records the status the supervisor confirms.
 func shellRun(t *testing.T, plan vfs.ShellPlan, status string, mutate func(projection string)) {
 	t.Helper()
@@ -86,19 +80,16 @@ func TestShellMutationIsStagedAndDiskUntouched(t *testing.T) {
 	}
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 
-	plan, err := f.PrepareShell(c, "shell-1", "sed 's/line1/changed/' data.txt > out && cat out > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-1", "sed 's/line1/changed/' data.txt > out && cat out > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if plan.Decision != vfs.ShellAllow || !plan.Capture {
 		t.Fatalf("plan = %+v; want an allowed, captured mutation", plan)
 	}
-	if plan.Writable[0] != filepath.Join(plan.Cwd, "data.txt") {
-		t.Fatalf("writable = %v; want the projection copy", plan.Writable)
-	}
-	// The real workspace is invisible to the command; only the projection is.
-	if plan.Private[0] != state || plan.Private[len(plan.Private)-1] != canonical(t, root) {
-		t.Fatalf("private = %v; want the state directory and the workspace", plan.Private)
+	// The command runs in its projection, never in the workspace itself.
+	if strings.HasPrefix(plan.Cwd, canonical(t, root)) {
+		t.Fatalf("cwd = %s; want the projection outside the workspace", plan.Cwd)
 	}
 	shellRun(t, plan, "0", writeProjected(t, "data.txt", "changed\n"))
 
@@ -137,7 +128,7 @@ func TestShellReeditRetainsCompletedCycleAttribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _ := delegate(t, g.f, g.state, "s", "dev", "ordinary", "a.txt")
-	plan, err := g.f.PrepareShell(c, "ordinary-shell", "printf corrected > a.txt", g.state)
+	plan, err := g.f.PrepareShell(c, "ordinary-shell", "printf corrected > a.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +162,7 @@ func TestShellReeditRetainsCompletedCycleAttribution(t *testing.T) {
 func TestShellFailedCommandKeepsUnverifiedDelta(t *testing.T) {
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "notes.txt")
-	plan, err := f.PrepareShell(c, "shell-fail", "printf half > notes.txt && exit 1", state)
+	plan, err := f.PrepareShell(c, "shell-fail", "printf half > notes.txt && exit 1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +182,7 @@ func TestShellFailedCommandKeepsUnverifiedDelta(t *testing.T) {
 func TestShellImportRefusesUnconfirmedDescendants(t *testing.T) {
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	plan, err := f.PrepareShell(c, "shell-escape", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-escape", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +199,7 @@ func TestShellImportRefusesUnconfirmedDescendants(t *testing.T) {
 func TestShellImportIsSingleUse(t *testing.T) {
 	f, _, state := newStore(t)
 	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	plan, err := f.PrepareShell(c, "shell-replay", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-replay", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +216,7 @@ func TestShellImportIsSingleUse(t *testing.T) {
 func TestShellImportRefusesStagedWorkThatMoved(t *testing.T) {
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt", "other.txt")
-	plan, err := f.PrepareShell(c, "shell-race", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-race", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +239,7 @@ func TestShellImportBelongsToThePreparingDelegation(t *testing.T) {
 	if _, err := f.CompleteShell(c, "never-prepared"); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
 		t.Fatalf("CompleteShell without preparation = %v; want ErrIdentity", err)
 	}
-	plan, err := f.PrepareShell(c, "shell-own", "printf x > data.txt", state)
+	plan, err := f.PrepareShell(c, "shell-own", "printf x > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +249,7 @@ func TestShellImportBelongsToThePreparingDelegation(t *testing.T) {
 	if _, err := f.CompleteShell(other, "shell-own"); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
 		t.Fatalf("CompleteShell from another host session = %v; want ErrIdentity", err)
 	}
-	if _, err := f.PrepareShell(c, "", "ls", state); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
+	if _, err := f.PrepareShell(c, "", "ls"); !errors.Is(err, vfs.ErrIdentity) && !errors.Is(err, vfs.ErrNoAdmission) {
 		t.Fatalf("PrepareShell(no call id) = %v; want ErrIdentity", err)
 	}
 }
@@ -295,10 +286,28 @@ func TestShellDecisions(t *testing.T) {
 		{"host-wide install is approval-gated", scoped, "brew install jq", vfs.ShellAsk},
 		{"global toolchain operation is approval-gated", scoped, "npm install -g takt", vfs.ShellAsk},
 		{"mutation outside the workspace is approval-gated", scoped, "cp data.txt /etc/takt.conf", vfs.ShellAsk},
+		{"unbound quoted sh -c write denied", unbound, `sh -c 'printf x > data.txt'`, vfs.ShellDeny},
+		{"verifier quoted bash -lc rm denied", verifier, `bash -lc "rm data.txt"`, vfs.ShellDeny},
+		{"unbound wrapped shell write denied", unbound, `env -i /bin/sh -c 'echo x >> data.txt'`, vfs.ShellDeny},
+		{"unbound eval write denied", unbound, `eval 'touch data.txt'`, vfs.ShellDeny},
+		{"unbound double-quoted substitution write denied", unbound, `echo "$(printf x > data.txt)"`, vfs.ShellDeny},
+		{"unbound find -exec rm denied", unbound, `find . -exec rm {} +`, vfs.ShellDeny},
+		{"unbound quoted sh -c read-only grep allowed", unbound, `sh -c 'grep -n "install" README.md'`, vfs.ShellAllow},
+		{"unbound single-quoted literal substitution allowed", unbound, `echo '$(printf x > data.txt)'`, vfs.ShellAllow},
+		{"sensitive .env read denied for scoped author", scoped, "cat .env", vfs.ShellDeny},
+		{"sensitive nested .env.local denied for verifier", verifier, "cat config/.env.local", vfs.ShellDeny},
+		{"sensitive input redirect denied for unbound", unbound, "cat <.env", vfs.ShellDeny},
+		{"sensitive home aws credentials denied", verifier, "head ~/.aws/credentials", vfs.ShellDeny},
+		{"sensitive home ssh key denied", scoped, "cat ~/.ssh/id_rsa", vfs.ShellDeny},
+		{"sensitive secrets dir listing denied", unbound, "ls secrets/", vfs.ShellDeny},
+		{"sensitive pem file denied", verifier, "cat server.pem", vfs.ShellDeny},
+		{"sensitive quoted sh -c read denied", unbound, `sh -c 'cat .env'`, vfs.ShellDeny},
+		{"sensitive sudo read denied not asked", scoped, "sudo cat .env", vfs.ShellDeny},
+		{"benign go test allowed", verifier, "ls *.go && go test ./...", vfs.ShellAllow},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			plan, err := f.PrepareShell(c.caller, "call-"+c.name, c.command, state)
+			plan, err := f.PrepareShell(c.caller, "call-"+c.name, c.command)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -306,184 +315,18 @@ func TestShellDecisions(t *testing.T) {
 				t.Fatalf("decision = %q (%s); want %q", plan.Decision, plan.Reason, c.decision)
 			}
 			if plan.Decision == vfs.ShellDeny {
-				if plan.Cwd != "" || plan.Writable != nil {
-					t.Fatalf("denied plan carries a sandbox layout: %+v", plan)
+				if plan.Cwd != "" || plan.Scratch != "" {
+					t.Fatalf("denied plan carries a shell layout: %+v", plan)
 				}
 				return
 			}
-			if c.caller == verifier && plan.Decision == vfs.ShellAllow {
-				if plan.Cwd != workspace || len(plan.Writable) != 1 || plan.Writable[0] != plan.Scratch ||
-					len(plan.Protected) == 0 || plan.Protected[0] != workspace {
-					t.Fatalf("verifier validation must read project context and write only scratch: %+v", plan)
-				}
+			if c.caller == verifier && plan.Decision == vfs.ShellAllow && plan.Cwd != workspace {
+				t.Fatalf("verifier validation must run in the workspace: %+v", plan)
 			}
 			if !strings.Contains(plan.Reason, c.command) {
 				t.Fatalf("reason %q does not identify the exact command", plan.Reason)
 			}
-			// Only an approved command may write outside the workspace, and never
-			// the workspace itself.
-			if plan.Decision == vfs.ShellAsk && (plan.Writable[0] != everythingWritable || plan.Protected[0] != workspace) {
-				t.Fatalf("approved plan = %+v; want the approval's grant with the workspace still denied", plan)
-			}
 		})
-	}
-}
-
-// TestShellPlanCarriesTheUsersNetworkAllowlistOnlyWhenConfigured checks that
-// the network stays unrestricted unless the user configured an allowlist.
-func TestShellPlanCarriesTheUsersNetworkAllowlistOnlyWhenConfigured(t *testing.T) {
-	f, _, state := newStore(t)
-	c := callerOf(testSession, "fix", "u")
-	t.Setenv(model.EnvSandboxAllowedDomains, "")
-	open, err := f.PrepareShell(c, "net-open", "ls", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(open)
-	if open.AllowedDomains != nil || strings.Contains(string(raw), "allowedDomains") {
-		t.Fatalf("plan without a configured allowlist = %s; want the network unrestricted", raw)
-	}
-	t.Setenv(model.EnvSandboxAllowedDomains, " github.com, *.npmjs.org ,,")
-	limited, err := f.PrepareShell(c, "net-limited", "ls", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"github.com", "*.npmjs.org"}; !slices.Equal(limited.AllowedDomains, want) {
-		t.Fatalf("allowed domains = %v; want %v", limited.AllowedDomains, want)
-	}
-}
-
-func TestShellInspectionDeniesReadingSecrets(t *testing.T) {
-	f, root, state := newStore(t)
-	store := filepath.Join(obs.StateDirName, obs.StoreFileName)
-	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets/token", "src/main.go", "node_modules/pkg/.env", store, store + "-wal"} {
-		p := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	plan, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat .env", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Decision != vfs.ShellAllow {
-		t.Fatalf("inspection decision = %s (%s)", plan.Decision, plan.Reason)
-	}
-	// The store's directory is denied whole, covering journal files SQLite
-	// creates after preparation.
-	for _, rel := range []string{".env", "cmd/app/.env.local", "deploy/tls.key", "secrets", obs.StateDirName} {
-		if !containsCanonicalPath(t, plan.Private, filepath.Join(root, filepath.FromSlash(rel))) {
-			t.Errorf("inspection may read %s; private = %v", rel, plan.Private)
-		}
-	}
-	for _, rel := range []string{"src/main.go", "secrets/token"} {
-		if containsCanonicalPath(t, plan.Private, filepath.Join(root, filepath.FromSlash(rel))) {
-			t.Errorf("%s listed individually; private = %v", rel, plan.Private)
-		}
-	}
-}
-
-// containsCanonicalPath compares filesystem identities.
-func containsCanonicalPath(t *testing.T, paths []string, want string) bool {
-	t.Helper()
-	want = canonical(t, want)
-	for _, path := range paths {
-		if canonical(t, path) == want {
-			return true
-		}
-	}
-	return false
-}
-
-// TestShellPlansDenyHomeSecretsAndForeignProjections checks that a captured
-// mutation cannot read the user's home credentials, and that an inspection
-// cannot read another call's projection of its author's staged files.
-func TestShellPlansDenyHomeSecretsAndForeignProjections(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	f, root, state := newStore(t)
-	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("line1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	// The inspection is prepared first: a projection created after it must
-	// stay unreadable to it.
-	inspection, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat data.txt", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mutation, err := f.PrepareShell(c, "shell-1", "printf x > data.txt", state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !containsCanonicalPath(t, mutation.Private, filepath.Join(home, ".ssh")) {
-		t.Errorf("mutation may read home credentials; private = %v", mutation.Private)
-	}
-	if !coveredBy(t, inspection.Unreadable, mutation.Cwd) || coveredBy(t, inspection.Readable, mutation.Cwd) {
-		t.Errorf("inspection may read the later projection %s; unreadable = %v, readable = %v", mutation.Cwd, inspection.Unreadable, inspection.Readable)
-	}
-	if !containsCanonicalPath(t, inspection.Private, filepath.Join(home, ".ssh")) {
-		t.Errorf("inspection may read home credentials; private = %v", inspection.Private)
-	}
-}
-
-// coveredBy reports whether path is one of dirs or lies below one of them.
-func coveredBy(t *testing.T, dirs []string, path string) bool {
-	t.Helper()
-	path = canonical(t, path)
-	for _, dir := range dirs {
-		dir = canonical(t, dir)
-		if path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) {
-			return true
-		}
-	}
-	return false
-}
-
-// TestShellPlanKeepsItsOwnRootOutsideEveryDenial checks that a command can use
-// its own root: no read-and-write or write denial covers the projection, the
-// scratch or the confirmation, and every allowed plan names its write-denied
-// paths, which the plugin requires.
-func TestShellPlanKeepsItsOwnRootOutsideEveryDenial(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	f, root, state := newStore(t)
-	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	for _, command := range []string{"printf x > data.txt", "ls"} {
-		plan, err := f.PrepareShell(c, "call-"+command, command, state)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := json.Marshal(plan)
-		if len(plan.Protected) == 0 || !strings.Contains(string(raw), `"protected"`) {
-			t.Fatalf("%q plan = %s; want its write-denied paths named", command, raw)
-		}
-		own := []string{plan.Scratch, filepath.Dir(plan.Confirm)}
-		if plan.Cwd != canonical(t, root) {
-			own = append(own, plan.Cwd)
-			// The sandbox re-allows the scratch; each projected file is re-allowed
-			// by name, never through a directory bound back read-only over it.
-			for _, path := range plan.Writable {
-				if !slices.Contains(plan.Readable, path) {
-					t.Errorf("%q: projected %s unreadable to its own command; readable = %v", command, path, plan.Readable)
-				}
-			}
-		}
-		for _, path := range own {
-			if coveredBy(t, slices.Concat(plan.Private, plan.Protected), path) {
-				t.Errorf("%q: %s lies under a write denial; private = %v, protected = %v", command, path, plan.Private, plan.Protected)
-			}
-			for _, readable := range plan.Readable {
-				if strings.HasPrefix(path, readable+string(filepath.Separator)) {
-					t.Errorf("%q: readable %s would bind %s back read-only", command, readable, path)
-				}
-			}
-		}
 	}
 }
 
@@ -498,7 +341,7 @@ func TestShellCapturesACommandNamingAClaimedPath(t *testing.T) {
 		"magick in.svg --output=./assets/x.png",
 		"rsvg-convert in.svg -o " + filepath.Join(canonical(t, root), "assets", "x.png"),
 	} {
-		plan, err := f.PrepareShell(c, "name-"+strconv.Itoa(i), command, state)
+		plan, err := f.PrepareShell(c, "name-"+strconv.Itoa(i), command)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -507,15 +350,15 @@ func TestShellCapturesACommandNamingAClaimedPath(t *testing.T) {
 		}
 	}
 	// Naming a claimed path does not make an outside path a write target.
-	read, err := f.PrepareShell(c, "read", "diff /tmp/expected.txt assets/x.png", state)
+	read, err := f.PrepareShell(c, "read", "diff /tmp/expected.txt assets/x.png")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read.Decision != vfs.ShellAllow || slices.Contains(read.Writable, "/") {
-		t.Fatalf("reading an outside path beside a claimed one = %+v; want it allowed with no outside write", read)
+	if read.Decision != vfs.ShellAllow {
+		t.Fatalf("reading an outside path beside a claimed one = %+v; want it allowed", read)
 	}
 	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-	plan, err := f.PrepareShell(c, "png", "rsvg-convert in.svg -o assets/x.png", state)
+	plan, err := f.PrepareShell(c, "png", "rsvg-convert in.svg -o assets/x.png")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +377,7 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	f, _, state := newStore(t)
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
-	first, err := f.PrepareShell(c, "first", "ls", state)
+	first, err := f.PrepareShell(c, "first", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +389,7 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 	if _, err := f.CompleteShell(c, "first"); err != nil {
 		t.Fatal(err)
 	}
-	second, err := f.PrepareShell(c, "second", "ls", state)
+	second, err := f.PrepareShell(c, "second", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +406,7 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 		t.Fatalf("scratch after discard: %v; want it removed", err)
 	}
 	// An unbound command has no work to outlast: its scratch ends with the call.
-	unbound, err := f.PrepareShell(orchestrator(testSession), "unbound", "ls", state)
+	unbound, err := f.PrepareShell(orchestrator(testSession), "unbound", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,48 +419,503 @@ func TestShellScratchLastsUntilTheWorkEnds(t *testing.T) {
 	}
 }
 
-// TestShellPlansDenyEveryTaktStateDirectory checks that a specialist reads no
-// Takt state on the host, its other workspaces' included, while the managed
-// CodeGraph install stays readable.
-func TestShellPlansDenyEveryTaktStateDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	managed := filepath.Join(home, ".takt-ai", "codegraph")
-	if err := os.MkdirAll(managed, 0o700); err != nil {
+func TestShellSensitiveGlobsSymlinksAndGuard(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, _, otherState := newStore(t)
-	f, _, state := newStore(t)
-	plan, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat x", state)
-	if err != nil {
+	if err := os.Symlink(filepath.Join(root, ".env"), filepath.Join(root, "link-to-env")); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{filepath.Join(home, ".takt-ai"), otherState} {
-		if !containsCanonicalPath(t, plan.Private, dir) {
-			t.Errorf("inspection may read %s; private = %v", dir, plan.Private)
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scoped, _ := delegate(t, f, state, testSession, "dev", "unit", "main.go")
+	for _, cmd := range []string{"cat .env*", "cat link-to-env"} {
+		plan, err := f.PrepareShell(scoped, "sens-"+cmd, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Decision != vfs.ShellDeny {
+			t.Fatalf("%q decision = %q (%s); want ShellDeny", cmd, plan.Decision, plan.Reason)
+		}
+		if err := vfs.GuardShellSensitive(root, cmd); !errors.Is(err, vfs.ErrScopeDenied) {
+			t.Fatalf("GuardShellSensitive(%q) = %v; want ErrScopeDenied", cmd, err)
 		}
 	}
-	if !containsCanonicalPath(t, plan.Readable, managed) {
-		t.Errorf("managed CodeGraph unreadable; readable = %v", plan.Readable)
+	if err := vfs.GuardShellSensitive(root, "cat main.go"); err != nil {
+		t.Fatalf("GuardShellSensitive(benign) = %v; want nil", err)
 	}
 }
 
-// TestShellInspectionDeniesSecretBelowGlobName checks that a secret whose path
-// the sandbox cannot spell literally is denied through its enclosing directory.
-func TestShellInspectionDeniesSecretBelowGlobName(t *testing.T) {
+func TestShellOutboxIsolation(t *testing.T) {
 	f, root, state := newStore(t)
-	p := filepath.Join(root, "conf", "a[1]", ".env")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	workspace := canonical(t, root)
+	scoped, _ := delegate(t, f, state, testSession, "dev", "unit", "src/app.go")
+	unbound := callerOf(testSession, "fix", "elsewhere")
+	extSrc := filepath.Join(t.TempDir(), "render.png")
+	if err := os.WriteFile(extSrc, []byte("png"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+
+	for i, caller := range []vfs.Caller{unbound, scoped} {
+		for j, cmd := range []string{
+			"mkdir -p .takt-outbox && cp " + extSrc + " .takt-outbox/render.png",
+			"printf data > .takt-outbox/asset.bin",
+			"rm .takt-outbox/old.bin",
+		} {
+			plan, err := f.PrepareShell(caller, "outbox-"+strconv.Itoa(i)+"-"+strconv.Itoa(j), cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.Decision != vfs.ShellAllow || plan.Cwd != workspace || plan.Capture {
+				t.Fatalf("%q plan = %+v; want allow in workspace %s with Capture=false", cmd, plan, workspace)
+			}
+			if _, err := f.CompleteShell(caller, "outbox-"+strconv.Itoa(i)+"-"+strconv.Itoa(j)); err != nil {
+				t.Fatalf("CompleteShell(%q) = %v", cmd, err)
+			}
+		}
+	}
+
+	for _, bypass := range []string{
+		"printf x > .takt-outbox/../data.txt",
+		"printf x > .takt-outbox/ok && printf y > data.txt",
+		"mv data.txt .takt-outbox/stolen.txt",
+		"ln -s ../data.txt .takt-outbox/link",
+		`sh -c 'printf x > .takt-outbox/ok && printf y > data.txt'`,
+		"printf x > .takt-outbox/.env",
+	} {
+		plan, err := f.PrepareShell(unbound, "bypass-"+bypass, bypass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if plan.Decision != vfs.ShellDeny {
+			t.Fatalf("unbound bypass %q decision = %q (%s); want ShellDeny", bypass, plan.Decision, plan.Reason)
+		}
+	}
+	if plan, err := f.PrepareShell(scoped, "scoped-outbox-env", "printf x > .takt-outbox/.env"); err != nil || plan.Decision != vfs.ShellDeny {
+		t.Fatalf("scoped outbox .env = %+v (%v); want ShellDeny", plan, err)
+	}
+	// Descriptor duplication (`2>&1`) stays in the outbox command segment.
+	for i, caller := range []vfs.Caller{unbound, scoped} {
+		withoutDup, err := f.PrepareShell(caller, "dup-no-"+strconv.Itoa(i), "cp "+extSrc+" .takt-outbox/render.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		withDup, err := f.PrepareShell(caller, "dup-yes-"+strconv.Itoa(i), "cp "+extSrc+" .takt-outbox/render.png 2>&1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if withDup.Decision != withoutDup.Decision || withDup.Cwd != workspace || withDup.Capture != withoutDup.Capture {
+			t.Fatalf("2>&1 changed outbox plan: without=%+v with=%+v", withoutDup, withDup)
+		}
+	}
+}
+
+func TestShellStagedInputToOutboxPersistsAfterCompletion(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "input.bin"), []byte("disk-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := f.PrepareShell(callerOf(testSession, "fix", "u"), "inspect", "cat conf/a?1?/.env", state)
+	scoped, key := delegate(t, f, state, testSession, "dev", "unit", "input.bin")
+	if _, err := f.Apply(vfs.Operation{Key: key, CallID: "stage-in", Action: vfs.OpPatch, Path: "input.bin", Content: []byte("staged-bytes")}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := "mkdir -p .takt-outbox && cp input.bin .takt-outbox/render.bin"
+	plan, err := f.PrepareShell(scoped, "gen-outbox", cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !containsCanonicalPath(t, plan.Private, filepath.Join(root, "conf")) {
-		t.Errorf("inspection may read %s; private = %v", p, plan.Private)
+	if plan.Decision != vfs.ShellAllow || !plan.Capture || plan.Cwd == canonical(t, root) {
+		t.Fatalf("plan = %+v; want projected capture plan", plan)
+	}
+	if err := os.MkdirAll(filepath.Join(plan.Cwd, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	proc := exec.Command("cp", "input.bin", ".takt-outbox/render.bin")
+	proc.Dir = plan.Cwd
+	if procOut, procErr := proc.CombinedOutput(); procErr != nil {
+		t.Fatalf("command failed in projection: %v\n%s", procErr, procOut)
+	}
+	if err := os.WriteFile(plan.Confirm, []byte("0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CompleteShell(scoped, "gen-outbox"); err != nil {
+		t.Fatalf("CompleteShell = %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, ".takt-outbox", "render.bin"))
+	if err != nil || string(got) != "staged-bytes" {
+		t.Fatalf("outbox artifact = %q (%v); want staged-bytes", got, err)
+	}
+	if _, statErr := os.Stat(plan.Cwd); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("projection directory %s survived CompleteShell: %v", plan.Cwd, statErr)
+	}
+}
+
+func TestShellCaptureFailuresAndDeletions(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "a.txt", "b.txt")
+
+	// Unclaimed output alongside a valid change is refused with no partial staging.
+	p1, err := f.PrepareShell(c, "unclaimed-out", "cp a.txt summary.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p1, "0", func(proj string) {
+		writeProjected(t, "a.txt", "changed-a")(proj)
+		writeProjected(t, "summary.txt", "extra")(proj)
+	})
+	if _, err := f.CompleteShell(c, "unclaimed-out"); !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "summary.txt") {
+		t.Fatalf("CompleteShell(unclaimed) = %v; want ErrScopeDenied naming summary.txt", err)
+	}
+	if got, ok := stagedContent(f, key, "a.txt"); ok {
+		t.Fatalf("partial staged change leaked after unclaimed failure: %q", got)
+	}
+
+	// Non-regular entry (directory) in place of claimed file must NOT stage a deletion or partial delta.
+	p2, err := f.PrepareShell(c, "dir-err", "rm b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p2, "0", func(proj string) {
+		writeProjected(t, "a.txt", "changed-a")(proj)
+		_ = os.Remove(filepath.Join(proj, "b.txt"))
+		if err := os.Mkdir(filepath.Join(proj, "b.txt"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := f.CompleteShell(c, "dir-err"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(dir in place of file) = %v; want ErrInvalidPath", err)
+	}
+	if got, ok := stagedContent(f, key, "a.txt"); ok {
+		t.Fatalf("partial staged change leaked after read error: %q", got)
+	}
+
+	// Symlink inside projection/.takt-outbox/ must be rejected without writing to disk.
+	p3, err := f.PrepareShell(c, "outbox-sym", "cp a.txt .takt-outbox/evil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p3, "0", func(proj string) {
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "a.txt"), filepath.Join(proj, ".takt-outbox", "evil")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := f.CompleteShell(c, "outbox-sym"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(outbox symlink) = %v; want ErrInvalidPath", err)
+	}
+
+	// Real deletion (os.ErrNotExist) stages nil deletion.
+	p4, err := f.PrepareShell(c, "real-del", "rm b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p4, "0", func(proj string) {
+		if err := os.Remove(filepath.Join(proj, "b.txt")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := f.CompleteShell(c, "real-del"); err != nil {
+		t.Fatalf("CompleteShell(real delete) = %v", err)
+	}
+	delta := f.InspectDelta(key)
+	gotDel, ok := delta.Files["b.txt"]
+	if !ok || gotDel != nil || len(delta.Files) != 1 {
+		t.Fatalf("delta after deletion = %+v; want explicit b.txt deletion", delta)
+	}
+}
+
+func TestShellClassificationAndOutboxParsingMatrix(t *testing.T) {
+	f, root, state := newStore(t)
+	workspace := canonical(t, root)
+	if err := os.MkdirAll(filepath.Join(root, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "secrets"), filepath.Join(root, ".takt-outbox", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	scoped, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	orch := orchestrator(testSession)
+	unbound := callerOf(testSession, "fix", "elsewhere")
+	extDir := t.TempDir()
+	extSrc := filepath.Join(extDir, "render.png")
+	if err := os.WriteFile(extSrc, []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Comment #4: read-only git naming a claimed path runs in workspace root, not empty projection.
+	gitPlan, err := f.PrepareShell(scoped, "git-ro-claimed", "git ls-files -- data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gitPlan.Decision != vfs.ShellAllow || gitPlan.Cwd != workspace {
+		t.Fatalf("read-only git on claimed path = %+v; want allow in workspace %s", gitPlan, workspace)
+	}
+
+	// Comment #6: orchestrator mutating git naming sensitive path is ShellDeny, not ShellAsk.
+	gitSens, err := f.PrepareShell(orch, "git-sens", "git push origin main .env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gitSens.Decision != vfs.ShellDeny {
+		t.Fatalf("orchestrator git push .env = %+v; want ShellDeny", gitSens)
+	}
+
+	// Comment #8: cp with external source and claimed workspace destination uses projection, not ShellAsk;
+	// cp with external destination still requires ShellAsk.
+	cpIn, err := f.PrepareShell(scoped, "cp-ext-in", "cp "+extSrc+" data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cpIn.Decision != vfs.ShellAllow || !cpIn.Capture || cpIn.Cwd == workspace {
+		t.Fatalf("cp external -> claimed = %+v; want allow in projection", cpIn)
+	}
+	for _, outCmd := range []string{"cp data.txt /tmp/out.png", "cp -t /tmp data.txt", `sh -c 'cp data.txt /tmp/out.png'`, `eval 'echo x > /tmp/out.png'`, `echo "$(echo x > /tmp/out.png)"`, "cp data.txt ~/out.txt"} {
+		p, err := f.PrepareShell(scoped, "ask-"+outCmd, outCmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Decision != vfs.ShellAsk {
+			t.Fatalf("%q decision = %q (%s); want ShellAsk", outCmd, p.Decision, p.Reason)
+		}
+	}
+
+	cases := []struct {
+		name     string
+		caller   vfs.Caller
+		command  string
+		decision string
+	}{
+		{"eval sensitive path denied", scoped, `eval 'cat .env'`, vfs.ShellDeny},
+		{"double-quoted substitution sensitive path denied", scoped, `echo "$(cat .env)"`, vfs.ShellDeny},
+		{"flag equals sensitive path denied", scoped, "docker run --env-file=.env alpine", vfs.ShellDeny},
+		{"existing secrets directory without slash denied", unbound, "ls secrets", vfs.ShellDeny},
+		{"HOME env var ssh path denied", scoped, "cat $HOME/.aws/credentials", vfs.ShellDeny},
+		{"tilde gh config denied", scoped, "cat ~/.config/gh/hosts.yml", vfs.ShellDeny},
+		{"bare tilde allowed", unbound, "echo ~", vfs.ShellAllow},
+		{"nested eval depth overflow fails closed", unbound, strings.Repeat("eval ", 10) + "ls", vfs.ShellDeny},
+		{"backtick mutation denied for unbound", unbound, "echo \"`touch data.txt`\"", vfs.ShellDeny},
+		{"escaped dollar inside double quotes allowed", unbound, `echo "\$(printf x > data.txt)"`, vfs.ShellAllow},
+		{"sed in-place denied for unbound", unbound, "sed -i 's/a/b/' data.txt", vfs.ShellDeny},
+		{"find -execdir rm denied for unbound", unbound, "find . -execdir rm {} +", vfs.ShellDeny},
+		{"outbox mkdir with -m allowed", unbound, "mkdir -m 0700 .takt-outbox", vfs.ShellAllow},
+		{"outbox cp -t allowed", unbound, "cp -t .takt-outbox " + extSrc, vfs.ShellAllow},
+		{"outbox cp --target-directory allowed", unbound, "cp --target-directory=.takt-outbox " + extSrc, vfs.ShellAllow},
+		{"outbox mv inside outbox allowed", unbound, "mv .takt-outbox/a .takt-outbox/b", vfs.ShellAllow},
+		{"outbox mv -t inside outbox allowed", unbound, "mv -t .takt-outbox .takt-outbox/a", vfs.ShellAllow},
+		{"outbox touch allowed", unbound, "touch .takt-outbox/f", vfs.ShellAllow},
+		{"outbox tee -a allowed", unbound, "echo ok | tee -a .takt-outbox/f", vfs.ShellAllow},
+		{"outbox sed -i allowed", unbound, "sed -i 's/a/b/' .takt-outbox/f", vfs.ShellAllow},
+		{"outbox sed -i -e allowed", unbound, "sed -i -e 's/a/b/' .takt-outbox/f", vfs.ShellAllow},
+		{"outbox quoted redirect allowed", unbound, `printf x > ".takt-outbox/a b.bin"`, vfs.ShellAllow},
+		{"outbox ampersand redirect allowed", unbound, "printf x &>.takt-outbox/a.bin", vfs.ShellAllow},
+		{"outbox semicolon chain allowed", unbound, "printf ok; touch .takt-outbox/b.bin", vfs.ShellAllow},
+		{"outbox or-list allowed", unbound, "ls || touch .takt-outbox/b.bin", vfs.ShellAllow},
+		{"outbox background chain allowed", unbound, "touch .takt-outbox/a.bin & touch .takt-outbox/b.bin", vfs.ShellAllow},
+		{"outbox incomplete redirect denied", unbound, "printf x >", vfs.ShellDeny},
+		{"outbox unterminated quote redirect denied", unbound, `printf x > ".takt-outbox/a`, vfs.ShellDeny},
+		{"outbox cp unknown flag denied", unbound, "cp -Z a .takt-outbox/b", vfs.ShellDeny},
+		{"outbox cp missing destination denied", unbound, "cp a", vfs.ShellDeny},
+		{"outbox chmod denied", unbound, "chmod 600 .takt-outbox/a", vfs.ShellDeny},
+		{"outbox touch unknown flag denied", unbound, "touch -Z .takt-outbox/a", vfs.ShellDeny},
+		{"outbox find -exec denied", unbound, "find .takt-outbox -exec rm {} +", vfs.ShellDeny},
+		{"outbox substitution denied", unbound, `echo "$(touch .takt-outbox/a)"`, vfs.ShellDeny},
+		{"outbox cp -t missing dir denied", unbound, "cp -t", vfs.ShellDeny},
+		{"outbox mkdir -m missing mode denied", unbound, "mkdir -m", vfs.ShellDeny},
+		{"outbox mv single arg denied", unbound, "mv .takt-outbox/a", vfs.ShellDeny},
+		{"discarded /dev/null redirect with read allowed", scoped, "echo ok > /dev/null", vfs.ShellAllow},
+		{"outbox uppercase dir denied", unbound, "printf x > .TAKT-OUTBOX/hero.png", vfs.ShellDeny},
+		{"outbox symlink dir denied", unbound, "printf x > .takt-outbox/escape/app.go", vfs.ShellDeny},
+		{"outbox nested subdir denied", unbound, "printf x > sub/.takt-outbox/hero.png", vfs.ShellDeny},
+		{"outbox external path asks", unbound, "printf x > " + filepath.Join(extDir, ".takt-outbox", "hero.png"), vfs.ShellAsk},
+		{"outbox dir itself as file redirect denied", unbound, "printf x > .takt-outbox", vfs.ShellDeny},
+		{"outbox sensitive file denied", unbound, "printf x > .takt-outbox/.env", vfs.ShellDeny},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := f.PrepareShell(tc.caller, "matrix-"+tc.name, tc.command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Decision != tc.decision {
+				t.Fatalf("%q decision = %q (%s); want %q", tc.command, p.Decision, p.Reason, tc.decision)
+			}
+		})
+	}
+}
+
+func TestShellAbsentAndEmptyClaimedFiles(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "disk_empty.txt"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "new_empty.txt", "disk_empty.txt")
+
+	// No-op keeps absent file unprojected and unstaged, and keeps existing empty file unstaged.
+	p1, err := f.PrepareShell(c, "noop", "touch new_empty.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(p1.Cwd, "new_empty.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("absent claimed file appeared in projection: %v", statErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(p1.Cwd, "disk_empty.txt")); statErr != nil {
+		t.Fatalf("existing empty claimed file missing from projection: %v", statErr)
+	}
+	shellRun(t, p1, "0", nil)
+	if _, err := f.CompleteShell(c, "noop"); err != nil {
+		t.Fatalf("CompleteShell(noop) = %v", err)
+	}
+	if files := f.InspectDelta(key).Files; len(files) != 0 {
+		t.Fatalf("noop delta = %+v; want empty", files)
+	}
+
+	// Touching the absent claimed file creates and stages an empty file.
+	p2, err := f.PrepareShell(c, "touch-empty", "touch new_empty.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p2, "0", writeProjected(t, "new_empty.txt", ""))
+	if _, err := f.CompleteShell(c, "touch-empty"); err != nil {
+		t.Fatalf("CompleteShell(touch-empty) = %v", err)
+	}
+	delta := f.InspectDelta(key)
+	gotNew, ok := delta.Files["new_empty.txt"]
+	if !ok || gotNew == nil || *gotNew != "" {
+		t.Fatalf("delta after touching absent file = %+v; want non-nil empty bytes", delta)
+	}
+	if res := readAs(t, f, c, "read-new", "new_empty.txt", ""); len(res.Content) != 0 {
+		t.Fatalf("merged read new_empty.txt = %q; want empty", res.Content)
+	}
+
+	// Deleting the pre-existing empty file stages an explicit nil deletion.
+	p3, err := f.PrepareShell(c, "rm-empty", "rm disk_empty.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p3, "0", func(proj string) {
+		if err := os.Remove(filepath.Join(proj, "disk_empty.txt")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := f.CompleteShell(c, "rm-empty"); err != nil {
+		t.Fatalf("CompleteShell(rm-empty) = %v", err)
+	}
+	gotDel, ok := f.InspectDelta(key).Files["disk_empty.txt"]
+	if !ok || gotDel != nil {
+		t.Fatalf("delta after deleting empty file = %+v; want explicit nil deletion", f.InspectDelta(key))
+	}
+}
+
+func TestShellOutboxBatchAtomicity(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("v0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outboxDir := filepath.Join(root, ".takt-outbox")
+	if err := os.MkdirAll(filepath.Join(outboxDir, "b.bin"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outboxDir, "a.bin"), []byte("old-a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	// When a later destination is an existing directory, earlier staged temp files and newly created directories are cleaned up.
+	pFail, err := f.PrepareShell(c, "batch-fail", "cp data.txt .takt-outbox/a.bin && cp data.txt .takt-outbox/b.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pFail, "0", func(proj string) {
+		writeProjected(t, "data.txt", "v1")(proj)
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox", "a"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/a.bin", "new-a")(proj)
+		writeProjected(t, ".takt-outbox/a/x.bin", "new-ax")(proj)
+		writeProjected(t, ".takt-outbox/b.bin", "new-b")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-fail"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(batch with dir collision) = %v; want ErrInvalidPath", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(outboxDir, "a.bin")); err != nil || string(got) != "old-a" {
+		t.Fatalf("outbox a.bin = %q (%v); want untouched old-a", got, err)
+	}
+	if entries, err := os.ReadDir(outboxDir); err != nil || len(entries) != 2 {
+		t.Fatalf("outbox leftover entries = %v (%v); want only a.bin and b.bin", entries, err)
+	}
+	if _, ok := stagedContent(f, key, "data.txt"); ok {
+		t.Fatal("data.txt was staged despite failed outbox batch")
+	}
+
+	// Non-directory ancestor under .takt-outbox/ is rejected cleanly.
+	pNotDir, err := f.PrepareShell(c, "batch-notdir", "cp data.txt .takt-outbox/a.bin/child.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pNotDir, "0", func(proj string) {
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox", "a.bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/a.bin/child.bin", "bad")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-notdir"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(file as outbox dir) = %v; want ErrInvalidPath", err)
+	}
+
+	// Case-folded sibling in .takt-outbox/ is rejected cleanly.
+	pCase, err := f.PrepareShell(c, "batch-case", "cp data.txt .takt-outbox/A.BIN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pCase, "0", func(proj string) {
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/A.BIN", "alias")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-case"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(case sibling) = %v; want ErrInvalidPath", err)
+	}
+
+	// Clean multi-file outbox publication alongside claimed file update succeeds atomically.
+	if err := os.RemoveAll(filepath.Join(outboxDir, "b.bin")); err != nil {
+		t.Fatal(err)
+	}
+	pOK, err := f.PrepareShell(c, "batch-ok", "cp data.txt .takt-outbox/a.bin && cp data.txt .takt-outbox/sub/c.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pOK, "0", func(proj string) {
+		writeProjected(t, "data.txt", "v2")(proj)
+		if err := os.MkdirAll(filepath.Join(proj, ".takt-outbox", "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeProjected(t, ".takt-outbox/a.bin", "new-a")(proj)
+		writeProjected(t, ".takt-outbox/sub/c.bin", "new-c")(proj)
+	})
+	if _, err := f.CompleteShell(c, "batch-ok"); err != nil {
+		t.Fatalf("CompleteShell(batch ok) = %v", err)
+	}
+	if gotA, err := os.ReadFile(filepath.Join(outboxDir, "a.bin")); err != nil || string(gotA) != "new-a" {
+		t.Fatalf("outbox a.bin = %q (%v); want new-a", gotA, err)
+	}
+	if gotC, err := os.ReadFile(filepath.Join(outboxDir, "sub", "c.bin")); err != nil || string(gotC) != "new-c" {
+		t.Fatalf("outbox sub/c.bin = %q (%v); want new-c", gotC, err)
+	}
+	if gotData, ok := stagedContent(f, key, "data.txt"); !ok || gotData != "v2" {
+		t.Fatalf("staged data.txt = %q (%v); want v2", gotData, ok)
 	}
 }

@@ -3,7 +3,6 @@
 // renders what `takt-ai dag status` reports and never selects, admits or
 // mutates work.
 /** @jsxImportSource @opentui/solid */
-import { resolve } from "node:path"
 import { Plugin } from "@opencode/plugin/tui"
 import type { RGBA } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
@@ -1438,10 +1437,6 @@ function isAbortReturn(value: unknown): value is AbortReturn {
   return isRecord(value) && isString(value.child) && isString(value.root) && isString(value.notice)
 }
 
-function stateDir(workspace: string): string {
-  return resolve(workspace, ".takt-ai", "vfs")
-}
-
 export default Plugin.define({
   id: "takt.dag",
   setup(context) {
@@ -1487,7 +1482,7 @@ export default Plugin.define({
       const root = session()
       if (running || root === undefined) return // no overlapping snapshot requests
       const proc = Bun.spawn(
-        [TAKT_AI, "dag", "status", "--workspace", workspace, "--state", stateDir(workspace), "--session", root, "--format", "json"],
+        [TAKT_AI, "dag", "status", "--workspace", workspace, "--session", root, "--format", "json"],
         { cwd: workspace, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
       )
       running = proc
@@ -1631,7 +1626,7 @@ export default Plugin.define({
       if (confirmed !== true) return
       const request = { action: "abort_switch", child: route.sessionID, evidence: "the user ran /takt-abort", origin: "user" }
       const proc = Bun.spawn(
-        [TAKT_AI, "dispatch", "--workspace", workspace, "--state", stateDir(workspace), "--request", JSON.stringify(request)],
+        [TAKT_AI, "dispatch", "--workspace", workspace, "--request", JSON.stringify(request)],
         { cwd: workspace, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
       )
       const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])

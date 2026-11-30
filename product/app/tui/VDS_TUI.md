@@ -159,7 +159,7 @@ The home has no header row and no signature line: the logo (its terminal represe
   │                  [n] on OpenCode's default model     │
   │ [n] skills                                           │
   │ [n] MCP servers  codegraph · context7 · takt_memory  │
-  │ [n] integrations DAG panel · memory · sandbox · VFS  │
+  │ [n] integrations DAG panel · memory · VFS            │
   │                                                      │
   │ WHAT CHANGES ON DISK                                 │
   │ [n] new files · [n] updated                          │

@@ -15,6 +15,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
 - [func GitShellDecision\(role model.RoleClass, command string\) \(decision, reason string\)](<#GitShellDecision>)
 - [func GuardGitMutation\(role model.RoleClass\) error](<#GuardGitMutation>)
 - [func GuardShellGit\(command string\) error](<#GuardShellGit>)
+- [func GuardShellSensitive\(rootDir, command string\) error](<#GuardShellSensitive>)
 - [func MemoryInvariant\(id int64\) string](<#MemoryInvariant>)
 - [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
 - [func RequireVFSCapability\(instance string, capability model.VFSCapability\) error](<#RequireVFSCapability>)
@@ -54,6 +55,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) DropCycleStaging\(cycle string\) \(err error\)](<#FS.DropCycleStaging>)
   - [func \(f \*FS\) EndNativeInspection\(c Caller, callID string\) \(err error\)](<#FS.EndNativeInspection>)
   - [func \(f \*FS\) GuardNativeEdit\(session string, resources \[\]string\) error](<#FS.GuardNativeEdit>)
+  - [func \(f \*FS\) GuardNativeEditFor\(caller Caller, resources \[\]string\) error](<#FS.GuardNativeEditFor>)
   - [func \(f \*FS\) InspectDelta\(key AgentID\) StagedView](<#FS.InspectDelta>)
   - [func \(f \*FS\) JournalPage\(sessionID, unitID string, after, limit int\) \[\]JournalEntry](<#FS.JournalPage>)
   - [func \(f \*FS\) JudgeDelta\(gate, author AgentID\) \(view StagedView, err error\)](<#FS.JudgeDelta>)
@@ -67,7 +69,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) PendingOrdinaryDeltas\(\) int](<#FS.PendingOrdinaryDeltas>)
   - [func \(f \*FS\) PrepareDelegation\(identity Identity, authors \[\]AgentID, needsClaim bool, admit func\(\) \(string, error\)\) \(err error\)](<#FS.PrepareDelegation>)
   - [func \(f \*FS\) PrepareMaintenance\(author, verifier Identity, scope \[\]string\) \(authorKey, verifierKey AgentID, err error\)](<#FS.PrepareMaintenance>)
-  - [func \(f \*FS\) PrepareShell\(c Caller, callID, command, stateDir string, hostCallID ...string\) \(plan ShellPlan, err error\)](<#FS.PrepareShell>)
+  - [func \(f \*FS\) PrepareShell\(c Caller, callID, command string, hostCallID ...string\) \(plan ShellPlan, err error\)](<#FS.PrepareShell>)
   - [func \(f \*FS\) PreserveInterruptedCycle\(cycle, state string, a RepairApproval\) \(err error\)](<#FS.PreserveInterruptedCycle>)
   - [func \(f \*FS\) ReassignScope\(identity Identity, key AgentID, scope \[\]string\) \(next AgentID, err error\)](<#FS.ReassignScope>)
   - [func \(f \*FS\) Recover\(\) \(err error\)](<#FS.Recover>)
@@ -283,6 +285,15 @@ func GuardShellGit(command string) error
 ```
 
 GuardShellGit refuses a command that executes a Git mutation, for a caller that is not the orchestrator and whose shell runs natively, outside any shell plan.
+
+<a name="GuardShellSensitive"></a>
+## func GuardShellSensitive
+
+```go
+func GuardShellSensitive(rootDir, command string) error
+```
+
+GuardShellSensitive refuses a command that references a secret\-bearing path in model.SensitivePathGlobs, for shells running natively outside PrepareShell.
 
 <a name="MemoryInvariant"></a>
 ## func MemoryInvariant
@@ -688,6 +699,15 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error
 
 GuardNativeEdit decides against current ownership, including prior roots. The plugin transports this decision; it never reconstructs it from claims.
 
+<a name="FS.GuardNativeEditFor"></a>
+### func \(\*FS\) GuardNativeEditFor
+
+```go
+func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error
+```
+
+GuardNativeEditFor decides whether caller may edit resources natively: VFS authors cannot use native edit anywhere \(including OutboxDirName\) because host native opens happen outside VFS's anchored writers; all other allowed roles follow the claim\-ownership guard.
+
 <a name="FS.InspectDelta"></a>
 ### func \(\*FS\) InspectDelta
 
@@ -809,10 +829,10 @@ PrepareMaintenance reserves the collector scope and independent verifier togethe
 ### func \(\*FS\) PrepareShell
 
 ```go
-func (f *FS) PrepareShell(c Caller, callID, command, stateDir string, hostCallID ...string) (plan ShellPlan, err error)
+func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error)
 ```
 
-PrepareShell classifies one command for the author binding c holds and prepares its sandbox files. A caller holding none gets an unbound plan: it may inspect but cannot mutate the workspace. Quoted spans are not treated as mutations for callers without file scope, but the sandbox still enforces the returned restrictions. Non\-denied plans create scratch; only allowed workspace mutations create a projection. Preparation does not execute the command; a policy denial returns a ShellDeny plan with a nil error. A capturing plan records, under callID, the binding and its staged state, which the import requires unchanged. Identity problems, and store or filesystem errors, propagate.
+PrepareShell classifies one command for the author binding c holds and prepares its shell files. A caller holding none gets an unbound plan: it may inspect or write VFS\-incompatible generated assets exclusively under OutboxDirName, and cannot otherwise mutate the workspace. Non\-denied plans create scratch; only allowed workspace mutations outside the outbox create a projection. Preparation does not execute the command; a policy denial returns a ShellDeny plan with a nil error. A capturing plan records, under callID, the binding and its staged state, which the import requires unchanged. Identity problems, and store or filesystem errors, propagate.
 
 <a name="FS.PreserveInterruptedCycle"></a>
 ### func \(\*FS\) PreserveInterruptedCycle
@@ -1262,7 +1282,7 @@ type RepairApproval struct {
 <a name="ShellPlan"></a>
 ## type ShellPlan
 
-ShellPlan is what the coordinator hands the sandbox wrapper for one command. Every path in it is resolved here from the binding's own scope; none of it is ever accepted from the model.
+ShellPlan is what the coordinator hands the supervised shell for one command. Every path in it is resolved here from the binding's own scope; none of it is ever accepted from the model.
 
 ```go
 type ShellPlan struct {
@@ -1271,26 +1291,12 @@ type ShellPlan struct {
     // Cwd is the directory the command runs in: the private projection for a
     // captured mutation, the workspace itself for inspection.
     Cwd string `json:"cwd,omitempty"`
-    // Scratch is the sandbox-root directory the command may write freely; it is
-    // wiped with the projection when the result is imported.
+    // Scratch is the command's temporary directory; it is wiped with the
+    // projection when the result is imported.
     Scratch string `json:"scratch,omitempty"`
     // Confirm is where the supervisor records the command's status once it has
     // confirmed no descendant survives. Its absence blocks the import.
     Confirm string `json:"confirm,omitempty"`
-    // Writable, Protected and Private are the sandbox's write grant, its
-    // write-denied paths, and the paths denied for both reading and writing.
-    Writable  []string `json:"writable,omitempty"`
-    Protected []string `json:"protected,omitempty"`
-    Private   []string `json:"private,omitempty"`
-    // Unreadable is denied for reading only: the base holding every command's
-    // sandbox root. Readable re-allows reading inside a denied path: the
-    // projection's files and the managed CodeGraph install; the sandbox
-    // re-allows the scratch itself.
-    Unreadable []string `json:"unreadable,omitempty"`
-    Readable   []string `json:"readable,omitempty"`
-    // AllowedDomains is the user's network allowlist for the sandbox; absent
-    // leaves the network unrestricted.
-    AllowedDomains []string `json:"allowedDomains,omitempty"`
     // Capture reports that the command's result must be imported as a VFS
     // transaction once it ends.
     Capture bool `json:"capture"`

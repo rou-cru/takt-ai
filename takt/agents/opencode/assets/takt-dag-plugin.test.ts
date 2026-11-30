@@ -128,7 +128,7 @@ describe("DAG route view", () => {
     expect(frame).not.toContain("projection")
     expect(spawned[0]).toEqual([
       "__TAKT_AI_BINARY__", "dag", "status", "--workspace", "/workspace",
-      "--state", "/workspace/.takt-ai/vfs", "--session", "root", "--format", "json",
+      "--session", "root", "--format", "json",
     ] as never)
   })
 
@@ -213,7 +213,7 @@ describe("/takt-abort", () => {
       abort!.run()
       await until(() => dag.synthetics.length > 0)
       expect(dag.spawned).toEqual([[
-        "__TAKT_AI_BINARY__", "dispatch", "--workspace", "/workspace", "--state", "/workspace/.takt-ai/vfs",
+        "__TAKT_AI_BINARY__", "dispatch", "--workspace", "/workspace",
         "--request", JSON.stringify({ action: "abort_switch", child: "child", evidence: "the user ran /takt-abort", origin: "user" }),
       ]])
       expect(dag.interrupts).toEqual(["child"])

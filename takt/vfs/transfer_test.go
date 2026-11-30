@@ -176,7 +176,7 @@ func TestReservationConflictsRefuseTheWholeRequest(t *testing.T) {
 	f, _, state := newStore(t)
 	reader, reading := delegate(t, f, state, testSession, "test", "reading", "tests.go")
 	write(t, f, reader, "w", "tests.go", "reader staged")
-	if _, err := f.PrepareShell(reader, "graph", "codegraph explore src", state); err != nil {
+	if _, err := f.PrepareShell(reader, "graph", "codegraph explore src"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ContinueShell(reader, "graph", "start"); err != nil {

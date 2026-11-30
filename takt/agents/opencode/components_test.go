@@ -63,6 +63,23 @@ func TestRenderConfigComponents(t *testing.T) {
 			if (len(config.Permissions) > 0) != tc.components {
 				t.Errorf("permissions = %v, want them rendered = %v", config.Permissions, tc.components)
 			}
+			if tc.components {
+				rules := config.Permissions
+				if got := effectOf(rules, "edit", "*"); got != "deny" {
+					t.Errorf("default edit permission = %q, want deny", got)
+				}
+				if got := effectOf(rules, "edit", model.OutboxDirName+"/**"); got != "" {
+					t.Errorf("root outbox edit permission = %q, want none overriding default deny", got)
+				}
+				if got := effectOf(rules, "edit", "**/"+model.OutboxDirName+"/**"); got != "" {
+					t.Errorf("nested outbox edit permission = %q, want none overriding default deny", got)
+				}
+				for _, glob := range model.SensitivePathGlobs {
+					if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
+						t.Errorf("sensitive path %s must be denied, got %q", glob, got)
+					}
+				}
+			}
 		})
 	}
 }
@@ -144,7 +161,6 @@ func TestOpenCodePluginPackageArtifact(t *testing.T) {
 		Private      bool              `json:"private"`
 		Type         string            `json:"type"`
 		Dependencies map[string]string `json:"dependencies"`
-		Overrides    map[string]string `json:"overrides"`
 	}
 	if err := json.Unmarshal(artifact.Content, &manifest); err != nil {
 		t.Fatalf("invalid manifest: %v", err)
@@ -157,41 +173,8 @@ func TestOpenCodePluginPackageArtifact(t *testing.T) {
 			t.Errorf("dependency %s = %q, want %q", name, got, opencode.OpenCodePluginSDKVersion)
 		}
 	}
-	if got := manifest.Dependencies["@anthropic-ai/sandbox-runtime"]; got != opencode.SandboxRuntimeVersion {
-		t.Errorf("sandbox-runtime = %q, want %q", got, opencode.SandboxRuntimeVersion)
-	}
-	if got := manifest.Overrides["zod"]; got != opencode.SandboxZodVersion {
-		t.Errorf("zod override = %q, want %q", got, opencode.SandboxZodVersion)
-	}
-}
-
-// The installer pin must match the manifest the adapter's probe test runs
-// against; Dependabot bumps only the manifest.
-func TestSandboxRuntimeVersionMatchesAdapterManifest(t *testing.T) {
-	content, err := os.ReadFile("../../runtime/sandbox/package.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var manifest struct {
-		Dependencies map[string]string `json:"dependencies"`
-	}
-	if err := json.Unmarshal(content, &manifest); err != nil {
-		t.Fatalf("invalid sandbox manifest: %v", err)
-	}
-	if got := manifest.Dependencies["@anthropic-ai/sandbox-runtime"]; got != opencode.SandboxRuntimeVersion {
-		t.Errorf("takt/runtime/sandbox/package.json pins sandbox-runtime %q, SandboxRuntimeVersion is %q", got, opencode.SandboxRuntimeVersion)
-	}
-}
-
-// The runtime install has no lockfile, so its zod override must equal the pin
-// that the adapter's lockfile resolves.
-func TestSandboxZodVersionMatchesAdapterWorkspace(t *testing.T) {
-	content, err := os.ReadFile("../../runtime/sandbox/pnpm-workspace.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "zod: " + opencode.SandboxZodVersion; !strings.Contains(string(content), want) {
-		t.Errorf("takt/runtime/sandbox/pnpm-workspace.yaml lacks %q", want)
+	if len(manifest.Dependencies) != 2 {
+		t.Errorf("dependencies = %v; want only the OpenCode plugin SDK", manifest.Dependencies)
 	}
 }
 

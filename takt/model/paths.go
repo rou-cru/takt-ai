@@ -15,7 +15,14 @@
 
 package model
 
-import "path/filepath"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
 
 // OpenCode's home-relative configuration paths and the plugin filenames Takt
 // deploys into its plugin directory.
@@ -61,17 +68,113 @@ const (
 	MCPServersKeyOpenCode = "servers"
 )
 
-// EnvSandboxAllowedDomains names the environment variable with which the user
-// opts shell sandboxes into a network allowlist: comma-separated domain
-// patterns such as "github.com,*.npmjs.org". Unset or empty leaves the network
-// unrestricted; Takt imposes no domain of its own.
-const EnvSandboxAllowedDomains = "TAKT_SANDBOX_ALLOWED_DOMAINS"
+// EnvStateDir overrides the per-user base directory for Takt's private
+// workspace state (VFS, execution history, and event stores).
+const EnvStateDir = "TAKT_STATE_DIR"
+
+// EnvXDGStateHome names the XDG base directory variable for user state files.
+const EnvXDGStateHome = "XDG_STATE_HOME"
+
+// DefaultStateHome is the home-relative state base directory when
+// EnvXDGStateHome is unset, as the XDG Base Directory specification defines it.
+const DefaultStateHome = ".local/state"
+
+// StateAppDirName is Takt's directory under the user's state base directory.
+const StateAppDirName = "takt-ai"
+
+// WorkspacesDirName is the directory under the state root that holds each
+// workspace's private state, keyed by WorkspacePathHash.
+const WorkspacesDirName = "workspaces"
+
+// workspaceStateHashLen is the hex length of a WorkspacePathHash key.
+const workspaceStateHashLen = 16
 
 // StateDirName is the workspace-local state directory shared across Takt components.
 const StateDirName = ".takt-ai"
 
-// EventStoreFileName is the workspace event database filename under StateDirName.
+// OutboxDirName is the single workspace-relative directory where specialists
+// may place generated assets the VFS cannot carry (such as incompatible
+// multimedia binaries) awaiting orchestrator review and promotion.
+const OutboxDirName = ".takt-outbox"
+
+// EventStoreFileName is the workspace event database filename under the workspace state root.
 const EventStoreFileName = "events.db"
+
+// StateRoot returns the base directory for Takt's private per-workspace state,
+// outside any workspace tree: EnvStateDir when set, else StateAppDirName under
+// EnvXDGStateHome, else StateAppDirName under DefaultStateHome in the home directory.
+func StateRoot() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv(EnvStateDir)); dir != "" {
+		return filepath.Abs(dir)
+	}
+	if xdg := strings.TrimSpace(os.Getenv(EnvXDGStateHome)); xdg != "" {
+		abs, err := filepath.Abs(xdg)
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(abs, StateAppDirName), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, filepath.FromSlash(DefaultStateHome), StateAppDirName), nil
+}
+
+// WorkspaceStateRoot returns the private state directory for workspace, outside
+// the workspace tree itself, keyed by a truncated SHA-256 of its canonical path.
+// It returns an error when the resolved state root lies inside or equals the
+// canonical workspace, including the default home state root when workspace is
+// the home directory.
+func WorkspaceStateRoot(workspace string) (string, error) {
+	root, err := StateRoot()
+	if err != nil {
+		return "", err
+	}
+	stateDir := filepath.Join(root, WorkspacesDirName, WorkspacePathHash(workspace))
+	ws := canonicalWorkspacePath(workspace)
+	for _, candidate := range []string{root, stateDir} {
+		if rel, err := filepath.Rel(ws, canonicalWorkspacePath(candidate)); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return "", fmt.Errorf("state directory %s must be outside workspace %s (set %s to an external path)", root, workspace, EnvStateDir)
+		}
+	}
+	return stateDir, nil
+}
+
+// WorkspacePathHash returns the deterministic 16-hex-character key derived from
+// the canonical path of workspace.
+func WorkspacePathHash(workspace string) string {
+	canonical := canonicalWorkspacePath(workspace)
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:])[:workspaceStateHashLen]
+}
+
+func canonicalWorkspacePath(workspace string) string {
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return filepath.Clean(workspace)
+	}
+	ancestor := abs
+	for {
+		if _, err := os.Lstat(ancestor); err == nil {
+			break
+		}
+		parent := filepath.Dir(ancestor)
+		if parent == ancestor {
+			return abs
+		}
+		ancestor = parent
+	}
+	resolved, err := filepath.EvalSymlinks(ancestor)
+	if err != nil {
+		return abs
+	}
+	rel, err := filepath.Rel(ancestor, abs)
+	if err != nil || rel == "." {
+		return resolved
+	}
+	return filepath.Join(resolved, rel)
+}
 
 // CodegraphManagedPrefixKey is the root-relative slash path of the managed CodeGraph install.
 const CodegraphManagedPrefixKey = StateDirName + "/codegraph"

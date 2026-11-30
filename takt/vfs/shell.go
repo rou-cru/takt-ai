@@ -16,8 +16,10 @@
 package vfs
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,9 +27,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/model"
-	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
 // Shell decisions. PR-HAR-8 resolves every governed action to exactly one of
@@ -53,12 +53,8 @@ const (
 	// shellFileMode is the projection copy's mode; the staged delta carries the
 	// content, never this mode.
 	shellFileMode os.FileMode = 0o600
-	// shellRootHashLen is how much of the derived digest names the sandbox root.
+	// shellRootHashLen is how much of the derived digest names the shell root.
 	shellRootHashLen = 16
-	// everythingWritable is the write grant an approved out-of-workspace command
-	// receives. The workspace and the private state stay denied inside it, so an
-	// approval can never become a way around PR-HAR-15.
-	everythingWritable = "/"
 )
 
 // Shell errors mark outcomes the caller must treat as no-import, never retry blind.
@@ -74,7 +70,7 @@ var (
 	ErrShellDescendants = errors.New("vfs: shell descendants not confirmed terminated; delta retained unimported")
 )
 
-// ShellPlan is what the coordinator hands the sandbox wrapper for one command.
+// ShellPlan is what the coordinator hands the supervised shell for one command.
 // Every path in it is resolved here from the binding's own scope; none of it is
 // ever accepted from the model.
 type ShellPlan struct {
@@ -83,36 +79,20 @@ type ShellPlan struct {
 	// Cwd is the directory the command runs in: the private projection for a
 	// captured mutation, the workspace itself for inspection.
 	Cwd string `json:"cwd,omitempty"`
-	// Scratch is the sandbox-root directory the command may write freely; it is
-	// wiped with the projection when the result is imported.
+	// Scratch is the command's temporary directory; it is wiped with the
+	// projection when the result is imported.
 	Scratch string `json:"scratch,omitempty"`
 	// Confirm is where the supervisor records the command's status once it has
 	// confirmed no descendant survives. Its absence blocks the import.
 	Confirm string `json:"confirm,omitempty"`
-	// Writable, Protected and Private are the sandbox's write grant, its
-	// write-denied paths, and the paths denied for both reading and writing.
-	Writable  []string `json:"writable,omitempty"`
-	Protected []string `json:"protected,omitempty"`
-	Private   []string `json:"private,omitempty"`
-	// Unreadable is denied for reading only: the base holding every command's
-	// sandbox root. Readable re-allows reading inside a denied path: the
-	// projection's files and the managed CodeGraph install; the sandbox
-	// re-allows the scratch itself.
-	Unreadable []string `json:"unreadable,omitempty"`
-	Readable   []string `json:"readable,omitempty"`
-	// AllowedDomains is the user's network allowlist for the sandbox; absent
-	// leaves the network unrestricted.
-	AllowedDomains []string `json:"allowedDomains,omitempty"`
 	// Capture reports that the command's result must be imported as a VFS
 	// transaction once it ends.
 	Capture bool `json:"capture"`
 }
 
-// shellBase is the one directory holding every sandbox root of this store, so
-// a single read denial covers roots created after a plan is prepared. It lies
-// outside the workspace and Takt's state: a path denied to the sandbox must
-// never be an ancestor of a command's own root, or the denial wins over the
-// grant. Every path below it is derived here, never accepted from a caller.
+// shellBase is the one directory holding every shell root of this store. It
+// lies outside the workspace and Takt's state. Every path below it is derived
+// here, never accepted from a caller.
 func (f *FS) shellBase() (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
@@ -121,7 +101,7 @@ func (f *FS) shellBase() (string, error) {
 	return filepath.Join(cache, "takt-ai", "shells", shortHash(f.stateDir)), nil
 }
 
-// authorRoot is key's sandbox root. Its scratch is the $TMPDIR every command
+// authorRoot is key's shell root. Its scratch is the $TMPDIR every command
 // of key shares, so work kept there survives between commands until key's
 // claims are released. Commands without a binding share one root.
 func authorRoot(base string, key AgentID) string {
@@ -138,7 +118,7 @@ func callRoot(base string, key AgentID, callID string) string {
 
 func shortHash(s string) string { return hashOf([]byte(s), true)[:shellRootHashLen] }
 
-// dropAuthorRootLocked deletes key's sandbox root once its work ends
+// dropAuthorRootLocked deletes key's shell root once its work ends
 // (released, discarded or consolidated). A root left behind holds only
 // disposable files and authorizes nothing, so a failed removal never fails
 // the operation that ended the work.
@@ -168,24 +148,23 @@ type shellCall struct {
 var errShellMoved = fmt.Errorf("%w: the staged work changed while the command ran; run the command again", ErrStaleRevision)
 
 // PrepareShell classifies one command for the author binding c holds and
-// prepares its sandbox files. A caller holding none gets an unbound plan: it
-// may inspect but cannot mutate the workspace. Quoted spans are not treated as
-// mutations for callers without file scope, but the sandbox still enforces the
-// returned restrictions. Non-denied plans create scratch; only allowed workspace
-// mutations create a projection. Preparation does not execute the command;
-// a policy denial returns a ShellDeny plan with a nil error. A capturing plan
-// records, under callID, the binding and its staged state, which the import
-// requires unchanged. Identity problems, and store or filesystem errors,
-// propagate.
-func (f *FS) PrepareShell(c Caller, callID, command, stateDir string, hostCallID ...string) (plan ShellPlan, err error) {
+// prepares its shell files. A caller holding none gets an unbound plan: it
+// may inspect or write VFS-incompatible generated assets exclusively under
+// OutboxDirName, and cannot otherwise mutate the workspace. Non-denied plans
+// create scratch; only allowed workspace mutations outside the outbox create a
+// projection. Preparation does not execute the command; a policy denial returns
+// a ShellDeny plan with a nil error. A capturing plan records, under callID,
+// the binding and its staged state, which the import requires unchanged.
+// Identity problems, and store or filesystem errors, propagate.
+func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
 		return ShellPlan{}, err
 	}
 	defer f.finishLocked(&err)
-	if callID == "" || strings.TrimSpace(command) == "" || stateDir == "" {
-		return ShellPlan{}, fmt.Errorf("%w: a shell command names its call, its command text and the state directory", ErrIdentity)
+	if callID == "" || strings.TrimSpace(command) == "" {
+		return ShellPlan{}, fmt.Errorf("%w: a shell command names its call and its command text", ErrIdentity)
 	}
 	c, err = f.currentCallerLocked(c, false)
 	if err != nil {
@@ -210,10 +189,7 @@ func (f *FS) PrepareShell(c Caller, callID, command, stateDir string, hostCallID
 	if _, exists := f.shellCalls[shellCallKey(c.SessionID, callID)]; exists {
 		return ShellPlan{}, fmt.Errorf("%w: shell call already prepared; issue a new tool call", ErrDuplicateCall)
 	}
-	plan, err = f.prepareShellLocked(key, callID, command, stateDir)
-	if err == nil && plan.Cwd == f.rootDir && isVFSAuthor(c.Agent) {
-		plan.Private = append(plan.Private, f.foreignReadPathsLocked(key)...)
-	}
+	plan, err = f.prepareShellLocked(key, callID, command)
 	if err == nil && plan.Decision != ShellDeny {
 		index := shellCallKey(c.SessionID, callID)
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
@@ -231,22 +207,26 @@ func (f *FS) PrepareShell(c Caller, callID, command, stateDir string, hostCallID
 func shellCallKey(session, callID string) string { return session + "\x00" + callID }
 
 // prepareShellLocked classifies command for key (empty when unbound) and
-// prepares its sandbox files.
-func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (ShellPlan, error) {
+// prepares its shell files.
+func (f *FS) prepareShellLocked(key AgentID, callID, command string) (ShellPlan, error) {
 	scope := f.scopeLocked(key)
-	// A caller with no scope can only inspect, so quoted text (a pattern, an
-	// inline script) is data, not a write; a write hidden in quotes, such as
-	// `sh -c '… > f'`, runs as an inspection and fails on the sandbox instead.
+	// Callers with no scope cannot mutate the workspace directly, including
+	// via quoted inline scripts (`sh -c`, `eval`, `$(...)`); non-executing
+	// quoted data such as grep patterns stays allowed.
 	mutates := mutatesWorkspace(command)
 	if len(scope) == 0 {
-		mutates = mutatesWorkspace(unquoted(command))
+		mutates = mutatesUnscoped(command)
 	}
+	namesScope := f.namesScope(command, scope)
+	readOnlyGit := !mutates && isReadOnlyGitCommand(command)
+	outbox := mutates && !namesScope && f.outboxOnlyMutation(command)
 	// A command naming a path the binding owns is captured however it writes
 	// it (`-o`, `--output=`, a tool's own default): the claim decides, not a
-	// guess over the command's verbs. Only the verbs decide whether it writes
-	// outside the workspace.
-	captured := mutates || f.namesScope(command, scope)
-	decision, reason := f.classify(key, command, mutates, captured, len(scope) > 0)
+	// guess over the command's verbs. Read-only Git inspection on a claimed path
+	// runs in the workspace root so Git finds .git, while outbox-only writes stay
+	// uncaptured so VFS-incompatible assets can be reviewed and promoted.
+	captured := (mutates && !outbox) || (namesScope && !readOnlyGit)
+	decision, reason := f.classify(key, command, mutates && !outbox, captured, len(scope) > 0)
 	if decision == ShellDeny {
 		return ShellPlan{Decision: decision, Reason: reason}, nil
 	}
@@ -261,18 +241,10 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (
 	if key != "" {
 		scratch = filepath.Join(authorRoot(base, key), "scratch")
 	}
-	private, readable, err := taktStatePaths()
-	if err != nil {
-		return ShellPlan{}, err
-	}
 	plan := ShellPlan{
 		Decision: decision, Reason: reason,
 		Scratch: scratch, Confirm: filepath.Join(call, "confirm"),
-		Private:        append(append([]string{stateDir}, homeSensitivePaths(userHome())...), private...),
-		Unreadable:     []string{base},
-		Readable:       readable,
-		AllowedDomains: allowedDomains(),
-		Capture:        key != "",
+		Capture: key != "" && !outbox,
 	}
 	for _, dir := range []string{plan.Scratch, call} {
 		if err := os.MkdirAll(dir, shellDirMode); err != nil {
@@ -282,70 +254,36 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command, stateDir string) (
 	if captured && decision == ShellAllow {
 		return f.projectLocked(key, call, scope, plan)
 	}
-	// Inspection reads the workspace in place and can write only to its scratch,
-	// so no projection is needed. An approved command adds everything outside
-	// the workspace, which is exactly what the user accepted: the workspace
-	// itself stays write-denied, because no approval opens a way around the VFS.
-	// It also reads in place, so the secrets the native read rules deny are
-	// denied here too; a captured mutation never sees the workspace at all.
-	plan.Cwd, plan.Writable, plan.Protected = f.rootDir, []string{plan.Scratch}, []string{f.rootDir}
-	plan.Private = append(plan.Private, sensitivePaths(f.rootDir, "")...)
-	// The workspace event store records every session's activity; it is the
-	// orchestrator's to read, never a specialist's inspection. Its directory
-	// is denied whole, so SQLite journal files created later are denied too.
-	// The sandbox cannot deny a path that does not exist yet, so the store's
-	// directory is created, private, before it is denied.
-	events := filepath.Join(f.rootDir, obs.StateDirName)
-	if err := os.MkdirAll(events, obs.PrivateTelemetryDirectoryMode); err != nil {
-		return ShellPlan{}, err
-	}
-	if !slices.Contains(plan.Private, events) {
-		plan.Private = append(plan.Private, events)
-	}
-	if decision == ShellAsk {
-		plan.Writable = []string{everythingWritable}
-	}
+	// Inspection, outbox-only generation, and user-approved commands run in the
+	// workspace root; only a captured mutation gets a projection.
+	plan.Cwd = f.rootDir
 	return plan, nil
 }
 
-// allowedDomains is the network allowlist the user configured for sandboxes,
-// or nil when none is: the network is then unrestricted.
-func allowedDomains() []string {
-	var domains []string
-	for _, domain := range strings.Split(os.Getenv(model.EnvSandboxAllowedDomains), ",") {
-		if domain = strings.TrimSpace(domain); domain != "" {
-			domains = append(domains, domain)
-		}
-	}
-	return domains
-}
-
 // projectLocked materializes the binding's scope, as the merged view shows it,
-// into the private projection the command will mutate. The physical workspace is
-// denied for both reading and writing, so the projection is the only view the
-// command has of its scope.
+// into the private projection the command will mutate and the import reads back.
 func (f *FS) projectLocked(key AgentID, call string, scope []string, plan ShellPlan) (ShellPlan, error) {
 	projection := filepath.Join(call, "projection")
+	if err := os.MkdirAll(projection, shellDirMode); err != nil {
+		return ShellPlan{}, err
+	}
 	for _, rel := range scope {
+		content, existed, err := f.readMergedLocked(key, rel)
+		if err != nil {
+			return ShellPlan{}, err
+		}
 		target := filepath.Join(projection, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(target), shellDirMode); err != nil {
 			return ShellPlan{}, err
 		}
-		content, _, err := f.readMergedLocked(key, rel)
-		if err != nil {
-			return ShellPlan{}, err
+		if !existed {
+			continue
 		}
-		// A staged-absent path is still written: the sandbox only grants writes to
-		// declared files that already exist.
 		if err := os.WriteFile(target, content, shellFileMode); err != nil {
 			return ShellPlan{}, err
 		}
-		plan.Writable = append(plan.Writable, target)
-		// Readable file by file: on Linux a re-allowed directory is bound back
-		// read-only over the write grants below it.
-		plan.Readable = append(plan.Readable, target)
 	}
-	plan.Cwd, plan.Private, plan.Protected = projection, append(plan.Private, f.rootDir), []string{f.rootDir}
+	plan.Cwd = projection
 	return plan, nil
 }
 
@@ -423,29 +361,130 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 }
 
 // captureLocked stages every scope path whose projection copy diverged from the
-// merged view. A projection that was never created captures nothing.
+// merged view and materializes projection outbox artifacts via anchored
+// O_NOFOLLOW writes. All inputs are validated and read before any staged delta
+// or workspace outbox file is modified; unclaimed outputs or read errors abort
+// without partial staging or mistaking an error for deletion.
 func (f *FS) captureLocked(key AgentID, projection string) error {
-	if _, err := os.Stat(projection); err != nil {
+	if _, err := os.Stat(projection); errors.Is(err, os.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-	for _, rel := range f.scopeLocked(key) {
+	scope := f.scopeLocked(key)
+	scopeSet := make(map[string]bool, len(scope))
+	for _, rel := range scope {
+		scopeSet[rel] = true
+	}
+	type stagedChange struct {
+		rel     string
+		content []byte
+	}
+	var outboxFiles []outboxFile
+	var unclaimed []string
+	walkErr := filepath.WalkDir(projection, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == projection {
+			return nil
+		}
+		relPath, err := filepath.Rel(projection, p)
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(relPath)
+		if d.Type()&os.ModeSymlink != 0 {
+			if rel == model.OutboxDirName || strings.HasPrefix(rel, model.OutboxDirName+"/") {
+				return fmt.Errorf("%w: projected outbox path %q cannot be a symlink", ErrInvalidPath, rel)
+			}
+			if scopeSet[rel] {
+				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+			}
+			unclaimed = append(unclaimed, rel)
+			return nil
+		}
+		if d.IsDir() {
+			if scopeSet[rel] {
+				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+			}
+			return nil
+		}
+		if scopeSet[rel] {
+			return nil
+		}
+		if strings.HasPrefix(rel, model.OutboxDirName+"/") {
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("%w: projected outbox path %q is not a regular file", ErrInvalidPath, rel)
+			}
+			if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
+				return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
+			}
+			data, readErr := os.ReadFile(p)
+			if readErr != nil {
+				return readErr
+			}
+			outboxFiles = append(outboxFiles, outboxFile{rel: rel, content: data})
+			return nil
+		}
+		unclaimed = append(unclaimed, rel)
+		return nil
+	})
+	if walkErr != nil {
+		return walkErr
+	}
+	if len(unclaimed) > 0 {
+		slices.Sort(unclaimed)
+		return fmt.Errorf("%w: unclaimed outputs %s; assign via claim_assign, write non-VFS assets under %s/, or use $TMPDIR", ErrScopeDenied, strings.Join(unclaimed, ", "), model.OutboxDirName)
+	}
+	var changes []stagedChange
+	for _, rel := range scope {
 		before, existed, err := f.readMergedLocked(key, rel)
 		if err != nil {
 			return err
 		}
-		content, readErr := os.ReadFile(filepath.Join(projection, filepath.FromSlash(rel)))
-		switch {
-		case readErr != nil:
-			if !existed {
-				continue
+		target := filepath.Join(projection, filepath.FromSlash(rel))
+		info, lstatErr := os.Lstat(target)
+		if errors.Is(lstatErr, os.ErrNotExist) {
+			if existed {
+				changes = append(changes, stagedChange{rel: rel, content: nil})
 			}
-			err = f.stageLocked(key, rel, nil)
-		case string(content) == string(before):
 			continue
-		default:
-			err = f.stageLocked(key, rel, content)
 		}
-		if err != nil {
+		if lstatErr != nil {
+			return lstatErr
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+		}
+		content, readErr := os.ReadFile(target)
+		if readErr != nil {
+			return readErr
+		}
+		if content == nil {
+			content = []byte{}
+		}
+		if !existed || !bytes.Equal(content, before) {
+			changes = append(changes, stagedChange{rel: rel, content: content})
+		}
+	}
+	if len(outboxFiles) > 0 && len(changes) > 0 {
+		specialist := f.bindings[key].Specialist
+		for _, ch := range changes {
+			capability := model.VFSCapabilityWrite
+			if ch.content == nil {
+				capability = model.VFSCapabilityDelete
+			}
+			if err := RequireVFSCapability(specialist, capability); err != nil {
+				return err
+			}
+		}
+	}
+	if err := f.publishOutboxFilesLocked(outboxFiles); err != nil {
+		return err
+	}
+	for _, ch := range changes {
+		if err := f.stageLocked(key, ch.rel, ch.content); err != nil {
 			return err
 		}
 	}
@@ -469,10 +508,9 @@ func (f *FS) scopeLocked(key AgentID) []string {
 
 // ─── classification ───────────────────────────────────────────────────────────
 
-// The word lists below route a command to a bucket; they are not a shell parser.
-// The sandbox is what enforces the bucket, so an unnoticed mutation fails on its
-// first write instead of reaching the workspace, and an inspection mistaken for
-// a mutation only runs in a projection.
+// The word lists below route a command to a bucket; they are not a full shell
+// AST. Sensitive paths are always denied, scoped mutations are projected, and
+// uncaptured writes outside OutboxDirName are denied for callers without scope.
 var (
 	mutatingWords  = []string{"tee", "cp", "mv", "rm", "rmdir", "mkdir", "touch", "truncate", "dd", "ln", "install", "chmod", "chown", "patch", "sponge"}
 	inPlaceWords   = []string{"sed", "perl", "gofmt", "goimports"}
@@ -485,17 +523,22 @@ var (
 	discardedWrites = []string{"2>&1", "1>&2", "2>/dev/null", "2> /dev/null", ">/dev/null", "> /dev/null", ">>/dev/null", ">> /dev/null"}
 )
 
+const maxShellParseDepth = 8
+
 // classify resolves the command to allowed, approval-gated or denied.
 func (f *FS) classify(key AgentID, command string, mutates, captured, scoped bool) (string, string) {
 	words := shellWords(command)
+	if sensitive := f.sensitiveShellPath(command); sensitive != "" {
+		return ShellDeny, fmt.Sprintf("%v: sensitive path %q in %s; exclude secret paths", ErrScopeDenied, sensitive, command)
+	}
 	if decision, reason := GitShellDecision(f.bindings[key].Role, command); decision != ShellAllow {
 		return decision, reason
 	}
-	if reason, outside := outsideWorkspace(words, mutates, f.rootDir); outside {
+	if reason, outside := outsideWorkspace(command, words, mutates, f.rootDir); outside {
 		return ShellAsk, reason + ", which the VFS cannot capture: " + command
 	}
 	if captured && !scoped {
-		return ShellDeny, fmt.Sprintf("%v: %s", ErrShellUncapturable, command)
+		return ShellDeny, fmt.Sprintf("%v: %s; stage within an assigned VFS scope, or write non-VFS assets under %s/", ErrShellUncapturable, command, model.OutboxDirName)
 	}
 	if captured {
 		return ShellAllow, "workspace mutation captured as a staged VFS delta: " + command
@@ -508,6 +551,531 @@ func mutatesWorkspace(command string) bool {
 	words := shellWords(command)
 	return capturableRedirect(command) || containsAny(words, mutatingWords) ||
 		(containsAny(words, inPlaceWords) && containsAny(words, inPlaceFlags))
+}
+
+func mutatesUnscoped(command string) bool {
+	return mutatesUnscopedDepth(command, 0)
+}
+
+func mutatesUnscopedDepth(command string, depth int) bool {
+	if depth > maxShellParseDepth {
+		return true
+	}
+	if mutatesWorkspace(unquoted(command)) {
+		return true
+	}
+	for _, sub := range doubleQuotedSubstitutions(command) {
+		if mutatesUnscopedDepth(sub, depth+1) {
+			return true
+		}
+	}
+	for _, words := range shellCommands(command) {
+		if executedMutation(words, depth) {
+			return true
+		}
+	}
+	return false
+}
+
+func executedMutation(words []string, depth int) bool {
+	if depth > maxShellParseDepth {
+		return true
+	}
+	words = unwrapCommand(words)
+	if len(words) == 0 {
+		return false
+	}
+	name := filepath.Base(words[0])
+	switch {
+	case name == "eval":
+		return mutatesUnscopedDepth(strings.Join(words[1:], " "), depth+1)
+	case slices.Contains(gitShells, name):
+		if script := shellScript(words[1:]); script != "" {
+			return mutatesUnscopedDepth(script, depth+1)
+		}
+	case slices.Contains(mutatingWords, name):
+		return true
+	case slices.Contains(inPlaceWords, name) && containsAny(words[1:], inPlaceFlags):
+		return true
+	}
+	for i, word := range words {
+		if (word == "-exec" || word == "-execdir" || word == "-ok") && executedMutation(words[i+1:], depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+// GuardShellSensitive refuses a command that references a secret-bearing path
+// in model.SensitivePathGlobs, for shells running natively outside PrepareShell.
+func GuardShellSensitive(rootDir, command string) error {
+	if resolved, err := filepath.EvalSymlinks(rootDir); err == nil {
+		rootDir = resolved
+	}
+	if sensitive := sensitiveShellPathInRoot(rootDir, command, 0); sensitive != "" {
+		return fmt.Errorf("%w: sensitive path %q in %s; exclude secret paths", ErrScopeDenied, sensitive, command)
+	}
+	return nil
+}
+
+func (f *FS) sensitiveShellPath(command string) string {
+	return sensitiveShellPathInRoot(f.rootDir, command, 0)
+}
+
+func sensitiveShellPathInRoot(rootDir, command string, depth int) string {
+	if depth > maxShellParseDepth {
+		return "<nested shell>"
+	}
+	for _, sub := range doubleQuotedSubstitutions(command) {
+		if hit := sensitiveShellPathInRoot(rootDir, sub, depth+1); hit != "" {
+			return hit
+		}
+	}
+	for _, words := range shellCommands(command) {
+		for _, word := range words {
+			for _, cand := range wordCandidates(word) {
+				if sensitiveShellCandidate(rootDir, cand) {
+					return cand
+				}
+			}
+		}
+		unwrapped := unwrapCommand(words)
+		if len(unwrapped) == 0 {
+			continue
+		}
+		name := filepath.Base(unwrapped[0])
+		switch {
+		case name == "eval":
+			if hit := sensitiveShellPathInRoot(rootDir, strings.Join(unwrapped[1:], " "), depth+1); hit != "" {
+				return hit
+			}
+		case slices.Contains(gitShells, name):
+			if script := shellScript(unwrapped[1:]); script != "" {
+				if hit := sensitiveShellPathInRoot(rootDir, script, depth+1); hit != "" {
+					return hit
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func wordCandidates(word string) []string {
+	cands := []string{word}
+	if trimmed := strings.TrimLeft(word, "0123456789<>&"); trimmed != "" && trimmed != word {
+		cands = append(cands, trimmed)
+	}
+	if _, rhs, ok := strings.Cut(word, "="); ok && rhs != "" {
+		cands = append(cands, rhs)
+		if trimmed := strings.TrimLeft(rhs, "0123456789<>&"); trimmed != "" && trimmed != rhs {
+			cands = append(cands, trimmed)
+		}
+	}
+	return cands
+}
+
+func normalizeSensitiveCandidate(cand string) string {
+	for _, prefix := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if strings.HasPrefix(cand, prefix) {
+			cand = strings.TrimPrefix(cand, prefix)
+			break
+		}
+	}
+	if cand == "~" || cand == "$HOME" || cand == "${HOME}" {
+		return ""
+	}
+	norm := filepath.ToSlash(filepath.Clean(cand))
+	return strings.TrimPrefix(norm, "./")
+}
+
+func sensitiveShellCandidate(rootDir, cand string) bool {
+	norm := normalizeSensitiveCandidate(cand)
+	if norm == "" || norm == "." {
+		return false
+	}
+	if sensitiveInspection(norm, false) {
+		return true
+	}
+	if (strings.Contains(cand, "/") || strings.HasPrefix(norm, ".")) && sensitiveInspection(norm, true) {
+		return true
+	}
+	if rootDir == "" || strings.HasPrefix(cand, "-") {
+		return false
+	}
+	if info, err := os.Stat(filepath.Join(rootDir, filepath.FromSlash(norm))); err == nil && info.IsDir() && sensitiveInspection(norm, true) {
+		return true
+	}
+	if !strings.HasPrefix(cand, "~") && !strings.HasPrefix(cand, "$") {
+		if resolved, err := canonicalPathInRoot(rootDir, cand); err == nil {
+			info, statErr := os.Stat(resolved)
+			isDir := statErr == nil && info.IsDir()
+			if sensitiveResolvedPath(rootDir, resolved, isDir) {
+				return true
+			}
+		}
+	}
+	if strings.ContainsAny(cand, "*?[") {
+		pattern := cand
+		if !filepath.IsAbs(pattern) {
+			pattern = filepath.Join(rootDir, cand)
+		}
+		if matches, err := filepath.Glob(pattern); err == nil {
+			for _, m := range matches {
+				if resolved, err := canonicalPathInRoot(rootDir, m); err == nil {
+					info, statErr := os.Stat(resolved)
+					isDir := statErr == nil && info.IsDir()
+					if sensitiveResolvedPath(rootDir, resolved, isDir) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func sensitiveResolvedPath(rootDir, resolved string, isDir bool) bool {
+	if rel, err := filepath.Rel(rootDir, resolved); err == nil && filepath.IsLocal(rel) && rel != "." {
+		return sensitiveInspection(filepath.ToSlash(rel), isDir)
+	}
+	return sensitiveInspection(strings.TrimPrefix(filepath.ToSlash(resolved), "/"), isDir)
+}
+
+func (f *FS) outboxOnlyMutation(command string) bool {
+	if len(doubleQuotedSubstitutions(command)) > 0 {
+		return false
+	}
+	segments := splitUnquotedSegments(command)
+	if len(segments) == 0 {
+		return false
+	}
+	hasOutboxWrite := false
+	for _, seg := range segments {
+		if !mutatesWorkspace(seg) && !mutatesUnscoped(seg) {
+			continue
+		}
+		targets, ok := redirectTargets(seg)
+		if !ok {
+			return false
+		}
+		for _, target := range targets {
+			if !f.isOutboxPath(target, false) {
+				return false
+			}
+			hasOutboxWrite = true
+		}
+		cmds := shellCommands(stripDiscardedWrites(seg))
+		if len(cmds) != 1 {
+			return false
+		}
+		words := unwrapCommand(cmds[0])
+		if len(words) == 0 {
+			return false
+		}
+		name := filepath.Base(words[0])
+		if name == "eval" || slices.Contains(gitShells, name) || name == "ln" || name == "chmod" || name == "chown" || name == "patch" || name == "dd" {
+			return false
+		}
+		for _, w := range words[1:] {
+			if w == "-exec" || w == "-execdir" || w == "-ok" {
+				return false
+			}
+		}
+		if slices.Contains(mutatingWords, name) || (slices.Contains(inPlaceWords, name) && containsAny(words[1:], inPlaceFlags)) {
+			fileTargets, dirTargets, opOK := outboxMutatingOperands(name, words[1:])
+			if !opOK {
+				return false
+			}
+			for _, op := range fileTargets {
+				if !f.isOutboxPath(op, false) {
+					return false
+				}
+			}
+			for _, op := range dirTargets {
+				if !f.isOutboxPath(op, true) {
+					return false
+				}
+			}
+			hasOutboxWrite = true
+		}
+	}
+	return hasOutboxWrite
+}
+
+func stripDiscardedWrites(command string) string {
+	for _, discarded := range discardedWrites {
+		command = strings.ReplaceAll(command, discarded, "")
+	}
+	return command
+}
+
+func splitUnquotedSegments(command string) []string {
+	var segments []string
+	var cur strings.Builder
+	var quote rune
+	escaped := false
+	flush := func() {
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			segments = append(segments, s)
+		}
+		cur.Reset()
+	}
+	runes := []rune(command)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case escaped:
+			escaped = false
+			cur.WriteRune(r)
+		case r == '\\' && quote != '\'':
+			escaped = true
+			cur.WriteRune(r)
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+			cur.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote = r
+			cur.WriteRune(r)
+		case r == ';' || r == '\n':
+			flush()
+		case r == '|' || r == '&':
+			if i+1 < len(runes) && runes[i+1] == r {
+				i++
+				flush()
+			} else if r == '|' {
+				flush()
+			} else {
+				// Keep descriptor duplication (`2>&1`, `1>&2`, `<&0`) and `&>` in
+				// the same segment; only standalone background `&` ends a segment.
+				if (i > 0 && (runes[i-1] == '>' || runes[i-1] == '<')) || (i+1 < len(runes) && runes[i+1] == '>') {
+					cur.WriteRune(r)
+				} else {
+					flush()
+				}
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	flush()
+	return segments
+}
+
+func redirectTargets(segment string) ([]string, bool) {
+	var targets []string
+	var quote rune
+	escaped := false
+	for i := 0; i < len(segment); {
+		ch := segment[i]
+		if escaped {
+			escaped = false
+			i++
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			i++
+			continue
+		}
+		if quote != 0 {
+			if rune(ch) == quote {
+				quote = 0
+			}
+			i++
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = rune(ch)
+			i++
+			continue
+		}
+		if skipped := matchDiscardedWrite(segment[i:]); skipped > 0 {
+			i += skipped
+			continue
+		}
+		// Match optional fd digits before '>' or '&>'.
+		j := i
+		for j < len(segment) && segment[j] >= '0' && segment[j] <= '9' {
+			j++
+		}
+		if j == i && segment[i] == '&' && i+1 < len(segment) && segment[i+1] == '>' {
+			j = i + 1
+		}
+		if j < len(segment) && segment[j] == '>' && (j == i || i == 0 || isRedirectBoundary(segment[i-1])) {
+			k := j + 1
+			for k < len(segment) && (segment[k] == '>' || segment[k] == '|' || segment[k] == '&') {
+				k++
+			}
+			for k < len(segment) && (segment[k] == ' ' || segment[k] == '\t') {
+				k++
+			}
+			word, next, ok := readShellWord(segment, k)
+			if !ok {
+				return nil, false
+			}
+			targets = append(targets, word)
+			i = next
+			continue
+		}
+		i++
+	}
+	return targets, true
+}
+
+func matchDiscardedWrite(s string) int {
+	for _, d := range discardedWrites {
+		if strings.HasPrefix(s, d) {
+			next := len(d)
+			if next == len(s) || isRedirectBoundary(s[next]) {
+				return next
+			}
+		}
+	}
+	return 0
+}
+
+func isRedirectBoundary(b byte) bool {
+	return b == ' ' || b == '\t' || b == ';' || b == '|' || b == '&' || b == '\n'
+}
+
+func readShellWord(s string, start int) (string, int, bool) {
+	if start >= len(s) {
+		return "", start, false
+	}
+	var out strings.Builder
+	var quote rune
+	escaped := false
+	i := start
+	for i < len(s) {
+		ch := s[i]
+		if escaped {
+			out.WriteByte(ch)
+			escaped = false
+			i++
+			continue
+		}
+		if ch == '\\' && quote != '\'' {
+			escaped = true
+			i++
+			continue
+		}
+		if quote != 0 {
+			if rune(ch) == quote {
+				quote = 0
+			} else {
+				out.WriteByte(ch)
+			}
+			i++
+			continue
+		}
+		if ch == '\'' || ch == '"' {
+			quote = rune(ch)
+			i++
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == ';' || ch == '|' || ch == '&' || ch == '>' || ch == '<' {
+			break
+		}
+		out.WriteByte(ch)
+		i++
+	}
+	if quote != 0 || out.Len() == 0 {
+		return "", i, false
+	}
+	return out.String(), i, true
+}
+
+func outboxMutatingOperands(name string, args []string) (fileTargets, dirTargets []string, ok bool) {
+	var operands []string
+	var targetDir string
+	hasScriptFlag := false
+	endFlags := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !endFlags && arg == "--" {
+			endFlags = true
+			continue
+		}
+		if !endFlags && strings.HasPrefix(arg, "-") && arg != "-" {
+			if arg == "-t" && (name == "cp" || name == "install" || name == "mv") {
+				if i+1 >= len(args) {
+					return nil, nil, false
+				}
+				targetDir = args[i+1]
+				i++
+				continue
+			}
+			if val, cut := strings.CutPrefix(arg, "--target-directory="); cut && (name == "cp" || name == "install" || name == "mv") {
+				targetDir = val
+				continue
+			}
+			if (arg == "-m" && (name == "mkdir" || name == "install")) || (arg == "-e" && (name == "sed" || name == "perl")) {
+				if i+1 >= len(args) {
+					return nil, nil, false
+				}
+				if arg == "-e" {
+					hasScriptFlag = true
+				}
+				i++
+				continue
+			}
+			if !allowedOutboxFlag(name, arg) {
+				return nil, nil, false
+			}
+			continue
+		}
+		operands = append(operands, arg)
+	}
+	switch name {
+	case "mkdir":
+		return nil, operands, len(operands) > 0
+	case "cp", "install":
+		if targetDir != "" {
+			return nil, []string{targetDir}, len(operands) > 0
+		}
+		if len(operands) < 2 {
+			return nil, nil, false
+		}
+		return nil, []string{operands[len(operands)-1]}, true
+	case "mv":
+		if targetDir != "" {
+			return operands, []string{targetDir}, len(operands) > 0
+		}
+		if len(operands) < 2 {
+			return nil, nil, false
+		}
+		return operands[:len(operands)-1], []string{operands[len(operands)-1]}, true
+	case "sed", "perl":
+		if !hasScriptFlag {
+			if len(operands) < 2 {
+				return nil, nil, false
+			}
+			operands = operands[1:]
+		}
+		return operands, nil, len(operands) > 0
+	default:
+		return operands, nil, len(operands) > 0
+	}
+}
+
+func allowedOutboxFlag(name, arg string) bool {
+	if slices.Contains(inPlaceFlags, arg) {
+		return true
+	}
+	switch name {
+	case "mkdir":
+		return arg == "-p" || arg == "-v" || arg == "--parents" || arg == "--verbose"
+	case "cp", "install":
+		return slices.Contains([]string{"-a", "-d", "-f", "-i", "-n", "-p", "-r", "-R", "-u", "-v", "-D", "-H", "-L", "-P", "-T", "--recursive", "--force", "--no-clobber", "--parents"}, arg)
+	case "mv", "rm", "rmdir":
+		return slices.Contains([]string{"-f", "-i", "-n", "-r", "-R", "-rf", "-fr", "-p", "-v", "--force", "--recursive", "--parents"}, arg)
+	case "touch", "tee", "sponge":
+		return slices.Contains([]string{"-a", "-c", "-f", "-p", "--append", "--no-create"}, arg)
+	default:
+		return false
+	}
 }
 
 // namesScope reports whether a word of command names one of scope's paths:
@@ -524,36 +1092,6 @@ func (f *FS) namesScope(command string, scope []string) bool {
 		}
 	}
 	return false
-}
-
-// taktStatePaths returns every existing Takt state directory on this host,
-// which no specialist reads: the per-user one and each registered
-// workspace's. The managed CodeGraph install inside the per-user one stays
-// readable, since a specialist runs it. The sandbox denies only existing
-// literal paths on every platform.
-func taktStatePaths() (private, readable []string, err error) {
-	global, err := history.GlobalStateDir()
-	if err != nil {
-		return nil, nil, err
-	}
-	dirs, err := history.StateDirs()
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, dir := range append([]string{global}, dirs...) {
-		if pathExists(dir) {
-			private = append(private, dir)
-		}
-	}
-	if managed := model.CodegraphManagedPrefix(filepath.Dir(global)); pathExists(managed) {
-		readable = append(readable, managed)
-	}
-	return private, readable, nil
-}
-
-func pathExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }
 
 // unquoted drops single- and double-quoted spans, quotes included; a
@@ -596,7 +1134,7 @@ func capturableRedirect(command string) bool {
 // outsideWorkspace reports effects the VFS cannot capture: privilege
 // escalation, host-wide package or service management, a toolchain's global
 // operations, and a mutation aimed at an absolute path outside the workspace.
-func outsideWorkspace(words []string, mutates bool, rootDir string) (string, bool) {
+func outsideWorkspace(command string, words []string, mutates bool, rootDir string) (string, bool) {
 	switch {
 	case containsAny(words, privilegeWords):
 		return "privilege escalation", true
@@ -604,17 +1142,81 @@ func outsideWorkspace(words []string, mutates bool, rootDir string) (string, boo
 		return "host-wide package or service management", true
 	case containsAny(words, toolchainWords) && containsAny(words, globalWords):
 		return "toolchain operation outside the workspace", true
-	case mutates && writesOutside(words, rootDir):
+	case mutates && commandWritesOutside(command, rootDir, 0):
 		return "mutation of an absolute path outside the workspace", true
 	}
 	return "", false
+}
+
+func commandWritesOutside(command, rootDir string, depth int) bool {
+	if depth > maxShellParseDepth {
+		return true
+	}
+	for _, sub := range doubleQuotedSubstitutions(command) {
+		if commandWritesOutside(sub, rootDir, depth+1) {
+			return true
+		}
+	}
+	for _, target := range func() []string { t, _ := redirectTargets(command); return t }() {
+		if target != "/dev/null" && writesOutside([]string{target}, rootDir) {
+			return true
+		}
+	}
+	for _, words := range shellCommands(stripDiscardedWrites(command)) {
+		unwrapped := unwrapCommand(words)
+		if len(unwrapped) == 0 {
+			continue
+		}
+		name := filepath.Base(unwrapped[0])
+		switch {
+		case name == "eval":
+			if commandWritesOutside(strings.Join(unwrapped[1:], " "), rootDir, depth+1) {
+				return true
+			}
+		case slices.Contains(gitShells, name):
+			if script := shellScript(unwrapped[1:]); script != "" && commandWritesOutside(script, rootDir, depth+1) {
+				return true
+			}
+		default:
+			targets := unwrapped[1:]
+			if name == "cp" || name == "install" {
+				if fileTargets, dirTargets, ok := outboxMutatingOperands(name, unwrapped[1:]); ok {
+					targets = append(fileTargets, dirTargets...)
+				}
+			}
+			if writesOutside(targets, rootDir) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isReadOnlyGitCommand(command string) bool {
+	if gitMutation(command) != "" || len(doubleQuotedSubstitutions(command)) > 0 {
+		return false
+	}
+	cmds := shellCommands(command)
+	if len(cmds) == 0 {
+		return false
+	}
+	for _, words := range cmds {
+		u := unwrapCommand(words)
+		if len(u) == 0 || filepath.Base(u[0]) != "git" {
+			return false
+		}
+	}
+	return true
 }
 
 // writesOutside reports an absolute or home-relative path that is not inside
 // the workspace.
 func writesOutside(words []string, rootDir string) bool {
 	for _, word := range words {
-		word = strings.TrimLeft(word, "<>&")
+		word = strings.TrimLeft(word, "0123456789<>&")
+		if word == "/dev/null" {
+			continue
+		}
 		if strings.HasPrefix(word, "~") {
 			return true
 		}
@@ -661,20 +1263,17 @@ var shellReservedWords = []string{"{", "!", "if", "then", "else", "elif", "do", 
 // gitShells run the script that follows -c.
 var gitShells = []string{"sh", "bash", "zsh", "dash", "ksh"}
 
-// executedGitMutation returns the mutating git, as "git <subcommand>", that
-// one simple command, given as its words, runs: directly, behind its
-// prefixes, or in the script a shell, eval or find -exec runs. Only prefixes
-// are skipped, so a git that is merely a later argument does not count.
-func executedGitMutation(words []string) string {
+func unwrapCommand(words []string) []string {
 	// Assignments, reserved words, wrappers and their flags, flag values or
 	// numeric arguments precede the command.
 	wrapper := ""
 prefix:
 	for len(words) > 0 {
 		word := words[0]
+		base := filepath.Base(word)
 		switch {
-		case slices.Contains(gitWrappers, word):
-			wrapper = word
+		case !strings.HasPrefix(word, "-") && !shellAssignment(word) && slices.Contains(gitWrappers, base):
+			wrapper = base
 		case slices.Contains(gitWrapperValueFlags[wrapper], word) && len(words) > 1:
 			words = words[1:]
 		case shellAssignment(word) || slices.Contains(shellReservedWords, word) ||
@@ -684,6 +1283,15 @@ prefix:
 		}
 		words = words[1:]
 	}
+	return words
+}
+
+// executedGitMutation returns the mutating git, as "git <subcommand>", that
+// one simple command, given as its words, runs: directly, behind its
+// prefixes, or in the script a shell, eval or find -exec runs. Only prefixes
+// are skipped, so a git that is merely a later argument does not count.
+func executedGitMutation(words []string) string {
+	words = unwrapCommand(words)
 	if len(words) == 0 {
 		return ""
 	}
@@ -882,6 +1490,9 @@ func shellCommands(command string) [][]string {
 			inWord, i = true, j
 		case unicode.IsSpace(r) && r != '\n':
 			endWord()
+		case r == '&' && ((i > 0 && (runes[i-1] == '>' || runes[i-1] == '<')) || (i+1 < len(runes) && runes[i+1] == '>')):
+			word.WriteRune(r)
+			inWord = true
 		case strings.ContainsRune("|;&()`\n", r):
 			endCommand()
 		case r == '$' && i+1 < len(runes) && runes[i+1] == '(':
@@ -899,29 +1510,101 @@ func shellCommands(command string) [][]string {
 // double-quoted string, which the shell executes despite the quotes.
 func substitutions(quoted string) [][]string {
 	var commands [][]string
-	for _, open := range []string{"$(", "`"} {
-		for rest := quoted; ; {
-			i := strings.Index(rest, open)
-			if i < 0 {
-				break
-			}
-			rest = rest[i+len(open):]
-			closer := ")"
-			if open == "`" {
-				closer = "`"
-			}
-			end := strings.Index(rest, closer)
-			if end < 0 {
-				end = len(rest)
-			}
-			commands = append(commands, shellCommands(rest[:end])...)
-			rest = rest[end:]
-			if rest != "" {
-				rest = rest[1:]
-			}
-		}
+	for _, script := range substitutionScripts(quoted) {
+		commands = append(commands, shellCommands(script)...)
 	}
 	return commands
+}
+
+func substitutionScripts(quoted string) []string {
+	var scripts []string
+	for i := 0; i < len(quoted); {
+		if quoted[i] == '\\' && i+1 < len(quoted) {
+			i += 2
+			continue
+		}
+		if quoted[i] == '`' {
+			j := i + 1
+			for j < len(quoted) && quoted[j] != '`' {
+				if quoted[j] == '\\' && j+1 < len(quoted) {
+					j += 2
+					continue
+				}
+				j++
+			}
+			scripts = append(scripts, quoted[i+1:min(j, len(quoted))])
+			i = j + 1
+			continue
+		}
+		if i+1 < len(quoted) && quoted[i] == '$' && quoted[i+1] == '(' {
+			j := i + 2
+			depth := 1
+			var innerQuote rune
+			for j < len(quoted) && depth > 0 {
+				ch := quoted[j]
+				if ch == '\\' && innerQuote != '\'' && j+1 < len(quoted) {
+					j += 2
+					continue
+				}
+				if innerQuote != 0 {
+					if rune(ch) == innerQuote {
+						innerQuote = 0
+					}
+					j++
+					continue
+				}
+				if ch == '\'' || ch == '"' {
+					innerQuote = rune(ch)
+					j++
+					continue
+				}
+				if ch == '(' {
+					depth++
+				} else if ch == ')' {
+					depth--
+					if depth == 0 {
+						break
+					}
+				}
+				j++
+			}
+			scripts = append(scripts, quoted[i+2:min(j, len(quoted))])
+			i = j + 1
+			continue
+		}
+		i++
+	}
+	return scripts
+}
+
+func doubleQuotedSubstitutions(command string) []string {
+	var scripts []string
+	runes := []rune(command)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case r == '\\' && i+1 < len(runes):
+			i++
+		case r == '\'':
+			j := i + 1
+			for j < len(runes) && runes[j] != '\'' {
+				j++
+			}
+			i = j
+		case r == '"':
+			j := i + 1
+			for j < len(runes) && runes[j] != '"' {
+				if runes[j] == '\\' && j+1 < len(runes) {
+					j++
+				}
+				j++
+			}
+			quoted := string(runes[i+1 : min(j, len(runes))])
+			scripts = append(scripts, substitutionScripts(quoted)...)
+			i = j
+		}
+	}
+	return scripts
 }
 
 // GuardShellGit refuses a command that executes a Git mutation, for a caller
@@ -976,13 +1659,6 @@ func (f *FS) ContinueShell(c Caller, callID, phase string) (plan ShellPlan, err 
 	}
 	if err = f.guardMaintenanceLocked("shell-prepare", "", "", call.Key); err != nil {
 		return plan, err
-	}
-	if call.Plan.Cwd == f.rootDir && isVFSAuthor(c.Agent) {
-		for _, path := range f.foreignReadPathsLocked(call.Key) {
-			if !slices.Contains(call.Plan.Private, path) {
-				return plan, fmt.Errorf("%w: ownership changed since shell preparation; issue the command again as a new tool call", ErrScopeDenied)
-			}
-		}
 	}
 	switch phase {
 	case "start":

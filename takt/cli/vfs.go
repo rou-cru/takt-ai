@@ -48,8 +48,8 @@ var vfsCommands = []string{"claims", "assign", "release", "bind", "adopt-gates",
 	"shell-prepare", "shell-complete", "shell-guard", "shell-continue", "shell-release", "edit-guard", "native-inspection-start", "native-inspection-end", "native-inspections"}
 
 // usageVFS lists valid vfs commands so callers can recover after a mistake.
-var usageVFS = "usage: takt-ai vfs journal|history|recover --workspace <dir> --state <private-dir> [--restore] | " +
-	strings.Join(vfsCommands, "|") + " --workspace <dir> --state <private-dir> < request.json"
+var usageVFS = "usage: takt-ai vfs journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | " +
+	strings.Join(vfsCommands, "|") + " --workspace <dir> [--state <private-dir>] < request.json"
 
 const defaultVFSPageSize = 100
 
@@ -66,7 +66,7 @@ func parseVFSOffline(args []string, stderr io.Writer) (vfsOffline, error) {
 	flags := flag.NewFlagSet("vfs "+o.command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&o.workspace, "workspace", "", "workspace governed by the store")
-	flags.StringVar(&o.state, "state", "", "existing private VFS state directory")
+	flags.StringVar(&o.state, "state", "", stateFlagUsage)
 	flags.StringVar(&o.sessionID, "session", "", "journal session filter")
 	flags.StringVar(&o.unitID, "unit", "", "journal work-unit filter")
 	flags.IntVar(&o.after, "after", -1, "exclusive journal cursor")
@@ -75,12 +75,17 @@ func parseVFSOffline(args []string, stderr io.Writer) (vfsOffline, error) {
 	if err := flags.Parse(args[1:]); err != nil {
 		return o, err
 	}
-	return o, validateVFSOffline(o, flags.NArg())
+	if err := validateVFSOffline(o, flags.NArg()); err != nil {
+		return o, err
+	}
+	state, err := resolveStateDir(o.workspace, o.state)
+	o.state = state
+	return o, err
 }
 
 func validateVFSOffline(o vfsOffline, positional int) error {
-	if positional != 0 || o.workspace == "" || o.state == "" {
-		return errors.New("vfs: --workspace and --state are required; no positional arguments")
+	if positional != 0 || o.workspace == "" {
+		return errors.New("vfs: --workspace is required; no positional arguments")
 	}
 	if o.after < -1 || o.limit < 1 || o.limit > vfs.MaxJournalPageSize {
 		return fmt.Errorf("vfs: --after must be at least -1 and --limit between 1 and %d", vfs.MaxJournalPageSize)
@@ -245,11 +250,14 @@ func runVFSOperation(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 	flags := flag.NewFlagSet("vfs "+command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	workspace := flags.String("workspace", "", "workspace governed by the store")
-	state := flags.String("state", "", "private VFS state directory")
+	state := flags.String("state", "", stateFlagUsage)
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if err := validateVFSFlags(flags.NArg(), *workspace, *state); err != nil {
+	if err := validateVFSFlags(flags.NArg(), *workspace); err != nil {
+		return err
+	}
+	if *state, err = resolveStateDir(*workspace, *state); err != nil {
 		return err
 	}
 	var req request
@@ -273,9 +281,13 @@ func runVFSOperation(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 	if _, claim := claimCommandCapability[command]; claim {
 		return runVFSClaimControl(*workspace, *state, command, req, stdout)
 	}
-	// A shell that runs natively holds no plan; only its Git mutation is judged.
+	// A shell that runs natively holds no plan; its Git mutations and sensitive
+	// path reads are still judged.
 	if command == "shell-guard" {
 		if err := vfs.GuardShellGit(req.Command); err != nil {
+			return err
+		}
+		if err := vfs.GuardShellSensitive(*workspace, req.Command); err != nil {
 			return err
 		}
 		return json.NewEncoder(stdout).Encode(response{OK: true})
@@ -419,11 +431,24 @@ func assignClaim(fs *vfs.FS, req request, stdout io.Writer) error {
 	return json.NewEncoder(stdout).Encode(response{OK: true, Key: string(key)})
 }
 
-func validateVFSFlags(positional int, workspace, state string) error {
-	if positional != 0 || workspace == "" || state == "" {
-		return errors.New("vfs: --workspace and --state are required; no positional arguments")
+func validateVFSFlags(positional int, workspace string) error {
+	if positional != 0 || workspace == "" {
+		return errors.New("vfs: --workspace is required; no positional arguments")
 	}
 	return nil
+}
+
+// stateFlagUsage describes the --state flag of the commands the plugins run.
+const stateFlagUsage = "private state directory (default: the workspace's, outside its tree)"
+
+// resolveStateDir returns the private state directory a command uses for
+// workspace: the --state value when the caller manages its own, else the one
+// history.StateDir defines.
+func resolveStateDir(workspace, state string) (string, error) {
+	if state != "" {
+		return state, nil
+	}
+	return history.StateDir(workspace)
 }
 
 func validateVFSRequest(req request) error {
@@ -453,7 +478,7 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 	case "discard":
 		return response{OK: true}, fs.DiscardAs(caller, vfs.AgentID(req.AuthorKey))
 	case "edit-guard":
-		return response{OK: true}, fs.GuardNativeEdit(req.SessionID, req.Resources)
+		return response{OK: true}, fs.GuardNativeEditFor(caller, req.Resources)
 	case "native-inspection-start":
 		return response{OK: true}, fs.StartNativeInspection(caller, req.CallID, req.Tool, req.Path)
 	case "native-inspection-end":
@@ -465,7 +490,7 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 		return response{OK: true}, fs.ReleaseShell(caller, req.CallID)
 	case "shell-prepare":
 		// A policy denial returns OK true with Shell.Decision deny.
-		plan, err := fs.PrepareShell(caller, req.CallID, req.Command, state, req.ToolCallID)
+		plan, err := fs.PrepareShell(caller, req.CallID, req.Command, req.ToolCallID)
 		return response{OK: true, Shell: &plan}, err
 	case "shell-complete":
 		// Success reports the resulting revision and delta hash even when the

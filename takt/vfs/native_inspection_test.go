@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -143,7 +144,7 @@ func TestNativeInspectionRefusesSecretsAndNonCanonicalPaths(t *testing.T) {
 func TestCodeGraphShellInspectionBlocksConcurrentClaims(t *testing.T) {
 	f, _, state := newStore(t)
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
-	plan, err := f.PrepareShell(author, "graph", "codegraph explore src", state)
+	plan, err := f.PrepareShell(author, "graph", "codegraph explore src")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestCodeGraphShellInspectionBlocksConcurrentClaims(t *testing.T) {
 func TestCodeGraphShellInspectionEndsWithShellRelease(t *testing.T) {
 	f, _, state := newStore(t)
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
-	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src", state); err != nil {
+	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ContinueShell(author, "graph-2", "start"); err != nil {
@@ -236,10 +237,10 @@ func TestCodeGraphShellQueryDefersWhileForeignAuthorsHoldFiles(t *testing.T) {
 	f, _, state := newStore(t)
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
 	// An ordinary shell call is not a native inspection.
-	if _, err := f.PrepareShell(author, "plain", "ls", state, "host-plain"); err != nil {
+	if _, err := f.PrepareShell(author, "plain", "ls", "host-plain"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.PrepareShell(author, "graph", "codegraph explore src", state, "host-graph"); err != nil {
+	if _, err := f.PrepareShell(author, "graph", "codegraph explore src", "host-graph"); err != nil {
 		t.Fatal(err)
 	}
 	calls := f.NativeInspections()
@@ -247,7 +248,7 @@ func TestCodeGraphShellQueryDefersWhileForeignAuthorsHoldFiles(t *testing.T) {
 		t.Fatalf("call registry = %+v; want only the CodeGraph query under its host call id", calls)
 	}
 	_, _ = delegate(t, f, state, testSession, "dev", "impl", "src/impl.go")
-	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src", state); !errors.Is(err, vfs.ErrScopeDenied) {
+	if _, err := f.PrepareShell(author, "graph-2", "codegraph explore src"); !errors.Is(err, vfs.ErrScopeDenied) {
 		t.Fatalf("query beside a foreign claim = %v, want ErrScopeDenied", err)
 	}
 }
@@ -261,5 +262,48 @@ func TestVFSPathsRefuseSecrets(t *testing.T) {
 		if !errors.Is(err, vfs.ErrScopeDenied) {
 			t.Errorf("AssignScope(%q) = %v, want %v", rel, err, vfs.ErrScopeDenied)
 		}
+	}
+}
+
+func TestGuardNativeEditForOutboxAndClaims(t *testing.T) {
+	f, root, state := newStore(t)
+	dev, _ := delegate(t, f, state, testSession, "dev", "unit", "src/app.go")
+	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// VFS authors cannot use native edit anywhere, including inside .takt-outbox/.
+	for _, denied := range []string{
+		"",
+		"~",
+		".takt-outbox",
+		".takt-outbox/hero.png",
+		filepath.Join(root, ".takt-outbox", "sub", "clip.mp4"),
+		".TAKT-OUTBOX/hero.png",
+		"src/app.go",
+		"README.md",
+		".takt-outbox/../src/app.go",
+		".takt-outbox/.env",
+	} {
+		err := f.GuardNativeEditFor(dev, []string{denied})
+		if err == nil || !strings.Contains(err.Error(), "vfs_write/vfs_delete") || !strings.Contains(err.Error(), ".takt-outbox/") {
+			t.Errorf("GuardNativeEditFor(dev, %q) = %v; want actionable refusal", denied, err)
+		}
+	}
+	// Orchestrator keeps native edit on unclaimed paths (including .takt-outbox/) and remains blocked on claimed paths.
+	orch := orchestrator(testSession)
+	for _, allowed := range []string{"README.md", ".takt-outbox/hero.png"} {
+		if err := f.GuardNativeEditFor(orch, []string{allowed}); err != nil {
+			t.Errorf("GuardNativeEditFor(orch, %q) = %v; want nil", allowed, err)
+		}
+	}
+	if err := f.GuardNativeEditFor(orch, []string{"src/app.go"}); err == nil {
+		t.Error("GuardNativeEditFor(orch, claimed) = nil; want refusal")
+	}
+	// Native inspection can still read .takt-outbox/ assets for review/verification.
+	if err := os.WriteFile(filepath.Join(root, ".takt-outbox", "hero.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.StartNativeInspection(dev, "read-outbox", "read", ".takt-outbox/hero.png"); err != nil {
+		t.Errorf("StartNativeInspection(read .takt-outbox/hero.png) = %v; want nil", err)
 	}
 }

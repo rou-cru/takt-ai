@@ -53,7 +53,7 @@ RUN set -eux; \
     # explicit upgrade to pick up security fixes published after its build.
     apt-get upgrade -y --no-install-recommends; \
     apt-get install -y --no-install-recommends \
-      bubblewrap ca-certificates curl fd-find git gnupg jq less openssh-client ripgrep socat tar tzdata unzip; \
+      ca-certificates curl fd-find git gnupg jq less openssh-client ripgrep tar tzdata unzip; \
     # Register the NodeSource apt repo via NodeSource's own documented
     # manual steps (GPG-signed key + apt source) instead of piping their
     # setup script to bash: apt then verifies every nodejs package signature

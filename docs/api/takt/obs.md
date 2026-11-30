@@ -167,7 +167,7 @@ PublishVFSEvent constructs and publishes an envelope referencing a VFS journal e
 func StorePath(workspace string) (string, error)
 ```
 
-StorePath returns where a workspace keeps its event database, the only location the store ever uses.
+StorePath returns where a workspace keeps its event database, outside the workspace tree, the only location the store ever uses.
 
 <a name="ActionClass"></a>
 ## type ActionClass

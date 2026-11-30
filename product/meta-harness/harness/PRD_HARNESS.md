@@ -18,7 +18,7 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-HAR-10 | The harness enforces filesystem isolation and an explicit network allowlist for every role. The execution boundary is the security frontier: actions inside it run unattended under the acting role's profile, and crossing it requires scoped user authorization. Unavailable isolation is reported before the affected operation; it does not silently become unrestricted execution. |
+| PR-HAR-10 | The harness enforces VFS isolation, specialist shell environment sanitization (ensuring server, inference, and publication credentials never enter a specialist's shell environment), and authorization gates for every role. Process and network isolation belong to the runtime environment, never to a harness sandbox: on a user's host, the host itself; on Kubernetes, one workspace per pod under the standard Restricted Pod Security profile, never requiring insecure profiles (`seccomp=unconfined`, unprivileged user namespaces, or privileged containers). The execution boundary is the security frontier: actions inside it run unattended under the acting role's profile, and crossing it requires scoped user authorization. |
 | PR-HAR-11 | Shell authorization uses the executable, parsed arguments, flags, and effects, respecting quoting and command composition. Read-only inspection is unattended. Local dependency installation is unattended when its workspace delta is captured; uncaptured external effects require scoped authorization. Keywords inside arguments do not classify a command as an installation. Verification and quality-assurance shell runs natively with native edit denied: keeping the project unmodified, with output and copies in scratch, is the class's conduct. Planning writes are confined to its declared artifacts. |
 
 ### 1.3 Customization and Conflict Management
@@ -45,7 +45,7 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-HAR-15 | The harness denies execution-specialist shell mutations whose effects the VFS cannot capture. It returns a capturable alternative or the scope to reassign, rather than executing unstaged. |
+| PR-HAR-15 | The harness denies execution-specialist shell mutations whose effects the VFS cannot capture, except for eligible outbox-only writes under `PR-VFS-STG-10`. For all other uncapturable mutations, it returns a capturable alternative or the scope to reassign, rather than executing unstaged. |
 | PR-HAR-14 | Configuration mutation is granted only to the interface holder, and never to a role class that denies it (`PR-CRW-8`). Agents waiting underneath do not retain this capability while covered; it follows the interface holder when the interface is lent or returned, including after a specialist fails. Internal-only agents cannot mutate configuration. |
 | PR-CFG-1 | The harness deterministically identifies user-managed configuration and blocks any agent or update path from mutating or removing it outside an authorized scope. |
 

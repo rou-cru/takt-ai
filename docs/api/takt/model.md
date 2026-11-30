@@ -20,7 +20,10 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
 - [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
+- [func StateRoot\(\) \(string, error\)](<#StateRoot>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
+- [func WorkspacePathHash\(workspace string\) string](<#WorkspacePathHash>)
+- [func WorkspaceStateRoot\(workspace string\) \(string, error\)](<#WorkspaceStateRoot>)
 - [type ComponentID](<#ComponentID>)
 - [type GitPermissionRule](<#GitPermissionRule>)
   - [func GitPermissionRules\(role RoleClass\) \[\]GitPermissionRule](<#GitPermissionRules>)
@@ -128,13 +131,25 @@ const AgentOpenCode = "opencode"
 const CodegraphManagedPrefixKey = StateDirName + "/codegraph"
 ```
 
-<a name="EnvSandboxAllowedDomains"></a>EnvSandboxAllowedDomains names the environment variable with which the user opts shell sandboxes into a network allowlist: comma\-separated domain patterns such as "github.com,\*.npmjs.org". Unset or empty leaves the network unrestricted; Takt imposes no domain of its own.
+<a name="DefaultStateHome"></a>DefaultStateHome is the home\-relative state base directory when EnvXDGStateHome is unset, as the XDG Base Directory specification defines it.
 
 ```go
-const EnvSandboxAllowedDomains = "TAKT_SANDBOX_ALLOWED_DOMAINS"
+const DefaultStateHome = ".local/state"
 ```
 
-<a name="EventStoreFileName"></a>EventStoreFileName is the workspace event database filename under StateDirName.
+<a name="EnvStateDir"></a>EnvStateDir overrides the per\-user base directory for Takt's private workspace state \(VFS, execution history, and event stores\).
+
+```go
+const EnvStateDir = "TAKT_STATE_DIR"
+```
+
+<a name="EnvXDGStateHome"></a>EnvXDGStateHome names the XDG base directory variable for user state files.
+
+```go
+const EnvXDGStateHome = "XDG_STATE_HOME"
+```
+
+<a name="EventStoreFileName"></a>EventStoreFileName is the workspace event database filename under the workspace state root.
 
 ```go
 const EventStoreFileName = "events.db"
@@ -152,10 +167,28 @@ const MemoryPathAdmin = "/admin"
 const MemoryServerKey = "takt_memory"
 ```
 
+<a name="OutboxDirName"></a>OutboxDirName is the single workspace\-relative directory where specialists may place generated assets the VFS cannot carry \(such as incompatible multimedia binaries\) awaiting orchestrator review and promotion.
+
+```go
+const OutboxDirName = ".takt-outbox"
+```
+
+<a name="StateAppDirName"></a>StateAppDirName is Takt's directory under the user's state base directory.
+
+```go
+const StateAppDirName = "takt-ai"
+```
+
 <a name="StateDirName"></a>StateDirName is the workspace\-local state directory shared across Takt components.
 
 ```go
 const StateDirName = ".takt-ai"
+```
+
+<a name="WorkspacesDirName"></a>WorkspacesDirName is the directory under the state root that holds each workspace's private state, keyed by WorkspacePathHash.
+
+```go
+const WorkspacesDirName = "workspaces"
 ```
 
 ## Variables
@@ -250,6 +283,15 @@ func ReadOnlyGitSubcommands() []string
 
 ReadOnlyGitSubcommands returns the read\-only git subcommands.
 
+<a name="StateRoot"></a>
+## func StateRoot
+
+```go
+func StateRoot() (string, error)
+```
+
+StateRoot returns the base directory for Takt's private per\-workspace state, outside any workspace tree: EnvStateDir when set, else StateAppDirName under EnvXDGStateHome, else StateAppDirName under DefaultStateHome in the home directory.
+
 <a name="ValidateRoleClass"></a>
 ## func ValidateRoleClass
 
@@ -258,6 +300,24 @@ func ValidateRoleClass(subject string, r RoleClass) error
 ```
 
 ValidateRoleClass fails fast on missing or unknown classes so bad configs surface before dispatch.
+
+<a name="WorkspacePathHash"></a>
+## func WorkspacePathHash
+
+```go
+func WorkspacePathHash(workspace string) string
+```
+
+WorkspacePathHash returns the deterministic 16\-hex\-character key derived from the canonical path of workspace.
+
+<a name="WorkspaceStateRoot"></a>
+## func WorkspaceStateRoot
+
+```go
+func WorkspaceStateRoot(workspace string) (string, error)
+```
+
+WorkspaceStateRoot returns the private state directory for workspace, outside the workspace tree itself, keyed by a truncated SHA\-256 of its canonical path. It returns an error when the resolved state root lies inside or equals the canonical workspace, including the default home state root when workspace is the home directory.
 
 <a name="ComponentID"></a>
 ## type ComponentID

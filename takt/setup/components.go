@@ -91,7 +91,7 @@ func openCodeComponentArtifacts(components []model.ComponentID, config *opencode
 			config.Archify = true
 		}
 	}
-	rendered := []opencode.Artifact{opencode.TaktDagPluginArtifact(binary), opencode.OpenCodePluginPackageArtifact(), opencode.TaktMemoryPluginArtifact(binary), opencode.TaktVFSPluginArtifact(binary, true), opencode.TaktSandboxAdapterArtifact()}
+	rendered := []opencode.Artifact{opencode.TaktDagPluginArtifact(binary), opencode.OpenCodePluginPackageArtifact(), opencode.TaktMemoryPluginArtifact(binary), opencode.TaktVFSPluginArtifact(binary, true)}
 	artifacts := make([]Artifact, 0, len(rendered))
 	for _, r := range rendered {
 		artifacts = append(artifacts, Artifact{Path: r.Path, Content: r.Content})

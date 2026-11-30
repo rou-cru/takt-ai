@@ -11,7 +11,7 @@ const claimsCalls = []
 globalThis.Bun = {
   spawn(argv) {
     assert.equal(argv[0], "/test/takt-ai")
-    if (argv.includes("--state")) assert.equal(argv[argv.indexOf("--state") + 1], "/workspace/.takt-ai/vfs")
+    assert.equal(argv.includes("--state"), false)
     const call = { argv }
     return {
       stdin: { write(json) { call.request = JSON.parse(json) }, end() {} },

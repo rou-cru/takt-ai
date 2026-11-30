@@ -103,7 +103,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: |
             takt/agents/opencode/assets/pnpm-lock.yaml
-            takt/runtime/sandbox/pnpm-lock.yaml
             development/lcov/pnpm-lock.yaml
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -127,26 +126,12 @@ jobs:
           pnpm --dir development/lcov install --frozen-lockfile --ignore-scripts
           NODE_V8_COVERAGE="$RUNNER_TEMP/v8-archify" go test ./takt/archify -run '^TestLauncher' -count=1
           node development/lcov/archify-launcher-lcov.mjs "$RUNNER_TEMP/v8-archify" coverage-archify.lcov
-      - name: Sandbox adapter
-        run: |
-          # sandbox-runtime requires bubblewrap, socat and ripgrep (checkDependencies);
-          # Ubuntu 24.04 runners restrict unprivileged user namespaces
-          # through AppArmor, which bubblewrap needs.
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends bubblewrap socat ripgrep
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          pnpm --dir takt/runtime/sandbox install --frozen-lockfile --ignore-scripts
-          node --test --experimental-test-coverage \
-            --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=lcov --test-reporter-destination=coverage-js.lcov \
-            takt/runtime/sandbox/probe.test.mjs
       - name: Upload JS coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-js
           path: |
             takt/agents/opencode/assets/coverage/lcov.info
-            coverage-js.lcov
             coverage-archify.lcov
           if-no-files-found: error
 
