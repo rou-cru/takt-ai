@@ -27,7 +27,7 @@ const TargetSkills = "skills"
 ```
 
 <a name="BuildSkillArtifacts"></a>
-## func BuildSkillArtifacts
+## func [BuildSkillArtifacts](<https://github.com/rou-cru/takt-ai/blob/main/takt/skills/skills.go#L82>)
 
 ```go
 func BuildSkillArtifacts(definitions []SkillDefinition) []setup.Artifact
@@ -36,7 +36,7 @@ func BuildSkillArtifacts(definitions []SkillDefinition) []setup.Artifact
 BuildSkillArtifacts converts skill definitions into setup.Artifact values ready for deployment.
 
 <a name="BuildSkillManagedPaths"></a>
-## func BuildSkillManagedPaths
+## func [BuildSkillManagedPaths](<https://github.com/rou-cru/takt-ai/blob/main/takt/skills/skills.go#L94>)
 
 ```go
 func BuildSkillManagedPaths(artifacts []setup.Artifact) []string
@@ -45,7 +45,7 @@ func BuildSkillManagedPaths(artifacts []setup.Artifact) []string
 BuildSkillManagedPaths returns the sorted list of managed paths for skill artifacts.
 
 <a name="BuildSkillPlan"></a>
-## func BuildSkillPlan
+## func [BuildSkillPlan](<https://github.com/rou-cru/takt-ai/blob/main/takt/skills/skills.go#L105>)
 
 ```go
 func BuildSkillPlan(components ...model.ComponentID) (setup.TargetPlan, error)
@@ -54,9 +54,9 @@ func BuildSkillPlan(components ...model.ComponentID) (setup.TargetPlan, error)
 BuildSkillPlan creates a TargetPlan for deploying active skills to the .opencode/skills/ directory under the "skills" ownership target.
 
 <a name="SkillDefinition"></a>
-## type SkillDefinition
+## type [SkillDefinition](<https://github.com/rou-cru/takt-ai/blob/main/takt/skills/skills.go#L34-L38>)
 
-SkillDefinition holds the raw content of a skill loaded from the catalog.
+SkillDefinition carries one skill file's bytes from the catalog to deployment, with the name and relative filename its deployment path needs.
 
 ```go
 type SkillDefinition struct {
@@ -67,7 +67,7 @@ type SkillDefinition struct {
 ```
 
 <a name="LoadSkills"></a>
-### func LoadSkills
+### func [LoadSkills](<https://github.com/rou-cru/takt-ai/blob/main/takt/skills/skills.go#L44>)
 
 ```go
 func LoadSkills(components ...model.ComponentID) ([]SkillDefinition, error)

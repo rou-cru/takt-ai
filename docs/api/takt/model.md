@@ -61,7 +61,7 @@ const (
 )
 ```
 
-<a name="MemoryAdminBind"></a>Names of the /admin memory tools referenced by host integrations.
+<a name="MemoryAdminBind"></a>Names of the /admin memory tools, so host integrations and the service refer to the same operations.
 
 ```go
 const (
@@ -149,13 +149,13 @@ const EnvStateDir = "TAKT_STATE_DIR"
 const EnvXDGStateHome = "XDG_STATE_HOME"
 ```
 
-<a name="EventStoreFileName"></a>EventStoreFileName is the workspace event database filename under the workspace state root.
+<a name="EventStoreFileName"></a>EventStoreFileName fixes the store's name under the workspace state root, so writers and readers find it without a second path definition.
 
 ```go
 const EventStoreFileName = "events.db"
 ```
 
-<a name="MemoryPathAdmin"></a>MemoryPathAdmin is the admin HTTP path of the Takt memory service.
+<a name="MemoryPathAdmin"></a>MemoryPathAdmin names the admin route the service serves and clients call, so both sides share one string.
 
 ```go
 const MemoryPathAdmin = "/admin"
@@ -173,13 +173,13 @@ const MemoryServerKey = "takt_memory"
 const OutboxDirName = ".takt-outbox"
 ```
 
-<a name="StateAppDirName"></a>StateAppDirName is Takt's directory under the user's state base directory.
+<a name="StateAppDirName"></a>StateAppDirName keeps every Takt state path under one application directory, so the layout has one root.
 
 ```go
 const StateAppDirName = "takt-ai"
 ```
 
-<a name="StateDirName"></a>StateDirName is the workspace\-local state directory shared across Takt components.
+<a name="StateDirName"></a>StateDirName names the workspace\-local state directory every component reads, so none invents a private location.
 
 ```go
 const StateDirName = ".takt-ai"
@@ -212,25 +212,25 @@ var SensitivePathGlobs = []string{
 ```
 
 <a name="ArchifyBinaryPath"></a>
-## func ArchifyBinaryPath
+## func [ArchifyBinaryPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L199>)
 
 ```go
 func ArchifyBinaryPath(root string) string
 ```
 
-ArchifyBinaryPath returns \<root\>/.opencode/skills/archify/bin/archify.mjs.
+ArchifyBinaryPath resolves the Archify CLI exactly where extraction wrote it, so callers never guess the entrypoint.
 
 <a name="ArchifySkillDir"></a>
-## func ArchifySkillDir
+## func [ArchifySkillDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L193>)
 
 ```go
 func ArchifySkillDir(root string) string
 ```
 
-ArchifySkillDir returns \<root\>/.opencode/skills/archify.
+ArchifySkillDir resolves the installed Archify tree, so acquisition, ownership and removal address the same location.
 
 <a name="CodegraphManagedPrefix"></a>
-## func CodegraphManagedPrefix
+## func [CodegraphManagedPrefix](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L187>)
 
 ```go
 func CodegraphManagedPrefix(root string) string
@@ -239,7 +239,7 @@ func CodegraphManagedPrefix(root string) string
 CodegraphManagedPrefix is where Takt installs its own CodeGraph copy: \<root\>/.takt\-ai/codegraph.
 
 <a name="GitWritingOptions"></a>
-## func GitWritingOptions
+## func [GitWritingOptions](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/git_policy.go#L93>)
 
 ```go
 func GitWritingOptions(subcommand string) []string
@@ -248,34 +248,34 @@ func GitWritingOptions(subcommand string) []string
 GitWritingOptions returns the writing options for a read\-only git subcommand.
 
 <a name="MemoryPrefixedToolName"></a>
-## func MemoryPrefixedToolName
+## func [MemoryPrefixedToolName](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/memory.go#L46>)
 
 ```go
 func MemoryPrefixedToolName(tool string) string
 ```
 
-MemoryPrefixedToolName is the name OpenCode gives a tool of the memory MCP server: the server key, an underscore, and the tool.
+MemoryPrefixedToolName derives the name OpenCode exposes from the server key that registers it, so callers never assemble the prefix themselves.
 
 <a name="OpenCodeConfigPath"></a>
-## func OpenCodeConfigPath
+## func [OpenCodeConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L205>)
 
 ```go
 func OpenCodeConfigPath(home string) string
 ```
 
-OpenCodeConfigPath returns \<home\>/.config/opencode/opencode.json.
+OpenCodeConfigPath resolves the config OpenCode loads, so every writer and reader targets that file rather than a second guess.
 
 <a name="OpenCodePluginPath"></a>
-## func OpenCodePluginPath
+## func [OpenCodePluginPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L211>)
 
 ```go
 func OpenCodePluginPath(home, file string) string
 ```
 
-OpenCodePluginPath returns \<home\>/.config/opencode/plugins/\<file\>.
+OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it, so deployment and loading agree.
 
 <a name="ReadOnlyGitSubcommands"></a>
-## func ReadOnlyGitSubcommands
+## func [ReadOnlyGitSubcommands](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/git_policy.go#L88>)
 
 ```go
 func ReadOnlyGitSubcommands() []string
@@ -284,7 +284,7 @@ func ReadOnlyGitSubcommands() []string
 ReadOnlyGitSubcommands returns the read\-only git subcommands.
 
 <a name="StateRoot"></a>
-## func StateRoot
+## func [StateRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L109>)
 
 ```go
 func StateRoot() (string, error)
@@ -293,7 +293,7 @@ func StateRoot() (string, error)
 StateRoot returns the base directory for Takt's private per\-workspace state, outside any workspace tree: EnvStateDir when set, else StateAppDirName under EnvXDGStateHome, else StateAppDirName under DefaultStateHome in the home directory.
 
 <a name="ValidateRoleClass"></a>
-## func ValidateRoleClass
+## func [ValidateRoleClass](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/role.go#L62>)
 
 ```go
 func ValidateRoleClass(subject string, r RoleClass) error
@@ -302,16 +302,16 @@ func ValidateRoleClass(subject string, r RoleClass) error
 ValidateRoleClass fails fast on missing or unknown classes so bad configs surface before dispatch.
 
 <a name="WorkspacePathHash"></a>
-## func WorkspacePathHash
+## func [WorkspacePathHash](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L150>)
 
 ```go
 func WorkspacePathHash(workspace string) string
 ```
 
-WorkspacePathHash returns the deterministic 16\-hex\-character key derived from the canonical path of workspace.
+WorkspacePathHash keys a workspace's private state by its canonical path, so the same workspace resolves to one directory however its path was written.
 
 <a name="WorkspaceStateRoot"></a>
-## func WorkspaceStateRoot
+## func [WorkspaceStateRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L132>)
 
 ```go
 func WorkspaceStateRoot(workspace string) (string, error)
@@ -320,7 +320,7 @@ func WorkspaceStateRoot(workspace string) (string, error)
 WorkspaceStateRoot returns the private state directory for workspace, outside the workspace tree itself, keyed by a truncated SHA\-256 of its canonical path. It returns an error when the resolved state root lies inside or equals the canonical workspace, including the default home state root when workspace is the home directory.
 
 <a name="ComponentID"></a>
-## type ComponentID
+## type [ComponentID](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/types.go#L24>)
 
 ComponentID names an installable piece so setup and lifecycle can select parts without string guessing.
 
@@ -344,9 +344,9 @@ const (
 ```
 
 <a name="GitPermissionRule"></a>
-## type GitPermissionRule
+## type [GitPermissionRule](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/git_policy.go#L29-L32>)
 
-GitPermissionRule is one native shell permission over a Git command pattern, where "\*" matches any text.
+GitPermissionRule expresses one Git policy decision in a host's native permission shape, so adapters project policy instead of re\-deriving it.
 
 ```go
 type GitPermissionRule struct {
@@ -356,16 +356,16 @@ type GitPermissionRule struct {
 ```
 
 <a name="GitPermissionRules"></a>
-### func GitPermissionRules
+### func [GitPermissionRules](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/git_policy.go#L63>)
 
 ```go
 func GitPermissionRules(role RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, in evaluation order for a host where the last matching rule wins. Every role but the orchestrator denies every git command, then allows each read\-only subcommand, and a read\-only subcommand carrying one of its writing options returns to the deny; a form the patterns cannot tell apart from a mutation keeps the deny. The orchestrator allows git and asks only for the actions in orchestratorGatedGit, for an amended commit and for a hard reset \(PR\-VFS\-GIT\-5\); every other Git mutation, a plain local commit included, is its conduct.
+GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Every role but the orchestrator denies git and re\-allows read\-only subcommands, except those carrying a writing option; forms the patterns cannot tell from a mutation keep the deny. The orchestrator allows git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\).
 
 <a name="InjectionResult"></a>
-## type InjectionResult
+## type [InjectionResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/types.go#L39-L46>)
 
 InjectionResult reports what an inject or remove changed so callers can record ownership and show honest summaries.
 
@@ -381,7 +381,7 @@ type InjectionResult struct {
 ```
 
 <a name="ModelAssignment"></a>
-## type ModelAssignment
+## type [ModelAssignment](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/model_assignment.go#L19-L24>)
 
 ModelAssignment pairs one model with its effort so each sub\-agent has a single clear runtime choice.
 
@@ -395,7 +395,7 @@ type ModelAssignment struct {
 ```
 
 <a name="RoleClass"></a>
-## type RoleClass
+## type [RoleClass](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/role.go#L24>)
 
 RoleClass names one fixed permission profile so every specialist gets exactly the access it needs.
 
@@ -425,7 +425,7 @@ const (
 ```
 
 <a name="RoleClass.HoldsInterface"></a>
-### func \(RoleClass\) HoldsInterface
+### func \(RoleClass\) [HoldsInterface](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/role.go#L59>)
 
 ```go
 func (r RoleClass) HoldsInterface() bool
@@ -434,7 +434,7 @@ func (r RoleClass) HoldsInterface() bool
 HoldsInterface marks who may speak with the user so only one role can hold the conversation.
 
 <a name="RoleClass.Valid"></a>
-### func \(RoleClass\) Valid
+### func \(RoleClass\) [Valid](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/role.go#L56>)
 
 ```go
 func (r RoleClass) Valid() bool
@@ -443,7 +443,7 @@ func (r RoleClass) Valid() bool
 Valid guards dispatch by rejecting unknown classes early instead of failing mid\-run.
 
 <a name="VFSCapability"></a>
-## type VFSCapability
+## type [VFSCapability](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/vfs_capability.go#L20>)
 
 VFSCapability names one VFS operation that an agent instance may use. Instances with no VFS access declare an explicit empty capability list.
 
@@ -482,7 +482,7 @@ const (
 ```
 
 <a name="VFSCapability.Valid"></a>
-### func \(VFSCapability\) Valid
+### func \(VFSCapability\) [Valid](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/vfs_capability.go#L49>)
 
 ```go
 func (c VFSCapability) Valid() bool

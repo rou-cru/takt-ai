@@ -26,7 +26,7 @@ Package lifecycle dispatches the install, sync and uninstall orchestration share
 
 
 <a name="Cancelled"></a>
-## func Cancelled
+## func [Cancelled](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L104>)
 
 ```go
 func Cancelled(ctx context.Context, err error) bool
@@ -35,7 +35,7 @@ func Cancelled(ctx context.Context, err error) bool
 Cancelled reports whether err is ctx's own cancellation, i.e. the operation stopped cooperatively rather than failed.
 
 <a name="InjectCodegraph"></a>
-## func InjectCodegraph
+## func [InjectCodegraph](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L883>)
 
 ```go
 func InjectCodegraph(rootDir, codegraphCommand string) error
@@ -44,7 +44,7 @@ func InjectCodegraph(rootDir, codegraphCommand string) error
 InjectCodegraph wires the codegraph MCP server into OpenCode, using codegraphCommand \(from codegraph.Acquire\) verbatim.
 
 <a name="InjectMemory"></a>
-## func InjectMemory
+## func [InjectMemory](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L598>)
 
 ```go
 func InjectMemory(rootDir string) error
@@ -53,7 +53,7 @@ func InjectMemory(rootDir string) error
 InjectMemory registers the crew's memory MCP server in OpenCode under memory.ServerKey. Its command is this takt\-ai executable.
 
 <a name="InstallCodegraph"></a>
-## func InstallCodegraph
+## func [InstallCodegraph](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L574>)
 
 ```go
 func InstallCodegraph(ctx context.Context, rootDir string) error
@@ -62,7 +62,7 @@ func InstallCodegraph(ctx context.Context, rootDir string) error
 InstallCodegraph acquires the pinned CodeGraph tool and writes the MCP entry with its resolved absolute path. CodeGraph is a required workspace capability; acquisition or injection errors must be reported to the caller.
 
 <a name="PreviewLifecycle"></a>
-## func PreviewLifecycle
+## func [PreviewLifecycle](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L182>)
 
 ```go
 func PreviewLifecycle(action string, rootDir string, request setup.PlanRequest) (any, error)
@@ -71,7 +71,7 @@ func PreviewLifecycle(action string, rootDir string, request setup.PlanRequest) 
 PreviewLifecycle computes what one lifecycle action would do without changing the environment.
 
 <a name="SetAsideMemoryDirs"></a>
-## func SetAsideMemoryDirs
+## func [SetAsideMemoryDirs](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L807>)
 
 ```go
 func SetAsideMemoryDirs(dir string) ([]string, error)
@@ -80,7 +80,7 @@ func SetAsideMemoryDirs(dir string) ([]string, error)
 SetAsideMemoryDirs lists the directories earlier uninstalls set dir aside into, each still holding a memory that needs a retain\-or\-discard decision. The configured path is matched literally, never as a glob pattern, so no unrelated directory is ever selected.
 
 <a name="InstallPreview"></a>
-## type InstallPreview
+## type [InstallPreview](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L172-L178>)
 
 InstallPreview is the install/sync preview payload: the target plans BuildTargetPlans would apply, plus any conflicts DetectConflicts finds between those plans and what is already on disk.
 
@@ -95,7 +95,7 @@ type InstallPreview struct {
 ```
 
 <a name="LifecycleResult"></a>
-## type LifecycleResult
+## type [LifecycleResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L48-L84>)
 
 LifecycleResult is the union of deploy and uninstall outcomes.
 
@@ -140,7 +140,7 @@ type LifecycleResult struct {
 ```
 
 <a name="Outcome"></a>
-## type Outcome
+## type [Outcome](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L87>)
 
 Outcome is the typed end state of a mutating operation.
 
@@ -165,7 +165,7 @@ const (
 ```
 
 <a name="CancelledOutcome"></a>
-### func CancelledOutcome
+### func [CancelledOutcome](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L109>)
 
 ```go
 func CancelledOutcome(applied int) Outcome
@@ -174,7 +174,7 @@ func CancelledOutcome(applied int) Outcome
 CancelledOutcome types a cancelled operation by whether it applied anything.
 
 <a name="Runtime"></a>
-## type Runtime
+## type [Runtime](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L134-L154>)
 
 Runtime carries external provider\-action execution seams.
 
@@ -203,7 +203,7 @@ type Runtime struct {
 ```
 
 <a name="NewRuntime"></a>
-### func NewRuntime
+### func [NewRuntime](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L158>)
 
 ```go
 func NewRuntime() Runtime
@@ -212,7 +212,7 @@ func NewRuntime() Runtime
 NewRuntime wires the production OpenCode V2 preflight and handoff while keeping Runtime's zero value useful for isolated lifecycle tests.
 
 <a name="Runtime.Run"></a>
-### func \(Runtime\) Run
+### func \(Runtime\) [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/lifecycle/lifecycle.go#L227>)
 
 ```go
 func (runtime Runtime) Run(ctx context.Context, action string, rootDir string, request setup.PlanRequest, preserve ...string) (LifecycleResult, error)

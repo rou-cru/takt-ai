@@ -17,7 +17,7 @@ Package flock takes exclusive advisory file locks with a bounded wait.
 
 ## Constants
 
-<a name="PollInterval"></a>PollInterval is how often a waiting Exclusive retries the lock.
+<a name="PollInterval"></a>PollInterval is how often a waiting Exclusive retries the lock; a short interval keeps the wait responsive without spinning on the lock.
 
 ```go
 const PollInterval = 20 * time.Millisecond
@@ -32,7 +32,7 @@ var ErrTimeout = errors.New("lock wait ended")
 ```
 
 <a name="Exclusive"></a>
-## func Exclusive
+## func [Exclusive](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/flock/flock.go#L39>)
 
 ```go
 func Exclusive(ctx context.Context, f *os.File, wait time.Duration) error

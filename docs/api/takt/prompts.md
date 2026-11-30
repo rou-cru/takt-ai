@@ -45,7 +45,7 @@ var ValidOwners = []string{
 ```
 
 <a name="AssetFS"></a>
-## func AssetFS
+## func [AssetFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L37>)
 
 ```go
 func AssetFS() fs.FS
@@ -54,7 +54,7 @@ func AssetFS() fs.FS
 AssetFS exposes the embedded harness prompt YAML files without the assets/ prefix.
 
 <a name="ToolDescriptionKey"></a>
-## func ToolDescriptionKey
+## func [ToolDescriptionKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L370>)
 
 ```go
 func ToolDescriptionKey(tool string) string
@@ -63,7 +63,7 @@ func ToolDescriptionKey(tool string) string
 ToolDescriptionKey returns the flat bundle key for a tool's description.
 
 <a name="ToolParamKey"></a>
-## func ToolParamKey
+## func [ToolParamKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L375>)
 
 ```go
 func ToolParamKey(tool, param string) string
@@ -72,9 +72,9 @@ func ToolParamKey(tool, param string) string
 ToolParamKey returns the flat bundle key for a tool parameter's description.
 
 <a name="Entry"></a>
-## type Entry
+## type [Entry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L77-L85>)
 
-Entry is one runtime prompt, directive, or refusal template.
+Entry is one runtime prompt with the metadata validation checks: surface, owner, audience, correlates\_with and declared variables.
 
 ```go
 type Entry struct {
@@ -89,9 +89,9 @@ type Entry struct {
 ```
 
 <a name="Registry"></a>
-## type Registry
+## type [Registry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L101-L107>)
 
-Registry holds all validated harness prompt entries and tool specs.
+Registry is the validated prompt and tool set; LoadFS rejects duplicates and undeclared placeholders before any render.
 
 ```go
 type Registry struct {
@@ -102,34 +102,34 @@ type Registry struct {
 ```
 
 <a name="Default"></a>
-### func Default
+### func [Default](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L129>)
 
 ```go
 func Default() Registry
 ```
 
-Default returns the validated embedded harness prompt registry.
+Default returns the embedded registry, panicking if it fails validation, because a build with broken prompts must not run.
 
 <a name="Load"></a>
-### func Load
+### func [Load](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L141>)
 
 ```go
 func Load() (Registry, error)
 ```
 
-Load reads and validates the embedded harness prompt YAML files.
+Load validates the embedded YAML through LoadFS, so the shipped prompts are checked at first use.
 
 <a name="LoadFS"></a>
-### func LoadFS
+### func [LoadFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L147>)
 
 ```go
 func LoadFS(fsys fs.FS) (Registry, error)
 ```
 
-LoadFS reads and validates all \*.yaml files from fsys.
+LoadFS reads every \*.yaml in fsys and rejects duplicates, unknown fields and undeclared placeholders, so an invalid template never reaches a render.
 
 <a name="Registry.BundleForOwner"></a>
-### func \(Registry\) BundleForOwner
+### func \(Registry\) [BundleForOwner](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L381>)
 
 ```go
 func (r Registry) BundleForOwner(owner string) map[string]string
@@ -138,16 +138,16 @@ func (r Registry) BundleForOwner(owner string) map[string]string
 BundleForOwner exports every prompt template owned by owner as a flat map suitable for JSON injection into an OpenCode plugin.
 
 <a name="Registry.Entry"></a>
-### func \(Registry\) Entry
+### func \(Registry\) [Entry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L296>)
 
 ```go
 func (r Registry) Entry(id string) (Entry, bool)
 ```
 
-Entry looks up a prompt entry by ID.
+Entry returns the template and whether it exists; an unknown id is not an error here, so callers must handle absence.
 
 <a name="Registry.MustRender"></a>
-### func \(Registry\) MustRender
+### func \(Registry\) [MustRender](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L320>)
 
 ```go
 func (r Registry) MustRender(id string, vars map[string]string) string
@@ -156,36 +156,36 @@ func (r Registry) MustRender(id string, vars map[string]string) string
 MustRender is like Render but panics on error. Use only with compile\-time known IDs.
 
 <a name="Registry.Render"></a>
-### func \(Registry\) Render
+### func \(Registry\) [Render](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L311>)
 
 ```go
 func (r Registry) Render(id string, vars map[string]string) (string, error)
 ```
 
-Render interpolates vars into the entry identified by id. It fails if id is unknown, if any declared variable is missing, or if an undeclared variable is passed.
+Render fills only the entry's declared variables and rejects unknown or missing ones, so a typo or unfilled placeholder never ships. Inserted values are never rescanned.
 
 <a name="Registry.RenderToolDescription"></a>
-### func \(Registry\) RenderToolDescription
+### func \(Registry\) [RenderToolDescription](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L330>)
 
 ```go
 func (r Registry) RenderToolDescription(name string, vars map[string]string) (string, error)
 ```
 
-RenderToolDescription interpolates vars into a tool's description.
+RenderToolDescription renders a tool's description with the variables it uses, refusing a missing description.
 
 <a name="Registry.Tool"></a>
-### func \(Registry\) Tool
+### func \(Registry\) [Tool](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L303>)
 
 ```go
 func (r Registry) Tool(name string) (ToolSpec, bool)
 ```
 
-Tool looks up a tool specification by name.
+Tool returns the spec and whether it exists, for the same absence handling as Entry.
 
 <a name="Surface"></a>
-## type Surface
+## type [Surface](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L45>)
 
-Surface classifies the runtime mechanism through which a harness prompt reaches an LLM.
+Surface names the mechanism a prompt reaches the model through; validateEntry admits only the declared set, so a template cannot claim a channel the harness does not render.
 
 ```go
 type Surface string
@@ -205,9 +205,9 @@ const (
 ```
 
 <a name="ToolSpec"></a>
-## type ToolSpec
+## type [ToolSpec](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L89-L97>)
 
-ToolSpec groups a harness\-registered tool's description and parameter descriptions.
+ToolSpec keeps a tool's description and parameter descriptions together, so one registry validates and renders both.
 
 ```go
 type ToolSpec struct {

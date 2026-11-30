@@ -42,7 +42,7 @@ const (
 ```
 
 <a name="Acquire"></a>
-## func Acquire
+## func [Acquire](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L280>)
 
 ```go
 func Acquire(ctx context.Context, root string) (binPath string, installed bool, err error)
@@ -51,16 +51,16 @@ func Acquire(ctx context.Context, root string) (binPath string, installed bool, 
 Acquire returns an existing compatible Archify installation under root, or downloads, verifies, and extracts the pinned archive into \<root\>/.opencode/skills/archify. installed is true only when Acquire wrote the directory itself.
 
 <a name="InstalledVersion"></a>
-## func InstalledVersion
+## func [InstalledVersion](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L82>)
 
 ```go
 func InstalledVersion(root string) (string, error)
 ```
 
-InstalledVersion reads the package.json version of an Archify install under root.
+InstalledVersion reports an existing install's version, letting callers compare it with a minimum without parsing package.json themselves.
 
 <a name="Intact"></a>
-## func Intact
+## func [Intact](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L127>)
 
 ```go
 func Intact(root string) bool
@@ -69,45 +69,45 @@ func Intact(root string) bool
 Intact reports whether the Archify tree under root is exactly the tree Takt extracted: its receipt is a regular file whose recorded listing matches every file and directory now in the tree. A copy installed without Takt carries no receipt.
 
 <a name="Removable"></a>
-## func Removable
+## func [Removable](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L146>)
 
 ```go
 func Removable(root, receiptDigest string) (bool, error)
 ```
 
-Removable reports whether the Archify tree under root holds nothing but what Takt extracted under the receipt whose SHA\-256 is receiptDigest: the receipt is a regular file with that digest and every file and directory still in the tree matches its recorded line. Entries may be missing, as after a removal that stopped partway; none may be added or changed. A receipt with another digest, such as one from another installation, never qualifies. An error means the tree could not be inspected, which is not evidence either way.
+Removable reports whether the Archify tree under root still holds only what Takt extracted under receiptDigest: a receipt with that digest, and every remaining file and directory matching its line. Entries may be missing, as after a partial removal, but none may be added or changed. An error means the tree could not be inspected, which is no evidence either way.
 
 <a name="RemoveExtracted"></a>
-## func RemoveExtracted
+## func [RemoveExtracted](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L155>)
 
 ```go
 func RemoveExtracted(root, receiptDigest string) error
 ```
 
-RemoveExtracted removes the Archify tree under root while Removable holds: every file now in the tree, then every directory, deepest first, then the receipt, then the tree root. Each removal goes through an os.Root at the tree, so nothing outside it is reached, and nothing the receipt does not list is touched. A failure leaves the receipt in place, so a later call resumes.
+RemoveExtracted removes the tree under root while Removable holds, deepest entry first and through an os.Root, so nothing beyond the tree or outside the receipt is touched. The receipt goes last, so a failure leaves a removal a later call can resume.
 
 <a name="Resolve"></a>
-## func Resolve
+## func [Resolve](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L106>)
 
 ```go
 func Resolve(root string) (string, bool)
 ```
 
-Resolve reports whether root holds a valid Archify installation \>= Version.
+Resolve checks the install against the pinned minimum and returns its CLI path, so a caller does not download over a usable tree.
 
 <a name="Verify"></a>
-## func Verify
+## func [Verify](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L313>)
 
 ```go
 func Verify(ctx context.Context, root string) (string, error)
 ```
 
-Verify checks that Archify under root meets Version and passes \`node bin/archify.mjs doctor\`.
+Verify returns the version only after the install meets the pinned minimum and its own doctor passes, so callers can treat the tree as proven.
 
 <a name="Manifest"></a>
-## type Manifest
+## type [Manifest](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L62-L67>)
 
-Manifest identifies a verifiable Archify zip archive.
+Manifest pins the URL, digest, size and version acquisition verifies together, so a download is accepted only at the shipped release and byte length.
 
 ```go
 type Manifest struct {
@@ -119,30 +119,30 @@ type Manifest struct {
 ```
 
 <a name="Pinned"></a>
-### func Pinned
+### func [Pinned](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L71>)
 
 ```go
 func Pinned() Manifest
 ```
 
-Pinned returns the official Archify release manifest Takt ships.
+Pinned is the single manifest Takt ships, so acquisition, resolution and verification agree on one release.
 
 <a name="Manifest.Acquire"></a>
-### func \(Manifest\) Acquire
+### func \(Manifest\) [Acquire](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L286>)
 
 ```go
 func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string) (binPath string, installed bool, err error)
 ```
 
-Acquire installs m into root when no copy meeting m.Version is already present.
+Acquire installs m only when Resolve finds no compatible copy, so repeated runs never replace a usable tree.
 
 <a name="Manifest.Resolve"></a>
-### func \(Manifest\) Resolve
+### func \(Manifest\) [Resolve](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L112>)
 
 ```go
 func (m Manifest) Resolve(root string) (string, bool)
 ```
 
-Resolve reports whether root holds a valid Archify installation \>= m.Version and returns the absolute path of its CLI entrypoint.
+Resolve checks the install against m.Version and returns its CLI path, so acquisition only skips a tree that meets the pinned release.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)
