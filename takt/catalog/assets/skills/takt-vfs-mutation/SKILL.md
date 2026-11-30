@@ -12,10 +12,9 @@ metadata:
 Governs how an executing specialist changes the workspace, and what counts as a destructive
 action needing the same confirmation as one.
 
-**Change the workspace only through your VFS assignment.** Stage every change within the
-assigned scope; you arrive bound to it. Never use native edit or write tools.
+**Change the workspace through your VFS assignment.** Stage changes within your assigned scope with `vfs_write`/`vfs_delete` or captured shell; read staged state with `vfs_read`. Never use native edit or write tools.
 
-Use `vfs_write`/`vfs_delete` to stage changes and `vfs_read` for your staged view.
+**Use `.takt-outbox/` only for assets VFS cannot stage.** Generate VFS-incompatible artifacts (e.g., multimedia binaries) via shell under `.takt-outbox/` and report their paths for orchestrator promotion; stage all VFS-compatible files through VFS.
 
 **Stay inside your scope.** When the work needs a file outside it, leave that file untouched,
 finish the work inside your scope, then end the unit with a blocker result naming each needed

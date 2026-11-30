@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -261,5 +262,48 @@ func TestVFSPathsRefuseSecrets(t *testing.T) {
 		if !errors.Is(err, vfs.ErrScopeDenied) {
 			t.Errorf("AssignScope(%q) = %v, want %v", rel, err, vfs.ErrScopeDenied)
 		}
+	}
+}
+
+func TestGuardNativeEditForOutboxAndClaims(t *testing.T) {
+	f, root, state := newStore(t)
+	dev, _ := delegate(t, f, state, testSession, "dev", "unit", "src/app.go")
+	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// VFS authors cannot use native edit anywhere, including inside .takt-outbox/.
+	for _, denied := range []string{
+		"",
+		"~",
+		".takt-outbox",
+		".takt-outbox/hero.png",
+		filepath.Join(root, ".takt-outbox", "sub", "clip.mp4"),
+		".TAKT-OUTBOX/hero.png",
+		"src/app.go",
+		"README.md",
+		".takt-outbox/../src/app.go",
+		".takt-outbox/.env",
+	} {
+		err := f.GuardNativeEditFor(dev, []string{denied})
+		if err == nil || !strings.Contains(err.Error(), "vfs_write/vfs_delete") || !strings.Contains(err.Error(), ".takt-outbox/") {
+			t.Errorf("GuardNativeEditFor(dev, %q) = %v; want actionable refusal", denied, err)
+		}
+	}
+	// Orchestrator keeps native edit on unclaimed paths (including .takt-outbox/) and remains blocked on claimed paths.
+	orch := orchestrator(testSession)
+	for _, allowed := range []string{"README.md", ".takt-outbox/hero.png"} {
+		if err := f.GuardNativeEditFor(orch, []string{allowed}); err != nil {
+			t.Errorf("GuardNativeEditFor(orch, %q) = %v; want nil", allowed, err)
+		}
+	}
+	if err := f.GuardNativeEditFor(orch, []string{"src/app.go"}); err == nil {
+		t.Error("GuardNativeEditFor(orch, claimed) = nil; want refusal")
+	}
+	// Native inspection can still read .takt-outbox/ assets for review/verification.
+	if err := os.WriteFile(filepath.Join(root, ".takt-outbox", "hero.png"), []byte("png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.StartNativeInspection(dev, "read-outbox", "read", ".takt-outbox/hero.png"); err != nil {
+		t.Errorf("StartNativeInspection(read .takt-outbox/hero.png) = %v; want nil", err)
 	}
 }

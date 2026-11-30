@@ -281,9 +281,13 @@ func runVFSOperation(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 	if _, claim := claimCommandCapability[command]; claim {
 		return runVFSClaimControl(*workspace, *state, command, req, stdout)
 	}
-	// A shell that runs natively holds no plan; only its Git mutation is judged.
+	// A shell that runs natively holds no plan; its Git mutations and sensitive
+	// path reads are still judged.
 	if command == "shell-guard" {
 		if err := vfs.GuardShellGit(req.Command); err != nil {
+			return err
+		}
+		if err := vfs.GuardShellSensitive(*workspace, req.Command); err != nil {
 			return err
 		}
 		return json.NewEncoder(stdout).Encode(response{OK: true})
@@ -474,7 +478,7 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 	case "discard":
 		return response{OK: true}, fs.DiscardAs(caller, vfs.AgentID(req.AuthorKey))
 	case "edit-guard":
-		return response{OK: true}, fs.GuardNativeEdit(req.SessionID, req.Resources)
+		return response{OK: true}, fs.GuardNativeEditFor(caller, req.Resources)
 	case "native-inspection-start":
 		return response{OK: true}, fs.StartNativeInspection(caller, req.CallID, req.Tool, req.Path)
 	case "native-inspection-end":

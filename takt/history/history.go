@@ -34,9 +34,8 @@ const (
 	// historyFile lives in the same private state directory as the VFS store:
 	// the execution history is not hot telemetry (PR-DAG-REP-2).
 	historyFile = "history.sqlite"
-	// workspaceStateDir and vfsStateDir locate that directory under a workspace.
-	workspaceStateDir = ".takt-ai"
-	vfsStateDir       = "vfs"
+	// vfsStateDir locates the shared VFS/history directory under a workspace's private state root.
+	vfsStateDir = "vfs"
 	// stateDirectoryMode keeps the execution history unreadable to other users.
 	stateDirectoryMode os.FileMode = 0o700
 	// stateFileMode keeps the store private even if the directory mode is relaxed.
@@ -399,82 +398,6 @@ func StateDir(workspace string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(root, vfsStateDir), nil
-}
-
-// stateDirsFile lists, one per line, every directory holding Takt state that
-// a harness opened on this host, so a sandbox can deny each by literal path.
-const stateDirsFile = "workspaces"
-
-// GlobalStateDir is Takt's per-user state directory, ~/.takt-ai.
-func GlobalStateDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, workspaceStateDir), nil
-}
-
-// RegisterStateDirs adds the absolute dirs the registry does not list yet.
-// Concurrent registrations may repeat a line; StateDirs reads each path once.
-// A dir holding a glob character is refused: no sandbox can deny it by
-// literal path, so its workspace must not open and store state there.
-func RegisterStateDirs(dirs ...string) (err error) {
-	known, err := StateDirs()
-	if err != nil {
-		return err
-	}
-	var missing []string
-	for _, dir := range dirs {
-		if !filepath.IsAbs(dir) || strings.ContainsAny(dir, "\r\n") {
-			return fmt.Errorf("history: state directory %q is not an absolute single-line path", dir)
-		}
-		if strings.ContainsAny(dir, "*?[]") {
-			return fmt.Errorf("history: state directory %q holds a glob character (*?[]) no sandbox can deny literally; move the workspace to a path without one", dir)
-		}
-		if !slices.Contains(known, dir) && !slices.Contains(missing, dir) {
-			missing = append(missing, dir)
-		}
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	global, err := GlobalStateDir()
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(global, stateDirectoryMode); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(filepath.Join(global, stateDirsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, stateFileMode)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, file.Close()) }()
-	_, err = file.WriteString(strings.Join(missing, "\n") + "\n")
-	return err
-}
-
-// StateDirs lists the registered state directories in registration order. An
-// absent registry lists none.
-func StateDirs() ([]string, error) {
-	global, err := GlobalStateDir()
-	if err != nil {
-		return nil, err
-	}
-	data, err := os.ReadFile(filepath.Join(global, stateDirsFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var dirs []string
-	for _, line := range strings.Split(string(data), "\n") {
-		if line != "" && !slices.Contains(dirs, line) {
-			dirs = append(dirs, line)
-		}
-	}
-	return dirs, nil
 }
 
 // ReadProjection reads the existing history without creating a store or schema.

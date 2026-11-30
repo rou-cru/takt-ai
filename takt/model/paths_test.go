@@ -115,3 +115,66 @@ func TestWorkspaceStateRootResolutionAndIsolation(t *testing.T) {
 		t.Errorf("symlink WorkspaceStateRoot = %q, want %q", gotLink, gotOverride)
 	}
 }
+
+func TestWorkspaceStateRootRejectsInWorkspacePaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
+
+	ws := t.TempDir()
+	// Inside workspace.
+	t.Setenv(model.EnvStateDir, filepath.Join(ws, ".state"))
+	if got, err := model.WorkspaceStateRoot(ws); err == nil {
+		t.Fatalf("WorkspaceStateRoot(inside workspace) = %q, nil; want error", got)
+	}
+
+	// Equal to workspace.
+	t.Setenv(model.EnvStateDir, ws)
+	if got, err := model.WorkspaceStateRoot(ws); err == nil {
+		t.Fatalf("WorkspaceStateRoot(equal workspace) = %q, nil; want error", got)
+	}
+
+	// External symlink pointing inside workspace.
+	sub := filepath.Join(ws, "nested")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	extLink := filepath.Join(t.TempDir(), "state-link")
+	if err := os.Symlink(sub, extLink); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(model.EnvStateDir, extLink)
+	if got, err := model.WorkspaceStateRoot(ws); err == nil {
+		t.Fatalf("WorkspaceStateRoot(symlink into workspace) = %q, nil; want error", got)
+	}
+
+	// Workspace == $HOME with default state root must reject and name TAKT_STATE_DIR.
+	t.Setenv(model.EnvStateDir, "")
+	if got, err := model.WorkspaceStateRoot(home); err == nil || !strings.Contains(err.Error(), model.EnvStateDir) {
+		t.Fatalf("WorkspaceStateRoot(HOME) = %q, %v; want error naming %s", got, err, model.EnvStateDir)
+	}
+
+	// External TAKT_STATE_DIR makes workspace == $HOME valid.
+	ext := t.TempDir()
+	t.Setenv(model.EnvStateDir, ext)
+	if got, err := model.WorkspaceStateRoot(home); err != nil || !strings.HasPrefix(got, ext) {
+		t.Fatalf("WorkspaceStateRoot(HOME with external %s) = %q, %v; want under %q", model.EnvStateDir, got, err, ext)
+	}
+
+	// Non-existent nested workspace path resolves canonically, and XDG inside workspace is rejected.
+	if got, err := model.WorkspaceStateRoot(filepath.Join(ws, "a", "b", "c")); err != nil || !strings.HasPrefix(got, ext) {
+		t.Fatalf("WorkspaceStateRoot(deep missing workspace) = %q, %v; want under %q", got, err, ext)
+	}
+	t.Setenv(model.EnvStateDir, "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(ws, "xdg"))
+	if got, err := model.WorkspaceStateRoot(ws); err == nil {
+		t.Fatalf("WorkspaceStateRoot(XDG inside workspace) = %q, nil; want error", got)
+	}
+
+	// Empty HOME with unset overrides surfaces StateRoot error.
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("HOME", "")
+	if got, err := model.WorkspaceStateRoot(ws); err == nil {
+		t.Fatalf("WorkspaceStateRoot(empty HOME) = %q, nil; want error", got)
+	}
+}

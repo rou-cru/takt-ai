@@ -1157,7 +1157,7 @@ func TestWorkspaceLocalStoreIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = f.Close() }()
-	for _, path := range []string{".takt-ai/vfs/state.db", ".takt-ai/other", ".TAKT-AI/vfs/new"} {
+	for _, path := range []string{".takt-ai/vfs/state.db", ".takt-ai/other", ".TAKT-AI/vfs/new", ".takt-outbox/asset.png", ".TAKT-OUTBOX/asset.png"} {
 		_, err := f.AssignScope(ident("a", "u", "dev"), []string{path})
 		refused(t, "private path "+path, err, vfs.ErrInvalidPath)
 	}
@@ -1167,6 +1167,29 @@ func TestWorkspaceLocalStoreIsPrivate(t *testing.T) {
 	}
 	if len(f.OwnershipClaims(testSession)) != 0 {
 		t.Fatal("new local store imported claims")
+	}
+}
+
+func TestOpenAcceptsGlobCharactersInPaths(t *testing.T) {
+	base := t.TempDir()
+	ws := filepath.Join(base, "ws[1]?*")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stateRoot := filepath.Join(base, "state?root[0]*")
+	t.Setenv(model.EnvStateDir, stateRoot)
+	state := filepath.Join(stateRoot, "vfs?dir[2]*")
+	f, err := vfs.Open(ws, state)
+	if err != nil {
+		t.Fatalf("vfs.Open with glob characters = %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "hello.txt")
+	if _, err := f.Apply(vfs.Operation{Key: key, CallID: "c1", Action: vfs.OpCreate, Path: "hello.txt", Content: []byte("ok")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAs(t, f, c, "read", "hello.txt", ""); string(got.Content) != "ok" {
+		t.Fatalf("read = %q, want ok", got.Content)
 	}
 }
 

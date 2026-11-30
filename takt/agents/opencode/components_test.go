@@ -63,6 +63,23 @@ func TestRenderConfigComponents(t *testing.T) {
 			if (len(config.Permissions) > 0) != tc.components {
 				t.Errorf("permissions = %v, want them rendered = %v", config.Permissions, tc.components)
 			}
+			if tc.components {
+				rules := config.Permissions
+				if got := effectOf(rules, "edit", "*"); got != "deny" {
+					t.Errorf("default edit permission = %q, want deny", got)
+				}
+				if got := effectOf(rules, "edit", model.OutboxDirName+"/**"); got != "" {
+					t.Errorf("root outbox edit permission = %q, want none overriding default deny", got)
+				}
+				if got := effectOf(rules, "edit", "**/"+model.OutboxDirName+"/**"); got != "" {
+					t.Errorf("nested outbox edit permission = %q, want none overriding default deny", got)
+				}
+				for _, glob := range model.SensitivePathGlobs {
+					if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
+						t.Errorf("sensitive path %s must be denied, got %q", glob, got)
+					}
+				}
+			}
 		})
 	}
 }

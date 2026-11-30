@@ -71,10 +71,11 @@ func permissionsConfig() []permissionRule {
 	for _, glob := range model.SensitivePathGlobs {
 		rules = append(rules, permissionRule{"read", "**/" + glob, "deny"})
 	}
-	// Native write tools are denied: every workspace mutation must go
-	// through the takt-vfs plugin tools so staging and the verdict gate
-	// cannot be bypassed. V2 folds write and patch into edit.
-	return append(rules, permissionRule{"edit", allResources, "deny"})
+	// Native write tools stay denied globally so VFS authors cannot bypass VFS
+	// or perform unanchored native opens in .takt-outbox/; orchestrator and
+	// direct-edit roles receive explicit edit rules in agentPermissionRules().
+	rules = append(rules, permissionRule{"edit", allResources, "deny"})
+	return append(rules, sensitiveEditDenies()...)
 }
 
 // harnessCLIShellDenies keep agents off the harness CLIs the plugins drive.

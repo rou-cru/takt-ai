@@ -321,7 +321,7 @@ export function supervise(command: string, scratch: string, confirmPath: string)
   // Monitor mode is switched off again once the job exists: it is only needed to
   // give the command its own process group, and leaving it on would print job
   // notices into the command's own stderr.
-  return `set -m; { export TMPDIR=${shellQuote(scratch)}; ${command}; } & __takt_group=$!; set +m; ` +
+  return `set -m; {\nexport TMPDIR=${shellQuote(scratch)}\n${command}\n} & __takt_group=$!; set +m; ` +
     `trap 'kill -TERM -$__takt_group 2>/dev/null' INT TERM HUP; ` +
     `wait $__takt_group; __takt_status=$?; ` +
     `kill -TERM -$__takt_group 2>/dev/null; __takt_sweep=0; ` +
