@@ -372,7 +372,7 @@
       "items": [
         "The installer runs as the CLI; the harness runs inside OpenCode through plugins",
         "Plugins call back into takt-ai subcommands; the VFS plugin also holds permission hooks, lane tool sets and orchestrator-only guards",
-        "The catalog is embedded in the binary; the sandbox adapter is loaded by the VFS plugin"
+        "The catalog is embedded in the binary"
       ]
     },
     {

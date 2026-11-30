@@ -124,7 +124,7 @@
       "id": "plugins",
       "type": "backend",
       "label": "plugin assets",
-      "sublabel": "vfs, dag, memory + sandbox adapter",
+      "sublabel": "vfs, dag, memory",
       "pos": [
         900,
         190
@@ -213,31 +213,6 @@
           "line": 31
         }
       ]
-    },
-    {
-      "id": "sandboxsrc",
-      "type": "frontend",
-      "label": "runtime/sandbox",
-      "sublabel": "canonical sandbox adapter",
-      "pos": [
-        900,
-        40
-      ],
-      "size": [
-        190,
-        60
-      ],
-      "sources": [
-        {
-          "path": "takt/runtime/sandbox/adapter.mjs",
-          "line": 1
-        },
-        {
-          "path": "takt/agents/opencode/assets/takt-sandbox.mjs",
-          "line": 2,
-          "end_line": 6
-        }
-      ]
     }
   ],
   "connections": [
@@ -300,13 +275,6 @@
       "from": "opencodeapi",
       "to": "opencode",
       "label": "HTTP"
-    },
-    {
-      "id": "sandbox-mirror",
-      "from": "sandboxsrc",
-      "to": "plugins",
-      "label": "mirrored",
-      "variant": "dashed"
     }
   ],
   "cards": [
@@ -316,7 +284,7 @@
       "items": [
         "Everything also depends on model; not drawn",
         "agents/opencode also imports obs and vfs to build permission rules",
-        "Three plugins and the sandbox adapter, loaded by the VFS plugin, are embedded in the binary and written into OpenCode on install"
+        "Three plugins are embedded in the binary and written into OpenCode on install"
       ]
     },
     {
