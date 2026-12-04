@@ -1,0 +1,69 @@
+# Render-matrix case: clone with authSecret, raw gateway config, a static-key
+# provider, an AWS-auth provider, an opt-in CiliumNetworkPolicy, EKS identity
+# and an extra object.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+workspace:
+  repository:
+    url: https://github.com/example/repo.git
+    revision: main
+    cloneImageDigest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    authSecret:
+      name: git-auth
+      usernameKey: username
+      passwordKey: password
+gateway:
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  config:
+    gateways:
+      default:
+        bindAddress: 127.0.0.1
+        port: 15001
+    routes:
+      - name: github
+        backends:
+          - host: api.github.com:443
+  providers:
+    - name: anthropic
+      port: 15002
+      upstream: api.anthropic.com:443
+      tls: true
+      clientEnv:
+        - ANTHROPIC_BASE_URL
+      credential:
+        secretName: provider-anthropic
+        key: api-key
+        env: ANTHROPIC_API_KEY
+    - name: s3
+      port: 15003
+      upstream: s3.us-east-1.amazonaws.com:443
+      tls: true
+      clientEnv:
+        - AWS_ENDPOINT_URL_S3
+      auth:
+        aws:
+          region: us-east-1
+          serviceName: s3
+  identity:
+    mode: eks
+    eks:
+      roleArn: arn:aws:iam::123456789012:role/takt-ai-gateway
+ciliumNetworkPolicy:
+  enabled: true
+  apiVersion: cilium.io/v2
+  spec:
+    ingress:
+      - fromEndpoints:
+          - matchLabels:
+              app.kubernetes.io/name: takt-ai
+runtimeClassName: gvisor
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: '{{ include "takt-ai.fullname" . }}-extra'
+      namespace: '{{ .Release.Namespace }}'
+    data:
+      purpose: render-matrix

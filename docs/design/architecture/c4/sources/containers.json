@@ -381,7 +381,7 @@
       "items": [
         "Local: install.sh, Homebrew cask or go install",
         "Container: workspace image (setup image at build) exposes OpenCode on 4096; dev target via compose",
-        "Cluster: Helm chart from GHCR, or deploy/workspace/helm.sh",
+        "Cluster: Helm chart from GHCR; apply deploy/workspace/namespace.yaml, then helm install, upgrade or uninstall",
         "Release: GoReleaser, cosign-signed checksums, image and chart"
       ]
     },

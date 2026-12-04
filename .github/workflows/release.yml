@@ -380,6 +380,33 @@ jobs:
               commit -m "chore: publish takt-ai chart $TAG"
           git push origin HEAD:gh-pages
 
+      # Best effort: keep the source appVersion pinned to the release so a
+      # checkout install renders a published image. A failure here is
+      # reported but never fails the job.
+      - name: Sync chart appVersion to the default branch
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          chart=charts/takt-ai/Chart.yaml
+          git fetch --quiet origin main
+          git checkout --quiet --detach FETCH_HEAD
+          if ! grep -qE '^appVersion:' "$chart"; then
+            echo "::warning::$chart has no appVersion field; the published release is unchanged"
+            exit 1
+          fi
+          sed -i -E "s|^appVersion:.*|appVersion: \"$VERSION\"|" "$chart"
+          if git diff --quiet -- "$chart"; then
+            echo "chart appVersion is already $VERSION"
+            exit 0
+          fi
+          git add "$chart"
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "chore(release): sync chart appVersion to $VERSION"
+          git push origin HEAD:main
+
   # Binary release must not be gated on image/chart jobs.
   publish:
     name: Publish binary release
