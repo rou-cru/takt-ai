@@ -530,6 +530,9 @@ func (f *FS) classify(key AgentID, command string, mutates, captured, scoped boo
 	if decision, reason := GitShellDecision(f.bindings[key].Role, command); decision != ShellAllow {
 		return decision, reason
 	}
+	if scoped && mutates && commandWritesAbsoluteWorkspace(command, f.rootDir, 0) {
+		return ShellDeny, fmt.Sprintf("%v: mutating command targets an absolute workspace path, bypassing VFS projection; use workspace-relative paths or vfs_write: %s", ErrScopeDenied, command)
+	}
 	if reason, outside := outsideWorkspace(command, words, mutates, f.rootDir); outside {
 		return ShellAsk, reason + ", which the VFS cannot capture: " + command
 	}
@@ -1147,16 +1150,24 @@ func outsideWorkspace(command string, words []string, mutates bool, rootDir stri
 }
 
 func commandWritesOutside(command, rootDir string, depth int) bool {
+	return commandTargetsMatch(command, rootDir, depth, writesOutside)
+}
+
+func commandWritesAbsoluteWorkspace(command, rootDir string, depth int) bool {
+	return commandTargetsMatch(command, rootDir, depth, writesAbsoluteWorkspace)
+}
+
+func commandTargetsMatch(command, rootDir string, depth int, match func([]string, string) bool) bool {
 	if depth > maxShellParseDepth {
 		return true
 	}
 	for _, sub := range doubleQuotedSubstitutions(command) {
-		if commandWritesOutside(sub, rootDir, depth+1) {
+		if commandTargetsMatch(sub, rootDir, depth+1, match) {
 			return true
 		}
 	}
 	for _, target := range func() []string { t, _ := redirectTargets(command); return t }() {
-		if target != "/dev/null" && writesOutside([]string{target}, rootDir) {
+		if target != "/dev/null" && match([]string{target}, rootDir) {
 			return true
 		}
 	}
@@ -1168,11 +1179,11 @@ func commandWritesOutside(command, rootDir string, depth int) bool {
 		name := filepath.Base(unwrapped[0])
 		switch {
 		case name == "eval":
-			if commandWritesOutside(strings.Join(unwrapped[1:], " "), rootDir, depth+1) {
+			if commandTargetsMatch(strings.Join(unwrapped[1:], " "), rootDir, depth+1, match) {
 				return true
 			}
 		case slices.Contains(gitShells, name):
-			if script := shellScript(unwrapped[1:]); script != "" && commandWritesOutside(script, rootDir, depth+1) {
+			if script := shellScript(unwrapped[1:]); script != "" && commandTargetsMatch(script, rootDir, depth+1, match) {
 				return true
 			}
 		default:
@@ -1182,7 +1193,7 @@ func commandWritesOutside(command, rootDir string, depth int) bool {
 					targets = append(fileTargets, dirTargets...)
 				}
 			}
-			if writesOutside(targets, rootDir) {
+			if match(targets, rootDir) {
 				return true
 			}
 		}
@@ -1220,6 +1231,25 @@ func writesOutside(words []string, rootDir string) bool {
 			return true
 		}
 		if strings.HasPrefix(word, "/") && !strings.HasPrefix(filepath.Clean(word), rootDir+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// writesAbsoluteWorkspace reports an absolute path inside the workspace root;
+// a mutating command naming one ignores cwd=projection and writes to disk
+// directly, bypassing the VFS.
+func writesAbsoluteWorkspace(words []string, rootDir string) bool {
+	cleanRoot := filepath.Clean(rootDir)
+	prefix := cleanRoot + string(filepath.Separator)
+	for _, word := range words {
+		word = strings.TrimLeft(word, "0123456789<>&")
+		if !strings.HasPrefix(word, "/") {
+			continue
+		}
+		clean := filepath.Clean(word)
+		if clean == cleanRoot || strings.HasPrefix(clean, prefix) {
 			return true
 		}
 	}

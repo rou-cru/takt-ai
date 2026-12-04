@@ -54,7 +54,7 @@ Commit the states that run from Author (or Accept without Q2) through Close befo
 inside SDD they are nodes of its DAG. Strengthen is forward correction, not reversible recovery.
 Before **each** round, use `dispatch_commit` with a new version and the standing `base_version`,
 plus `qa_round: { objective, units }`: the stable acceptance objective and that round's test-author
-units only, not gates or mutation. The first admitted author unit consumes one round; siblings,
+units only, not gates or mutation. Give post-repair Accept and Mutation units new names so the revised DAG stays acyclic. The first admitted author unit consumes one round; siblings,
 retries and later plan revisions do not reset or double-count it. Membership cannot migrate.
 At the bound, continue to Close/Report with residual risk or propose a finite
 `dispatch_exception` on `budget/qa-strengthening-rounds` for that objective, which asks the user.

@@ -146,7 +146,7 @@ func (f *FS) guardReadersLocked(identity Identity, paths []string) error {
 		}
 		for _, rel := range paths {
 			if readsCover(reader.Reads, rel) {
-				return fmt.Errorf("%w: %q is being read by unit %s, which is in flight; wait for it to deliver, or narrow its reads away from that path", ErrCollision, rel, reader.WorkUnitID)
+				return fmt.Errorf("%w: %q is being read by unit %s, which is in flight or awaiting launch; wait for it to deliver, or narrow its reads away from that path", ErrCollision, rel, reader.WorkUnitID)
 			}
 		}
 	}
