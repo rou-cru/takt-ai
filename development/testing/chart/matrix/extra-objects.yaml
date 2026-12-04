@@ -1,0 +1,14 @@
+# Render-matrix case: an extra manifest rendered through tpl with the chart helpers.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: '{{ include "takt-ai.fullname" . }}-extra'
+      namespace: '{{ .Release.Namespace }}'
+      labels:
+        app.kubernetes.io/instance: '{{ .Release.Name }}'
+    data:
+      purpose: render-matrix

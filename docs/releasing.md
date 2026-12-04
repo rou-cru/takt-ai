@@ -34,3 +34,9 @@ A release starts when CI succeeds on a push to `main`, or by hand through `workf
    - `chart`: the Helm chart on GHCR, signed and verified with Cosign, and on the gh-pages index.
 
 A failed tag stops every publishing job, so a chart or image is never published for a version without a release.
+
+### Chart appVersion
+
+`charts/takt-ai/Chart.yaml` pins `appVersion` to the latest release, so an install from a checkout renders the published image `docker.io/roucru/takt-ai:<appVersion>` rather than the `0.0.0-dev` placeholder. The source pin can trail the newest release until the release sync lands. The chart `version` stays `0.0.0-dev` in source; only packaged charts carry a real version, and packaging still passes `--version` and `--app-version` equal to the release, so a released chart's version, appVersion and default image tag all match.
+
+After the `chart` job pushes the packaged chart and updates the gh-pages index, a best-effort step commits the released version to `appVersion` on `main` as `chore(release): sync chart appVersion to <version>`. The commit changes only `appVersion`. Because its subject is a `chore`, `next-version.sh` treats the history as skip-only and the sync never triggers another release. If the sync fails, for example because the push to `main` is rejected, the published release is unchanged, the step reports the failure, and the job does not fail.

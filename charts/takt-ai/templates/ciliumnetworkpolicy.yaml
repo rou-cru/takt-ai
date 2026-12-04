@@ -1,0 +1,20 @@
+{{- include "takt-ai.ciliumGuard" . -}}
+{{- if .Values.ciliumNetworkPolicy.enabled }}
+apiVersion: {{ .Values.ciliumNetworkPolicy.apiVersion }}
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "takt-ai.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "takt-ai.labels" . | nindent 4 }}
+    {{- with .Values.ciliumNetworkPolicy.labels }}{{ toYaml . | nindent 4 }}{{- end }}
+  {{- with .Values.ciliumNetworkPolicy.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- $spec := deepCopy (default dict .Values.ciliumNetworkPolicy.spec) }}
+  {{- if not (hasKey $spec "endpointSelector") }}
+  {{- $_ := set $spec "endpointSelector" (dict "matchLabels" (include "takt-ai.selectorLabels" . | fromYaml)) }}
+  {{- end }}
+  {{- toYaml $spec | nindent 2 }}
+{{- end }}

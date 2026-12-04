@@ -28,6 +28,17 @@ func (f *FS) handOverLocked(identity Identity, key AgentID, scope, added []strin
 	if err := f.guardReadersLocked(identity, added); err != nil {
 		return "", err
 	}
+	transferredBases := make(map[string]baseFile, len(scope))
+	for _, path := range scope {
+		if f.owners[path] != key {
+			continue
+		}
+		base, err := f.physical(path)
+		if err != nil {
+			return "", err
+		}
+		transferredBases[path] = base
+	}
 	// Like any assignment, the claim awaits adoption by its target.
 	identity.AttemptID, identity.HostSession, identity.Prelaunch = "", "", true
 	identity, err := f.bindableIdentity(identity, scope)
@@ -44,6 +55,7 @@ func (f *FS) handOverLocked(identity Identity, key AgentID, scope, added []strin
 			continue
 		}
 		transferStagedLocked(from, to, path)
+		to.bases[path] = transferredBases[path]
 		f.owners[path] = next
 	}
 	return next, nil

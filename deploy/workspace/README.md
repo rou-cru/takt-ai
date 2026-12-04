@@ -10,7 +10,16 @@ Disposable, ready-to-use [Takt AI](https://github.com/rou-cru/takt-ai) + OpenCod
 
 This README documents the workspace image, which is a generic product artifact.
 
-The deployment helpers next to it are generic: `helm.sh` wraps `helm install|upgrade|uninstall charts/takt-ai` with a default namespace, and `namespace.yaml` declares a restricted Pod Security Namespace. Neither file names a cluster, account, domain, or any other environment-specific value, and no environment-specific values are added here. The Helm chart, documented in [charts/takt-ai/README.md](../../charts/takt-ai/README.md), does not consume these files or copy them into its examples.
+`namespace.yaml` declares the `takt-workspaces` namespace with restricted Pod Security labels; it is the sole owner of the namespace. Neither it nor the chart names a cluster, account, domain, or any other environment-specific value. Create the namespace, then use standard Helm commands:
+
+```sh
+kubectl apply -f deploy/workspace/namespace.yaml
+helm install demo oci://ghcr.io/rou-cru/charts/takt-ai --namespace takt-workspaces
+helm upgrade demo oci://ghcr.io/rou-cru/charts/takt-ai --namespace takt-workspaces -f <your-values-file>.yaml
+helm uninstall demo --namespace takt-workspaces
+```
+
+The Helm chart, documented in [charts/takt-ai/README.md](../../charts/takt-ai/README.md), owns the release manifests.
 
 ## Run
 
@@ -30,7 +39,11 @@ OpenCode v2 always requires Basic Auth as user `opencode`. Without `OPENCODE_PAS
 | `TAKT_WORKSPACE_DIR` | `/workspace` | Project directory the session opens |
 | `TAKT_OPENCODE_PORT` | `4096` | Server port |
 
-On Kubernetes, use the Helm chart: `helm install demo oci://ghcr.io/rou-cru/charts/takt-ai`.
+On Kubernetes, use the Helm chart: `helm install demo oci://ghcr.io/rou-cru/charts/takt-ai --namespace takt-workspaces` after creating the namespace above.
+
+## Infrastructure access
+
+Specialist shells point kubectl, helm, gcloud, aws, az, docker and pulumi at an empty credential location, and the credential directories under the home are sensitive paths. The crew therefore reaches infrastructure only through a gateway that holds the identity: on Kubernetes, the chart's gateway sidecar (`gateway.identity`); elsewhere, an [agentgateway](https://agentgateway.dev) you run with that identity and expose to the crew as a loopback route. The IAM or RBAC you grant that identity is what the crew may do.
 
 ## Verify
 

@@ -120,6 +120,9 @@ func (f *FS) prepareDelegatedAuthorsLocked(identity Identity, authors []AgentID)
 			return nil, err
 		}
 		if err = f.validateDelegatedAuthorLocked(judge, key); err != nil {
+			if author, ok := f.bindings[key]; ok && author.SessionID == judge.SessionID && author.InvariantsHash != judge.InvariantsHash {
+				return nil, fmt.Errorf("%w; declare empty dispatch_inputs for the verifier unit so each gate inherits its author's invariants (or match the author's exact invariant set), then retry the same subagent call", err)
+			}
 			return nil, fmt.Errorf("%w; call claim_assign with author_key %s to continue that work under root %s, then retry the same subagent call", err, key, identity.SessionID)
 		}
 		prepared[key] = judge

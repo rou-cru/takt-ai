@@ -1,0 +1,21 @@
+# Render-matrix case: one provider with a static API-key credential and a
+# non-default header location (bare x-api-key).
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+gateway:
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  providers:
+    - name: anthropic
+      port: 15002
+      upstream: api.anthropic.com:443
+      tls: true
+      clientEnv:
+        - ANTHROPIC_BASE_URL
+      credential:
+        secretName: provider-anthropic
+        key: api-key
+        env: ANTHROPIC_API_KEY
+        header: x-api-key
+        prefix: ""

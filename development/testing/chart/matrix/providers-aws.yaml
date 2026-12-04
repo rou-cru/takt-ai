@@ -1,0 +1,18 @@
+# Render-matrix case: one provider with raw AWS SigV4 backend auth.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+gateway:
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  providers:
+    - name: s3
+      port: 15003
+      upstream: s3.us-east-1.amazonaws.com:443
+      tls: true
+      clientEnv:
+        - AWS_ENDPOINT_URL_S3
+      auth:
+        aws:
+          region: us-east-1
+          serviceName: s3

@@ -1,0 +1,21 @@
+# Render-matrix case: GKE through a dedicated Workload Identity Federation provider.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+gateway:
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  config:
+    gateways:
+      default:
+        bindAddress: 127.0.0.1
+        port: 15001
+    routes:
+      - name: github
+        backends:
+          - host: api.github.com:443
+  identity:
+    mode: gke
+    gke:
+      workloadIdentityProvider: projects/123456789012/locations/global/workloadIdentityPools/takt-ai/providers/cluster
+      serviceAccountEmail: takt-ai-gateway@example-project.iam.gserviceaccount.com

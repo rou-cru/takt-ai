@@ -298,6 +298,9 @@ func TestShellDecisions(t *testing.T) {
 		{"sensitive nested .env.local denied for verifier", verifier, "cat config/.env.local", vfs.ShellDeny},
 		{"sensitive input redirect denied for unbound", unbound, "cat <.env", vfs.ShellDeny},
 		{"sensitive home aws credentials denied", verifier, "head ~/.aws/credentials", vfs.ShellDeny},
+		{"sensitive home kubeconfig denied", scoped, "kubectl --kubeconfig ~/.kube/config get pods", vfs.ShellDeny},
+		{"sensitive home gcloud credentials denied", verifier, "cat ~/.config/gcloud/application_default_credentials.json", vfs.ShellDeny},
+		{"cluster apply runs on the crew's brokered identity", scoped, "kubectl apply -f k.yaml", vfs.ShellAllow},
 		{"sensitive home ssh key denied", scoped, "cat ~/.ssh/id_rsa", vfs.ShellDeny},
 		{"sensitive secrets dir listing denied", unbound, "ls secrets/", vfs.ShellDeny},
 		{"sensitive pem file denied", verifier, "cat server.pem", vfs.ShellDeny},
@@ -917,5 +920,42 @@ func TestShellOutboxBatchAtomicity(t *testing.T) {
 	}
 	if gotData, ok := stagedContent(f, key, "data.txt"); !ok || gotData != "v2" {
 		t.Fatalf("staged data.txt = %q (%v); want v2", gotData, ok)
+	}
+}
+
+func TestPrepareShellDeniesAbsoluteWorkspaceMutations(t *testing.T) {
+	f, root, state := newStore(t)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("orig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "u", "a.go")
+
+	for i, cmd := range []string{
+		"echo leaked > " + filepath.Join(root, "a.go"),
+		"cp \"$TMPDIR/src\" " + filepath.Join(root, "a.go"),
+		"cd " + root + " && echo leaked > a.go",
+	} {
+		plan, err := f.PrepareShell(c, "abs-mut-"+string(rune('0'+i)), cmd)
+		if err != nil {
+			t.Fatalf("PrepareShell(%q) error = %v", cmd, err)
+		}
+		if plan.Decision != vfs.ShellDeny || !strings.Contains(plan.Reason, "absolute workspace path") {
+			t.Fatalf("PrepareShell(%q) = %+v; want ShellDeny naming absolute workspace path", cmd, plan)
+		}
+	}
+
+	// Relative mutation in scope stays allowed and projected.
+	relPlan, err := f.PrepareShell(c, "rel-mut", "echo staged > a.go")
+	if err != nil || relPlan.Decision != vfs.ShellAllow || relPlan.Cwd == root {
+		t.Fatalf("PrepareShell(relative) = %+v, %v; want ShellAllow in projection", relPlan, err)
+	}
+
+	// Read-only command naming an absolute workspace path stays allowed.
+	readPlan, err := f.PrepareShell(c, "abs-read", "cat "+filepath.Join(root, "a.go"))
+	if err != nil || readPlan.Decision != vfs.ShellAllow {
+		t.Fatalf("PrepareShell(abs-read) = %+v, %v; want ShellAllow", readPlan, err)
 	}
 }

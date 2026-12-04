@@ -6808,7 +6808,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>Local: install.sh, Homebrew cask or go install</li>
           <li>Container: workspace image (setup image at build) exposes OpenCode on 4096; dev target via compose</li>
-          <li>Cluster: Helm chart from GHCR, or deploy/workspace/helm.sh</li>
+          <li>Cluster: Helm chart from GHCR; apply deploy/workspace/namespace.yaml, then helm install, upgrade or uninstall</li>
           <li>Release: GoReleaser, cosign-signed checksums, image and chart</li>
         </ul>
       </div>

@@ -20,6 +20,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -92,8 +93,8 @@ func TestConsolidateRefusesWhenBaseChangedAfterStaging(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(externalContent), newFileMode); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
-		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged", err)
+	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged naming a.txt", err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != externalContent {
 		t.Fatalf("the refused flush overwrote the external edit: %q", data)
@@ -115,8 +116,8 @@ func TestFlushDetectsForeignContentWrittenDuringFlush(t *testing.T) {
 		}
 		return nil
 	})
-	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
-		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged", err)
+	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged naming a.txt", err)
 	}
 	if _, err := f.ReadUnderGate(key, "a.txt"); !errors.Is(err, vfs.ErrRecoveryRequired) {
 		t.Fatalf("work continued after a half-verified flush: %v", err)
@@ -353,4 +354,51 @@ func TestParentHelpersRefuseUnsafeParents(t *testing.T) {
 			t.Error(err)
 		}
 	}
+}
+
+func TestReassignScopeRefreshesPhysicalBaseAfterDrift(t *testing.T) {
+	t.Run("in-place reassignment", func(t *testing.T) {
+		f, root, _ := newStore(t)
+		key, r := stagedAndGated(t, f, "a.txt", "staged", vfs.OpCreate)
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(externalContent), newFileMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
+			t.Fatalf("ConsolidateCheckpoint() before reassign = %v; want ErrBaseChanged", err)
+		}
+		rebound, err := f.ReassignScope(vfs.Identity{
+			SessionID: "s", WorkUnitID: "reconcile", AgentID: "dev", Specialist: "dev",
+		}, key, []string{"a.txt"})
+		if err != nil || rebound != key {
+			t.Fatalf("ReassignScope() = %q, %v; want %q, nil", rebound, err, key)
+		}
+		if err := f.ConsolidateCheckpoint(key, "cp-after-reassign", r.Revision, false); err != nil {
+			t.Fatalf("ConsolidateCheckpoint() after reassign = %v; want nil", err)
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "staged" {
+			t.Fatalf("a.txt = %q; want staged", data)
+		}
+	})
+
+	t.Run("partial handover", func(t *testing.T) {
+		f, root, _ := newStore(t)
+		key := bind(t, f, "dev", "u", "dev", "a.txt", "b.txt")
+		apply(t, f, applyCase{key, "w-a", 0, vfs.OpCreate, "a.txt", "staged-a"})
+		apply(t, f, applyCase{key, "w-b", 1, vfs.OpCreate, "b.txt", "staged-b"})
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(externalContent), newFileMode); err != nil {
+			t.Fatal(err)
+		}
+		moved, err := f.ReassignScope(vfs.Identity{
+			SessionID: "s", WorkUnitID: "take-a", AgentID: "fix", Specialist: "fix",
+		}, key, []string{"a.txt"})
+		if err != nil || moved == key {
+			t.Fatalf("ReassignScope(handover) = %q, %v; want new key", moved, err)
+		}
+		if err := f.ConsolidateCheckpoint(moved, "cp-moved", 0, false); err != nil {
+			t.Fatalf("ConsolidateCheckpoint(moved) = %v; want nil", err)
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "staged-a" {
+			t.Fatalf("a.txt = %q; want staged-a", data)
+		}
+	})
 }

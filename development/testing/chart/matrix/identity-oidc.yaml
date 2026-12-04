@@ -1,0 +1,20 @@
+# Render-matrix case: on-prem OIDC relying party consuming a projected token.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+gateway:
+  image:
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  config:
+    gateways:
+      default:
+        bindAddress: 127.0.0.1
+        port: 15001
+    routes:
+      - name: github
+        backends:
+          - host: api.github.com:443
+  identity:
+    mode: oidc
+    oidc:
+      audience: https://vault.example.internal

@@ -61,8 +61,11 @@ Takt AI is built to avoid creating security gaps, within these limits:
   port. OpenCode's requests to the model providers you configure, and to the remote
   Context7 service when enabled, are not Takt's traffic.
 - **Sensitive files blocked by default.** Agent reads and writes are denied for
-  obvious secret-bearing paths such as `.env`, `.ssh/**`, `.aws/credentials`,
-  `*.pem`, `*.key` and `secrets/**`.
+  obvious secret-bearing paths such as `.env`, `.ssh/**`, `*.pem`, `*.key`,
+  `secrets/**` and infrastructure credentials (`.aws/**`, `.kube/**`,
+  `.config/gcloud/**`). Specialist shells also point infrastructure CLIs at an
+  empty credential location, so the crew reaches infrastructure only through a
+  gateway-brokered identity.
 - **Privileged operations belong to the orchestrator.** Consolidating staged
   work into the workspace and discarding it are reserved to the orchestrator,
   the agent you talk to directly and the one you can see and control most.

@@ -756,8 +756,16 @@ export default Plugin.define({
       "VIRTUAL_ENV", "NO_COLOR", "CI",
       "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
     ])
-    const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string): string[] => {
-      const args: string[] = [`HOME=${home}`]
+    // Infrastructure CLIs read credentials from files under HOME, which
+    // inspection keeps; each of these documented locators points them at an
+    // empty path in the scratch instead, so the crew reaches infrastructure only
+    // through a gateway-brokered identity.
+    const CREDENTIAL_LOCATORS = [
+      "KUBECONFIG", "CLOUDSDK_CONFIG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+      "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "PULUMI_HOME", "HELM_REGISTRY_CONFIG",
+    ]
+    const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string, scratch: string): string[] => {
+      const args: string[] = [`HOME=${home}`, ...CREDENTIAL_LOCATORS.map((key) => `${key}=${join(scratch, "no-credentials")}`)]
       for (const [key, value] of Object.entries(source)) {
         if (typeof value !== "string") continue
         if (SAFE_ENV_KEYS.has(key) || key.startsWith("LC_")) args.push(`${key}=${value}`)
@@ -888,7 +896,7 @@ export default Plugin.define({
           const dir = await mkdtemp(join(tmpdir(), "takt-shell-"))
           admitted.wrapper = dir
           const wrapper = join(dir, "sh")
-          const envArgs = safeEnvArgs(process.env, plan.cwd === workspace ? (process.env.HOME ?? homedir()) : plan.scratch)
+          const envArgs = safeEnvArgs(process.env, plan.cwd === workspace ? (process.env.HOME ?? homedir()) : plan.scratch, plan.scratch)
           await writeFile(wrapper, [
             "#!/bin/sh",
             `cd ${shellQuote(plan.cwd)} || exit ${SHELL_NOT_ADMITTED}`,
