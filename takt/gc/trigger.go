@@ -22,6 +22,8 @@ import (
 
 // triggerPolicyYAML is the embedded policy, so cadence parameters ship with
 // the binary and execution paths read data instead of constants.
+//
+//go:embed trigger_policy.yaml
 var triggerPolicyYAML []byte
 
 // loadTriggerPolicy shares one parsed policy because the embedded content never changes at runtime.
