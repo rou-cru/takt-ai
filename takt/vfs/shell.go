@@ -513,8 +513,8 @@ var (
 	inPlaceFlags   = []string{"-i", "-w", "--write", "--fix", "--in-place"}
 	privilegeWords = []string{"sudo", "doas", "su"}
 	hostWideWords  = []string{"systemctl", "launchctl", "crontab", "brew", "apt", "apt-get", "dnf", "yum", "pacman", "mkfs", "shutdown", "reboot"}
-	toolchainWords = []string{"npm", "pnpm", "yarn", "bun", "pip", "pip3", "gem", "cargo", "go", "docker", "kubectl", "helm", "git", "gh"}
-	globalWords    = []string{"install", "uninstall", "publish", "push", "apply", "login", "config"}
+	toolchainWords = []string{"npm", "pnpm", "yarn", "bun", "pip", "pip3", "gem", "cargo", "go", "docker", "git", "gh"}
+	globalWords    = []string{"install", "uninstall", "publish", "push", "login", "config"}
 	// discardedWrites write no file the VFS would have to capture.
 	discardedWrites = []string{"2>&1", "1>&2", "2>/dev/null", "2> /dev/null", ">/dev/null", "> /dev/null", ">>/dev/null", ">> /dev/null"}
 )

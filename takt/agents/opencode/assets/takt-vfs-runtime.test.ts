@@ -1850,6 +1850,9 @@ describe("shell admission", () => {
       const wrapper = readFileSync(String(created.shell), "utf8")
       expect(wrapper).toContain("exec env -i ")
       expect(wrapper).not.toContain("'HOME=/private/tmp/scratch'")
+      for (const key of ["KUBECONFIG", "CLOUDSDK_CONFIG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "PULUMI_HOME", "HELM_REGISTRY_CONFIG"]) {
+        expect(wrapper).toContain(`'${key}=/private/tmp/scratch/no-credentials'`)
+      }
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(vfs.requests("vfs", "shell-complete")).toEqual([{ ipc_version: IPC_VERSION, session_id: "root", caller_session: "dispatch", caller_agent: "dev", call_id: prepare.call_id }])
     } finally { await vfs.stop() }
@@ -2127,11 +2130,13 @@ describe("shell admission", () => {
       ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
       GH_TOKEN: process.env.GH_TOKEN,
+      KUBECONFIG: process.env.KUBECONFIG,
     }
     process.env.OPENCODE_PASSWORD = "pw-secret-value"
     process.env.ANTHROPIC_API_KEY = "sk-ant-secret-value"
     process.env.OPENAI_API_KEY = "sk-openai-secret-value"
     process.env.GH_TOKEN = "ghp-secret-value"
+    process.env.KUBECONFIG = "/users/kubeconfig-secret-path"
     const vfs = await startVfs({
       sessions: unitSessions,
       respond: (call) => call.command === "shell-prepare" || call.command === "shell-continue"
@@ -2142,10 +2147,11 @@ describe("shell admission", () => {
       const created: HookEvent = { command: await admit(vfs, shellEvent({ input: { command: "env" } })) }
       await vfs.fire(vfs.shell, "create.before", created)
       const out = execFileSync(String(created.shell), [], { encoding: "utf8" })
-      for (const secret of ["OPENCODE_PASSWORD", "pw-secret-value", "ANTHROPIC_API_KEY", "sk-ant-secret-value", "OPENAI_API_KEY", "sk-openai-secret-value", "GH_TOKEN", "ghp-secret-value"]) {
+      for (const secret of ["OPENCODE_PASSWORD", "pw-secret-value", "ANTHROPIC_API_KEY", "sk-ant-secret-value", "OPENAI_API_KEY", "sk-openai-secret-value", "GH_TOKEN", "ghp-secret-value", "kubeconfig-secret-path"]) {
         expect(out).not.toContain(secret)
       }
       expect(out).toContain(`HOME=${scratch}`)
+      expect(out).toContain(`KUBECONFIG=${join(scratch, "no-credentials")}`)
       expect(out).toContain(`TMPDIR=${scratch}`)
       expect(out).toContain("PATH=")
       // The supervisor records the status only once the command's group is gone.
