@@ -10,6 +10,9 @@ minimumReleaseAgeExclude:
 overrides:
   "glob@10.5.0 || 13.0.5": 14.0.7
   "minimatch@9.0.9 || 10.2.5 || 11.0.8": 11.0.9
+  "cross-spawn@7.0.6": 7.1.0
+  "tar@7.5.24": 8.1.0
+  "ws@8.22.1": 8.23.1
   # These consumers require their own peer versions, not the workspace tools.
   "@opencode/client@2.4.3>effect": npm:effect@4.1.0
   "bun-ffi-structs@0.3.1>typescript": npm:typescript@5.9.3

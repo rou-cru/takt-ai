@@ -3,3 +3,4 @@ minimumReleaseAgeExclude:
 overrides:
   "test-exclude>glob": 14.0.7
   "test-exclude>minimatch": 11.0.9
+  "cross-spawn@7.0.6": 7.1.0
