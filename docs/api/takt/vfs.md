@@ -284,7 +284,7 @@ var ErrWorkspaceBusy = errors.New("workspace busy")
 func BuildSafeEnv(baseEnv []string, home, scratch string) []string
 ```
 
-BuildSafeEnv returns a scrubbed environment containing only allowlisted host variables, HOME/TMPDIR isolation, GIT\_OPTIONAL\_LOCKS=0 for read\-only .git, and credential locators redirected into scratch/no\-credentials \(PR\-HAR\-10\).
+BuildSafeEnv returns a scrubbed environment containing only allowlisted host variables, HOME/TMPDIR isolation, GIT\_OPTIONAL\_LOCKS=0 for read\-only .git, git host\-config/prompt isolation, credential\-free proxies, and credential locators redirected into scratch/no\-credentials \(PR\-HAR\-10\).
 
 <a name="ExecShell"></a>
 ## func ExecShell
@@ -1325,6 +1325,7 @@ type SandboxPolicy struct {
     ConfirmPath   string   `json:"confirm_path"`
     HomeDir       string   `json:"home_dir"`
     Cwd           string   `json:"cwd"`
+    ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
     CacheDirs     []string `json:"cache_dirs,omitempty"`
     DenyReadPaths []string `json:"deny_read_paths,omitempty"`
     Env           []string `json:"env"`
