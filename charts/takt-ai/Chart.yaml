@@ -6,7 +6,7 @@ type: application
 # pulls a published image; releases package the chart with --version and
 # --app-version, and the chart version stays the 0.0.0-dev placeholder here.
 version: 0.0.0-dev
-appVersion: "0.1.0"
+appVersion: "0.1.2"
 home: https://github.com/rou-cru/takt-ai
 sources:
   - https://github.com/rou-cru/takt-ai
