@@ -51,20 +51,33 @@ which uses them on the crew's behalf.
 {{- if and (or .Values.gateway.env .Values.gateway.envFrom) (not (or .Values.gateway.config .Values.gateway.providers)) -}}
 {{- fail "gateway.env/gateway.envFrom require gateway.config or gateway.providers to render the gateway sidecar" -}}
 {{- end -}}
+{{- $gatewayEnvNames := list -}}
 {{- range .Values.gateway.env -}}
-{{- if has (toString .name) (list "ADMIN_ADDR" "READINESS_ADDR") -}}
+{{- $name := toString .name -}}
+{{- if has $name (list "ADMIN_ADDR" "READINESS_ADDR") -}}
 {{- fail (printf "gateway.env %s is not allowed: the chart sets it on the gateway sidecar" .name) -}}
 {{- end -}}
+{{- $gatewayEnvNames = append $gatewayEnvNames $name -}}
 {{- end -}}
 {{- $crewEnvNames := list -}}
 {{- range .Values.server.env -}}{{- $crewEnvNames = append $crewEnvNames (toString .name) -}}{{- end -}}
 {{- range .Values.runtime.env -}}{{- $crewEnvNames = append $crewEnvNames (toString .name) -}}{{- end -}}
+{{- $credSources := dict -}}
 {{- range .Values.gateway.providers -}}
 {{- $providerName := toString (default "" .name) -}}
 {{- with .credential -}}
-{{- if has (toString .env) (list "ADMIN_ADDR" "READINESS_ADDR") -}}
+{{- $credEnv := toString .env -}}
+{{- if has $credEnv (list "ADMIN_ADDR" "READINESS_ADDR") -}}
 {{- fail (printf "gateway.providers[%s].credential.env %s is not allowed: the chart sets it on the gateway sidecar" $providerName .env) -}}
 {{- end -}}
+{{- if has $credEnv $gatewayEnvNames -}}
+{{- fail (printf "gateway.providers[%s].credential.env %s collides with a gateway.env name" $providerName $credEnv) -}}
+{{- end -}}
+{{- $credSource := printf "%s\x00%s" (toString .secretName) (toString .key) -}}
+{{- if and (hasKey $credSources $credEnv) (ne (get $credSources $credEnv) $credSource) -}}
+{{- fail (printf "gateway.providers[%s].credential.env %s conflicts with another provider's credential source" $providerName $credEnv) -}}
+{{- end -}}
+{{- $_ := set $credSources $credEnv $credSource -}}
 {{- end -}}
 {{- range .clientEnv -}}
 {{- if has (toString .) $crewEnvNames -}}

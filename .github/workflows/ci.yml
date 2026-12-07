@@ -359,6 +359,42 @@ jobs:
             --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
             --set gateway.providers[0].upstream=api.example.com:443 \
             --set gateway.providers[0].clientEnv[0]=SHARED
+          # credential.env must not conflict across providers or collide with gateway.env.
+          expect_fail 'conflicts with another provider' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s1 --set gateway.providers[0].credential.key=k1 \
+            --set gateway.providers[0].credential.env=API_KEY \
+            --set gateway.providers[1].name=p2 --set gateway.providers[1].port=15003 \
+            --set gateway.providers[1].upstream=b.example.com:443 \
+            --set gateway.providers[1].credential.secretName=s2 --set gateway.providers[1].credential.key=k2 \
+            --set gateway.providers[1].credential.env=API_KEY
+          expect_fail 'collides with a gateway.env name' \
+            --set gateway.env[0].name=API_KEY --set gateway.env[0].value=v \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s1 --set gateway.providers[0].credential.key=k1 \
+            --set gateway.providers[0].credential.env=API_KEY
+          # Reusing the same credential source across providers is allowed and emits one env entry.
+          shared_cred_count=$(helm template takt-ai charts/takt-ai "${args[@]}" \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s1 --set gateway.providers[0].credential.key=k1 \
+            --set gateway.providers[0].credential.env=SHARED_KEY \
+            --set gateway.providers[1].name=p2 --set gateway.providers[1].port=15003 \
+            --set gateway.providers[1].upstream=b.example.com:443 \
+            --set gateway.providers[1].credential.secretName=s1 --set gateway.providers[1].credential.key=k1 \
+            --set gateway.providers[1].credential.env=SHARED_KEY \
+            | grep -cF 'name: "SHARED_KEY"')
+          [ "$shared_cred_count" = "1" ] \
+            || { echo "::error::shared provider credential.env emitted ${shared_cred_count} entries, expected 1" >&2; exit 1; }
+          # Supported schema overrides remain valid.
+          helm template takt-ai charts/takt-ai "${args[@]}" \
+            --set containerSecurityContext.readOnlyRootFilesystem=true \
+            --set externalSecret.enabled=true \
+            --set externalSecret.secretStoreRef.name=store \
+            --set externalSecret.target.creationPolicy=Orphan \
+            --set externalSecret.target.deletionPolicy=Merge >/dev/null
           # credential and auth are mutually exclusive.
           expect_fail 'credential' \
             --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
@@ -389,6 +425,13 @@ jobs:
           done
           grep -Fq 'eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/takt-ai-gateway' "$RUNNER_TEMP/rendered/identity-eks-irsa.yaml" \
             || { echo "::error::identity-eks-irsa render does not annotate the ServiceAccount" >&2; exit 1; }
+          irsa_sum_a=$(grep -F 'checksum/gateway-identity:' "$RUNNER_TEMP/rendered/identity-eks-irsa.yaml" || true)
+          irsa_sum_b=$(helm template takt-ai charts/takt-ai --namespace takt-workspace \
+            -f development/testing/chart/matrix/identity-eks-irsa.yaml \
+            --set gateway.identity.eks.roleArn=arn:aws:iam::123456789012:role/other-role \
+            | grep -F 'checksum/gateway-identity:' || true)
+          [ -n "$irsa_sum_a" ] && [ -n "$irsa_sum_b" ] && [ "$irsa_sum_a" != "$irsa_sum_b" ] \
+            || { echo "::error::checksum/gateway-identity did not change when eks.roleArn changed" >&2; exit 1; }
           for token_case in identity-gke identity-oidc; do
             mounts=$(awk '/^        - name: /{c=$3} /^            - name: identity-token$/{print c}' "$RUNNER_TEMP/rendered/${token_case}.yaml" | sort -u)
             [ "$mounts" = "gateway" ] \

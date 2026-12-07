@@ -257,9 +257,12 @@ func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next
 	for _, path := range owned {
 		if !slices.Contains(scope, path) {
 			delete(d.bases, path)
+			delete(d.pendingBases, path)
 		}
 	}
-	maps.Copy(d.bases, bases)
+	for path, current := range bases {
+		d.reanchorBase(path, current)
+	}
 	d.verdicts = nil
 	return key, nil
 }

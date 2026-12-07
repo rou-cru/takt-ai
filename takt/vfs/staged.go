@@ -59,6 +59,7 @@ func (f *FS) rollbackLocked(key AgentID) {
 		}
 		d.files = map[string][]byte{}
 		d.bases = map[string]baseFile{}
+		d.pendingBases = nil
 		d.verdicts = nil
 		d.revision++
 	}

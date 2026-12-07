@@ -59,7 +59,7 @@ func (f *FS) repairEvidenceLocked(manifest *recoveryManifest, cycle *cycleSnapsh
 	for _, key := range authors {
 		e.Bindings[key] = f.bindings[key]
 		if d := f.staged[key]; d != nil {
-			e.Deltas[key] = storedDelta{Files: d.files, Bases: d.bases, Verdicts: d.verdicts, Revision: d.revision}
+			e.Deltas[key] = storedDelta{Files: d.files, Bases: d.bases, PendingBases: d.pendingBases, Verdicts: d.verdicts, Revision: d.revision}
 		}
 	}
 	// The author may continue staged work after a manifest is closed. Archived

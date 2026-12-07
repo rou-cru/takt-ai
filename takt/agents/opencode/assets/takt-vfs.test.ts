@@ -181,12 +181,14 @@ describe("plugin setup", () => {
       await invokeHook(shellHooks, "create.before", 0, directShell)
       expect(directShell.command).toBe("echo direct")
       // RESULT_AGENTS is untemplated here, so this placeholder self-matches via .includes().
-      const resultAgentShell = { command: "echo result-agent" }
-      const resultAgentShellCall = { tool: "shell", input: { command: resultAgentShell.command }, sessionID: "dispatch", agent: "__TAKT_RESULT_AGENTS__" }
+      const resultAgentShell: { command: string; shell?: string } = { command: "echo result-agent" }
+      const resultAgentShellCall = { tool: "shell", input: { command: resultAgentShell.command }, sessionID: "dispatch", id: "ra-1", agent: "__TAKT_RESULT_AGENTS__" }
       await invokeHook(toolHooks, "execute.before", 1, resultAgentShellCall)
       resultAgentShell.command = String(resultAgentShellCall.input.command)
       await invokeHook(shellHooks, "create.before", 0, resultAgentShell)
       expect(resultAgentShell.command).toBe("echo result-agent")
+      expect(typeof resultAgentShell.shell).toBe("string")
+      await invokeHook(toolHooks, "execute.after", 2, { tool: "shell", sessionID: "dispatch", id: "ra-1" })
       const rejectedPermission: { action: string; effect: string; sessionID: string; agent: string; message?: string } = {
         action: "shell", effect: "allow", sessionID: "dispatch", agent: "dev",
       }

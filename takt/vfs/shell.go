@@ -213,9 +213,6 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string) (ShellPlan,
 	// via quoted inline scripts (`sh -c`, `eval`, `$(...)`); non-executing
 	// quoted data such as grep patterns stays allowed.
 	mutates := mutatesWorkspace(command)
-	if len(scope) == 0 {
-		mutates = mutatesUnscoped(command)
-	}
 	namesScope := f.namesScope(command, scope)
 	readOnlyGit := !mutates && isReadOnlyGitCommand(command)
 	outbox := mutates && !namesScope && f.outboxOnlyMutation(command)
@@ -546,27 +543,22 @@ func (f *FS) classify(key AgentID, command string, mutates, captured, scoped boo
 }
 
 // mutatesWorkspace decides whether a command writes files, which is what
-// makes its effects capturable; a redirection to a file, a mutating word, or
-// an in-place flag counts.
+// makes its effects capturable; a redirection to a file, an executable in
+// mutatingWords, or an in-place tool with an in-place flag counts, including
+// inside quoted command substitutions, shell -c scripts, eval, and find -exec.
 func mutatesWorkspace(command string) bool {
-	words := shellWords(command)
-	return capturableRedirect(command) || containsAny(words, mutatingWords) ||
-		(containsAny(words, inPlaceWords) && containsAny(words, inPlaceFlags))
+	return commandMutatesDepth(command, 0)
 }
 
-func mutatesUnscoped(command string) bool {
-	return mutatesUnscopedDepth(command, 0)
-}
-
-func mutatesUnscopedDepth(command string, depth int) bool {
+func commandMutatesDepth(command string, depth int) bool {
 	if depth > maxShellParseDepth {
 		return true
 	}
-	if mutatesWorkspace(unquoted(command)) {
+	if capturableRedirect(unquoted(command)) {
 		return true
 	}
 	for _, sub := range doubleQuotedSubstitutions(command) {
-		if mutatesUnscopedDepth(sub, depth+1) {
+		if commandMutatesDepth(sub, depth+1) {
 			return true
 		}
 	}
@@ -589,10 +581,10 @@ func executedMutation(words []string, depth int) bool {
 	name := filepath.Base(words[0])
 	switch {
 	case name == "eval":
-		return mutatesUnscopedDepth(strings.Join(words[1:], " "), depth+1)
+		return commandMutatesDepth(strings.Join(words[1:], " "), depth+1)
 	case slices.Contains(gitShells, name):
 		if script := shellScript(words[1:]); script != "" {
-			return mutatesUnscopedDepth(script, depth+1)
+			return commandMutatesDepth(script, depth+1)
 		}
 	case slices.Contains(mutatingWords, name):
 		return true
@@ -752,7 +744,7 @@ func (f *FS) outboxOnlyMutation(command string) bool {
 	}
 	hasOutboxWrite := false
 	for _, seg := range segments {
-		if !mutatesWorkspace(seg) && !mutatesUnscoped(seg) {
+		if !mutatesWorkspace(seg) {
 			continue
 		}
 		targets, ok := redirectTargets(seg)
@@ -1172,33 +1164,110 @@ func commandTargetsMatch(command, rootDir string, depth int, match func([]string
 		}
 	}
 	for _, words := range shellCommands(stripDiscardedWrites(command)) {
-		unwrapped := unwrapCommand(words)
-		if len(unwrapped) == 0 {
-			continue
-		}
-		name := filepath.Base(unwrapped[0])
-		switch {
-		case name == "eval":
-			if commandTargetsMatch(strings.Join(unwrapped[1:], " "), rootDir, depth+1, match) {
-				return true
-			}
-		case slices.Contains(gitShells, name):
-			if script := shellScript(unwrapped[1:]); script != "" && commandTargetsMatch(script, rootDir, depth+1, match) {
-				return true
-			}
-		default:
-			targets := unwrapped[1:]
-			if name == "cp" || name == "install" {
-				if fileTargets, dirTargets, ok := outboxMutatingOperands(name, unwrapped[1:]); ok {
-					targets = append(fileTargets, dirTargets...)
-				}
-			}
-			if match(targets, rootDir) {
-				return true
-			}
+		if commandWordsTargetsMatch(words, rootDir, depth, match) {
+			return true
 		}
 	}
 	return false
+}
+
+func commandWordsTargetsMatch(words []string, rootDir string, depth int, match func([]string, string) bool) bool {
+	if depth > maxShellParseDepth {
+		return true
+	}
+	unwrapped := unwrapCommand(words)
+	if len(unwrapped) == 0 {
+		return false
+	}
+	name := filepath.Base(unwrapped[0])
+	switch {
+	case name == "eval":
+		return commandTargetsMatch(strings.Join(unwrapped[1:], " "), rootDir, depth+1, match)
+	case slices.Contains(gitShells, name):
+		if script := shellScript(unwrapped[1:]); script != "" {
+			return commandTargetsMatch(script, rootDir, depth+1, match)
+		}
+		return false
+	}
+	if match(mutatingTargets(name, unwrapped[1:]), rootDir) {
+		return true
+	}
+	for i, word := range unwrapped {
+		if (word == "-exec" || word == "-execdir" || word == "-ok") && commandWordsTargetsMatch(unwrapped[i+1:], rootDir, depth+1, match) {
+			return true
+		}
+	}
+	return false
+}
+
+// mutatingTargets extracts the write-destination operands of a command so read
+// operands (such as `cat /workspace/a.txt > b.txt` or `dd if=/workspace/a of=b`)
+// do not trigger write-destination guards, while `of=` and `cd`/`pushd` are checked.
+func mutatingTargets(name string, args []string) []string {
+	switch name {
+	case "cd", "pushd":
+		return args
+	case "dd":
+		var out []string
+		for _, arg := range args {
+			if dest, ok := strings.CutPrefix(arg, "of="); ok && dest != "" {
+				out = append(out, dest)
+			}
+		}
+		return out
+	case "cp", "install":
+		if fileTargets, dirTargets, ok := outboxMutatingOperands(name, args); ok {
+			return append(fileTargets, dirTargets...)
+		}
+		return args
+	case "ln":
+		return lnTargets(args)
+	default:
+		if slices.Contains(mutatingWords, name) || (slices.Contains(inPlaceWords, name) && containsAny(args, inPlaceFlags)) {
+			return args
+		}
+		return nil
+	}
+}
+
+func lnTargets(args []string) []string {
+	var operands []string
+	var targetDir string
+	endFlags := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !endFlags && arg == "--" {
+			endFlags = true
+			continue
+		}
+		if !endFlags && strings.HasPrefix(arg, "-") && arg != "-" {
+			switch {
+			case arg == "-t" || arg == "-S":
+				if i+1 >= len(args) {
+					return args
+				}
+				if arg == "-t" {
+					targetDir = args[i+1]
+				}
+				i++
+			case strings.HasPrefix(arg, "--target-directory="):
+				targetDir = strings.TrimPrefix(arg, "--target-directory=")
+			case strings.HasPrefix(arg, "--suffix="):
+			case slices.Contains([]string{"-b", "-d", "-F", "-f", "-i", "-L", "-n", "-P", "-r", "-s", "-T", "-v", "--backup", "--directory", "--force", "--interactive", "--logical", "--no-dereference", "--physical", "--relative", "--symbolic", "--no-target-directory", "--verbose"}, arg):
+			default:
+				return args
+			}
+			continue
+		}
+		operands = append(operands, arg)
+	}
+	if targetDir != "" {
+		return []string{targetDir}
+	}
+	if len(operands) >= 2 {
+		return []string{operands[len(operands)-1]}
+	}
+	return nil
 }
 
 func isReadOnlyGitCommand(command string) bool {

@@ -55,7 +55,7 @@ func (f *FS) handOverLocked(identity Identity, key AgentID, scope, added []strin
 			continue
 		}
 		transferStagedLocked(from, to, path)
-		to.bases[path] = transferredBases[path]
+		to.reanchorBase(path, transferredBases[path])
 		f.owners[path] = next
 	}
 	return next, nil
@@ -76,5 +76,12 @@ func transferStagedLocked(from, to *agentDelta, path string) {
 	if base, captured := from.bases[path]; captured {
 		to.bases[path] = base
 		delete(from.bases, path)
+	}
+	if pending, ok := from.pendingBases[path]; ok {
+		if to.pendingBases == nil {
+			to.pendingBases = make(map[string]baseFile)
+		}
+		to.pendingBases[path] = pending
+		delete(from.pendingBases, path)
 	}
 }

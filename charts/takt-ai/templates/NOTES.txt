@@ -5,8 +5,11 @@ TLS terminates at your Gateway layer; the chart serves plain HTTP on its Service
 If HTTPRoute is enabled, verify its Accepted/ResolvedRefs conditions in the target Gateway controller.
 The release PVC is removed on uninstall unless persistence.retain is set; PV data behavior follows its StorageClass reclaim policy.
 
-Standard commands, runnable from any directory:
-  kubectl apply -f deploy/workspace/namespace.yaml   # once, from your checkout
+Namespace setup (once, before installing):
+  kubectl apply -f deploy/workspace/namespace.yaml   # from the repository checkout root; creates takt-workspaces
+  # If deploying to another namespace ({{ .Release.Namespace }}), create that namespace instead.
+
+Standard Helm commands, runnable from any directory:
   helm install <release> oci://ghcr.io/rou-cru/charts/takt-ai --namespace {{ .Release.Namespace }}
   helm upgrade <release> oci://ghcr.io/rou-cru/charts/takt-ai --namespace {{ .Release.Namespace }} -f <your-values-file>.yaml
   helm uninstall <release> --namespace {{ .Release.Namespace }}

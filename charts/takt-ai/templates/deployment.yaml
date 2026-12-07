@@ -34,6 +34,10 @@ spec:
         {{- if eq $identityMode "eks" }}
         # IRSA and Pod Identity reach the gateway only.
         eks.amazonaws.com/skip-containers: "opencode,clone-workspace"
+        {{- if .Values.gateway.identity.eks.roleArn }}
+        # A changed IRSA role ARN restarts the pod so the webhook injects the new role.
+        checksum/gateway-identity: {{ .Values.gateway.identity.eks.roleArn | sha256sum }}
+        {{- end }}
         {{- end }}
         {{- if or .Values.gateway.config .Values.gateway.providers }}
         # A changed gateway configuration restarts the pod, which loads it.
@@ -267,13 +271,18 @@ spec:
               value: "off"
             - name: READINESS_ADDR
               value: {{ printf "0.0.0.0:%s" (include "takt-ai.gatewayReadinessPort" .) | quote }}
+            {{- $emittedCredEnvs := list }}
             {{- range .Values.gateway.providers }}
             {{- with .credential }}
+            {{- $credEnv := toString .env }}
+            {{- if not (has $credEnv $emittedCredEnvs) }}
+            {{- $emittedCredEnvs = append $emittedCredEnvs $credEnv }}
             - name: {{ .env | quote }}
               valueFrom:
                 secretKeyRef:
                   name: {{ .secretName | quote }}
                   key: {{ .key | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if eq $identityMode "gke" }}

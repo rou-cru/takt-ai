@@ -75,7 +75,7 @@ gateway:
   #         container in the pod.
   #   oidc: a ServiceAccount token projected into the gateway with the given
   #         audience, for any OIDC relying party (Vault, SPIFFE, on-prem STS).
-  #         Reference it as key: {file: /var/run/secrets/takt-ai/identity/token}.
+  #         Reference it as key: {value: {file: /var/run/secrets/takt-ai/identity/token}}.
   identity:
     mode: none
     eks:

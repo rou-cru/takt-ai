@@ -216,4 +216,19 @@ func TestPrepareDelegationVerifierInvariantMismatchExplainsEmptyInputs(t *testin
 	if err := f.PrepareDelegation(verifier, []vfs.AgentID{a1, a2}, false, admit); err != nil {
 		t.Fatalf("PrepareDelegation(empty invariants) = %v; want nil", err)
 	}
+
+	// Same-agent rejection takes precedence over invariant mismatches: empty
+	// dispatch_inputs cannot make the author verify its own work.
+	sameAgent := vfs.Identity{
+		SessionID: testSession, WorkUnitID: "self-verify", AttemptID: "1",
+		AgentID: "dev", Specialist: "verify",
+		Invariants: vfs.InvariantSet{"inv-other"},
+	}
+	err = f.PrepareDelegation(sameAgent, []vfs.AgentID{a1}, false, admit)
+	if !errors.Is(err, vfs.ErrIdentity) {
+		t.Fatalf("PrepareDelegation(same agent) = %v; want ErrIdentity", err)
+	}
+	if !strings.Contains(err.Error(), "claim_assign") || strings.Contains(err.Error(), "declare empty dispatch_inputs") {
+		t.Fatalf("PrepareDelegation(same agent) = %v; want claim_assign guidance without empty dispatch_inputs", err)
+	}
 }

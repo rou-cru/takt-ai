@@ -2166,6 +2166,64 @@ describe("shell admission", () => {
     }
   })
 
+  test("result-agent direct shell scrubs credentials and redirects credential locators while orchestrator stays native", async () => {
+    const prevEnv = {
+      OPENCODE_PASSWORD: process.env.OPENCODE_PASSWORD,
+      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
+      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+      GH_TOKEN: process.env.GH_TOKEN,
+      KUBECONFIG: process.env.KUBECONFIG,
+      HELM_REGISTRY_CONFIG: process.env.HELM_REGISTRY_CONFIG,
+      HELM_REPOSITORY_CONFIG: process.env.HELM_REPOSITORY_CONFIG,
+    }
+    process.env.OPENCODE_PASSWORD = "pw-secret-value"
+    process.env.ANTHROPIC_API_KEY = "sk-ant-secret-value"
+    process.env.OPENAI_API_KEY = "sk-openai-secret-value"
+    process.env.GH_TOKEN = "ghp-secret-value"
+    process.env.KUBECONFIG = "/users/kubeconfig-secret-path"
+    process.env.HELM_REGISTRY_CONFIG = "/users/helm-registry-secret.json"
+    process.env.HELM_REPOSITORY_CONFIG = "/users/helm-repos-secret.yaml"
+    const vfs = await startVfs({ sessions: unitSessions })
+    try {
+      const resultCall = shellEvent({ agent: RESULT_AGENT, id: "ra-env", input: { command: "env" } })
+      const created: HookEvent = { command: await admit(vfs, resultCall) }
+      await vfs.fire(vfs.shell, "create.before", created)
+      expect(created.command).toBe("env")
+      expect(typeof created.shell).toBe("string")
+      const wrapperDir = dirname(String(created.shell))
+      const out = execFileSync(String(created.shell), [], { encoding: "utf8" })
+      for (const secret of [
+        "OPENCODE_PASSWORD", "pw-secret-value",
+        "ANTHROPIC_API_KEY", "sk-ant-secret-value",
+        "OPENAI_API_KEY", "sk-openai-secret-value",
+        "GH_TOKEN", "ghp-secret-value",
+        "kubeconfig-secret-path", "helm-registry-secret.json", "helm-repos-secret.yaml",
+      ]) {
+        expect(out).not.toContain(secret)
+      }
+      for (const locator of [
+        "KUBECONFIG", "CLOUDSDK_CONFIG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+        "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "PULUMI_HOME", "HELM_REGISTRY_CONFIG", "HELM_REPOSITORY_CONFIG",
+      ]) {
+        expect(out).toContain(`${locator}=${join(wrapperDir, "no-credentials")}`)
+      }
+      expect(out).toContain("PATH=")
+      await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-env" })
+      expect(existsSync(wrapperDir)).toBe(false)
+
+      const orchCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: ORCHESTRATOR, sessionID: "root", id: "orch-env", input: { command: "echo direct" } })) }
+      await vfs.fire(vfs.shell, "create.before", orchCreated)
+      expect(orchCreated.command).toBe("echo direct")
+      expect(orchCreated.shell).toBeUndefined()
+    } finally {
+      await vfs.stop()
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
 })
 
 describe("delegated VFS context", () => {

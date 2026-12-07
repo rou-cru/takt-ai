@@ -299,6 +299,9 @@ func TestShellDecisions(t *testing.T) {
 		{"sensitive input redirect denied for unbound", unbound, "cat <.env", vfs.ShellDeny},
 		{"sensitive home aws credentials denied", verifier, "head ~/.aws/credentials", vfs.ShellDeny},
 		{"sensitive home kubeconfig denied", scoped, "kubectl --kubeconfig ~/.kube/config get pods", vfs.ShellDeny},
+		{"sensitive home helm repositories denied", scoped, "cat ~/.config/helm/repositories.yaml", vfs.ShellDeny},
+		{"sensitive macOS helm repositories denied", verifier, "cat ~/Library/Preferences/helm/repositories.yaml", vfs.ShellDeny},
+		{"sensitive macOS helm registry denied", scoped, "cat ~/Library/Preferences/helm/registry/config.json", vfs.ShellDeny},
 		{"sensitive home gcloud credentials denied", verifier, "cat ~/.config/gcloud/application_default_credentials.json", vfs.ShellDeny},
 		{"cluster apply runs on the crew's brokered identity", scoped, "kubectl apply -f k.yaml", vfs.ShellAllow},
 		{"sensitive home ssh key denied", scoped, "cat ~/.ssh/id_rsa", vfs.ShellDeny},
@@ -937,6 +940,8 @@ func TestPrepareShellDeniesAbsoluteWorkspaceMutations(t *testing.T) {
 		"echo leaked > " + filepath.Join(root, "a.go"),
 		"cp \"$TMPDIR/src\" " + filepath.Join(root, "a.go"),
 		"cd " + root + " && echo leaked > a.go",
+		"dd if=a.go of=" + filepath.Join(root, "other.go"),
+		"cat " + filepath.Join(root, "context.txt") + " > " + filepath.Join(root, "a.go"),
 	} {
 		plan, err := f.PrepareShell(c, "abs-mut-"+string(rune('0'+i)), cmd)
 		if err != nil {
@@ -953,9 +958,32 @@ func TestPrepareShellDeniesAbsoluteWorkspaceMutations(t *testing.T) {
 		t.Fatalf("PrepareShell(relative) = %+v, %v; want ShellAllow in projection", relPlan, err)
 	}
 
-	// Read-only command naming an absolute workspace path stays allowed.
-	readPlan, err := f.PrepareShell(c, "abs-read", "cat "+filepath.Join(root, "a.go"))
-	if err != nil || readPlan.Decision != vfs.ShellAllow {
-		t.Fatalf("PrepareShell(abs-read) = %+v, %v; want ShellAllow", readPlan, err)
+	// Read operands pointing at absolute workspace paths stay allowed even alongside relative writes.
+	for i, cmd := range []string{
+		"cat " + filepath.Join(root, "a.go"),
+		"cat " + filepath.Join(root, "context.txt") + " > a.go",
+		"dd if=" + filepath.Join(root, "context.txt") + " of=a.go",
+	} {
+		readPlan, err := f.PrepareShell(c, "abs-read-"+string(rune('0'+i)), cmd)
+		if err != nil || readPlan.Decision != vfs.ShellAllow {
+			t.Fatalf("PrepareShell(%q) = %+v, %v; want ShellAllow", cmd, readPlan, err)
+		}
+	}
+
+	// dd writing to an absolute path outside the workspace asks for approval.
+	ddOut, err := f.PrepareShell(c, "dd-outside", "dd if=a.go of=/tmp/other.go")
+	if err != nil || ddOut.Decision != vfs.ShellAsk {
+		t.Fatalf("PrepareShell(dd outside) = %+v, %v; want ShellAsk", ddOut, err)
+	}
+
+	// helm install runs in the workspace so local chart operands stay accessible,
+	// whereas the filesystem install command continues to run in projection.
+	helmPlan, err := f.PrepareShell(c, "helm-install", "helm install demo ./chart")
+	if err != nil || helmPlan.Decision != vfs.ShellAllow || helmPlan.Cwd != root {
+		t.Fatalf("PrepareShell(helm install) = %+v, %v; want ShellAllow in workspace %s", helmPlan, err, root)
+	}
+	fsInstallPlan, err := f.PrepareShell(c, "fs-install", "install -m 0755 src a.go")
+	if err != nil || fsInstallPlan.Decision != vfs.ShellAllow || fsInstallPlan.Cwd == root {
+		t.Fatalf("PrepareShell(install) = %+v, %v; want ShellAllow in projection", fsInstallPlan, err)
 	}
 }

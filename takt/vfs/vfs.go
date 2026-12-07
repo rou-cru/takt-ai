@@ -260,10 +260,41 @@ type agentDelta struct {
 	files    map[string][]byte
 	revision uint64
 	bases    map[string]baseFile
+	// pendingBases records the latest physical base observed during
+	// ReassignScope for already-staged paths. It replaces bases[path] only once
+	// the reassigned author actually re-stages path, so routine reassignments
+	// never silence ErrBaseChanged and overwrite external edits.
+	pendingBases map[string]baseFile
 	// verdicts holds each judge's attached verification result, keyed by the
 	// judge's agent instance; a judge's later verdict replaces only its own,
 	// whichever of its delegations attached it.
 	verdicts map[AgentID]*VerificationVerdict
+}
+
+// reanchorBase updates path's recorded physical base when reassigning or
+// handing over scope. Unstaged paths update bases immediately; staged paths keep
+// their original base until re-staged and hold current in pendingBases when it
+// drifted.
+func (d *agentDelta) reanchorBase(path string, current baseFile) {
+	if _, staged := d.files[path]; !staged {
+		d.bases[path] = current
+		delete(d.pendingBases, path)
+		return
+	}
+	original, hasBase := d.bases[path]
+	if !hasBase {
+		d.bases[path] = current
+		delete(d.pendingBases, path)
+		return
+	}
+	if !sameFile(original, current) {
+		if d.pendingBases == nil {
+			d.pendingBases = make(map[string]baseFile)
+		}
+		d.pendingBases[path] = current
+		return
+	}
+	delete(d.pendingBases, path)
 }
 
 // FS governs all in-flight agent work for one session.
@@ -387,6 +418,10 @@ func (f *FS) stageLocked(agent AgentID, path string, content []byte) error {
 		return err
 	}
 	d := f.ensureDelta(agent)
+	if pending, ok := d.pendingBases[rel]; ok {
+		d.bases[rel] = pending
+		delete(d.pendingBases, rel)
+	}
 	d.revision++
 	d.verdicts = nil
 

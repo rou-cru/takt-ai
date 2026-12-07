@@ -471,6 +471,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "readOnlyRootFilesystem": {
+          "type": "boolean"
+        },
         "runAsNonRoot": {
           "type": "boolean"
         },
@@ -499,6 +502,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "readOnlyRootFilesystem": {
+          "type": "boolean"
+        },
         "runAsNonRoot": {
           "type": "boolean"
         },
@@ -633,14 +639,17 @@
               "type": "string",
               "enum": [
                 "Owner",
-                "Merge"
+                "Orphan",
+                "Merge",
+                "None"
               ]
             },
             "deletionPolicy": {
               "type": "string",
               "enum": [
                 "Retain",
-                "Delete"
+                "Delete",
+                "Merge"
               ]
             }
           }

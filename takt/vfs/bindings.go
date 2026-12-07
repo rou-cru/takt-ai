@@ -16,6 +16,7 @@
 package vfs
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -285,6 +286,11 @@ func (f *FS) pendingGateLocked(identity Identity, authorKey AgentID) (AgentID, b
 	return "", false
 }
 
+// errVerifierInvariants marks a mismatch between the author's pinned invariants
+// and the verifier's declared set, so execution guidance distinguishes it from
+// ownership or same-agent rejections.
+var errVerifierInvariants = errors.New("verifier invariants mismatch")
+
 // validateVerifierAuthorLocked requires authorKey to name a writer in the
 // verifier's session issued the same invariant set, so a gate can never judge
 // work outside the contract it was given.
@@ -297,7 +303,7 @@ func (f *FS) validateVerifierAuthorLocked(verifier Identity, authorKey AgentID) 
 		return err
 	}
 	if author.InvariantsHash != verifier.InvariantsHash {
-		return fmt.Errorf("%w: verifier author_key %q is not judged against the same invariant set", ErrIdentity, authorKey)
+		return fmt.Errorf("%w: %w: verifier author_key %q is not judged against the same invariant set", ErrIdentity, errVerifierInvariants, authorKey)
 	}
 	return nil
 }

@@ -142,27 +142,32 @@ The sidecar and its ConfigMap render when `gateway.config` or `gateway.providers
 
 #### Provider quickstart
 
-`gateway.providers` turns one values block per provider into a loopback gateway, a route bound to the upstream, the backend authentication, the sidecar credential environment, and the crew's client base-URL environment. A provider with a static key:
+`gateway.providers` turns one values block per provider into a loopback gateway, a route bound to the upstream, the backend authentication, the sidecar credential environment, and optional client base-URL environment variables (`clientEnv` sets `http://127.0.0.1:<port>`). For OpenAI-compatible SDKs that expect a `/v1` base URL and a non-empty `OPENAI_API_KEY` client variable, set those non-secret values in `runtime.env` (the gateway replaces the `Authorization` header with the Secret):
 
 ```yaml
+runtime:
+  env:
+    - name: OPENAI_BASE_URL
+      value: http://127.0.0.1:15010/v1
+    - name: OPENAI_API_KEY
+      value: gateway-managed   # non-secret placeholder; the gateway injects the real key
 gateway:
   providers:
     - name: openai
       port: 15010
       upstream: api.openai.com:443
       tls: true
-      clientEnv: [OPENAI_BASE_URL]
       credential:
         secretName: workspace-provider-keys   # Secret in the release namespace; holds the key only
         key: openai-api-key
         env: OPENAI_API_KEY
 ```
 
-This renders a gateway `openai` bound to `127.0.0.1:15010` and one route `openai` forwarding to `api.openai.com:443` with `backendTLS: {}` and `backendAuth.key.value` `$OPENAI_API_KEY`. The gateway sidecar receives `OPENAI_API_KEY` from a `secretKeyRef`; the crew receives only `runtime.env` `OPENAI_BASE_URL=http://127.0.0.1:15010`, never the key. The Secret value never appears in values or rendered manifests.
+This renders a gateway `openai` bound to `127.0.0.1:15010` and one route `openai` forwarding to `api.openai.com:443` with `backendTLS: {}` and `backendAuth.key.value` `$OPENAI_API_KEY`. The gateway sidecar receives `OPENAI_API_KEY` from a `secretKeyRef`; the crew receives only the non-secret `runtime.env` entries (`OPENAI_BASE_URL=http://127.0.0.1:15010/v1` and placeholder `OPENAI_API_KEY=gateway-managed`), never the real key. Use `clientEnv` directly when the client expects a bare origin such as `AWS_ENDPOINT_URL_S3` below. The Secret value never appears in values or rendered manifests.
 
 Each provider needs a unique `name` (a DNS-1123 label) and `port` (1-65535, not the Service port, not `15021`, and not colliding with another provider or a raw `gateway.config` gateway), and an `upstream` of `host[:port]`. Add `tls: true` when the upstream speaks HTTPS.
 
-`credential` also accepts `header` (default `Authorization`) and `prefix` (default `Bearer `). For a bare `x-api-key` header, set `header: x-api-key` and `prefix: ""`. For a destination that authenticates with SigV4 instead of a static key, use a raw `auth` passthrough, which is mutually exclusive with `credential`:
+`credential` also accepts `header` (default `Authorization`) and `prefix` (default `"Bearer "`). For a bare `x-api-key` header, set `header: x-api-key` and `prefix: ""`. For a destination that authenticates with SigV4 instead of a static key, use a raw `auth` passthrough, which is mutually exclusive with `credential`:
 
 ```yaml
 gateway:
@@ -216,7 +221,7 @@ Point the client at the gateway with non-sensitive values in `runtime.env`, for 
 | `none` | No workload identity. | Nothing. |
 | `eks` | The pod annotation `eks.amazonaws.com/skip-containers: "opencode,clone-workspace"`, so the EKS Pod Identity webhook injects credentials into the gateway only. With `eks.roleArn` set, the chart also annotates the ServiceAccount it creates (IRSA). | IRSA: an IAM role whose trust policy admits the cluster's OIDC provider and `system:serviceaccount:<namespace>:<serviceaccount>`. Pod Identity: leave `roleArn` empty and create the association for the ServiceAccount. `roleArn` requires `serviceAccount.create`; with an existing ServiceAccount, use Pod Identity. |
 | `gke` | A ServiceAccount token projected into the gateway only, with audience `https://iam.googleapis.com/<workloadIdentityProvider>`, plus an `external_account` credential configuration that the gateway reads through `GOOGLE_APPLICATION_CREDENTIALS`. | A **dedicated** Workload Identity Federation pool and OIDC provider that trust the cluster issuer (`kubectl get --raw /.well-known/openid-configuration`). Grant IAM to that pool's principal, or to `gke.serviceAccountEmail`, which the gateway impersonates. Do not grant IAM to `PROJECT.svc.id.goog` principals: the GKE metadata server serves that identity to every container in the pod. |
-| `oidc` | A ServiceAccount token projected into the gateway only, at `/var/run/secrets/takt-ai/identity/token`, with the given `oidc.audience`. The kubelet rotates it. | A relying party that trusts the cluster issuer, such as Vault, a SPIFFE/OIDC verifier, or an on-prem STS. Reference the token in a route as `backendAuth: {key: {file: /var/run/secrets/takt-ai/identity/token}}`; the gateway reloads it when it rotates. |
+| `oidc` | A ServiceAccount token projected into the gateway only, at `/var/run/secrets/takt-ai/identity/token`, with the given `oidc.audience`. The kubelet rotates it. | A relying party that trusts the cluster issuer, such as Vault, a SPIFFE/OIDC verifier, or an on-prem STS. Reference the token in a route as `backendAuth: {key: {value: {file: /var/run/secrets/takt-ai/identity/token}}}`; the gateway reloads it when it rotates. |
 
 `expirationSeconds` sets the projected token's lifetime (default 3600, minimum 600). A direct cloud SDK inside the crew's container is not supported by this contract; it needs the owner decision recorded in ADR #221 on PR-HAR-10.
 

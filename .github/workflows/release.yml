@@ -380,9 +380,26 @@ jobs:
               commit -m "chore: publish takt-ai chart $TAG"
           git push origin HEAD:gh-pages
 
-      # Best effort: keep the source appVersion pinned to the release so a
-      # checkout install renders a published image. A failure here is
-      # reported but never fails the job.
+  # Best effort: keep the source appVersion pinned to the release only after
+  # both chart and image publication succeed, so a checkout install never
+  # selects an unpublished image.
+  chart-app-version:
+    needs: [version, chart, image-publish]
+    if: needs.version.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: source-tree
+          path: ${{ runner.temp }}
+      - name: Extract source tree
+        run: tar -xf "$RUNNER_TEMP/source-tree.tar" -C "$GITHUB_WORKSPACE"
+      - name: Configure git push credentials
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
       - name: Sync chart appVersion to the default branch
         continue-on-error: true
         env:
