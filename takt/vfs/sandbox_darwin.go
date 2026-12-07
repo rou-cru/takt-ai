@@ -1,0 +1,166 @@
+// Copyright (C) 2025 Takt AI Contributors
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//go:build darwin
+
+package vfs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const sandboxExecPath = "/usr/bin/sandbox-exec"
+
+func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if _, err := os.Stat(sandboxExecPath); err != nil {
+		return ShellNotAdmitted, fmt.Errorf("%w: %s: %w", ErrSandboxUnavailable, sandboxExecPath, err)
+	}
+	profile, err := buildSeatbeltProfile(p)
+	if err != nil {
+		return ShellNotAdmitted, err
+	}
+	profilePath := filepath.Join(filepath.Dir(p.ConfirmPath), "sandbox.sb")
+	if err := os.WriteFile(profilePath, []byte(profile), shellFileMode); err != nil {
+		return ShellNotAdmitted, err
+	}
+	defer func() { _ = os.Remove(profilePath) }()
+
+	// Wrap the bash shell under Seatbelt so bash itself and all descendants
+	// inherit the immutable kernel profile.
+	cmd := exec.CommandContext(ctx, sandboxExecPath, "-f", profilePath, "/bin/bash", "-c", p.Command)
+	cmd.Dir = p.Cwd
+	cmd.Env = p.Env
+	cmd.Stdin = stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	return superviseProcessGroup(ctx, cmd, p.ConfirmPath)
+}
+
+func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
+	canonWS, err := canonicalPathInRoot("", p.WorkspaceRoot)
+	if err != nil {
+		return "", err
+	}
+	canonScratch, err := canonicalPathInRoot("", p.ScratchDir)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("(version 1)\n(allow default)\n(deny file-write*)\n")
+	b.WriteString("(allow file-write*\n")
+	b.WriteString("  (literal \"/dev/null\")\n")
+	b.WriteString("  (literal \"/dev/zero\")\n")
+	b.WriteString("  (literal \"/dev/tty\")\n")
+	b.WriteString("  (literal \"/dev/dtracehelper\")\n")
+	b.WriteString("  (subpath \"/dev/fd\")\n")
+	fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canonScratch))
+	for _, cacheDir := range p.CacheDirs {
+		if canonCache, cerr := canonicalPathInRoot("", cacheDir); cerr == nil && canonCache != "" {
+			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canonCache))
+		}
+	}
+	var canonStage string
+	if p.Mode == SandboxModeStaged && p.StageDir != "" {
+		if canonStage, err = canonicalPathInRoot("", p.StageDir); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canonStage))
+	}
+	b.WriteString(")\n")
+
+	// Deny .git writes after all allows so both physical and staged .git symlinks stay read-only.
+	b.WriteString("(deny file-write*\n")
+	fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(filepath.Join(canonWS, ".git")))
+	if canonStage != "" {
+		fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(filepath.Join(canonStage, ".git")))
+	}
+	b.WriteString(")\n")
+
+	if len(p.DenyReadPaths) > 0 {
+		b.WriteString("(deny file-read*\n")
+		for _, raw := range p.DenyReadPaths {
+			canon, cerr := canonicalPathInRoot("", raw)
+			if cerr != nil {
+				canon = filepath.Clean(raw)
+			}
+			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canon))
+		}
+		b.WriteString(")\n")
+		b.WriteString("(deny file-write*\n")
+		for _, raw := range p.DenyReadPaths {
+			canon, cerr := canonicalPathInRoot("", raw)
+			if cerr != nil {
+				canon = filepath.Clean(raw)
+			}
+			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canon))
+		}
+		b.WriteString(")\n")
+	}
+	return b.String(), nil
+}
+
+func sbplQuote(s string) string {
+	escaped := strings.ReplaceAll(s, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `"` + escaped + `"`
+}
+
+func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) error {
+	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, copyAPFSOrFallback)
+}
+
+func copyAPFSOrFallback(src, dst string, mode fs.FileMode, modTime time.Time) error {
+	if err := unix.Clonefile(src, dst, 0); err == nil {
+		return nil
+	} else if !errors.Is(err, unix.EXDEV) && !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.EOPNOTSUPP) {
+		return err
+	}
+	return copyRegularFile(src, dst, mode, modTime)
+}
+
+func checkSandbox(_ string) SandboxHealth {
+	if _, err := os.Stat(sandboxExecPath); err != nil {
+		return SandboxHealth{
+			OK:      false,
+			Backend: "seatbelt",
+			Detail:  fmt.Sprintf("%s not available: %v", sandboxExecPath, err),
+			Remedy:  "macOS Seatbelt (/usr/bin/sandbox-exec) is required for specialist kernel confinement",
+		}
+	}
+	if err := runSmokeCheck(); err != nil {
+		return SandboxHealth{
+			OK:      false,
+			Backend: "seatbelt",
+			Detail:  fmt.Sprintf("Seatbelt smoke check failed: %v", err),
+			Remedy:  "Verify /usr/bin/sandbox-exec can enforce deny file-write* and deny file-read* profiles",
+		}
+	}
+	return SandboxHealth{
+		OK:      true,
+		Backend: "seatbelt",
+		Detail:  "Seatbelt (/usr/bin/sandbox-exec) active",
+	}
+}

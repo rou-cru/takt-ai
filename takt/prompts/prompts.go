@@ -67,6 +67,7 @@ var ValidOwners = []string{
 	"opencode/layout",
 	"cli/dispatch",
 	"memory/mcp",
+	"vfs/sandbox",
 	"plugin/takt-vfs",
 	"plugin/takt-memory",
 	"plugin/takt-dag",

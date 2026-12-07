@@ -66,7 +66,7 @@ export function toolInput<T extends ToolInput = ToolInput>(value: unknown): T {
   return value as T
 }
 
-type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; scratch?: string; capture?: boolean; cwd?: string; confirm?: string }
+type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; mode?: string; spec_path?: string; scratch?: string; capture?: boolean; cwd?: string; confirm?: string }
 // AdoptedGate is one gate the core adopted for the calling host session.
 type AdoptedGate = { key: string; author_key: string; scope: string[]; error?: string }
 type Repair = { kind: "manifest"; id: string; author: string; paths: string[]; state: string; preserve: boolean; reason: string }
@@ -129,12 +129,13 @@ export const isString = (value: unknown): value is string => typeof value === "s
 export const isBoolean = (value: unknown): value is boolean => typeof value === "boolean"
 export function parseVFSShell(value: unknown): VFSShellResponse | undefined {
   if (!isResponseObject(value) || (value.decision !== "allow" && value.decision !== "ask" && value.decision !== "deny") ||
-      !isString(value.reason) || !isOptional(value.cwd, isString) || !isOptional(value.scratch, isString) ||
+      !isString(value.reason) || !isOptional(value.mode, isString) || !isOptional(value.spec_path, isString) ||
+      !isOptional(value.cwd, isString) || !isOptional(value.scratch, isString) ||
       !isOptional(value.confirm, isString) || !isOptional(value.capture, isBoolean)) return undefined
-  const { decision, reason, cwd, scratch, confirm, capture } = value
-  return { decision, reason, ...(isString(cwd) ? { cwd } : {}),
-    ...(isString(scratch) ? { scratch } : {}), ...(isString(confirm) ? { confirm } : {}),
-    ...(isBoolean(capture) ? { capture } : {}) }
+  const { decision, reason, mode, spec_path, cwd, scratch, confirm, capture } = value
+  return { decision, reason, ...(isString(mode) ? { mode } : {}), ...(isString(spec_path) ? { spec_path } : {}),
+    ...(isString(cwd) ? { cwd } : {}), ...(isString(scratch) ? { scratch } : {}),
+    ...(isString(confirm) ? { confirm } : {}), ...(isBoolean(capture) ? { capture } : {}) }
 }
 export function responseObject(value: unknown, command: string): Record<string, unknown> {
   if (!isResponseObject(value)) throw new Error(`takt-ai ${command} returned a non-object response`)
@@ -297,40 +298,6 @@ const truthfulSubagentContent = (content: ToolContent): ToolContent =>
 // QUOTED_QUOTE closes a single-quoted shell word, emits a literal quote and reopens it.
 const QUOTED_QUOTE = String.raw`'\''`
 const shellQuote = (s: string) => `'${s.replaceAll("'", QUOTED_QUOTE)}'`
-
-// SHELL_ESCAPED_DESCENDANTS is the status a supervised command exits with when a
-// descendant outlived it: nothing confirms the projection is settled, so the
-// delta must stay unimported.
-export const SHELL_ESCAPED_DESCENDANTS = 121
-
-// DESCENDANT_SWEEPS bounds the wait for the process group to disappear, at one
-// tenth of a second each.
-const DESCENDANT_SWEEPS = 30
-
-// SUPERVISOR_SHELL interprets supervise's script. It must be bash: dash refuses
-// `set -m` without a terminal, and without job control the command would share
-// the supervisor's process group, so its descendants would survive the sweep.
-export const SUPERVISOR_SHELL = "/bin/bash"
-
-// supervise runs command with scratch as its temporary directory, in its own
-// process group so a cancellation reaches every descendant, and records the
-// status at confirmPath only once the group is gone. Without that record the
-// coordinator refuses to import the delta: a surviving process could still be
-// writing into the projection.
-export function supervise(command: string, scratch: string, confirmPath: string): string {
-  // Monitor mode is switched off again once the job exists: it is only needed to
-  // give the command its own process group, and leaving it on would print job
-  // notices into the command's own stderr.
-  return `set -m; {\nexport TMPDIR=${shellQuote(scratch)}\n${command}\n} & __takt_group=$!; set +m; ` +
-    `trap 'kill -TERM -$__takt_group 2>/dev/null' INT TERM HUP; ` +
-    `wait $__takt_group; __takt_status=$?; ` +
-    `kill -TERM -$__takt_group 2>/dev/null; __takt_sweep=0; ` +
-    `while kill -0 -$__takt_group 2>/dev/null; do ` +
-    `__takt_sweep=$((__takt_sweep+1)); ` +
-    `[ $__takt_sweep -gt ${DESCENDANT_SWEEPS} ] && exit ${SHELL_ESCAPED_DESCENDANTS}; ` +
-    `kill -KILL -$__takt_group 2>/dev/null; sleep 0.1; done; ` +
-    `printf %s "$__takt_status" > ${shellQuote(confirmPath)}; exit $__takt_status`
-}
 
 // SHELL_ACTIONS are the permission actions shell execution resolves under; the
 // command itself is the resource the rules and the approval match.
@@ -748,40 +715,14 @@ export default Plugin.define({
     // strips it and swaps the shell executable for a supervised one without
     // touching the command text; evaluate finds the call by its tool call id and
     // only applies the decision admission already took.
-    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; cwd: string; scratch: string; confirm: string; capture: boolean }
-    const SAFE_ENV_KEYS = new Set([
-      "PATH", "LANG", "TERM", "COLORTERM", "TZ", "USER", "LOGNAME", "SHELL",
-      "XDG_CACHE_HOME", "UV_CACHE_DIR", "UV_TOOL_BIN_DIR", "UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR",
-      "npm_config_cache", "GOMODCACHE", "GOCACHE", "GOPATH", "CARGO_HOME", "RUSTUP_HOME",
-      "VIRTUAL_ENV", "NO_COLOR", "CI",
-      "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-    ])
-    // Infrastructure CLIs read credentials from files under HOME, which
-    // inspection keeps; each of these documented locators points them at an
-    // empty path in the scratch instead, so the crew reaches infrastructure only
-    // through a gateway-brokered identity.
-    const CREDENTIAL_LOCATORS = [
-      "KUBECONFIG", "CLOUDSDK_CONFIG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
-      "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "PULUMI_HOME", "HELM_REGISTRY_CONFIG",
-      "HELM_REPOSITORY_CONFIG",
-    ]
-    const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string, scratch: string): string[] => {
-      const args: string[] = [`HOME=${home}`, ...CREDENTIAL_LOCATORS.map((key) => `${key}=${join(scratch, "no-credentials")}`)]
-      for (const [key, value] of Object.entries(source)) {
-        if (typeof value !== "string") continue
-        if (SAFE_ENV_KEYS.has(key) || key.startsWith("LC_")) args.push(`${key}=${value}`)
-      }
-      return args
-    }
-    const createShellWrapper = async (home: string, script: string, scratch?: string, cwd?: string): Promise<{ dir: string; wrapper: string }> => {
+    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; spec_path: string; capture: boolean }
+    const createShellWrapper = async (specPath: string): Promise<{ dir: string; wrapper: string }> => {
       const dir = await mkdtemp(join(tmpdir(), "takt-shell-"))
       const wrapper = join(dir, "sh")
-      const envArgs = safeEnvArgs(process.env, home, scratch ?? dir)
       try {
         await writeFile(wrapper, [
           "#!/bin/sh",
-          ...(cwd ? [`cd ${shellQuote(cwd)} || exit ${SHELL_NOT_ADMITTED}`] : []),
-          `exec env -i ${envArgs.map(shellQuote).join(" ")} ${SUPERVISOR_SHELL} -c ${shellQuote(script)}`,
+          `exec ${shellQuote(TAKT_AI)} vfs exec --spec ${shellQuote(specPath)}`,
           "",
         ].join("\n"), { mode: 0o700 })
         return { dir, wrapper }
@@ -791,19 +732,18 @@ export default Plugin.define({
       }
     }
     // ready is false while the transport request is still running.
-    // started claims the call for create.before; wrapped says the supervised shell is armed.
+    // started claims the call for create.before; wrapped says the confined shell is armed.
     type AdmittedShell = {
       ready?: boolean; callID: string; session: string; agent?: string; toolKey: string
-      started: boolean; wrapped: boolean; evaluated: boolean; wrapper?: string
+      started: boolean; wrapped: boolean; evaluated: boolean; capture: boolean; wrapper?: string
     }
-    type DirectShell = { toolKey: string; ready: boolean; scrub: boolean; started: boolean; wrapper?: string }
+    type DirectShell = { toolKey: string; started: boolean }
     // Admission is one synchronous critical section per call token: the entry is
     // reserved before any await and released on failure, and create.before claims
     // it before its first await, so no check spans an await (STR-16).
     const admittedShell = new Map<string, AdmittedShell>()
-    // The orchestrator's and artifact producers' native-permission admission, by call
-    // token, until create. Each reservation is bound to its tool call and expires
-    // with it.
+    // The orchestrator's native-permission admission, by call token, until create.
+    // Each reservation is bound to its tool call and expires with it.
     const directShell = new Map<string, DirectShell>()
     const toolKeyOf = (event: { sessionID: string; id?: string }) => `${event.sessionID}:${event.id}`
     const markShell = (command: string, token: string) => `${command}${SHELL_MARKER_PREFIX}${token}`
@@ -812,30 +752,17 @@ export default Plugin.define({
       const found = SHELL_MARKER_PATTERN.exec(command)
       return found ? { text: command.slice(0, found.index), token: found[1] } : { text: command }
     }
-    // admitDirect lets the orchestrator or a result agent run a command on the
-    // native shell, reserving it for create.before before its guard awaits.
-    const admitDirect = async (agent: string | undefined, sessionID: string, command: string, toolKey: string, token: string) => {
-      const entry: DirectShell = { toolKey, ready: agent === ORCHESTRATOR_ID, scrub: agent !== ORCHESTRATOR_ID, started: false }
-      directShell.set(token, entry)
-      // A result agent's native shell has no projection; its Git mutation is
-      // refused by the same classifier the shell plan applies (PR-CRW-5).
-      if (agent !== ORCHESTRATOR_ID) {
-        try {
-          await takt("shell-guard", { sessionID, agent }, { command })
-        } catch (e) {
-          directShell.delete(token)
-          throw refused("git_mutation_denied", agent ?? "", sessionID, new Error(renderPrompt("refusal.vfs.shell_refused", { reason: e instanceof Error ? e.message : String(e) })))
-        }
-        entry.ready = true
-      }
+    // admitDirect lets the orchestrator run on the native shell, reserving it for create.before.
+    const admitDirect = (toolKey: string, token: string) => {
+      directShell.set(token, { toolKey, started: false })
     }
     // shellPlanOf reads the plan shell-prepare admitted, refusing a denial or
-    // a plan missing a field.
+    // a plan missing its SandboxPolicy spec path.
     const shellPlanOf = (shell: VFSShellResponse | undefined, agent: string | undefined, sessionID: string): ShellPlan => {
       if (!shell) throw new Error("takt-ai vfs shell-prepare response omitted shell plan")
       if (shell.decision === "deny") throw refused("shell_denied", agent ?? "", sessionID, new Error(renderPrompt("refusal.vfs.shell_refused", { reason: shell.reason })))
-      if (typeof shell.cwd !== "string" || typeof shell.scratch !== "string" || typeof shell.confirm !== "string" || typeof shell.capture !== "boolean") throw new Error("takt-ai vfs shell-prepare response omitted an allowed shell plan field")
-      return { decision: shell.decision, reason: shell.reason, cwd: shell.cwd, scratch: shell.scratch, confirm: shell.confirm, capture: shell.capture }
+      if (typeof shell.spec_path !== "string" || !shell.spec_path || typeof shell.capture !== "boolean") throw new Error("takt-ai vfs shell-prepare response omitted an allowed shell plan field")
+      return { decision: shell.decision, reason: shell.reason, spec_path: shell.spec_path, capture: shell.capture }
     }
 
     // The first execute.before pins the tool call to the execution its session
@@ -859,18 +786,18 @@ export default Plugin.define({
         const toolKey = toolKeyOf(event)
         const token = randomUUID().replaceAll("-", "").slice(0, SHELL_TOKEN_LENGTH)
         event.input = { ...input, command: markShell(command, token) }
-        if (event.agent === ORCHESTRATOR_ID || deliversArtifact(event.agent)) {
-          await admitDirect(event.agent, event.sessionID, command, toolKey, token)
+        if (event.agent === ORCHESTRATOR_ID) {
+          admitDirect(toolKey, token)
           return
         }
         const callID = randomUUID()
-        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, evaluated: false }
+        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, evaluated: false, capture: false }
         admittedShell.set(token, entry)
         try {
-          // The core plans from the binding this session holds; an unbound caller
-          // may still inspect, but it may not mutate.
+          // The core resolves kernel confinement policy and staged view from the caller's role and binding.
           const res = await takt("shell-prepare", event, { call_id: callID, command, tool_call_id:event.id })
-          shellPlanOf(res.shell, event.agent, event.sessionID)
+          const plan = shellPlanOf(res.shell, event.agent, event.sessionID)
+          entry.capture = plan.capture
           entry.ready = true
         } catch (e) {
           admittedShell.delete(token)
@@ -885,22 +812,12 @@ export default Plugin.define({
         }
         const { text, token } = tokenOf(input.command)
         const direct = token ? directShell.get(token) : undefined
-        if (token && direct?.ready) {
+        if (token && direct) {
           if (direct.started) return refuse(renderPrompt("refusal.vfs.shell_not_admitted_command"))
           direct.started = true
           input.command = text
-          if (!direct.scrub) {
-            directShell.delete(token)
-            return // The orchestrator uses OpenCode's native shell permission, not VFS.
-          }
-          try {
-            const { dir, wrapper } = await createShellWrapper(process.env.HOME ?? homedir(), text)
-            direct.wrapper = dir
-            input.shell = wrapper
-          } catch (e) {
-            refuse(`shell wrapper unavailable, shell denied: ${e}`)
-          }
-          return
+          directShell.delete(token)
+          return // The orchestrator uses OpenCode's native shell permission, not VFS.
         }
         // create.before cannot abort, so an unadmitted command is replaced by its
         // own refusal. A shell without an admitted token, such as one the user
@@ -914,26 +831,17 @@ export default Plugin.define({
         const { callID } = admitted
         try {
           const plan = shellPlanOf((await takt("shell-continue",{sessionID:admitted.session,agent:admitted.agent},{call_id:callID,phase:"start"})).shell,admitted.agent,admitted.session)
-          const run = supervise(text, plan.scratch, plan.confirm)
+          admitted.capture = plan.capture
           // The command text stays as admitted: OpenCode parses it for its own
-          // permission check after this hook. The shell executable instead
-          // ignores the arguments it is handed and runs the supervised command
-          // against its projection. Every command gets the scratch as its
-          // temporary directory and runs under env -i with a closed non-secret
-          // allowlist so server, inference, and publication credentials never
-          // reach specialists; a command that mutates also gets scratch as home,
-          // while inspection keeps the real home.
-          const { dir, wrapper } = await createShellWrapper(
-            plan.cwd === workspace ? (process.env.HOME ?? homedir()) : plan.scratch,
-            run,
-            plan.scratch,
-            plan.cwd,
-          )
+          // permission check after this hook. The wrapper delegates execution,
+          // environment scrubbing, kernel confinement, and process-group supervision
+          // to `takt-ai vfs exec --spec`.
+          const { dir, wrapper } = await createShellWrapper(plan.spec_path)
           admitted.wrapper = dir
           input.shell = wrapper
           admitted.wrapped = true
         } catch (e) {
-          refuse(`shell plan unavailable, shell denied: ${e}`)
+          refuse(renderPrompt("refusal.vfs.shell_plan_unavailable", { reason: e instanceof Error ? e.message : String(e) }))
         }
       })
 
@@ -965,17 +873,12 @@ export default Plugin.define({
         }
       })
 
-      async function finishDirectShell(token: string, direct: DirectShell): Promise<void> {
-        directShell.delete(token)
-        if (direct.wrapper) await rm(direct.wrapper, { recursive: true, force: true })
-      }
-
-      // The entry of an ended call is always released; only an armed one imports,
-      // and only when the call can still import (its session is not gone).
+      // The entry of an ended call is always released; only an armed staged call
+      // imports a VFS delta, while read-only calls release without importing.
       async function finishShell(token: string, admitted: AdmittedShell, sessionID: string, importDelta: boolean): Promise<void> {
         admittedShell.delete(token)
         if (admitted.wrapper) await rm(admitted.wrapper, { recursive: true, force: true })
-        if (!importDelta || !admitted.wrapped) {
+        if (!importDelta || !admitted.wrapped || !admitted.capture) {
           await takt("shell-release",{sessionID:admitted.session,agent:admitted.agent},{call_id:admitted.callID})
           return
         }
@@ -991,8 +894,9 @@ export default Plugin.define({
       // revision, and an error must leave later admissions untouched.
       await ctx.tool.hook("execute.after", async (event) => {
         const toolKey = toolKeyOf(event)
-        const directEnded = [...directShell].filter(([, d]) => d.toolKey === toolKey)
-        await sequentially(directEnded, ([token, d]) => finishDirectShell(token, d))
+        for (const [token, d] of [...directShell]) {
+          if (d.toolKey === toolKey) directShell.delete(token)
+        }
         const ended = [...admittedShell].filter(([, a]) => a.session === event.sessionID && a.toolKey === toolKey)
         await sequentially(ended, ([token, admitted]) => finishShell(token, admitted, event.sessionID, true))
       })
@@ -1001,8 +905,9 @@ export default Plugin.define({
       // session has no call in flight (its delta is still imported), a deleted one
       // has no binding left to import into.
       releaseShellSession = async (sessionID, importDelta) => {
-        const directEnded = [...directShell].filter(([, d]) => d.toolKey.startsWith(`${sessionID}:`))
-        await sequentially(directEnded, ([token, d]) => finishDirectShell(token, d))
+        for (const [token, d] of [...directShell]) {
+          if (d.toolKey.startsWith(`${sessionID}:`)) directShell.delete(token)
+        }
         const ended = [...admittedShell].filter(([, admitted]) => admitted.session === sessionID)
         await sequentially(ended, ([token, admitted]) => finishShell(token, admitted, sessionID, importDelta))
       }
