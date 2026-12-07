@@ -26,7 +26,6 @@ Use Go as pinned in `go.mod` and Node as specified in `CONTRIBUTING.md`.
 - `make dev`: open a disposable Docker development environment.
 - `make test-host`: run classified host-safe tests with race detection and coverage.
 - `make test-containerized`: run filesystem-mutating and external-binary tests inside Docker.
-- `make test-shell`: run offline shell regressions.
 - `make lint`: run `golangci-lint`.
 - `make docs`: regenerate `docs/api/` from Go comments.
 

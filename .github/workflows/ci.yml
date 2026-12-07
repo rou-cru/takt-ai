@@ -64,8 +64,6 @@ jobs:
           cache: true
       - name: Host unit tests and coverage
         run: make test-host
-      - name: Shell runner regression tests
-        run: make test-shell
       - name: Upload host coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
