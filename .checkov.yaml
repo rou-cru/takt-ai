@@ -14,3 +14,9 @@ skip-check:
   # Docker HEALTHCHECK: test/dev images are one-shot; the workspace image runs
   # on Kubernetes, which ignores HEALTHCHECK and uses the chart's probes.
   - CKV_DOCKER_2
+  # Secrets as environment variables: the gateway sidecar receives the provider
+  # credential through valueFrom.secretKeyRef so the crew runtime never sees it
+  # (R1). This is intentional on the provider-bearing renders. The iac job runs
+  # a separate unsuppressed CKV_K8S_35 check over the clone-authsecret render,
+  # so a clone secret-env regression still fails (R4).
+  - CKV_K8S_35

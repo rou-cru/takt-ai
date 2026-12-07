@@ -7,7 +7,7 @@ commonAnnotations: {}
 
 image:
   repository: docker.io/roucru/takt-ai
-  # Empty uses the chart's appVersion, which releases set to the image version.
+  # Empty uses the chart's appVersion, which names the newest published release.
   tag: ""
   # Optional sha256:... digest; when set it pins the image and takes precedence over tag.
   digest: ""
@@ -43,7 +43,7 @@ runtime:
 
 # agentgateway sidecar: the only container that receives Secrets. It uses them
 # on the crew's behalf, bound to the destinations its routes declare, so the
-# crew never reads their values. It is rendered only when config is set.
+# crew never reads their values. It renders when config or providers is set.
 gateway:
   image:
     repository: cr.agentgateway.dev/agentgateway
@@ -58,6 +58,37 @@ gateway:
   # internal (admin) backends are refused for the same reason. Bind gateways
   # to 127.0.0.1.
   config: {}
+  # Declarative providers: each entry generates one loopback gateway and route
+  # to its upstream, and wires its credential into the sidecar. Keys: name,
+  # port, upstream, tls, clientEnv, and one of credential or auth.
+  providers: []
+  # Workload identity for the gateway only, selected by mode; the crew and
+  # clone containers never receive it. The platform engineer grants this
+  # identity its IAM or RBAC outside the chart (see the chart README).
+  #   none: no workload identity.
+  #   eks:  IRSA when eks.roleArn is set (the chart annotates the
+  #         ServiceAccount it creates), else an EKS Pod Identity association.
+  #         The EKS webhook skips the opencode and clone-workspace containers.
+  #   gke:  a ServiceAccount token projected into the gateway, exchanged through
+  #         a dedicated Workload Identity Federation provider that trusts the
+  #         cluster issuer. Not the GKE metadata server: it serves every
+  #         container in the pod.
+  #   oidc: a ServiceAccount token projected into the gateway with the given
+  #         audience, for any OIDC relying party (Vault, SPIFFE, on-prem STS).
+  #         Reference it as key: {value: {file: /var/run/secrets/takt-ai/identity/token}}.
+  identity:
+    mode: none
+    eks:
+      roleArn: ""
+    gke:
+      # projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER
+      workloadIdentityProvider: ""
+      # Optional: impersonate this IAM service account after the exchange.
+      serviceAccountEmail: ""
+      expirationSeconds: 3600
+    oidc:
+      audience: ""
+      expirationSeconds: 3600
   # Credentials the routes reference as $NAME, e.g. from a Secret.
   env: []
   envFrom: []
@@ -76,11 +107,20 @@ workspace:
     url: ""
     revision: ""
     cloneImage: alpine/git:2.47.2
+    # Optional sha256:... digest; when set it pins the clone image.
+    cloneImageDigest: ""
     authSecret:
       name: ""
       usernameKey: username
       passwordKey: password
-    resources: {}
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+      limits:
+        memory: 256Mi
+        ephemeral-storage: 256Mi
 
 persistence:
   accessModes:
@@ -94,7 +134,8 @@ persistence:
 
 # Restricts ingress to the OpenCode port. Egress stays open by default because
 # the agent must reach model providers, git remotes and package registries;
-# set networkPolicy.egress to a list of rules to restrict it.
+# set networkPolicy.egress to a list of rules to restrict it (an empty list
+# denies all egress, DNS included).
 networkPolicy:
   enabled: true
   # Peers allowed to reach the server (NetworkPolicyPeer list). Empty admits
@@ -102,13 +143,35 @@ networkPolicy:
   ingressFrom: []
   egress: null
 
+# Extra manifests rendered with the release, each through tpl so they can use
+# the chart's helpers, e.g. a provider-specific network or mesh policy:
+#   - apiVersion: networking.istio.io/v1
+#     kind: Sidecar
+#     metadata: {name: '{{ include "takt-ai.fullname" . }}', namespace: '{{ .Release.Namespace }}'}
+#     spec: {workloadSelector: {labels: {app.kubernetes.io/instance: '{{ .Release.Name }}'}}}
+extraObjects: []
+
+# Optional CiliumNetworkPolicy beside the standard NetworkPolicy. The chart
+# adds no rules: spec is rendered as given, with the release selector as its
+# endpointSelector when the spec omits one.
+ciliumNetworkPolicy:
+  enabled: false
+  apiVersion: cilium.io/v2
+  spec: {}
+  labels: {}
+  annotations: {}
+
 serviceAccount:
   create: true
   name: ""
+  # Workload identity belongs to gateway.identity: an eks.amazonaws.com/role-arn
+  # or iam.gke.io/gcp-service-account entry here fails the render, because it
+  # would reach every container in the pod.
   annotations: {}
   automountServiceAccountToken: false
 
 priorityClassName: ""
+runtimeClassName: ""
 
 podAnnotations: {}
 podLabels: {}
@@ -189,7 +252,7 @@ vpa:
   enabled: false
   apiVersion: autoscaling.k8s.io/v1
   updatePolicy:
-  updateMode: "Off"
+    updateMode: "Off"
   resourcePolicy: {}
   labels: {}
   annotations: {}

@@ -1,0 +1,14 @@
+# Render-matrix case: CiliumNetworkPolicy with the standard NetworkPolicy off.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+networkPolicy:
+  enabled: false
+ciliumNetworkPolicy:
+  enabled: true
+  apiVersion: cilium.io/v2
+  spec:
+    ingress:
+      - fromEndpoints:
+          - matchLabels:
+              app.kubernetes.io/name: takt-ai

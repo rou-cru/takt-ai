@@ -19,6 +19,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -176,4 +177,58 @@ func slicesContainKey(gates []vfs.AdoptedGate, key vfs.AgentID) bool {
 		}
 	}
 	return false
+}
+
+// TestPrepareDelegationVerifierInvariantMismatchExplainsEmptyInputs verifies
+// that a multi-author verifier with mismatched explicit invariants is directed
+// to declare empty dispatch_inputs rather than calling claim_assign on the
+// finished author, and succeeds once it declares empty invariants.
+func TestPrepareDelegationVerifierInvariantMismatchExplainsEmptyInputs(t *testing.T) {
+	f, _, _ := newStore(t)
+	a1, err := f.AssignScope(vfs.Identity{
+		SessionID: testSession, WorkUnitID: "u1", AgentID: "dev", Specialist: "dev",
+		Invariants: vfs.InvariantSet{"inv-a"},
+	}, []string{"a.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, err := f.AssignScope(vfs.Identity{
+		SessionID: testSession, WorkUnitID: "u2", AgentID: "fix", Specialist: "fix",
+		Invariants: vfs.InvariantSet{"inv-b"},
+	}, []string{"b.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := vfs.Identity{
+		SessionID: testSession, WorkUnitID: "verify-all", AttemptID: "1",
+		AgentID: "verify", Specialist: "verify",
+		Invariants: vfs.InvariantSet{"inv-a", "inv-b"},
+	}
+	admit := func() (string, error) { return "1", nil }
+	err = f.PrepareDelegation(verifier, []vfs.AgentID{a1, a2}, false, admit)
+	if !errors.Is(err, vfs.ErrIdentity) {
+		t.Fatalf("PrepareDelegation(mismatched invariants) = %v; want ErrIdentity", err)
+	}
+	if !strings.Contains(err.Error(), "declare empty dispatch_inputs") || strings.Contains(err.Error(), "claim_assign") {
+		t.Fatalf("PrepareDelegation(mismatched invariants) = %v; want empty dispatch_inputs remedy without claim_assign", err)
+	}
+	verifier.Invariants = nil
+	if err := f.PrepareDelegation(verifier, []vfs.AgentID{a1, a2}, false, admit); err != nil {
+		t.Fatalf("PrepareDelegation(empty invariants) = %v; want nil", err)
+	}
+
+	// Same-agent rejection takes precedence over invariant mismatches: empty
+	// dispatch_inputs cannot make the author verify its own work.
+	sameAgent := vfs.Identity{
+		SessionID: testSession, WorkUnitID: "self-verify", AttemptID: "1",
+		AgentID: "dev", Specialist: "verify",
+		Invariants: vfs.InvariantSet{"inv-other"},
+	}
+	err = f.PrepareDelegation(sameAgent, []vfs.AgentID{a1}, false, admit)
+	if !errors.Is(err, vfs.ErrIdentity) {
+		t.Fatalf("PrepareDelegation(same agent) = %v; want ErrIdentity", err)
+	}
+	if !strings.Contains(err.Error(), "claim_assign") || strings.Contains(err.Error(), "declare empty dispatch_inputs") {
+		t.Fatalf("PrepareDelegation(same agent) = %v; want claim_assign guidance without empty dispatch_inputs", err)
+	}
 }

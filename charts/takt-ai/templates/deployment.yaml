@@ -1,4 +1,7 @@
 {{- include "takt-ai.crewEnvGuard" . -}}
+{{- include "takt-ai.identityGuard" . -}}
+{{- $identityMode := .Values.gateway.identity.mode -}}
+{{- $projectedIdentity := has $identityMode (list "gke" "oidc") -}}
 {{- $passwordSecret := .Values.server.passwordSecret.name -}}
 {{- if and (not $passwordSecret) .Values.externalSecret.enabled -}}
 {{- $passwordSecret = default (include "takt-ai.fullname" .) .Values.externalSecret.target.name -}}
@@ -25,17 +28,28 @@ spec:
       labels:
         {{- include "takt-ai.selectorLabels" . | nindent 8 }}
         {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
-      {{- if or .Values.podAnnotations .Values.gateway.config }}
+      {{- if or .Values.podAnnotations .Values.gateway.config .Values.gateway.providers }}
       annotations:
         {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
-        {{- if .Values.gateway.config }}
+        {{- if eq $identityMode "eks" }}
+        # IRSA and Pod Identity reach the gateway only.
+        eks.amazonaws.com/skip-containers: "opencode,clone-workspace"
+        {{- if .Values.gateway.identity.eks.roleArn }}
+        # A changed IRSA role ARN restarts the pod so the webhook injects the new role.
+        checksum/gateway-identity: {{ .Values.gateway.identity.eks.roleArn | sha256sum }}
+        {{- end }}
+        {{- end }}
+        {{- if or .Values.gateway.config .Values.gateway.providers }}
         # A changed gateway configuration restarts the pod, which loads it.
-        checksum/gateway-config: {{ include "takt-ai.gatewayConfig" . | sha256sum }}
+        checksum/gateway-config: {{ include (print $.Template.BasePath "/gateway-configmap.yaml") . | sha256sum }}
         {{- end }}
       {{- end }}
     spec:
       {{- with .Values.priorityClassName }}
       priorityClassName: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.runtimeClassName }}
+      runtimeClassName: {{ . | quote }}
       {{- end }}
       serviceAccountName: {{ include "takt-ai.serviceAccountName" . }}
       automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
@@ -46,7 +60,7 @@ spec:
       {{- if .Values.workspace.repository.url }}
       initContainers:
         - name: clone-workspace
-          image: {{ .Values.workspace.repository.cloneImage | quote }}
+          image: {{ include "takt-ai.cloneImage" . | quote }}
           imagePullPolicy: IfNotPresent
           command: ["/bin/sh", "-ec"]
           args:
@@ -62,13 +76,13 @@ spec:
               git -C "$clone_dir" init
               git -C "$clone_dir" remote add origin "$REPOSITORY_URL"
               export GIT_TERMINAL_PROMPT=0
-              if [ -n "${GIT_USERNAME:-}" ] && [ -n "${GIT_PASSWORD:-}" ]; then
+              if [ -n "${GIT_USERNAME_FILE:-}" ] && [ -n "${GIT_PASSWORD_FILE:-}" ]; then
                 export GIT_ASKPASS=/tmp/git-askpass
                 cat > "$GIT_ASKPASS" <<'ASKPASS'
               #!/bin/sh
               case "$1" in
-                *sername*) printf '%s\n' "$GIT_USERNAME" ;;
-                *) printf '%s\n' "$GIT_PASSWORD" ;;
+                *sername*) cat "$GIT_USERNAME_FILE" ;;
+                *) cat "$GIT_PASSWORD_FILE" ;;
               esac
               ASKPASS
                 chmod 0700 "$GIT_ASKPASS"
@@ -100,32 +114,25 @@ spec:
               value: {{ .Values.workspace.repository.url | quote }}
             - name: REPOSITORY_REVISION
               value: {{ .Values.workspace.repository.revision | default "HEAD" | quote }}
-            {{- with .Values.workspace.repository.authSecret.name }}
-            - name: GIT_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: {{ . | quote }}
-                  key: {{ $.Values.workspace.repository.authSecret.usernameKey | quote }}
-            - name: GIT_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ . | quote }}
-                  key: {{ $.Values.workspace.repository.authSecret.passwordKey | quote }}
+            {{- if .Values.workspace.repository.authSecret.name }}
+            - name: GIT_USERNAME_FILE
+              value: /run/git-credentials/username
+            - name: GIT_PASSWORD_FILE
+              value: /run/git-credentials/password
             {{- end }}
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 10001
-            runAsGroup: 10001
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: [ALL]
-          {{- with .Values.workspace.repository.resources }}
-          resources: {{ toYaml . | nindent 12 }}
-          {{- end }}
+          securityContext: {{- toYaml (merge (dict "readOnlyRootFilesystem" true) (deepCopy .Values.containerSecurityContext)) | nindent 12 }}
+          resources: {{- toYaml .Values.workspace.repository.resources | nindent 12 }}
           volumeMounts:
             - name: workspace
               mountPath: {{ .Values.workspace.mountPath | quote }}
               subPath: workspace
+            - name: clone-scratch
+              mountPath: /tmp
+            {{- if .Values.workspace.repository.authSecret.name }}
+            - name: git-auth
+              mountPath: /run/git-credentials
+              readOnly: true
+            {{- end }}
       {{- end }}
       containers:
         - name: opencode
@@ -170,6 +177,13 @@ spec:
             - name: GOCACHE
               value: /home/takt/.cache/go/build
             {{- with .Values.server.env }}{{ toYaml . | nindent 12 }}{{- end }}
+            {{- range .Values.gateway.providers }}
+            {{- $providerPort := .port }}
+            {{- range .clientEnv }}
+            - name: {{ . | quote }}
+              value: {{ printf "http://127.0.0.1:%v" $providerPort | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.runtime.env }}{{ toYaml . | nindent 12 }}{{- end }}
           {{- if or .Values.server.envFrom .Values.runtime.envFrom }}
           envFrom:
@@ -238,10 +252,10 @@ spec:
             - name: workspace
               mountPath: /tmp
               subPath: tmp
-        {{- if .Values.gateway.config }}
+        {{- if or .Values.gateway.config .Values.gateway.providers }}
         # The only container that receives Secrets. It shares the pod's network,
         # never its processes or volumes, so the crew reaches credentials only
-        # through the routes gateway.config declares.
+        # through the routes gateway.config and gateway.providers declare.
         - name: gateway
           image: {{ include "takt-ai.gatewayImage" . | quote }}
           imagePullPolicy: {{ .Values.gateway.image.pullPolicy }}
@@ -257,6 +271,24 @@ spec:
               value: "off"
             - name: READINESS_ADDR
               value: {{ printf "0.0.0.0:%s" (include "takt-ai.gatewayReadinessPort" .) | quote }}
+            {{- $emittedCredEnvs := list }}
+            {{- range .Values.gateway.providers }}
+            {{- with .credential }}
+            {{- $credEnv := toString .env }}
+            {{- if not (has $credEnv $emittedCredEnvs) }}
+            {{- $emittedCredEnvs = append $emittedCredEnvs $credEnv }}
+            - name: {{ .env | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secretName | quote }}
+                  key: {{ .key | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if eq $identityMode "gke" }}
+            - name: GOOGLE_APPLICATION_CREDENTIALS
+              value: /etc/agentgateway/credential-configuration.json
+            {{- end }}
             {{- with .Values.gateway.env }}{{ toYaml . | nindent 12 }}{{- end }}
           {{- with .Values.gateway.envFrom }}
           envFrom: {{ toYaml . | nindent 12 }}
@@ -279,15 +311,44 @@ spec:
             - name: gateway-config
               mountPath: /etc/agentgateway
               readOnly: true
+            {{- if $projectedIdentity }}
+            - name: identity-token
+              mountPath: /var/run/secrets/takt-ai/identity
+              readOnly: true
+            {{- end }}
         {{- end }}
       volumes:
         - name: workspace
           persistentVolumeClaim:
             claimName: {{ include "takt-ai.fullname" . }}
-        {{- if .Values.gateway.config }}
+        {{- if .Values.workspace.repository.url }}
+        - name: clone-scratch
+          emptyDir: {}
+        {{- end }}
+        {{- if and .Values.workspace.repository.url .Values.workspace.repository.authSecret.name }}
+        - name: git-auth
+          secret:
+            secretName: {{ .Values.workspace.repository.authSecret.name | quote }}
+            items:
+              - key: {{ .Values.workspace.repository.authSecret.usernameKey | quote }}
+                path: username
+              - key: {{ .Values.workspace.repository.authSecret.passwordKey | quote }}
+                path: password
+        {{- end }}
+        {{- if or .Values.gateway.config .Values.gateway.providers }}
         - name: gateway-config
           configMap:
             name: {{ include "takt-ai.fullname" . }}-gateway
+        {{- end }}
+        {{- if $projectedIdentity }}
+        # Mounted by the gateway only; the kubelet rotates the token.
+        - name: identity-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ include "takt-ai.identityAudience" . | quote }}
+                  expirationSeconds: {{ (index .Values.gateway.identity $identityMode).expirationSeconds }}
+                  path: token
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{ toYaml . | nindent 8 }}

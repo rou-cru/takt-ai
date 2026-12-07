@@ -48,8 +48,9 @@ const (
 const MaxJournalPageSize = history.MaxPageSize
 
 type storedDelta struct {
-	Files map[string][]byte
-	Bases map[string]baseFile
+	Files        map[string][]byte
+	Bases        map[string]baseFile
+	PendingBases map[string]baseFile `json:",omitempty"`
 	// Verdict is the single verdict older stores kept; it loads under its verifier.
 	Verdict  *VerificationVerdict `json:",omitempty"`
 	Verdicts map[AgentID]*VerificationVerdict
@@ -268,7 +269,7 @@ func (f *FS) loadState() error {
 			}
 			verdicts[d.Verdict.VerifierID] = d.Verdict
 		}
-		f.staged[key] = &agentDelta{files: d.Files, bases: d.Bases, verdicts: verdicts, revision: d.Revision}
+		f.staged[key] = &agentDelta{files: d.Files, bases: d.Bases, pendingBases: d.PendingBases, verdicts: verdicts, revision: d.Revision}
 	}
 	f.owners = s.Owners
 	// Saved collisions are observations, not pending work or notifications.
@@ -331,7 +332,7 @@ func (f *FS) replayJournal(count int) (err error) {
 func (f *FS) persistLocked() (err error) {
 	s := storedState{JournalCount: len(f.journal), Version: 1, Workspace: f.rootDir, Deltas: make(map[AgentID]storedDelta), Owners: f.owners, Collisions: f.collisions, Bindings: f.bindings, Calls: f.calls, Recovery: f.recovery, Interrupted: f.interrupted, Cycles: f.cycles, ShellCalls: f.shellCalls, Maintenance: f.maintenance}
 	for key, d := range f.staged {
-		s.Deltas[key] = storedDelta{Files: d.files, Bases: d.bases, Verdicts: d.verdicts, Revision: d.revision}
+		s.Deltas[key] = storedDelta{Files: d.files, Bases: d.bases, PendingBases: d.pendingBases, Verdicts: d.verdicts, Revision: d.revision}
 	}
 	data, err := json.Marshal(s)
 	if err != nil {

@@ -298,6 +298,12 @@ func TestShellDecisions(t *testing.T) {
 		{"sensitive nested .env.local denied for verifier", verifier, "cat config/.env.local", vfs.ShellDeny},
 		{"sensitive input redirect denied for unbound", unbound, "cat <.env", vfs.ShellDeny},
 		{"sensitive home aws credentials denied", verifier, "head ~/.aws/credentials", vfs.ShellDeny},
+		{"sensitive home kubeconfig denied", scoped, "kubectl --kubeconfig ~/.kube/config get pods", vfs.ShellDeny},
+		{"sensitive home helm repositories denied", scoped, "cat ~/.config/helm/repositories.yaml", vfs.ShellDeny},
+		{"sensitive macOS helm repositories denied", verifier, "cat ~/Library/Preferences/helm/repositories.yaml", vfs.ShellDeny},
+		{"sensitive macOS helm registry denied", scoped, "cat ~/Library/Preferences/helm/registry/config.json", vfs.ShellDeny},
+		{"sensitive home gcloud credentials denied", verifier, "cat ~/.config/gcloud/application_default_credentials.json", vfs.ShellDeny},
+		{"cluster apply runs on the crew's brokered identity", scoped, "kubectl apply -f k.yaml", vfs.ShellAllow},
 		{"sensitive home ssh key denied", scoped, "cat ~/.ssh/id_rsa", vfs.ShellDeny},
 		{"sensitive secrets dir listing denied", unbound, "ls secrets/", vfs.ShellDeny},
 		{"sensitive pem file denied", verifier, "cat server.pem", vfs.ShellDeny},
@@ -917,5 +923,124 @@ func TestShellOutboxBatchAtomicity(t *testing.T) {
 	}
 	if gotData, ok := stagedContent(f, key, "data.txt"); !ok || gotData != "v2" {
 		t.Fatalf("staged data.txt = %q (%v); want v2", gotData, ok)
+	}
+}
+
+func TestPrepareShellDeniesAbsoluteWorkspaceMutations(t *testing.T) {
+	f, root, state := newStore(t)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("orig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "u", "a.go")
+
+	for i, cmd := range []string{
+		"echo leaked > " + filepath.Join(root, "a.go"),
+		"cp \"$TMPDIR/src\" " + filepath.Join(root, "a.go"),
+		"cd " + root + " && echo leaked > a.go",
+		"dd if=a.go of=" + filepath.Join(root, "other.go"),
+		"cat " + filepath.Join(root, "context.txt") + " > " + filepath.Join(root, "a.go"),
+	} {
+		plan, err := f.PrepareShell(c, "abs-mut-"+string(rune('0'+i)), cmd)
+		if err != nil {
+			t.Fatalf("PrepareShell(%q) error = %v", cmd, err)
+		}
+		if plan.Decision != vfs.ShellDeny || !strings.Contains(plan.Reason, "absolute workspace path") {
+			t.Fatalf("PrepareShell(%q) = %+v; want ShellDeny naming absolute workspace path", cmd, plan)
+		}
+	}
+
+	// Relative mutation in scope stays allowed and projected.
+	relPlan, err := f.PrepareShell(c, "rel-mut", "echo staged > a.go")
+	if err != nil || relPlan.Decision != vfs.ShellAllow || relPlan.Cwd == root {
+		t.Fatalf("PrepareShell(relative) = %+v, %v; want ShellAllow in projection", relPlan, err)
+	}
+
+	// Read operands pointing at absolute workspace paths stay allowed even alongside relative writes.
+	for i, cmd := range []string{
+		"cat " + filepath.Join(root, "a.go"),
+		"cat " + filepath.Join(root, "context.txt") + " > a.go",
+		"dd if=" + filepath.Join(root, "context.txt") + " of=a.go",
+	} {
+		readPlan, err := f.PrepareShell(c, "abs-read-"+string(rune('0'+i)), cmd)
+		if err != nil || readPlan.Decision != vfs.ShellAllow {
+			t.Fatalf("PrepareShell(%q) = %+v, %v; want ShellAllow", cmd, readPlan, err)
+		}
+	}
+
+	// dd writing to an absolute path outside the workspace asks for approval.
+	ddOut, err := f.PrepareShell(c, "dd-outside", "dd if=a.go of=/tmp/other.go")
+	if err != nil || ddOut.Decision != vfs.ShellAsk {
+		t.Fatalf("PrepareShell(dd outside) = %+v, %v; want ShellAsk", ddOut, err)
+	}
+
+	// helm install runs in the workspace so local chart operands stay accessible,
+	// whereas the filesystem install command continues to run in projection.
+	helmPlan, err := f.PrepareShell(c, "helm-install", "helm install demo ./chart")
+	if err != nil || helmPlan.Decision != vfs.ShellAllow || helmPlan.Cwd != root {
+		t.Fatalf("PrepareShell(helm install) = %+v, %v; want ShellAllow in workspace %s", helmPlan, err, root)
+	}
+	fsInstallPlan, err := f.PrepareShell(c, "fs-install", "install -m 0755 src a.go")
+	if err != nil || fsInstallPlan.Decision != vfs.ShellAllow || fsInstallPlan.Cwd == root {
+		t.Fatalf("PrepareShell(install) = %+v, %v; want ShellAllow in projection", fsInstallPlan, err)
+	}
+}
+
+func TestPrepareShellEdgeCases(t *testing.T) {
+	f, root, state := newStore(t)
+	root = canonical(t, root)
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("orig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "u", "a.go")
+
+	cases := []struct {
+		name      string
+		cmd       string
+		want      string
+		projected bool
+	}{
+		{"env split projected", "env -S 'rm other.go'", vfs.ShellAllow, true},
+		{"env long split projected", "env --split-string='rm other.go'", vfs.ShellAllow, true},
+		{"env combined split projected", "env -iS 'rm other.go'", vfs.ShellAllow, true},
+		{"env split non-mutating", "env -S 'echo hello'", vfs.ShellAllow, false},
+		{"env split helm non-mutating", "env -S 'helm install demo ./chart'", vfs.ShellAllow, false},
+		{"env split outside", "env -S 'rm /tmp/x'", vfs.ShellAsk, false},
+		{"env split abs workspace", "env -S 'rm " + filepath.Join(root, "a.go") + "'", vfs.ShellDeny, false},
+		{"kubectl cp local projected", "kubectl cp pod:/tmp/result.txt other.go", vfs.ShellAllow, true},
+		{"kubectl cp local abs workspace", "kubectl cp pod:/tmp/result.txt " + filepath.Join(root, "other.go"), vfs.ShellDeny, false},
+		{"kubectl cp local outside", "kubectl cp pod:/tmp/result.txt /tmp/out.txt", vfs.ShellAsk, false},
+		{"kubectl cp upload non-mutating", "kubectl cp local.txt pod:/tmp/remote.txt", vfs.ShellAllow, false},
+		{"find exec outside semicolon", `find . -maxdepth 0 -exec cp a.go /other-project/result.go \;`, vfs.ShellAsk, false},
+		{"find exec abs workspace", `find . -maxdepth 0 -exec cp a.go ` + filepath.Join(root, "other.go") + ` \;`, vfs.ShellDeny, false},
+		{"find exec relative projected", `find . -maxdepth 0 -exec cp a.go b.go \;`, vfs.ShellAllow, true},
+		{"find exec plus terminator", `find . -exec cp -t /other-project {} +`, vfs.ShellAsk, false},
+		{"install -d abs workspace operand", "install -d " + filepath.Join(root, "new-dir") + " projected-dir", vfs.ShellDeny, false},
+		{"install -d outside operand", "install -d /tmp/new-dir projected-dir", vfs.ShellAsk, false},
+		{"install -d abs workspace with outbox", "install -d " + filepath.Join(root, "new-dir") + " .takt-outbox/dir", vfs.ShellDeny, false},
+		{"cp -av read abs workspace projected", "cp -av " + filepath.Join(root, "context.txt") + " a.go", vfs.ShellAllow, true},
+		{"cp -av write abs workspace denied", "cp -av " + filepath.Join(root, "context.txt") + " " + filepath.Join(root, "a.go"), vfs.ShellDeny, false},
+		{"ln outside source", "ln /etc/hosts a.go", vfs.ShellAsk, false},
+		{"ln -s outside source", "ln -s /etc/hosts a.go", vfs.ShellAsk, false},
+		{"ln abs workspace source", "ln " + filepath.Join(root, "other.go") + " a.go", vfs.ShellDeny, false},
+		{"ln relative projected", "ln a.go b.go", vfs.ShellAllow, true},
+	}
+
+	for i, tc := range cases {
+		plan, err := f.PrepareShell(c, "edge-"+strconv.Itoa(i), tc.cmd)
+		if err != nil {
+			t.Fatalf("%s (%q) error = %v", tc.name, tc.cmd, err)
+		}
+		if plan.Decision != tc.want {
+			t.Fatalf("%s (%q) decision = %q (%s); want %q", tc.name, tc.cmd, plan.Decision, plan.Reason, tc.want)
+		}
+		if tc.want == vfs.ShellAllow {
+			inProj := plan.Cwd != root
+			if inProj != tc.projected {
+				t.Fatalf("%s (%q) cwd = %q (root=%q), want projected=%v", tc.name, tc.cmd, plan.Cwd, root, tc.projected)
+			}
+		}
 	}
 }

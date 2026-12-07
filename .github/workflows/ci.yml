@@ -49,7 +49,7 @@ jobs:
           pnpm --dir takt/agents/opencode/assets run lint
       - name: Validate shell and workflows
         run: |
-          shellcheck -x development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh deploy/workspace/helm.sh
+          shellcheck -x development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
 
   test-go-host:
@@ -238,16 +238,25 @@ jobs:
                 --set image.repository=example.invalid/takt-ai
                 --set image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000)
           mkdir -p "$RUNNER_TEMP/rendered"
-          helm lint charts/takt-ai "${args[@]}"
-          helm template takt-ai charts/takt-ai "${args[@]}" > "$RUNNER_TEMP/rendered/default.yaml"
-          gw_args=("${args[@]}"
-                   --set gateway.image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
-                   --set gateway.config.gateways.default.bindAddress=127.0.0.1
-                   --set gateway.config.gateways.default.port=15001
-                   --set gateway.config.routes[0].name=github
-                   --set gateway.config.routes[0].backends[0].host=api.github.com:443)
-          helm lint charts/takt-ai "${gw_args[@]}"
-          helm template takt-ai charts/takt-ai "${gw_args[@]}" > "$RUNNER_TEMP/rendered/gateway.yaml"
+          # Render the full values matrix. Checkov below scans every rendered
+          # manifest, so the clone and provider paths are gated as well.
+          for matrix_case in default gateway clone-authsecret providers-static providers-aws cilium cilium-only extra-objects identity-eks-irsa identity-eks-podidentity identity-gke identity-oidc all-features; do
+            helm lint charts/takt-ai --namespace takt-workspace -f "development/testing/chart/matrix/${matrix_case}.yaml"
+            helm template takt-ai charts/takt-ai --namespace takt-workspace \
+              -f "development/testing/chart/matrix/${matrix_case}.yaml" > "$RUNNER_TEMP/rendered/${matrix_case}.yaml"
+          done
+          # Cilium-only matrix case: opt-in CiliumNetworkPolicy with the
+          # standard NetworkPolicy disabled. Rendering success alone is not
+          # enough; the render must carry the Cilium object and no standard
+          # NetworkPolicy, so a condition that additionally requires
+          # networkPolicy.enabled cannot pass.
+          cilium_only="$RUNNER_TEMP/rendered/cilium-only.yaml"
+          grep -Eq '^kind: CiliumNetworkPolicy$' "$cilium_only" \
+            || { echo "::error::cilium-only render is missing a CiliumNetworkPolicy" >&2; exit 1; }
+          if grep -Eq '^kind: NetworkPolicy$' "$cilium_only"; then
+            echo "::error::cilium-only render must not contain a standard NetworkPolicy" >&2
+            exit 1
+          fi
           grep -A1 -Fx '            - name: ADMIN_ADDR' "$RUNNER_TEMP/rendered/gateway.yaml" | grep -Fqx '              value: "off"'
           expect_fail() {
             local expected="$1"
@@ -287,10 +296,211 @@ jobs:
             --set gateway.config.gateways.default.bindAddress=127.0.0.1 --set gateway.env[0].name=ADMIN_ADDR --set gateway.env[0].value=127.0.0.1:15000
           expect_fail 'gateway.env READINESS_ADDR is not allowed' \
             --set gateway.config.gateways.default.bindAddress=127.0.0.1 --set gateway.env[0].name=READINESS_ADDR --set gateway.env[0].value=0.0.0.0:15022
-          # Defaults alone must render: the published image at the chart's appVersion.
-          helm template takt-ai charts/takt-ai --namespace takt-workspace \
-            | grep -Fq 'image: "docker.io/roucru/takt-ai:0.0.0-dev"'
+          # gateway.env and gateway.envFrom need a gateway config or provider list.
+          expect_fail 'gateway.env' \
+            --set gateway.env[0].name=EXTRA --set gateway.env[0].value=1
+          expect_fail 'gateway.envFrom' \
+            --set gateway.envFrom[0].secretRef.name=extra
+          # Reserved gateway env names include generated credential env names.
+          expect_fail 'credential.env' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=api.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s --set gateway.providers[0].credential.key=k \
+            --set gateway.providers[0].credential.env=ADMIN_ADDR
+          expect_fail 'credential.env' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=api.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s --set gateway.providers[0].credential.key=k \
+            --set gateway.providers[0].credential.env=READINESS_ADDR
+          # Provider port collisions: service port, readiness port, another
+          # provider, and a user gateway.
+          expect_fail 'gateway.providers' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=4096 \
+            --set gateway.providers[0].upstream=api.example.com:443
+          expect_fail 'gateway.providers' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15021 \
+            --set gateway.providers[0].upstream=api.example.com:443
+          expect_fail 'gateway.providers' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[1].name=p2 --set gateway.providers[1].port=15002 \
+            --set gateway.providers[1].upstream=b.example.com:443
+          expect_fail 'gateway.providers' \
+            --set gateway.config.gateways.default.bindAddress=127.0.0.1 \
+            --set gateway.config.gateways.default.port=15001 \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15001 \
+            --set gateway.providers[0].upstream=api.example.com:443
+          # Provider name collisions: user gateway key, route name, another provider.
+          expect_fail 'gateway.providers' \
+            --set gateway.config.gateways.default.bindAddress=127.0.0.1 \
+            --set gateway.config.gateways.default.port=15001 \
+            --set gateway.providers[0].name=default --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=api.example.com:443
+          expect_fail 'gateway.providers' \
+            --set gateway.config.gateways.default.bindAddress=127.0.0.1 \
+            --set gateway.config.gateways.default.port=15001 \
+            --set gateway.config.routes[0].name=github \
+            --set gateway.config.routes[0].backends[0].host=api.github.com:443 \
+            --set gateway.providers[0].name=github --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=api.example.com:443
+          expect_fail 'gateway.providers' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[1].name=p1 --set gateway.providers[1].port=15003 \
+            --set gateway.providers[1].upstream=b.example.com:443
+          # clientEnv names must not collide with server.env or runtime.env.
+          expect_fail 'clientEnv' \
+            --set server.env[0].name=SHARED --set server.env[0].value=1 \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=api.example.com:443 \
+            --set gateway.providers[0].clientEnv[0]=SHARED
+          expect_fail 'clientEnv' \
+            --set runtime.env[0].name=SHARED --set runtime.env[0].value=1 \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=api.example.com:443 \
+            --set gateway.providers[0].clientEnv[0]=SHARED
+          # credential.env must not conflict across providers or collide with gateway.env.
+          expect_fail 'conflicts with another provider' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s1 --set gateway.providers[0].credential.key=k1 \
+            --set gateway.providers[0].credential.env=API_KEY \
+            --set gateway.providers[1].name=p2 --set gateway.providers[1].port=15003 \
+            --set gateway.providers[1].upstream=b.example.com:443 \
+            --set gateway.providers[1].credential.secretName=s2 --set gateway.providers[1].credential.key=k2 \
+            --set gateway.providers[1].credential.env=API_KEY
+          expect_fail 'collides with a gateway.env name' \
+            --set gateway.env[0].name=API_KEY --set gateway.env[0].value=v \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s1 --set gateway.providers[0].credential.key=k1 \
+            --set gateway.providers[0].credential.env=API_KEY
+          # Reusing the same credential source across providers is allowed and emits one env entry.
+          shared_cred_count=$(helm template takt-ai charts/takt-ai "${args[@]}" \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=a.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s1 --set gateway.providers[0].credential.key=k1 \
+            --set gateway.providers[0].credential.env=SHARED_KEY \
+            --set gateway.providers[1].name=p2 --set gateway.providers[1].port=15003 \
+            --set gateway.providers[1].upstream=b.example.com:443 \
+            --set gateway.providers[1].credential.secretName=s1 --set gateway.providers[1].credential.key=k1 \
+            --set gateway.providers[1].credential.env=SHARED_KEY \
+            | grep -cF 'name: "SHARED_KEY"')
+          [ "$shared_cred_count" = "1" ] \
+            || { echo "::error::shared provider credential.env emitted ${shared_cred_count} entries, expected 1" >&2; exit 1; }
+          # Supported schema overrides remain valid.
+          helm template takt-ai charts/takt-ai "${args[@]}" \
+            --set containerSecurityContext.readOnlyRootFilesystem=true \
+            --set externalSecret.enabled=true \
+            --set externalSecret.secretStoreRef.name=store \
+            --set externalSecret.target.creationPolicy=Orphan \
+            --set externalSecret.target.deletionPolicy=Merge >/dev/null
+          # credential and auth are mutually exclusive.
+          expect_fail 'credential' \
+            --set gateway.providers[0].name=p1 --set gateway.providers[0].port=15002 \
+            --set gateway.providers[0].upstream=api.example.com:443 \
+            --set gateway.providers[0].credential.secretName=s --set gateway.providers[0].credential.key=k \
+            --set gateway.providers[0].credential.env=SECRET \
+            --set gateway.providers[0].auth.aws.region=us-east-1 \
+            --set gateway.providers[0].auth.aws.serviceName=s3
+          # gateway.identity owns the workload identity: a valid mode with its
+          # fields, the sidecar, and no identity annotation on the ServiceAccount.
+          gw=(--set gateway.config.gateways.default.bindAddress=127.0.0.1
+              --set gateway.config.gateways.default.port=15001)
+          expect_fail "at '/gateway/identity/mode'" "${gw[@]}" --set gateway.identity.mode=azure
+          expect_fail 'requires the gateway sidecar' --set gateway.identity.mode=oidc --set gateway.identity.oidc.audience=a
+          expect_fail 'gateway.identity.gke.workloadIdentityProvider must be' "${gw[@]}" --set gateway.identity.mode=gke
+          expect_fail 'gateway.identity.mode oidc requires gateway.identity.oidc.audience' "${gw[@]}" --set gateway.identity.mode=oidc
+          expect_fail 'gateway.identity.eks.roleArn requires serviceAccount.create' "${gw[@]}" \
+            --set gateway.identity.mode=eks --set serviceAccount.create=false \
+            --set gateway.identity.eks.roleArn=arn:aws:iam::123456789012:role/takt-ai-gateway
+          expect_fail 'serviceAccount.annotations eks.amazonaws.com/role-arn is not allowed' \
+            --set-json 'serviceAccount.annotations={"eks.amazonaws.com/role-arn":"arn:aws:iam::123456789012:role/other"}'
+          expect_fail 'serviceAccount.annotations iam.gke.io/gcp-service-account is not allowed' \
+            --set-json 'serviceAccount.annotations={"iam.gke.io/gcp-service-account":"sa@p.iam.gserviceaccount.com"}'
+          # Identity renders reach the gateway only.
+          for eks_case in identity-eks-irsa identity-eks-podidentity; do
+            grep -Fq 'eks.amazonaws.com/skip-containers: "opencode,clone-workspace"' "$RUNNER_TEMP/rendered/${eks_case}.yaml" \
+              || { echo "::error::${eks_case} render does not skip the crew and clone containers" >&2; exit 1; }
+          done
+          grep -Fq 'eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/takt-ai-gateway' "$RUNNER_TEMP/rendered/identity-eks-irsa.yaml" \
+            || { echo "::error::identity-eks-irsa render does not annotate the ServiceAccount" >&2; exit 1; }
+          irsa_sum_a=$(grep -F 'checksum/gateway-identity:' "$RUNNER_TEMP/rendered/identity-eks-irsa.yaml" || true)
+          irsa_sum_b=$(helm template takt-ai charts/takt-ai --namespace takt-workspace \
+            -f development/testing/chart/matrix/identity-eks-irsa.yaml \
+            --set gateway.identity.eks.roleArn=arn:aws:iam::123456789012:role/other-role \
+            | grep -F 'checksum/gateway-identity:' || true)
+          [ -n "$irsa_sum_a" ] && [ -n "$irsa_sum_b" ] && [ "$irsa_sum_a" != "$irsa_sum_b" ] \
+            || { echo "::error::checksum/gateway-identity did not change when eks.roleArn changed" >&2; exit 1; }
+          for token_case in identity-gke identity-oidc; do
+            mounts=$(awk '/^        - name: /{c=$3} /^            - name: identity-token$/{print c}' "$RUNNER_TEMP/rendered/${token_case}.yaml" | sort -u)
+            [ "$mounts" = "gateway" ] \
+              || { echo "::error::${token_case} identity token is mounted by '${mounts}', not only the gateway" >&2; exit 1; }
+          done
+          awk '/credential-configuration.json: \|/{f=1;next} f&&/^  [^ ]/{f=0} f&&/^---/{f=0} f' "$RUNNER_TEMP/rendered/identity-gke.yaml" \
+            | python3 -c 'import json,sys; c=json.load(sys.stdin); assert c["type"]=="external_account" and c["credential_source"]["file"]=="/var/run/secrets/takt-ai/identity/token"' \
+            || { echo "::error::identity-gke credential configuration is not a valid external_account" >&2; exit 1; }
+          # cilium and externalSecret require their referenced configuration.
+          expect_fail 'ciliumNetworkPolicy' \
+            --set ciliumNetworkPolicy.enabled=true
+          expect_fail 'externalSecret' \
+            --set externalSecret.enabled=true
+          # The default render resolves to the image published at the chart's appVersion.
+          app_version="$(helm show chart charts/takt-ai | awk -F': *' '$1=="appVersion"{print $2}' | tr -d '"')"
+          echo "Chart appVersion: ${app_version}"
+          printf '%s' "$app_version" \
+            | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$' \
+            || { echo "::error::Chart appVersion '${app_version}' is not a semver" >&2; exit 1; }
+          if [ "$app_version" = "0.0.0-dev" ]; then
+            echo "::error::Chart appVersion must not be the 0.0.0-dev placeholder" >&2
+            exit 1
+          fi
+          helm template takt-ai charts/takt-ai --namespace takt-workspace > "$RUNNER_TEMP/default-assert.yaml"
+          grep -Fq "image: \"docker.io/roucru/takt-ai:${app_version}\"" "$RUNNER_TEMP/default-assert.yaml" \
+            || { echo "::error::default image does not resolve to docker.io/roucru/takt-ai:${app_version}" >&2; exit 1; }
+          if grep -RhE '^[[:space:]]*image:' "$RUNNER_TEMP/rendered" "$RUNNER_TEMP/default-assert.yaml" | grep -Fq '0.0.0-dev'; then
+            echo "::error::an image reference uses the 0.0.0-dev placeholder" >&2
+            exit 1
+          fi
           docker compose config --quiet
+      - name: Validate rendered gateway configuration
+        run: |
+          shopt -s nullglob
+          mkdir -p "$RUNNER_TEMP/gateway-configs"
+          # Each rendered gateway ConfigMap carries an agentgateway config file as
+          # a block scalar under data:. Extract it and validate it against the
+          # pinned image in validate-only mode.
+          for rendered in "$RUNNER_TEMP"/rendered/*.yaml; do
+            case_name="$(basename "$rendered" .yaml)"
+            awk '
+              /^kind:[[:space:]]*ConfigMap[[:space:]]*$/ { in_cm=1 }
+              /^---[[:space:]]*$/ { in_cm=0; in_data=0; in_block=0 }
+              in_cm && /^data:[[:space:]]*$/ { in_data=1; next }
+              in_data && /^[[:space:]]+config\.yaml:[[:space:]]*[|>][-+0-9]*[[:space:]]*$/ { in_block=1; indent=-1; next }
+              in_block {
+                if ($0 ~ /^[[:space:]]*$/) { print ""; next }
+                match($0, /^[[:space:]]*/)
+                if (indent < 0) indent=RLENGTH
+                if (RLENGTH < indent) { in_block=0; in_data=0; next }
+                print substr($0, indent+1)
+              }
+            ' "$rendered" > "$RUNNER_TEMP/gateway-configs/${case_name}.yaml"
+            if [ -s "$RUNNER_TEMP/gateway-configs/${case_name}.yaml" ]; then
+              echo "validating ${case_name} gateway configuration"
+              # A provider credential renders as $ANTHROPIC_API_KEY; validate
+              # substitution with a dummy value instead of failing on missing env.
+              docker run --rm --env ANTHROPIC_API_KEY=dummy \
+                --volume "$RUNNER_TEMP/gateway-configs/${case_name}.yaml:/config.yaml:ro" \
+                cr.agentgateway.dev/agentgateway:v1.7.0 --validate-only -f /config.yaml
+            else
+              rm -f "$RUNNER_TEMP/gateway-configs/${case_name}.yaml"
+            fi
+          done
+          configs=("$RUNNER_TEMP"/gateway-configs/*.yaml)
+          if [ "${#configs[@]}" -eq 0 ]; then
+            echo "::error::no rendered gateway ConfigMap was found to validate" >&2
+            exit 1
+          fi
       - name: Checkov IaC and rendered manifest scan
         run: |
           docker run --rm \
@@ -302,6 +512,20 @@ jobs:
             --directory /workspace \
             --directory /rendered \
             --framework dockerfile github_actions kubernetes
+      - name: Check clone auth Secret is file-mounted (CKV_K8S_35)
+        run: |
+          # R4: clone credentials must come from a mounted Secret, not a
+          # secret-backed environment variable. The matrix scan above skips
+          # CKV_K8S_35 for the intentional gateway sidecar, so this run checks
+          # the clone render without that exception.
+          docker run --rm \
+            --volume "$RUNNER_TEMP/rendered:/rendered:ro" \
+            --workdir /rendered \
+            bridgecrew/checkov:3.4.11 \
+            --config-file /dev/null \
+            --file /rendered/clone-authsecret.yaml \
+            --framework kubernetes \
+            --check CKV_K8S_35
 
   # Catches what would break the release workflow before it reaches main.
   release-check:

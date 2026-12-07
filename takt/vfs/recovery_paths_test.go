@@ -20,6 +20,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -92,8 +93,8 @@ func TestConsolidateRefusesWhenBaseChangedAfterStaging(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(externalContent), newFileMode); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
-		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged", err)
+	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged naming a.txt", err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != externalContent {
 		t.Fatalf("the refused flush overwrote the external edit: %q", data)
@@ -115,8 +116,8 @@ func TestFlushDetectsForeignContentWrittenDuringFlush(t *testing.T) {
 		}
 		return nil
 	})
-	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
-		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged", err)
+	if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrBaseChanged naming a.txt", err)
 	}
 	if _, err := f.ReadUnderGate(key, "a.txt"); !errors.Is(err, vfs.ErrRecoveryRequired) {
 		t.Fatalf("work continued after a half-verified flush: %v", err)
@@ -353,4 +354,98 @@ func TestParentHelpersRefuseUnsafeParents(t *testing.T) {
 			t.Error(err)
 		}
 	}
+}
+
+func TestReassignScopeRefreshesPhysicalBaseAfterDrift(t *testing.T) {
+	t.Run("in-place reassignment preserves external edit until re-staged", func(t *testing.T) {
+		f, root, state := newStore(t)
+		key, r := stagedAndGated(t, f, "a.txt", "staged", vfs.OpCreate)
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(externalContent), newFileMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
+			t.Fatalf("ConsolidateCheckpoint() before reassign = %v; want ErrBaseChanged", err)
+		}
+		rebound, err := f.ReassignScope(vfs.Identity{
+			SessionID: "s", WorkUnitID: "reconcile", AgentID: "dev", Specialist: "dev",
+		}, key, []string{"a.txt", "unstaged.txt"})
+		if err != nil || rebound != key {
+			t.Fatalf("ReassignScope() = %q, %v; want %q, nil", rebound, err, key)
+		}
+		// Without re-staging a.txt, consolidation still rejects the drifted base
+		// and never overwrites the external edit on disk.
+		if err := f.ConsolidateCheckpoint(key, "cp-unreconciled", r.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
+			t.Fatalf("ConsolidateCheckpoint() without re-stage = %v; want ErrBaseChanged", err)
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != externalContent {
+			t.Fatalf("a.txt = %q; want preserved external content %q", data, externalContent)
+		}
+
+		// Re-open the store to verify pendingBases durability, then re-stage
+		// reconciled work; consolidation now succeeds against the observed base.
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f, err = vfs.Open(root, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+
+		reconciled := apply(t, f, applyCase{key, "reconcile-write", r.Revision, vfs.OpPatch, "a.txt", "reconciled"})
+		// A second external edit arriving after reassignment still stops consolidation.
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("newer external"), newFileMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ConsolidateCheckpoint(key, "cp-newer-drift", reconciled.Revision, false); !errors.Is(err, vfs.ErrBaseChanged) {
+			t.Fatalf("ConsolidateCheckpoint() after post-reassign drift = %v; want ErrBaseChanged", err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(externalContent), newFileMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.ConsolidateCheckpoint(key, "cp-after-reconcile", reconciled.Revision, false); err != nil {
+			t.Fatalf("ConsolidateCheckpoint() after reconcile = %v; want nil", err)
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "reconciled" {
+			t.Fatalf("a.txt = %q; want reconciled", data)
+		}
+	})
+
+	t.Run("partial handover preserves external edit until re-staged and refreshes unstaged paths", func(t *testing.T) {
+		f, root, _ := newStore(t)
+		key := bind(t, f, "dev", "u", "dev", "a.txt", "b.txt", "idle.txt")
+		apply(t, f, applyCase{key, "w-a", 0, vfs.OpCreate, "a.txt", "staged-a"})
+		apply(t, f, applyCase{key, "w-b", 1, vfs.OpCreate, "b.txt", "staged-b"})
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte(externalContent), newFileMode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "idle.txt"), []byte("external-idle"), newFileMode); err != nil {
+			t.Fatal(err)
+		}
+		moved, err := f.ReassignScope(vfs.Identity{
+			SessionID: "s", WorkUnitID: "take-a", AgentID: "fix", Specialist: "fix",
+		}, key, []string{"a.txt", "idle.txt"})
+		if err != nil || moved == key {
+			t.Fatalf("ReassignScope(handover) = %q, %v; want new key", moved, err)
+		}
+		if err := f.ConsolidateCheckpoint(moved, "cp-unreconciled", 0, false); !errors.Is(err, vfs.ErrBaseChanged) {
+			t.Fatalf("ConsolidateCheckpoint(moved without re-stage) = %v; want ErrBaseChanged", err)
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != externalContent {
+			t.Fatalf("a.txt = %q; want preserved external content %q", data, externalContent)
+		}
+		// Re-staging a.txt promotes the base captured at handover, and unstaged
+		// idle.txt already refreshed its base.
+		r1 := apply(t, f, applyCase{moved, "reconcile-a", 0, vfs.OpPatch, "a.txt", "reconciled-a"})
+		r2 := apply(t, f, applyCase{moved, "write-idle", r1.Revision, vfs.OpPatch, "idle.txt", "updated-idle"})
+		if err := f.ConsolidateCheckpoint(moved, "cp-moved", r2.Revision, false); err != nil {
+			t.Fatalf("ConsolidateCheckpoint(moved) = %v; want nil", err)
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != "reconciled-a" {
+			t.Fatalf("a.txt = %q; want reconciled-a", data)
+		}
+		if data, _ := os.ReadFile(filepath.Join(root, "idle.txt")); string(data) != "updated-idle" {
+			t.Fatalf("idle.txt = %q; want updated-idle", data)
+		}
+	})
 }

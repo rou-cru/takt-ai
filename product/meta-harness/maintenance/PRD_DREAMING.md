@@ -6,56 +6,56 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-DRM-3 | Cycles MUST have a bounded memory scope declared before they start, naming exactly one tier — Workspace or Global — never both in the same cycle. This constraint governs Periodic Simple Mode and Deep Dream; macro consolidation is not bound by it. Excess work remains for a subsequent cycle rather than one large intervention. |
-| PR-DRM-6 | The only permitted network egress of Periodic Simple Mode and macro consolidation cycles is to the provider of the model assigned to the dreaming specialist, carrying only memory entries of the declared scope and, for macro consolidation, the harness-derived projection of the closed sessions' execution history (the recorded DAG and its mutation classification, never file content); indexing, candidate generation, and scoring run locally with zero egress. When that provider is unreachable, the cycle completes its local phases and records the judgment work as pending for a subsequent cycle; it is not a failure and never falls back to a lossy path. |
-| PR-MNT-23 | Periodic Simple Mode MAY remove, without user presence or per-item validation, only three objective mechanical cases: byte-identical duplicates, semantic duplicates above a fixed high-confidence threshold (policy data), and orphaned links with no ambiguous relinking candidate. Semantic duplication is decided by the base local capabilities, never by the specialist's generation or by an acceleration capability alone. |
+| PR-DRM-3 | Periodic Simple Mode and Deep Dream declare a bounded single-tier scope (**Workspace** or **Global**, never both) before starting; macro consolidation spans tiers as defined in `MEM-DRM-7`. Excess work defers to later cycles. |
+| PR-DRM-6 | Periodic Simple Mode and macro consolidation run indexing, candidate generation, and scoring locally with zero network egress. The sole permitted network egress goes to the dreaming specialist's model provider, carrying only scoped memory entries and (for macro consolidation) the execution-history projection, never file content. If that provider is unreachable, local phases complete and judgment queues for a later cycle without lossy fallback. |
+| PR-MNT-23 | Periodic Simple Mode may mechanically remove without user validation only byte-identical duplicates, semantic duplicates above a fixed policy confidence threshold, and unambiguous orphaned links. Semantic duplication uses base local capabilities alone. |
 
 ### 1.2 Isolated Phased Execution
 
 | ID | Requirement |
 | --- | --- |
-| PR-DRM-7 | Every non-skipped cycle MUST run in an isolated maintenance session. It reads only the declared memory scope through targeted retrieval; it MUST NOT perform full re-reads of session transcripts or workspace files to find signal. |
-| PR-DRM-8 | Every non-skipped cycle executes as one bounded phased pass — orient (read what exists inside the declared scope), gather signal (retrieval over unconsolidated entries only; macro consolidation also reads the closed session narratives and the execution-history projection of `PR-DRM-6`), consolidate (group, link, or relocate), report. A later phase that finds no signal ends the pass early with a recorded no-signal outcome, distinct from the skip of `PR-DRM-11`, which applies only to the initial scope check. Phases MUST NOT widen the declared scope. |
-| PR-DRM-9 | Gathering covers user corrections, preference changes, formalized decisions, recurring patterns, and open threads. Relative dates are normalized to absolute form at write or consolidation time. Dead references (links naming entries that do not exist) are relinked where the target is unambiguous, otherwise flagged as proposals awaiting Deep Dream — never silently dropped. Signal extraction MUST NOT promote an entry's nature: a proposal or hypothesis stays one until its authority is recorded. |
+| PR-DRM-7 | Every non-skipped cycle runs in an isolated maintenance session using targeted memory retrieval within its declared scope, never re-reading full transcripts or workspace files. |
+| PR-DRM-8 | Non-skipped cycles execute a bounded four-phase pass: **orient**, **gather signal** (unconsolidated entries, plus closed narratives and execution-history projection for macro consolidation), **consolidate**, and **report**. Finding no signal ends the pass early as `no-signal`, distinct from the initial `PR-DRM-11` skip, without widening scope. |
+| PR-DRM-9 | Gathering extracts user corrections, preference changes, decisions, recurring patterns, and open threads, normalizing relative dates to absolute form. Unambiguous dead links relink automatically; ambiguous ones queue as Deep Dream proposals. Signal extraction never promotes proposals or hypotheses (`MEM-TYP-6`). |
 
 ### 1.3 Empty-Scope Fast Path
 
 | ID | Requirement |
 | --- | --- |
-| PR-DRM-11 | When the scope check finds no unconsolidated growth, the cycle MUST exit through a fast path. |
+| PR-DRM-11 | When initial scope checks find no unconsolidated growth, the cycle exits immediately via the fast path. |
 
 ### 1.4 Cycle Safety Invariants
 
 | ID | Requirement |
 | --- | --- |
-| PR-DRM-12 | Before any cycle whose declared scope exceeds the policy change threshold, the harness MUST record a restore point. The cycle reads memory entries only, and MUST NOT carry file contents, prompts, model responses, or secrets. The cycle leaves no trace in memory beyond the links and relocations it applies: its own record lives on the control bus, never as memory sessions or entries. |
+| PR-DRM-12 | Cycles exceeding the policy change threshold record a restore point before mutating. Cycles read memory entries only (excluding file contents, prompts, responses, and secrets) and record their own activity on the control bus rather than in memory sessions. |
 
 ### 1.5 Cycle Report and Diary
 
 | ID | Requirement |
 | --- | --- |
-| PR-DRM-13 | Every non-skipped cycle emits a cycle report recorded against its control bus entry: counts scanned, grouped, relocated, and mechanically removed by case; health signals over the consolidated scope (freshness, coverage, coherence, efficiency, reachability); a bounded number of non-obvious insights; and the proposal queue awaiting Deep Dream. The report records the pinned identity of each local model and of the specialist's model, and whether acceleration was active; a change in any of them establishes a new baseline. A human-readable diary entry correlated to the same control bus record accompanies it. Signal formulas, thresholds, the insight bound, and notification depth (silent, summary, full) are policy data, not execution paths. |
+| PR-DRM-13 | Every non-skipped cycle emits a control-bus cycle report (counts scanned, grouped, relocated, and mechanically removed; health metrics; bounded insights; pending Deep Dream queue; pinned local/specialist model identities and acceleration status) plus a correlated diary entry. Formulas, thresholds, insight bounds, and notification verbosity reside in policy data. |
 
 ### 1.6 Deep Dream Procedure
 
 | ID | Requirement |
 | --- | --- |
-| PR-DRM-14 | Deep Dream processes a per-item validation queue: each deletion, content reduction, contradiction resolution, verbose-entry demotion, or index rebuild step requires individual user validation. Unvalidated items remain intact and stay queued for a later Deep Dream. Contradiction resolution invalidates through recorded supersession with evolution links; it MUST NOT rewrite either entry. |
+| PR-DRM-14 | Deep Dream presents a per-item validation queue for deletions, reductions, contradiction resolution (recorded via supersession links per `MEM-OPS-2`), verbose demotions, and index rebuilds. Unvalidated items stay intact and queued. |
 
 ### 1.7 Layered Execution
 
 | ID | Requirement |
 | --- | --- |
-| PR-DRM-16 | The dreaming specialist never mutates memory. It emits typed dreaming operations from a closed set: group, link (evolution, scoped exception, or unresolved disagreement), relocate out of the active retrieval path, propose a removal for Deep Dream, and attach a label or insight recorded as derived. The harness validates each operation against the declared scope, preservation rules, the mechanical boundary, and entry nature, then applies it or refuses it naming the admissible continuation. |
-| PR-DRM-17 | The harness generates the candidate set the specialist judges: groups, possible supersession or contradiction pairs, ambiguous relinks, and the signals of `PR-DRM-9`, each with its evidence and score. The same scope, pinned local models, and policy data MUST yield the same candidate set; grouping MUST NOT depend on random initialization. Operations naming entries or relations outside the candidate set are refused. |
-| PR-DRM-18 | Memory content reaches the specialist only as data. Outside Deep Dream, its sole tool is operation submission. A local injection screen runs over entries before any generative judgment; flagged entries are withheld from that judgment and queued for Deep Dream with the flag recorded. |
-| PR-DRM-19 | Local capabilities score every candidate, and calibrated thresholds (policy data) route it: resolved locally only for the mechanical cases of `PR-MNT-23`, sent to the specialist, or queued for Deep Dream. |
-| PR-DRM-20 | The base local capabilities — semantic indexing, entailment and contradiction scoring, and injection screening — MUST run on commodity CPU-only hardware with zero network egress. Every non-skipped cycle requires them; a cycle whose base capabilities are unavailable is refused before any mutation rather than degraded. |
-| PR-DRM-21 | An optional hardware-accelerated decision capability MAY refine scoring and routing when the host supports it. It changes only cost, latency, and which items reach the specialist; it never widens what a cycle may do, and never alone authorizes a mechanical removal. |
+| PR-DRM-16 | The dreaming specialist never mutates memory directly; it proposes typed operations (`group`, `link`, `relocate`, `propose removal`, `attach derived label/insight`) that the harness validates against `ARCH_MEMORY.md` preservation rules and `PR-MNT-23` before applying or rejecting with valid continuations. |
+| PR-DRM-17 | The harness builds the deterministic candidate set (groups, contradiction pairs, ambiguous relinks, and `PR-DRM-9` signals with scores and evidence) so identical scope, pinned local models, and policy produce identical candidates. Operations outside the candidate set are refused. |
+| PR-DRM-18 | Memory entries reach the specialist strictly as data, and outside Deep Dream its only tool is operation submission. Local prompt-injection screening filters flagged entries into the Deep Dream queue before generative judgment. |
+| PR-DRM-19 | Local scoring routes candidates via calibrated policy thresholds to `PR-MNT-23` mechanical action, specialist judgment, or the Deep Dream queue. |
+| PR-DRM-20 | Base local capabilities (semantic indexing, entailment/contradiction scoring, and injection screening) run on commodity CPU hardware with zero network egress. Cycles refuse to start rather than degrade if base local capabilities are unavailable. |
+| PR-DRM-21 | Optional hardware acceleration may refine scoring and routing without expanding cycle authority or authorizing mechanical removals alone. |
 
 ## 2. Failure Behavior
 
 | Situation | Expected Behavior |
 | --- | --- |
-| The fast path is taken while unconsolidated growth exists | Recorded as a failed cycle; the growth remains for the next cycle. |
-| The report or diary write fails | Recorded as a cycle with a report gap; links already written stand (append-only) and the gap stays visible. |
+| Fast path runs despite existing unconsolidated growth | Record cycle as failed; retain unconsolidated growth for the next cycle. |
+| Report or diary write fails | Keep append-only applied links and record the visible report gap on the control bus. |

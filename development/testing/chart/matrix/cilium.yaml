@@ -1,0 +1,20 @@
+# Render-matrix case: opt-in CiliumNetworkPolicy alongside the default NetworkPolicy.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+ciliumNetworkPolicy:
+  enabled: true
+  apiVersion: cilium.io/v2
+  labels:
+    app.kubernetes.io/part-of: takt-ai
+  annotations:
+    example.com/purpose: render-matrix
+  spec:
+    ingress:
+      - fromEndpoints:
+          - matchLabels:
+              app.kubernetes.io/name: takt-ai
+    egress:
+      - toEndpoints:
+          - matchLabels:
+              k8s:io.kubernetes.pod.namespace: kube-system

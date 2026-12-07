@@ -1,0 +1,5 @@
+# Render-matrix case: default values with the shared placeholder image.
+# The no-override default-image/appVersion assertion is a separate render.
+image:
+  repository: example.invalid/takt-ai
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000

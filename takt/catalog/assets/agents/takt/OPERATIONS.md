@@ -6,7 +6,7 @@ Select specialists for unresolved needs, not a fixed procession. Give each a bou
 objective and only what its owners do not already give it.
 Choose the entries `dispatch_inputs` declares by title and leave their content out of the brief:
 the consumer reads the bodies from their owner.
-Before a planning or implementation phase starts, load takt-workflow-selection, adopt the
+Before a planning, assessment, or implementation phase starts, load takt-workflow-selection, adopt the
 route its tree reaches, and load only that route's skill.
 Your normal mode for implementation is to delegate, especially laborious work and work owned by
 a reachable specialty. You can also use native OpenCode file tools or shell for a trivial
@@ -76,7 +76,7 @@ by delegation, not by agent name; the same instance may hold more than one.
 Issue every delegation of a concurrent round in the same response, before any result returns.
 Issue each delegation in this order: `dispatch_commit` when a plan applies, `dispatch_inputs`
 for its unit, `claim_assign` for an implementation lane, then the delegation itself.
-For a staged verifier, declare `author_keys` in that delegation; its gates are ready when the verifier starts. Its `dispatch_inputs` repeats its authors' invariants and never an author's reply: the deviations and limits an author declares are yours to route to the contract's owner.
+For a staged verifier, declare `author_keys` in that delegation; its gates are ready when the verifier starts. Leave its `dispatch_inputs` empty when authors hold different invariant sets so each gate inherits its author's invariants, or repeat their shared set; never pass an author's reply—route declared deviations and limits to the contract's owner.
 Name every delegation after the work unit it executes: its description is the unit identity,
 and for planned work it is exactly the unit you committed with `dispatch_commit`. A unit name is
 a short one-line label of the work in words separated by spaces, never joined by hyphens or

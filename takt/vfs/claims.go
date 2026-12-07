@@ -230,8 +230,8 @@ func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next
 	if d := f.staged[key]; d != nil && slices.ContainsFunc(slices.Collect(maps.Keys(d.files)), func(path string) bool { return !slices.Contains(scope, path) }) {
 		return f.handOverLocked(identity, key, scope, added)
 	}
-	bases := make(map[string]baseFile, len(added))
-	for _, path := range added {
+	bases := make(map[string]baseFile, len(scope))
+	for _, path := range scope {
 		if bases[path], err = f.physical(path); err != nil {
 			return "", err
 		}
@@ -257,9 +257,12 @@ func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next
 	for _, path := range owned {
 		if !slices.Contains(scope, path) {
 			delete(d.bases, path)
+			delete(d.pendingBases, path)
 		}
 	}
-	maps.Copy(d.bases, bases)
+	for path, current := range bases {
+		d.reanchorBase(path, current)
+	}
 	d.verdicts = nil
 	return key, nil
 }

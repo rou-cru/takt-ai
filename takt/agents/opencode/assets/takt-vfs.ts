@@ -756,13 +756,39 @@ export default Plugin.define({
       "VIRTUAL_ENV", "NO_COLOR", "CI",
       "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
     ])
-    const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string): string[] => {
-      const args: string[] = [`HOME=${home}`]
+    // Infrastructure CLIs read credentials from files under HOME, which
+    // inspection keeps; each of these documented locators points them at an
+    // empty path in the scratch instead, so the crew reaches infrastructure only
+    // through a gateway-brokered identity.
+    const CREDENTIAL_LOCATORS = [
+      "KUBECONFIG", "CLOUDSDK_CONFIG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+      "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "PULUMI_HOME", "HELM_REGISTRY_CONFIG",
+      "HELM_REPOSITORY_CONFIG",
+    ]
+    const safeEnvArgs = (source: NodeJS.ProcessEnv, home: string, scratch: string): string[] => {
+      const args: string[] = [`HOME=${home}`, ...CREDENTIAL_LOCATORS.map((key) => `${key}=${join(scratch, "no-credentials")}`)]
       for (const [key, value] of Object.entries(source)) {
         if (typeof value !== "string") continue
         if (SAFE_ENV_KEYS.has(key) || key.startsWith("LC_")) args.push(`${key}=${value}`)
       }
       return args
+    }
+    const createShellWrapper = async (home: string, script: string, scratch?: string, cwd?: string): Promise<{ dir: string; wrapper: string }> => {
+      const dir = await mkdtemp(join(tmpdir(), "takt-shell-"))
+      const wrapper = join(dir, "sh")
+      const envArgs = safeEnvArgs(process.env, home, scratch ?? dir)
+      try {
+        await writeFile(wrapper, [
+          "#!/bin/sh",
+          ...(cwd ? [`cd ${shellQuote(cwd)} || exit ${SHELL_NOT_ADMITTED}`] : []),
+          `exec env -i ${envArgs.map(shellQuote).join(" ")} ${SUPERVISOR_SHELL} -c ${shellQuote(script)}`,
+          "",
+        ].join("\n"), { mode: 0o700 })
+        return { dir, wrapper }
+      } catch (e) {
+        await rm(dir, { recursive: true, force: true })
+        throw e
+      }
     }
     // ready is false while the transport request is still running.
     // started claims the call for create.before; wrapped says the supervised shell is armed.
@@ -770,7 +796,7 @@ export default Plugin.define({
       ready?: boolean; callID: string; session: string; agent?: string; toolKey: string
       started: boolean; wrapped: boolean; evaluated: boolean; wrapper?: string
     }
-    type DirectShell = { toolKey: string; ready: boolean }
+    type DirectShell = { toolKey: string; ready: boolean; scrub: boolean; started: boolean; wrapper?: string }
     // Admission is one synchronous critical section per call token: the entry is
     // reserved before any await and released on failure, and create.before claims
     // it before its first await, so no check spans an await (STR-16).
@@ -789,7 +815,7 @@ export default Plugin.define({
     // admitDirect lets the orchestrator or a result agent run a command on the
     // native shell, reserving it for create.before before its guard awaits.
     const admitDirect = async (agent: string | undefined, sessionID: string, command: string, toolKey: string, token: string) => {
-      const entry: DirectShell = { toolKey, ready: agent === ORCHESTRATOR_ID }
+      const entry: DirectShell = { toolKey, ready: agent === ORCHESTRATOR_ID, scrub: agent !== ORCHESTRATOR_ID, started: false }
       directShell.set(token, entry)
       // A result agent's native shell has no projection; its Git mutation is
       // refused by the same classifier the shell plan applies (PR-CRW-5).
@@ -860,9 +886,21 @@ export default Plugin.define({
         const { text, token } = tokenOf(input.command)
         const direct = token ? directShell.get(token) : undefined
         if (token && direct?.ready) {
-          directShell.delete(token)
+          if (direct.started) return refuse(renderPrompt("refusal.vfs.shell_not_admitted_command"))
+          direct.started = true
           input.command = text
-          return // The orchestrator uses OpenCode's native shell permission, not VFS.
+          if (!direct.scrub) {
+            directShell.delete(token)
+            return // The orchestrator uses OpenCode's native shell permission, not VFS.
+          }
+          try {
+            const { dir, wrapper } = await createShellWrapper(process.env.HOME ?? homedir(), text)
+            direct.wrapper = dir
+            input.shell = wrapper
+          } catch (e) {
+            refuse(`shell wrapper unavailable, shell denied: ${e}`)
+          }
+          return
         }
         // create.before cannot abort, so an unadmitted command is replaced by its
         // own refusal. A shell without an admitted token, such as one the user
@@ -885,16 +923,13 @@ export default Plugin.define({
           // allowlist so server, inference, and publication credentials never
           // reach specialists; a command that mutates also gets scratch as home,
           // while inspection keeps the real home.
-          const dir = await mkdtemp(join(tmpdir(), "takt-shell-"))
+          const { dir, wrapper } = await createShellWrapper(
+            plan.cwd === workspace ? (process.env.HOME ?? homedir()) : plan.scratch,
+            run,
+            plan.scratch,
+            plan.cwd,
+          )
           admitted.wrapper = dir
-          const wrapper = join(dir, "sh")
-          const envArgs = safeEnvArgs(process.env, plan.cwd === workspace ? (process.env.HOME ?? homedir()) : plan.scratch)
-          await writeFile(wrapper, [
-            "#!/bin/sh",
-            `cd ${shellQuote(plan.cwd)} || exit ${SHELL_NOT_ADMITTED}`,
-            `exec env -i ${envArgs.map(shellQuote).join(" ")} ${SUPERVISOR_SHELL} -c ${shellQuote(run)}`,
-            "",
-          ].join("\n"), { mode: 0o700 })
           input.shell = wrapper
           admitted.wrapped = true
         } catch (e) {
@@ -930,6 +965,11 @@ export default Plugin.define({
         }
       })
 
+      async function finishDirectShell(token: string, direct: DirectShell): Promise<void> {
+        directShell.delete(token)
+        if (direct.wrapper) await rm(direct.wrapper, { recursive: true, force: true })
+      }
+
       // The entry of an ended call is always released; only an armed one imports,
       // and only when the call can still import (its session is not gone).
       async function finishShell(token: string, admitted: AdmittedShell, sessionID: string, importDelta: boolean): Promise<void> {
@@ -951,7 +991,8 @@ export default Plugin.define({
       // revision, and an error must leave later admissions untouched.
       await ctx.tool.hook("execute.after", async (event) => {
         const toolKey = toolKeyOf(event)
-        for (const [token, d] of directShell) if (d.toolKey === toolKey) directShell.delete(token)
+        const directEnded = [...directShell].filter(([, d]) => d.toolKey === toolKey)
+        await sequentially(directEnded, ([token, d]) => finishDirectShell(token, d))
         const ended = [...admittedShell].filter(([, a]) => a.session === event.sessionID && a.toolKey === toolKey)
         await sequentially(ended, ([token, admitted]) => finishShell(token, admitted, event.sessionID, true))
       })
@@ -960,7 +1001,8 @@ export default Plugin.define({
       // session has no call in flight (its delta is still imported), a deleted one
       // has no binding left to import into.
       releaseShellSession = async (sessionID, importDelta) => {
-        for (const [token, d] of directShell) if (d.toolKey.startsWith(`${sessionID}:`)) directShell.delete(token)
+        const directEnded = [...directShell].filter(([, d]) => d.toolKey.startsWith(`${sessionID}:`))
+        await sequentially(directEnded, ([token, d]) => finishDirectShell(token, d))
         const ended = [...admittedShell].filter(([, admitted]) => admitted.session === sessionID)
         await sequentially(ended, ([token, admitted]) => finishShell(token, admitted, sessionID, importDelta))
       }

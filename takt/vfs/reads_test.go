@@ -240,3 +240,17 @@ func TestReleasedPathReadsAsThePhysicalFile(t *testing.T) {
 		t.Fatalf("released read = %q, %v; want the physical file", got, err)
 	}
 }
+
+func TestPrelaunchReaderCollisionReportsAwaitingLaunch(t *testing.T) {
+	f, _, _ := newStore(t)
+	if _, err := f.AssignScope(vfs.Identity{
+		SessionID: testSession, WorkUnitID: "reader-u", AgentID: "dev", Specialist: "dev",
+		Reads: []string{"src/**"},
+	}, []string{"doc.md"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.AssignScope(vfs.Identity{
+		SessionID: testSession, WorkUnitID: "writer-u", AgentID: "dev", Specialist: "dev",
+	}, []string{"src/a.go"})
+	refusedNaming(t, "claim over prelaunch reader", err, vfs.ErrCollision, "in flight or awaiting launch")
+}

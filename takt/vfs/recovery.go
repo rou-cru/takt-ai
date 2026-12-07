@@ -147,7 +147,7 @@ func partial(err error) error {
 func (f *FS) checkBase(rel string, want baseFile) error {
 	current, err := f.physical(rel)
 	if err != nil || !sameFile(current, want) {
-		return errors.Join(ErrBaseChanged, err)
+		return errors.Join(fmt.Errorf("%w on %s", ErrBaseChanged, rel), err)
 	}
 	return nil
 }
@@ -168,7 +168,7 @@ func (f *FS) planFlush(agent AgentID, d *agentDelta) (*recoveryManifest, error) 
 			return nil, fmt.Errorf("%w: %v", ErrFlushPartial, err)
 		}
 		if original, ok := d.bases[rel]; ok && !sameFile(original, before) {
-			return nil, ErrBaseChanged
+			return nil, fmt.Errorf("%w on %s", ErrBaseChanged, rel)
 		}
 		after := baseFile{Content: d.files[rel], Present: d.files[rel] != nil, Mode: before.Mode}
 		if !before.Present {

@@ -6,45 +6,45 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-TUI-1 | The TUI shell operates as a controller that manages a stack of independent flow models above the main menu. The main menu is the base of the stack: the controller owns its state and renders it itself when the stack is empty. |
-| PR-TUI-2 | Opening an independent screen pushes a new model onto the stack, sizes it to the current terminal, and makes it the foreground model for rendering and input. |
-| PR-TUI-3 | Returning from or closing an independent screen pops the active model via a uniform mechanism, restoring the immediately lower model; popping the last model restores the main menu. |
-| PR-TUI-4 | Independent models communicate with the controller exclusively through typed navigation messages (such as back or open another flow) handled by the stack mechanism, with no direct references to sibling models or direct access to foreign internal structures. |
-| PR-TUI-5 | Navigation between independent screens assumes no prior knowledge of destination or origin. |
-| PR-TUI-18 | A cross-flow jump, such as opening model assignment from the installation result, replaces the stack with the destination flow instead of pushing it, so closing the destination returns to the main menu rather than to the finished origin flow. |
+| PR-TUI-1 | The TUI shell manages a stack of independent flow screens above the main menu. The shell owns and renders the main menu when the stack is empty. |
+| PR-TUI-2 | Opening a flow screen pushes it onto the stack, sizes it to the current terminal, and makes it the active target for rendering and input. |
+| PR-TUI-3 | Closing a flow screen pops it through a uniform mechanism, restoring the screen beneath it or the main menu when empty. |
+| PR-TUI-4 | Flow screens communicate with the shell solely via typed navigation requests (back, close, or cross-flow jump) without direct sibling coupling. |
+| PR-TUI-5 | Screens remain decoupled from origin and destination flow internals. |
+| PR-TUI-18 | A cross-flow jump (such as opening model assignment from an installation result) replaces the stack with the destination flow so closing it returns to the main menu rather than the completed origin flow. |
 
 ### 1.2 Per-Flow Finite State Machines (FSM)
 
 | ID | Requirement |
 | --- | --- |
-| PR-TUI-6 | Each work flow, such as installation, drift correction, or uninstallation, is an independent FSM whose state corresponds to the active screen within the flow. |
-| PR-TUI-7 | Every screen or nested sub-flow transition is defined through an explicit, declarative transition table keyed by (state, event), including confirm, back, discard, typed results, controller routing and pending-change guard outcomes. Message decoding and rendering MAY branch directly; choosing or assigning a navigation destination outside a table is prohibited. |
-| PR-TUI-8 | Each table entry names the event accepted in a state and a rule that returns the next state and the side-effect commands to emit. A rule MAY derive the next state from flow data, such as skipping the conflict step when no conflicts exist. Interaction that stays on the same screen (cursor movement, focus switching, toggling, text entry, scrolling) remains outside the table. Constructors MAY select the initial state. |
-| PR-TUI-9 | Backward navigation within a flow is an explicitly declared transition in its transition table. At the first local state it requests a controller pop; otherwise it changes the local FSM state. |
-| PR-TUI-10 | Sub-flows or complex local interaction selectors operate as nested Sub-FSMs within their parent flow, without populating the controller's global stack except when they need to invoke an independent screen. |
+| PR-TUI-6 | Each task flow (installation, configuration, drift correction, uninstallation) operates as an independent FSM whose state maps to the active screen. |
+| PR-TUI-7 | Every screen and nested sub-flow transition (confirm, back, discard, typed results, routing, and pending-change guards) is declared in an explicit transition table keyed by `(state, event)`. |
+| PR-TUI-8 | Each table rule maps an accepted event in a state to the next state and any side-effect commands, deriving transitions from flow data where needed (such as skipping conflict review when none exist). Within-screen cursor movement, focus changes, toggling, text entry, and scrolling stay outside the table. |
+| PR-TUI-9 | Backward navigation is declared explicitly in each flow's transition table: from the first local state it pops the flow; otherwise it transitions to the prior local state. |
+| PR-TUI-10 | Nested sub-flows and detail pickers run as sub-FSMs within their parent flow without pushing onto the shell's global stack unless invoking an independent flow. |
 
 ### 1.3 Event Loop, Dispatch, and Side Effects
 
 | ID | Requirement |
 | --- | --- |
-| PR-TUI-11 | TUI execution resides strictly within a single model–update–view event loop with declarative views, with no custom event loops, synchronous blocking, or untyped global buses. Programs pass explicit input/output handles and choose interactive vs linear output before constructing the program; implicit terminal acquisition MUST NOT substitute the non-interactive contract. |
-| PR-TUI-12 | Every environment mutation, subprocess invocation, network access, or invocation of the execution layer (runtime/harness) is executed outside the event loop via asynchronous commands, returning its results as typed messages. Read-only inspection of local installation state, including plan and conflict preview, MAY run synchronously within the update step. |
-| PR-TUI-13 | View rendering is a pure function of the active model's state returning a declarative view. The foreground model produces the content; the controller owns terminal-level view settings (alternate screen, mouse mode, focus reporting) and no flow declares them. Content-level settings (cursor, progress indicator, window title, background and foreground colors) propagate from the foreground model; when the stack is empty the controller declares the main menu's view instead. |
-| PR-TUI-19 | Messages are processed one at a time in event-loop delivery order. The controller routes global exit/close intents through the active flow's pending-change guard, never bypassing text-input ownership; interruption during mutation becomes an asynchronous cancellation request. Action requests/results pass through the runtime boundary then the foreground model. Resize reaches every stacked model; paste reaches the foreground model as text entry when a text field owns focus, never as control keys; the terminal's color-profile report is consumed by the controller for surface capability, never by flows; key releases are discarded unless a flow explicitly owns that input. Other messages reach only the foreground model (or menu when empty). |
-| PR-TUI-20 | While mutation executes, navigation and application exit MUST NOT take effect. Interruption MUST be dispatched as a cooperative cancellation request, not ignored or translated into immediate exit. The flow records and presents cancellation pending until a typed result confirms a stable stop or completion; a non-interruptible phase explains the wait. Repeated requests MUST NOT duplicate mutation or recovery. |
-| PR-TUI-22 | Before commitment, edits remain draft state. Back from a nested editor preserves its parent context; leaving an unapplied edit scope offers keep editing or discard. Exit/close/interrupt paths MUST use this same guard. Discard MUST NOT mutate persistent installation state. |
-| PR-TUI-23 | Terminal resize and rendering-mode changes MUST preserve draft values, focus, filters, and operation state. Insufficient display space MUST NOT authorize or cancel an operation implicitly. |
-| PR-TUI-21 | A flow receiving an action result MUST confirm that it matches its own pending request and MUST ignore any result it did not request. |
+| PR-TUI-11 | Interactive TUI execution runs within a single declarative event loop with explicit I/O handles and interactive vs linear output selection before startup; non-interactive output never falls back to terminal acquisition. |
+| PR-TUI-12 | Environment mutations, subprocesses, network I/O, and runtime calls run asynchronously outside the event loop and return typed completion or error messages. Read-only inspection of local installation state may run synchronously during update. |
+| PR-TUI-13 | View rendering is derived solely from the active screen state. The shell owns terminal-level display configuration while the foreground screen supplies content-level view settings (cursor, progress, title, colors), defaulting to the main menu when the stack is empty. |
+| PR-TUI-19 | Events are processed sequentially in delivery order. Global exit or close requests pass through the active flow's pending-change guard without bypassing text-input focus; interrupts during mutation become cooperative cancellation requests. Terminal resizes reach all stacked screens, paste enters focused text fields as text rather than control keys, and terminal color-profile updates remain in the shell. |
+| PR-TUI-20 | Navigation and application exit are disabled during mutation. Interrupts trigger one cooperative cancellation request and display pending cancellation until a typed result confirms a stable stop or completion, explaining non-interruptible phases and ignoring duplicate requests. |
+| PR-TUI-22 | Pre-commitment edits stay in draft state. Returning from a nested editor preserves parent draft state, while leaving an unapplied edit scope via back, close, or exit prompts to keep editing or discard without mutating persistent state. |
+| PR-TUI-23 | Terminal resizes and capability changes preserve draft values, focus, filters, and operation state. Insufficient display size never implicitly authorizes or cancels an operation. |
+| PR-TUI-21 | Flows validate that incoming asynchronous results match their pending request and ignore unmatched results. |
 
 ## 2. Failure and Anomalous Event Behavior
 
 | Situation | Expected Behavior |
 | --- | --- |
-| Error or failure in a runtime async command | Emission of a typed error result and transition to the flow's result screen, which presents the failure and its available recovery. |
+| Failure in an async runtime command | Emit a typed error result and transition to the flow's result screen showing the failure and available recovery. |
 
 ## 3. Success Criteria
 
-- **Total declarativity:** 100% of flow, nested sub-flow, controller-route, result, discard, and guard transitions are enumerable as table entries and verifiable without executing the TUI loop.
-- **Zero cross-coupling:** No flow model or independent screen maintains pointers or direct dependencies on other sibling models.
-- **Deterministic testability:** Unit test coverage over transition tables guaranteeing that every reachable (screen, event) pair has defined behavior.
-- **Deterministic routing:** Every message reaches exactly the recipients PR-TUI-19 assigns to its kind, and no navigation or quit takes effect while a mutation executes.
+- **Total declarativity:** 100% of flow, sub-flow, routing, result, discard, and guard transitions are enumerable in transition tables and testable without running the UI loop.
+- **Zero cross-coupling:** Flow screens have no direct dependencies on sibling flows.
+- **Deterministic testability:** Transition-table tests cover every reachable `(screen, event)` pair.
+- **Deterministic routing:** Every message reaches only the recipients assigned by `PR-TUI-19`, and no navigation or exit executes during active mutation.

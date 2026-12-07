@@ -23,7 +23,7 @@ Takt splits at runtime: the installer runs as a CLI, and the harness runs inside
 | :--- | :--- |
 | Local | `install.sh`, Homebrew cask or `go install`. |
 | Container | Workspace image from Docker Hub or GHCR (`workspace` target). |
-| Cluster | Helm chart from GHCR, directly or through `deploy/workspace/helm.sh`. It runs the `workspace` image, configured at runtime by the settings Kubernetes injects (environment, secrets, repository). |
+| Cluster | Helm chart from GHCR. Create the namespace with `kubectl apply -f deploy/workspace/namespace.yaml`, then use standard `helm install`, `helm upgrade` and `helm uninstall` commands from any directory. It runs the `workspace` image, configured at runtime by the settings Kubernetes injects (environment, secrets, repository). |
 | Development | `make dev` runs the `compose.yml` dev service, built from the `dev` target of `deploy/images/Dockerfile`. |
 | CI | Containerized targets: `make test-containerized` and the e2e container job. |
 | Release | GoReleaser builds archives and the Homebrew cask; checksums, the image and the chart are signed with cosign. |
