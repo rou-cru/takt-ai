@@ -2,72 +2,72 @@
 
 ## 1. Principles
 
-Long-term memory retains durable knowledge beyond an active context window, with explicit authorship and recorded evolution.
+Long-term memory retains durable knowledge across sessions with explicit authorship and recorded evolution.
 
 ## 2. Scope & Memory Tiering
 
 | ID | Requirement |
 | --- | --- |
-| MEM-SCP-1 | Memory MUST be strictly partitioned into two canonical tiers: **Global Tier** (cross-project, scoped to the user's organization — for a personal user, the organization is the user) and **Workspace Tier** (isolated to the active repository/project). |
-| MEM-SCP-2 | Global Tier knowledge MUST encompass durable user preferences, developer communication habits, universal environment quirks, and cross-repository technical playbooks. It MUST NOT ingest raw project-specific business logic, proprietary code snippets, or verbatim Workspace entries. |
-| MEM-SCP-3 | Workspace Tier knowledge MUST encompass repository-level architectural invariants, technical constraints, and domain models. |
-| MEM-SCP-4 | Crossing tiers MUST be explicit and one-directional at write time: project-level agents MAY read Global Tier context, but MUST NOT write workspace-specific artifacts into the Global Tier. Workspace content enters the Global Tier only as playbooks derived by macro consolidation; no other cycle or agent promotes Workspace entries across tiers. |
+| MEM-SCP-1 | Memory is partitioned into two tiers: **Global Tier** (cross-project, scoped to the user or organization) and **Workspace Tier** (isolated to the active project workspace). |
+| MEM-SCP-2 | Global Tier stores durable user preferences, communication habits, environment quirks, and cross-project technical playbooks. It excludes raw project business logic, proprietary code snippets, and verbatim Workspace entries. |
+| MEM-SCP-3 | Workspace Tier stores repository architectural invariants, technical constraints, and domain models. |
+| MEM-SCP-4 | Tier writes are one-directional: workspace agents read Global Tier but never write workspace artifacts into it. Workspace knowledge promotes to Global Tier only as playbooks derived by macro consolidation. |
 
 ## 3. Multi-Agent Authorship & Attribution
 
 | ID | Requirement |
 | --- | --- |
-| MEM-AUT-1 | Any active agent role within the crew other than maintenance is authorized to read and write memory entries within its assigned operational scope. |
-| MEM-AUT-2 | The specialist that authored an entry is an inseparable part of that entry, together with its session and chronological position. The entry MUST distinguish its writer from the source or authority supporting its content: recording a user's decision does not make the writer its decision-maker. |
-| MEM-AUT-3 | Agents MUST NOT emit anonymous or unattributed memory entries. |
-| MEM-AUT-4 | Entries from different specialists MUST remain individually distinguishable, including inside consolidated groups. Grouping MUST preserve each entry's complete content, authorship, provenance, chronology, nature, and evolution links; it MUST NOT blend different stances into a collective assertion. |
-| MEM-AUT-5 | Session, history, and group reads MUST preserve chronological and authorial order; search results are ordered by relevance. |
-| MEM-AUT-6 | Which entries each session and author created MUST be recorded deterministically, without depending on any agent's declaration. |
-| MEM-AUT-7 | Authorship, session, and entry structure MUST be assigned from the runtime identity of the writer, never asserted by it. Agents contribute only the intent and content of an entry; they MUST NOT assert their own authorship or session. |
+| MEM-AUT-1 | Any active crew role outside maintenance reads and writes memory within its operational scope. Maintenance reads its declared maintenance scope through the harness and never writes entries directly (`PR-CRW-16`, `PR-DRM-16`). |
+| MEM-AUT-2 | Every entry permanently records its authoring specialist, session, and chronological position, distinguishing the writer from the supporting authority or source (such as a user decision). |
+| MEM-AUT-3 | Anonymous or unattributed memory entries are prohibited. |
+| MEM-AUT-4 | Entries from different specialists remain individually distinguishable even inside consolidated groups, preserving full content, authorship, provenance, chronology, nature, and evolution links without blending stances. |
+| MEM-AUT-5 | Session, history, and group reads preserve chronological and authorial order; search reads order by relevance. |
+| MEM-AUT-6 | Which entries each session and author created is recorded deterministically without relying on agent declarations. |
+| MEM-AUT-7 | The runtime assigns authorship, session, and entry structure from writer identity; agents supply only intent and content. |
 
 ## 4. Memory Typology & Ingestion Protocols
 
 | ID | Requirement |
 | --- | --- |
-| MEM-TYP-1 | **Protocol Memories**: Routine memory entries MUST be concise, structured, and emitted during formal lifecycle events (e.g., session termination, milestone completion, or verified handoffs). |
-| MEM-TYP-2 | **User-Prompted Memories**: When an agent with direct user interaction identifies high-value preference or guidance, it MUST ask the user before persisting. Persistence occurs ONLY upon deterministic positive confirmation via harness tooling. |
-| MEM-TYP-3 | User-prompted memories are not subject to standard conciseness caps and MAY retain arbitrary length and detail as dictated by the user's instruction. |
-| MEM-TYP-4 | No working framework grants or withholds the right to persist memory. Any specialist persists what its work produced, attributed to itself; separation between authors comes from authorship, not from a reserved memory type. |
-| MEM-TYP-5 | Independently of its ingestion protocol, each entry MUST identify its nature and applicable scope. Nature distinguishes a **proposal** (not adopted), **formalized decision** (approved choice), **verified observation** (evidence-backed result), or **hypothesis** (interpretation awaiting verification), rather than assigning a numerical hardness score. Supporting approval or evidence MUST remain attributable. |
-| MEM-TYP-6 | Nature and current applicability MUST remain distinct: a formalized decision may be superseded, while a proposal may remain pending. Recording or consolidating an entry MUST NOT promote a proposal or hypothesis into an approved decision or verified observation. |
-| MEM-TYP-7 | Entries MUST record something that happened or what is true at the time of writing, anchored to that event: an idea explored, a fact verified, a decision taken, an artifact changed. They MUST NOT record next steps, plans, pending work, or predictions, unless the user directly orders it; such an entry is attributed to the user's order. |
-| MEM-TYP-8 | Guidance on what each specialist records, when, and what it never records MUST be defined per specialist, while the rules that shape every entry MUST have a single shared definition that per-specialist guidance references and never restates. |
+| MEM-TYP-1 | **Protocol Memories:** routine structured entries emitted at lifecycle events such as session close, milestone completion, or verified handoffs. |
+| MEM-TYP-2 | **User-Prompted Memories:** an interlocutor detecting durable user preferences or guidance requests positive confirmation through deterministic harness tooling before persisting. |
+| MEM-TYP-3 | User-prompted memories have no conciseness cap and retain user-specified detail. |
+| MEM-TYP-4 | Workflow frameworks neither grant nor restrict memory write rights; any specialist persists its own work products attributed to itself. |
+| MEM-TYP-5 | Every entry carries its scope and nature: **proposal** (unadopted), **formalized decision** (approved choice), **verified observation** (evidence-backed), or **hypothesis** (awaiting verification), with attributable approval or evidence rather than numeric hardness scores. |
+| MEM-TYP-6 | Nature and applicability remain separate: a decision may be superseded while a proposal stays pending. Recording or consolidating an entry never promotes a proposal or hypothesis. |
+| MEM-TYP-7 | Entries record past or current facts anchored at write time (ideas explored, facts verified, decisions taken, artifacts changed), never next steps, plans, or predictions unless ordered directly by the user. |
+| MEM-TYP-8 | Per-specialist guidance defines what each specialty records and omits, referencing one shared definition of entry formatting rules (`STR-1`). |
 
 ## 5. Operational Lifecycle & Mutation Rules
 
 | ID | Requirement |
 | --- | --- |
-| MEM-OPS-1 | **Append-Only Operation**: Day-to-day work MUST preserve existing entries intact. Active agents MUST NOT delete or overwrite them, including entries they authored in the current session. |
-| MEM-OPS-2 | Corrections and evolution MUST be recorded as new entries explicitly linked to the affected entries. The relation MUST distinguish an evolution of the linked entry (correcting, superseding, or supplementing it), a scoped exception, and unresolved disagreement. An entry that corrects or supersedes another carries the complete current artifact, readable alone, never a delta of it; supplementing adds a distinct artifact and never evolves the same one. Neither a later timestamp nor a different specialist's assertion alone resolves a disagreement. |
-| MEM-OPS-3 | Session closure does not authorize content loss. Outside Deep Dream and the mechanical removals of `PR-MNT-23`, entries MAY be grouped without loss but MUST retain their full content. Age alone neither invalidates knowledge nor authorizes deletion. |
-| MEM-OPS-4 | Closing a session records its objective and final state, contributed only by the agent at the base of the interlocutor stack (`IR-14`) acting from the root session; no other agent closes a session or contributes a narrative. Each close covers the entries committed since the previous close. The chronology of those entries, in past tense with their links and current applicability, is derived from session membership when read. The narrative MUST NOT restate, merge, or promote the entries, and MUST NOT carry next steps or future work. |
-| MEM-OPS-5 | Every entry belongs to exactly one session. Sessions and their closes are not knowledge entries and never appear among entry search results. Continuity with a previous session exists only when the agent at the base of the interlocutor stack declares it, and links the current session to the previous one. The declaration MUST name a closed session, MAY name one from another workspace, and becomes permanent only with the current session's first new entry; until then it can be replaced or withdrawn. Without that declaration, each session remains isolated. |
+| MEM-OPS-1 | **Append-Only Operation:** active agents never delete or overwrite existing entries, including entries created in the current session. |
+| MEM-OPS-2 | Corrections and evolution append linked new entries specifying whether they correct, supersede, supplement, add a scoped exception, or record unresolved disagreement. Correcting or superseding entries carry the complete standalone artifact; supplementing adds a separate artifact. Neither timestamps nor assertions settle disagreements alone. |
+| MEM-OPS-3 | Session close never drops content. Outside Deep Dream and the mechanical removals of `PR-MNT-23` in [PRD_DREAMING.md](../maintenance/PRD_DREAMING.md), grouping retains full entry content regardless of age. |
+| MEM-OPS-4 | Only the base of the interlocutor stack (`IR-14`) acting from the root session records a session close narrative (objective and final state) covering entries since the previous close. Reading the close derives past-tense entry chronology with links and applicability without restating, merging, promoting, or adding future steps. |
+| MEM-OPS-5 | Every entry belongs to one session; sessions and closes never appear in entry search results. The base of the interlocutor stack may link continuity to a closed session (including across workspaces), becoming permanent upon the current session's first new entry and remaining isolated otherwise. |
 
 ## 6. Retrieval & Context Integration
 
 | ID | Requirement |
 | --- | --- |
-| MEM-RET-2 | Memory recall MUST operate Just-in-Time via lightweight indexing and targeted retrieval on demand. |
-| MEM-RET-3 | In the event of a factual conflict between an older uncompacted memory entry and verified repository source code, the active codebase state prevails. |
-| MEM-RET-4 | Retrieval MUST distinguish currently applicable knowledge, superseded or corrected history, and unresolved positions using scope, supporting authority or evidence, and explicit evolution links. Historical entries MUST NOT be presented as current directives, and unresolved disagreement MUST NOT be silently settled by recency. |
-| MEM-RET-5 | Current applicability MUST be determined from recorded evolution even when consolidation or Deep Dream has not run. An entry may cease to govern without being deleted; relevant history remains retrievable with its original attribution. |
-| MEM-RET-6 | Retrieval MUST apply scope and applicability filters before ranking and before reading any entry content, so its cost grows with the currently applicable entries of the selected scope — the active workspace, the global tier, or, on explicit request, every workspace — and never with superseded history. |
-| MEM-RET-7 | Each entry MUST receive a local semantic representation, produced with zero network egress and tagged with the identity of the model that produced it. Retrieval and consolidation use it. A model change is resolved by reindexing in a maintenance cycle without touching entry content. |
-| MEM-RET-8 | An artifact is retrieved by entry identity, section, and applicable version, together with the current entries that supplement it, without loading its entire session or consolidated group; retrieval preserves author, provenance, and evolution links. A session that records no entry leaves no record; a session never closed by the base of its interlocutor stack remains interrupted, and no narrative is written on its behalf. Execution plans, budget counters, and pending runtime work remain in the execution history, not a second memory authority. |
-| MEM-RET-9 | A semantic representation is a derived artifact; entries without a current representation remain explicitly uncovered and stay retrievable by their terms. A representation MUST NOT replace source content, carry applicability on its own, or authorize promotion or deletion. |
+| MEM-RET-2 | Memory recall runs on demand through lightweight indexing and targeted retrieval. |
+| MEM-RET-3 | When an uncompacted memory entry conflicts factually with verified repository source code, the active codebase prevails. |
+| MEM-RET-4 | Retrieval distinguishes active knowledge, superseded history, and unresolved disagreements via scope, supporting authority or evidence, and evolution links without silently settling disagreements by recency. |
+| MEM-RET-5 | Current applicability resolves from recorded evolution links even before consolidation runs; non-governing entries remain retrievable as history with original attribution. |
+| MEM-RET-6 | Retrieval filters by scope and applicability before ranking or loading entry bodies so cost scales with currently applicable entries in the requested scope rather than superseded history. |
+| MEM-RET-7 | Each entry receives a local semantic representation with zero network egress tagged by generating model identity. Model changes trigger maintenance reindexing without altering entry content. |
+| MEM-RET-8 | Artifacts are retrieved by entry ID, section, and active version plus current supplements without loading whole sessions or groups. Empty sessions leave no record, unclosed sessions remain interrupted without synthesized narratives, and execution plans, budgets, and pending work stay in execution history rather than memory. |
+| MEM-RET-9 | Semantic representations are derived artifacts that never replace source content, determine applicability, or authorize promotion or deletion. Entries lacking a representation remain explicitly uncovered and retrievable by terms. |
 
 ## 7. Consolidation Requirements
 
 | ID | Requirement |
 | --- | --- |
-| MEM-DRM-2 | Deep Dream is the only mode permitted to delete entries or reduce their retained content on judgment; the bounded mechanical removals of `PR-MNT-23` are the sole exception and never require Deep Dream. The user MUST validate what Deep Dream may remove; requesting the cycle alone does not authorize every deletion. |
-| MEM-DRM-3 | Periodic Simple Mode MAY group related entries into fewer consolidated units. Apart from the mechanical removals of `PR-MNT-23`, it MUST preserve every constituent entry's complete content and identity, including other duplicates and operational debris already stored. Grouping MUST NOT become lossy summarization or deletion. |
-| MEM-DRM-4 | Consolidated groups MUST allow targeted retrieval of their relevant constituent entries without requiring the whole group's history to be loaded. Reducing the number of units MUST NOT obscure provenance or evolution. |
-| MEM-DRM-5 | A superseded preference MUST cease to govern current behavior while remaining available as historical content; Periodic Simple Mode MAY move an entry that no longer governs behavior out of the active retrieval path, fully retrievable with its original attribution. Its removal is permitted only in Deep Dream after user validation; supersession does not itself authorize deletion. |
-| MEM-DRM-7 | Macro consolidation derives procedural playbooks from closed session narratives and the execution history, including the recorded DAG and its mutation classification, and compares observed execution against the orchestrator's declared rationale. Playbook rules MUST cite their constituent sessions and MUST NOT alter or delete underlying episodic or declarative entries. |
-| MEM-DRM-8 | Tools that mutate or delete existing entries, capture entries passively, or judge conflicts are exposed only within Deep Dream cycles. This restricts tools exposed to agents; it does not prevent the harness from applying the mechanical removals that `PR-MNT-23` permits in Periodic Simple Mode. |
+| MEM-DRM-2 | Deep Dream (`PR-DRM-14`) is the only mode permitted to delete or reduce entries on judgment; mechanical removals in `PR-MNT-23` are the sole exception. Deletions in Deep Dream require explicit user validation. |
+| MEM-DRM-3 | Periodic Simple Mode (`PRD_DREAMING.md`) groups related entries losslessly, retaining full constituent content and identity outside `PR-MNT-23`. |
+| MEM-DRM-4 | Consolidated groups support targeted retrieval of constituent entries without loading the entire group or obscuring provenance and evolution. |
+| MEM-DRM-5 | Superseded preferences cease governing current behavior and may be moved out of the active retrieval path by Periodic Simple Mode, remaining historically retrievable until user-validated deletion in Deep Dream. |
+| MEM-DRM-7 | Macro consolidation derives Global Tier playbooks from closed session narratives and execution history (including DAG mutation classification), comparing observed execution against orchestrator rationale while citing source sessions and leaving underlying entries intact. |
+| MEM-DRM-8 | Tools for mutating or deleting entries, passive capture, or conflict judgment are exposed only inside Deep Dream cycles. This agent tool restriction does not prevent harness mechanical removals under `PR-MNT-23`. |

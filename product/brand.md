@@ -1,109 +1,75 @@
-# Takt AI — Brand Identity and Design Foundations
-
-## 0. Normative keywords
-
-- **MUST / MUST NOT:** requirement. Failure to comply prevents declaring conformity with this identity.
-- **SHOULD:** default criterion. An exception needs a documented reason and evidence that it preserves the purpose.
-- **MAY:** permitted alternative, neither a requirement nor an authorization to add unnecessary complexity.
-- Numeric values in tables are the normative base, unless identified as indicative.
-- Message examples illustrate design contracts; they do not fix definitive command names.
+# Takt AI: Brand Identity and Design Foundations
 
 ## 1. Product identity
 
-Takt AI's identity is precise, sober, recognizable, and consistent across surfaces. Claims describe observable capability without promising identical model results. Claims such as "never fails," "100% safe," or "works with any model" are not used without a scope and evidence that sustain them.
+Takt AI's identity is precise, sober, and consistent across surfaces. Claims describe observable capability without promising identical model results or unverified guarantees.
 
 ## 2. Character and operating principles
 
-**Personality: calm competence.** Professional without intimidating; accessible without becoming superficial; human without theatricality.
+**Personality: calm competence.** Professional, accessible, and plainspoken.
 
 | ID | Principle | Design consequence | How to recognize a deviation |
 |---|---|---|---|
-| B01 | Precision without friction | Every action identifies its object, scope, and result. | Vague labels, steps with no real decision. |
-| B02 | Power without clipping | The common is resolved; the particular stays available. | "Simple mode" that blocks capabilities. |
-| B03 | Consistency without forced uniformity | A concept keeps its name and behavior across surfaces. | Switching Takt surfaces forces relearning the common. |
-| B04 | Control without micromanagement | Automate the known; ask about new uncertainty. | Repeated confirmations or silent impactful decisions. |
-| B05 | Present identity, clear operation | Keep the logo and visual character; adjust their hierarchy to the task. | Both an anonymous experience and branding that hides actions, hinders reading, or imposes waits. |
-| B06 | Recovery without reproach | Explain state and exit before attributing causes. | "We warned you," blame, or dead ends. |
-| B07 | Durable intention | An explicit decision does not disappear because of an upgrade. | Reinstalling something the user had excluded. |
-| B08 | Functional honesty | Distinguish viable, uncertain, and unfeasible. | Offering a known-feasible configuration as impossible. |
+| B01 | Precision without friction | Every action identifies its object, scope, and result. | Vague labels or steps with no real decision. |
+| B02 | Power without clipping | The common path is streamlined while specific adjustments remain available. | A simple mode that blocks capabilities. |
+| B03 | Consistency without forced uniformity | Concepts keep their name and behavior across surfaces. | Switching surfaces forces relearning shared concepts. |
+| B04 | Control without micromanagement | Automate known defaults and ask only on new uncertainty. | Repeated confirmations or silent impactful edits. |
+| B05 | Present identity, clear operation | Keep the logo and visual character while prioritizing the task. | Anonymous screens or branding that obstructs actions. |
+| B06 | Recovery without reproach | Explain current state and next steps before attributing causes. | Blaming copy or dead ends. |
+| B07 | Durable intention | Explicit user decisions persist across upgrades. | Reinstalling excluded items on upgrade. |
+| B08 | Functional honesty | Distinguish viable, uncertain, and unfeasible states. | Presenting an unavailable configuration as valid. |
 
-Visual simplification does not justify erasing identity, hiding necessary information, reducing contrast, omitting labels, or turning a direct flow into a mysterious gesture. Restrictions on visual presence answer concrete interferences with reading, navigation, or execution.
+Visual simplification never justifies hiding necessary state, reducing contrast, or omitting labels.
 
 ## 3. Verbal identity
 
 ### 3.1 Name, descriptor, and messages
 
-- Formal name: **Takt AI**. Short form: **Takt**, after establishing context.
-- Do not alternate with "TAKT," "Takt.ai," or "TaktAI" in prose. Technical identifiers keep their real spelling.
+- Formal name: **Takt AI** (short form: **Takt** once context is established). Avoid variants like `TAKT`, `Takt.ai`, or `TaktAI` in prose; code identifiers keep their exact spelling.
 - Technical descriptor: **Meta harness for agent teams**.
 - First-contact explanation: "Takt coordinates specialized agents and working capabilities on top of OpenCode v2 and the models you choose."
-
-In the TUI, no slogans, welcomes, descriptors, or closing messages are added just to reinforce identity. The brand is expressed through the logo and the visual system; every additional text MUST contribute information useful to the task. This does not prevent identifying Takt AI where needed to understand context.
+- Operational views omit decorative slogans or greetings; every displayed string contributes task-relevant information.
 
 ### 3.2 Voice and tone
 
-The voice is direct, precise, considerate, and calm. Tone changes with the situation, not the personality.
+The voice is direct, considerate, and calm. Tone adapts to context:
 
 | Context | Tone | Example |
 |---|---|---|
-| Presentation | Clear, confident, demonstrable | "A team of agents on top of the tools you choose." |
+| Presentation | Clear and concrete | "A team of agents on top of the tools you choose." |
 | Configuration | Brief and decision-oriented | "We will use these models. You can change any of them." |
-| Warning | Concrete, proportional | "This file has external changes. Keeping them may affect compatibility." |
+| Warning | Concrete and proportional | "This file has external changes. Keeping them may affect compatibility." |
 | Error | Calm and resolutive | "The change could not be applied. Check the connection and try again." |
-| Recovery | Useful, without judgment | "You can keep your version or restore Takt's." |
-| Success | Sober, verifiable | "Configuration applied. It will be used in your next session." |
+| Recovery | Neutral and useful | "You can keep your version or restore Takt's." |
+| Success | Sober and verifiable | "Configuration applied. It will be used in your next session." |
 
-A message MUST match what the system knows and guarantees. "Your changes are saved" requires them to actually be saved; "nothing changed" requires verifying it. If the state is partial or unknown, say so.
+Messages match what the system verifies; partial or unknown states are reported explicitly.
 
 ### 3.3 Microcopy rules
 
-1. Use concrete verbs and objects: "Apply changes," "Restore agent," "Keep my version." Avoid "OK," "Process," or "Continue" when they hide an important consequence.
-2. Reserve "Continue" for advancing without applying changes. "Save" means persisting; "Apply" means making the configuration effective in the stated scope.
-3. Use sentence case. Do not use sustained capitals, routine exclamations, emojis, or celebratory language for ordinary tasks.
-4. One main sentence per message; technical details in a second layer. Brevity MUST NOT remove the affected object, the risk, or the recovery.
-5. Errors: **what happened → what changed or did not change → what you can do**. Cause and diagnostics expandable when extensive.
-6. Do not blame the user. Even if they ignored a warning, the next interaction starts by helping.
-7. Do not hide a critical consequence in a tooltip, truncated text, external link, or closed panel.
-8. Do not call a feature "smart," "magical," or "revolutionary" as a substitute for explaining its use.
+1. Use concrete verb-object labels ("Apply changes", "Restore agent"); avoid vague labels like "OK" or "Process" when consequences differ.
+2. Reserve "Continue" for advancing without applying edits, "Save" for persisting drafts, and "Apply" for making configuration effective.
+3. Use sentence case without sustained capitals, routine exclamations, emojis, or celebratory copy.
+4. Keep one primary sentence per message with extensive diagnostics in a secondary layer, never hiding affected objects, risks, or recovery options.
+5. Format errors as: **what happened, what changed or did not change, what you can do**.
+6. Never blame the user or hype features as "smart" or "magical".
 
 ### 3.4 Vocabulary and localization
 
-Each surface MUST declare the languages it supports. Do not mix languages in labels of the same experience except proper names, code, and technical terms with no useful translation. Documentation may introduce "restore (`sync`)" to connect human language and command, without inventing syntax. Translations preserve intent, not literal length; layout admits text expansion.
+Each surface declares its supported locales and avoids mixing languages within a view except for proper names, code, and untranslatable technical terms.
 
 ## 4. Signature and recognition
 
-### 4.1 Logo and wordmark
+The canonical logo asset is preserved and never replaced by source artwork or running text on the entry view. Compact or monochrome variants preserve recognition.
 
-The canonical logo is the distributed brand asset. It MUST be preserved and MUST NOT be substituted by its source artwork or by running text. Changing it requires an explicit identity decision evaluated against recognition and every affected surface.
-
-**The logo MUST be visible and prominent on the TUI home. It is not mandatory to repeat it on every screen.** In selection, editing, review, execution, and recovery it may be omitted to use the workspace. Continuity is kept through the shell, composition, and shared tokens. Compact or monochrome logo variants MUST keep recognition; adapting the home does not authorize replacing it with running text.
-
-The **Takt AI** wordmark identifies the product where appropriate, including an operating header without a logo; it does not replace the logo on the home. Its graphic reproduction follows these rules:
-
-- IBM Plex Sans: "Takt" at weight 600 and "AI" at weight 400, at the same size and on the same baseline.
-- Natural letter spacing of the font; one normal space between words. Do not condense, skew, or alter proportions.
-- Single color: `text.primary` or `brand.ink`. On photographic backgrounds, first use an opaque and legible surface.
-- Minimum clear space around: the height of the "T" in the signature. Do not include this margin inside a foreign button or control.
-- Minimum graphic signature size on screen: 20 CSS px of font; in print, 12 pt. If it does not fit, use the name as normal text of the context, not an illegible shrunken graphic.
-- In terminal, the textual signature uses the native font. The logo may span several rows through its terminal representation, including ASCII art; no font is imposed on the user.
-
-The surface profile identifies the canonical asset and the variants it uses, with visual evidence. Distinct symbols MUST NOT be improvised per surface.
-
-### 4.2 Distinctive elements
-
-Recognition comes from the logo, the petrol-blue family, mineral neutrals, and a consistent composition of header, separators, and selection. Clear typography and precise communication reinforce the whole, but do not replace the distinctive assets. In terminal, where font and color may vary, the home logo and the shared structure MUST sustain recognition, without requiring the symbol on every view.
-
-Identity is continuous, not logo repetition. On the wide home, logo and actions form a balanced horizontal composition centered as a whole. In operating tasks, panels, selection, alignments, and a compact header identify the tool; no functionless graphic band is reserved. Do not repeat logos inside each panel, dialog, or notice.
-
-Brand expression is not reserved to the commercial web. Each surface MUST document a recognizable composition and its adaptations, not limit itself to declaring it is "clean and sober." No welcome screens, additional steps, or waits are required to display identity.
+- **Entry view:** the canonical logo is prominent beside or above actions depending on available width.
+- **Operational views:** logos are omitted from individual panels, dialogs, and notices; continuity relies on layout structure, headers showing the `Takt AI` wordmark, and shared chromatic tokens.
 
 ## 5. Chromatic system
 
 ### 5.1 Foundation
 
-The palette has a **petrol-blue brand family**, a **mineral neutral family**, and three functional families: success, warning, and error. Information uses petrol, not a sixth chromatic personality.
-
-Levels 50–950 order each family from light to dark. They are canonical sRGB values, not a promise of perceptually identical intervals. Their relative luminance strictly decreases. Components consume **semantic tokens**, never pick a tone that "looks good" on their own.
+The palette defines a **petrol-blue brand family** (`P`), a **mineral neutral family** (`N`), and functional families for success (`G`), warning (`A`), and error (`R`). Information uses petrol rather than a sixth family. Levels 50 to 950 strictly decrease in relative luminance. Components consume semantic tokens rather than raw hex values.
 
 ### 5.2 Complete primitive palette
 
@@ -121,11 +87,11 @@ Levels 50–950 order each family from light to dark. They are canonical sRGB va
 | 900 | `#18262C` | `#1E3B46` | `#064E3B` | `#78350F` | `#7F1D1D` |
 | 950 | `#101B20` | `#102630` | `#022C22` | `#451A03` | `#450A0A` |
 
-Auxiliaries: `white = #FFFFFF`, `black = #000000`. White is an intended surface and inverse text color; black is reserved for monochrome reproduction or accessibility adaptations, not a replacement for the default mineral background. The TUI canvas `#0D0D0D` is the only terminal-specific value; its signature pair is verified in §5.4.
+Auxiliaries: `white = #FFFFFF`, `black = #000000` (monochrome or accessibility fallback). The TUI dark canvas `#0D0D0D` is the sole terminal-specific background value.
 
 ### 5.3 Semantic tokens: light and dark themes
 
-`N900` means Mineral level 900. The semantic name is the stable contract; the primitive reference defines its theme value.
+`N900` means Mineral level 900. Semantic names form the stable contract.
 
 | Token | Light | Dark |
 |---|---|---|
@@ -166,367 +132,93 @@ Auxiliaries: `white = #FFFFFF`, `black = #000000`. White is an intended surface 
 | `action.danger.fg` | `white` | `R950` |
 
 Application rules:
+- `border.subtle` separates already grouped content; `border.control` marks control boundaries.
+- `text.muted` stays legible without reduced opacity; semantic backgrounds pair strictly with their matching `*.fg`.
+- Focus, selection, and hover remain distinct states: focus marks keyboard target, selection persists with a marker, and hover is transient.
+- Disabled actions provide an accessible reason rather than relying on faint styling alone.
+- In dark TUI views, the wordmark signature uses `P400` (`6.63:1` on `#0D0D0D`), keeping `P300` reserved for `focus.ring`.
 
-- `border.subtle` only separates content already distinguishable by grouping. It does not by itself identify a field, focus, selection, or state.
-- `border.control` identifies necessary control boundaries on neutral backgrounds. Purely decorative separators need not mimic controls.
-- `text.muted` remains legible; it does not mean reduced opacity. Do not use `N500` as small light text on `N100`, nor `N400` as dark text on `N800`.
-- Semantic surfaces use their own `*.fg`; do not place `text.muted` or another color on top without verifying the pair.
-- Secondary buttons use `text.primary`, their container background, and `border.control`; hover `bg.hover`. Tertiary buttons use text or link without prominent fill.
-- Focus, selection, and hover are different states. Focus adds an outline; selection persists with a marker and background; hover is transient and implies no selection.
-- The web focus outline is 2 px with a 2 px gap from the control. The gap exposes the neutral background; it is not evaluated against the button fill alone.
-- A disabled action keeps an accessible explanation. Do not use global opacity or faint color as the only signal of unavailability.
-- Brand color may identify the logo, header, and structural regions of the product, not only commercial presentations. Its extent answers to composition and does not hide states or content. A validated text pair is required, e.g. `P100` on `P900`.
-- Accent identifies brand, intent, and orientation. It MAY mark an action's intent, and it has a function without marking one. Its structural use MUST be consistent and distinct from focus and selection. Green is not the general CTA color; red does not mean "an option Takt advises against."
-- In the dark TUI, the signature uses Petrol `P400`, only on the terminal canvas; `brand.ink` keeps its shared value. `P300` stays the `focus.ring` value and is not used for the signature.
+### 5.4 Contrast and degradation
 
-### 5.4 Verified contrast and limits
+- Informative text meets at least `4.5:1` sRGB contrast across all semantic backgrounds.
+- Control boundaries and focus indicators meet at least `3:1` contrast against adjacent backgrounds.
+- Color never replaces textual labels, shapes, or markers. Surfaces remain operable in monochrome and respect environment color limits without assuming terminal ANSI palettes match sRGB hex values.
 
-Values use sRGB relative luminance, shown rounded to two decimals; approval uses the unrounded value.
+## 6. Layout grammar and shared interaction
 
-| Foreground / background | Ratio | Use |
-|---|---|---|
-| `N900` / `N50` | 14.44:1 | Primary light text |
-| `N600` / `N100` | 5.95:1 | Muted text on the most demanding light neutral background |
-| `N50` / `N800` | 11.97:1 | Primary text on raised dark surface |
-| `P700` / `N50` | 7.65:1 | Link or signature on light |
-| `P300` / `N800` | 6.49:1 | Link or signature on raised dark surface |
-| `P400` / TUI canvas `#0D0D0D` | 6.63:1 | TUI signature |
-| `white` / `P600` | 6.13:1 | Light primary action on hover |
-| `P950` / `P400` | 5.34:1 | Dark primary action pressed |
-| `P900` / `P100` | 9.86:1 | Light selection; the inverse pair serves on dark |
-| `G800` / `G50` | 7.29:1 | Light success |
-| `G300` / `G950` | 9.94:1 | Dark success |
-| `A800` / `A50` | 6.84:1 | Light warning |
-| `A300` / `A950` | 10.39:1 | Dark warning |
-| `R700` / `R50` | 5.91:1 | Light error |
-| `R300` / `R950` | 8.51:1 | Dark error |
+### 6.1 Universal hierarchy
 
-Informative text reaches **4.5:1**, including headlines, without the large-text exception.
+Every operating view follows this reading order across visual, keyboard, and assistive navigation:
 
-Necessary control boundaries and graphic indicators MUST reach at least 3:1 against the pertinent adjacent colors. Color does not replace labels, shapes, or markers.
+1. **Context:** title, target object, and scope.
+2. **State or decision:** current state, conflict, or main content.
+3. **Actions:** pertinent actions with at most one primary intent per region, or neutral options when equal in rank.
+4. **Details:** explanations, history, or diagnostics on demand.
 
-These tests do not certify a real screen or terminal: transparencies, composite states, native selection, and external themes can change the result. No transparency is applied to text, controls, or semantic backgrounds without recomputing their combinations.
+### 6.2 Pattern selection
 
-### 5.5 Themes, print, and degradation
-
-- On web, light and dark are equivalent brand expressions; follow system preference and allow persistent choice; do not impose dark for being a technical tool.
-- In terminal, respect the environment's color capability. Do not assume an ANSI palette equals these hexadecimals.
-- Print: white background, dark text, no unnecessary background blocks. States keep words or symbols and remain distinguishable in grays.
-- The brand MUST remain recognizable without color, keeping the logo on the home and composition in every context. Removing color MUST NOT obscure focus, state, action, or hierarchy.
-
-## 6. Typography, shape, and rhythm
-
-### 6.1 Type family
-
-**IBM Plex Sans** for brand, navigation, titles, and reading. **IBM Plex Mono** for code, commands, paths, identifiers, and values where alignment matters. Font assets come from the official IBM Plex distribution.
-
-Web stacks: IBM Plex Sans with system-ui, -apple-system, Segoe UI and sans-serif fallbacks; IBM Plex Mono with ui-monospace, SFMono-Regular, Consolas and monospace fallbacks.
-
-Self-host the needed files, keep their license, and load only used weights/languages. Do not turn a remote font into a requirement for reading or using the product. The fallback MUST keep a functional layout. In TUI the user's font rules; these stacks are not imposed.
-
-### 6.2 Web type scale
-
-Reference values with a 16 px root. Implemented in `rem`; user zoom and preferences are not blocked.
-
-| Token | Size / line height | Weight | Use |
-|---|---|---|---|
-| `type.caption` | 0.75rem / 1rem | 400 | Complementary metadata, never necessary instructions |
-| `type.small` | 0.875rem / 1.25rem | 400 | Contextual help, compact table, code |
-| `type.body` | 1rem / 1.5rem | 400 | Reading and standard controls |
-| `type.lead` | 1.125rem / 1.75rem | 400 | Brief introduction |
-| `type.h3` | 1.25rem / 1.75rem | 600 | Subsection |
-| `type.h2` | 1.5rem / 2rem | 600 | Section |
-| `type.h1` | 2rem / 2.5rem | 600 | Page title |
-| `type.display` | 2.5–3.5rem / 1.1 | 600 | Main commercial message, fluid size |
-
-Labels use weight 500; emphasis, 600. Do not add ultralight weights or whole paragraphs in bold. Only `type.display` may use −0.02em tracking; the rest uses natural tracking. Normal text aligned to start, never justified. Centering is limited to brief presentation messages, not forms, documentation, or errors.
-
-Long reading: approximately 60–75 characters per line, container maximum `72ch`. Code keeps monospace font and allows copying the full content. Comparable numbers use tabular figures when the font allows.
-
-### 6.3 Spacing and geometry
-
-| Token | Web value | Base use |
-|---|---|---|
-| `space.0` | 0 | No separation |
-| `space.1` | 4 px | Icon–text, inseparable elements |
-| `space.2` | 8 px | Label–field, elements of one control |
-| `space.3` | 12 px | Compact rows, related controls |
-| `space.4` | 16 px | Compact padding, field separation |
-| `space.6` | 24 px | Standard padding, internal groups |
-| `space.8` | 32 px | Distinct groups |
-| `space.12` | 48 px | Product or document sections |
-| `space.16` | 64 px | Commercial sections |
-| `space.24` | 96 px | Wide commercial separation |
-
-Separation between groups MUST exceed internal separation. Do not introduce arbitrary distances per screen. Measures may be expressed in `rem` keeping the scale.
-
-- Web radii: `radius.control = 4px`, `radius.panel = 8px`; pill only for compact tags and states, not for all buttons.
-- Borders: 1 px; focus: 2 px. Do not nest more than two levels of visible container; prefer headers and space before adding another box.
-- Shadows: only for real overlay. Light: `0 8px 24px rgb(16 27 32 / 12%)`; dark: `0 8px 24px rgb(0 0 0 / 24%)`. Accompany with border; do not use them as the only functional boundary.
-- No glassmorphism, glow, bevels, metallic textures, or decorative gradients in operating interfaces.
-- No pixel value translates literally to terminal cells.
-
-## 7. Layout grammar
-
-### 7.1 Universal hierarchy
-
-Every operating view MUST answer, in this reading order:
-
-1. **Where I am and what I act on:** title, object, and scope when needed.
-2. **What needs attention now:** decision, relevant state, or main content.
-3. **What I can do:** pertinent actions, one primary intent per task region.
-4. **What I can consult later:** explanation, details, history, or diagnostics.
-
-"One primary intent" does not force highlighting a button where there is no action; a reading page may have none. If two actions have truly equal rank, present a neutral choice, not an arbitrary highlight of Takt's preferred one.
-
-Visual, assistive-reading, and keyboard order MUST coincide. Identity frames location and task; it is not a mandatory vertical region or a prior step. This reading order does not require stacking everything in one column. Brand, global navigation, and aids MUST NOT hide decisive content or controls. Composition may center groups, distribute panels, and reserve the logo for the home.
-
-### 7.2 Pattern selection by situation
-
-| ID / situation | Base pattern | What is seen first | What is revealed later | Avoid |
+| ID / situation | Base pattern | Leads with | Deferred | Avoid |
 |---|---|---|---|---|
-| L01 · Explain the product | Vertical narrative | What it is, who it is for, and concrete benefit | Evidence, how it works, compatibility, and details | Empty hero, card grid with no argument |
-| L02 · Read or learn | Reading column | Title, answer, or purpose | Example, steps, limits, and reference | Full-width text, banners inside each section |
-| L03 · Choose destination | Navigation list | Task name and indispensable context | Description if it distinguishes options | Metrics dashboard or cards per entry |
-| L04 · Configure an object | Grouped form | Current values and pertinent fields | Less frequent settings | Wizard for independent changes |
-| L05 · Prepare a dependent set | Staged flow | Current decision and real progress | Final editable summary | Steps that only say "next" |
-| L06 · Compare or reassign many items | Table or structured list | Identity and comparable attribute | Detail per item | Cards that prevent comparing columns |
-| L07 · Resolve a conflict | Focused comparison | What differs and what decision is needed | Full diff and evidence | Dumping whole files before explaining the conflict |
-| L08 · Execute an operation | Focused state | Running action and known phase | Details and consultable logs | Invented percentages, contextless spinner |
-| L09 · Recover from a problem | Result and exit | What happened, current state, next action | Technical diagnostics | Exclusively red screen or error without recovery |
+| L03 · Choose destination | Navigation list | Task name and scope | Distinguishing description | Cards or dashboards |
+| L04 · Configure an object | Grouped form | Current values and fields | Secondary settings | Wizard for independent edits |
+| L05 · Prepare a dependent set | Staged flow | Current decision and progress | Editable summary | Decisionless "next" steps |
+| L06 · Compare or reassign items | Table or structured list | Identity and comparable column | Item detail | Cards blocking comparison |
+| L07 · Resolve a conflict | Focused comparison | Difference and viable choices | Full diff | Dumping whole files first |
+| L08 · Execute an operation | Focused state | Active phase and real progress | Expandable logs | Invented percentages |
+| L09 · Recover from a problem | Result and exit | Outcome, state, and next step | Technical diagnostics | Blaming copy or dead ends |
 
-A new menu fitting L03 needs no new design: it reuses structure, components, navigation, states, and tokens. Only the options and their context change. If the task differs, pick another existing pattern before inventing one.
+### 6.3 Interaction and trust contract
 
-### 7.3 Web widths, columns, and adaptation
+- Functional confirmation models follow **prepare, review when needed, apply, report result, recover**. Confirmations reflect real uncertainty or new consequences, never habit.
+- Functional lifecycle rules for scope, risk acceptance, cancellation, backup, restore, and upgrade are defined by [PRD_INSTALLATION.md](app/installation/PRD_INSTALLATION.md) and [PRD_SETUP.md](app/PRD_SETUP.md).
+- Back returns one level, cancel abandons the active operation, and exit leaves the application; these verbs are never conflated.
+- Menus navigate, selectors change values, and buttons execute actions. Shortcuts accelerate visible actions without hiding capabilities.
 
-| Profile | Maximum width | Composition |
-|---|---|---|
-| Marketing | 1200 px | Grid up to 12 columns; narrative and demonstrations |
-| Documentation | Shell 1440 px; article 72ch | Navigation 240 px, flexible article, optional 200 px index |
-| Configuration | Form 640 px | One column; side summary only if it helps decide |
-| Comparison / administration | 1440 px | Table or list; side detail when useful space exists |
-| Brief dialog | 480 px, limited to viewport | One bounded decision, not an app inside another |
+## 7. Reusable component contracts
 
-Outer margins: 16 px below 640 px, 24 px between 640–1024 px, 32 px from 1024 px. Standard gutter: 24 px; compact: 16 px. No maximum width prevents shrinking the container to its available space.
+Surfaces map these contracts to native controls and omit non-applicable states rather than fabricating them:
 
-Base breakpoints: 640, 1024, and 1280 CSS px. Used for composition changes, not for assuming a device. If real content does not fit, collapse earlier with a documented rule; never shrink type to keep columns.
-
-- Below 640 px: one column, collapsible secondary navigation, actions wide enough for their labels.
-- Below 1024 px: forms and summaries stack; label–value pairs stay together.
-- From 1280 px: documentation may show navigation, article, and index if all three fit without narrowing reading.
-- When collapsing: preserve task, actions, and recognizable identity; adapt the logo and move index, navigation, and diagnostics to accessible controls. Do not erase decisive information.
-- Tables and code blocks may have their own horizontal scroll when their structure requires it; do not cause whole-page horizontal scroll.
-- Fixed bars only if they add continuity; they MUST reserve space and not hide content or focus.
-
-### 7.4 Density, grouping, and progressive disclosure
-
-Two permitted densities, not two products:
-
-| Density | When | Spacing and reading |
-|---|---|---|
-| Standard | Forms, first install, reading | Body 16 px; padding 24 px; fields separated 16–24 px |
-| Compact | Repeated comparisons and technical listings | Minimum text 14 px; padding 16 px; separation 8–12 px |
-
-Compact density does not reduce touch targets, focus, or necessary aids. Do not alternate densities inside one list without functional reason.
-
-Three information layers:
-
-- **Always visible:** object, current value, selection, relevant consequence, state, and available action.
-- **Contextual:** why something is recommended, pertinent limitations, and field help.
-- **On demand:** diagnostics, logs, full diff, history, or extensive explanation.
-
-"Personalize" opens depth without replacing the flow with an incompatible one. Prepared values stay present. Do not use labels like "expert mode" to implicitly warn that changing something is improper.
-
-### 7.5 Action placement
-
-Actions sit after content. On LTR web, the final group may align to the right end, secondary before primary; on narrow layouts preserve reading order and priority. A pinned primary button MUST NOT hide that unreviewed changes remain.
-
-## 8. Interaction and trust contract
-
-### 8.1 Common model
-
-**Prepare → review when appropriate → apply → report result → allow recovery.**
-
-These are responsibilities, not five mandatory screens. Confirmation is justified by a pending decision or new consequence, not by habit. Surface design exposes application decisions without adding confirmations or installation authority.
-
-### 8.2 Autonomy and limits
-
-- Detection and recommendation are not consent to widen scope. Choosing defaults does not authorize installs outside what was requested.
-- Decisions made through Takt are first-class intent, not conflicts to ask about on every upgrade.
-- Under uncertainty, explain what is not known and allow an informed choice if the combination remains viable.
-- Under known, decisive incompatibility, do not apply a combination presented as valid. Explain the impediment and the alternatives or necessary requirements.
-- "Not recommended" does not equal "forbidden." An unusual preference does not justify blocking the action.
-- Do not re-ask an already resolved acceptance inside the same scope, unless new evidence changes the consequence.
-
-### 8.3 Changes, exits, and recovery
-
-- Before the commitment point, canceling MUST NOT modify persistent state. If an operation needs preparation with effects, it MUST declare them first; do not call it a harmless preview.
-- Pending changes are identified locally and in the application scope. Exiting with no changes needs no confirmation; exiting with unapplied changes offers continuing to edit or discarding them.
-- During execution, "Cancel" appears only if the system knows how to stop with an explainable result. Otherwise report that the phase MUST finish; do not fake cancellation.
-- A partial result is distinguished from total success and failure: what was applied, what was not, and how to continue. Retrying MUST NOT hide possible repeated effects.
-- Recovery requires explaining scope and consequences. Restoring the canonical is not the same as undoing exactly the last operation; do not swap those labels.
-- Never promise backup, rollback, or reversibility outside the scope defined on the surface.
-- When an action finishes, return to the pertinent context keeping selection and filters when still valid. Do not always send back to start.
-
-### 8.4 Navigation and transferable learning
-
-- A concept keeps name, relative location, and behavior in all its uses.
-- Back returns to the previous level; cancel abandons the current operation; exit abandons the application. Do not confuse them.
-- Menus navigate; selectors change values; buttons execute actions. Their appearance and semantics MUST NOT mix.
-- Shortcuts accelerate visible or findable actions; they are not the only way to discover a capability.
-- Navigating to detail preserves the return context. Search, filters, and pagination do not replace an understandable architecture.
-- If a surface shows keyboard aids, they are contextual: the pertinent ones, not the full catalog on every screen.
-
-## 9. Reusable component contracts
-
-Each surface MUST map these contracts to its native controls or accessible equivalents.
-
-| Component | Mandatory anatomy and behavior |
+| Component | Mandatory behavior |
 |---|---|
-| View header | Single concrete title; scope if ambiguous; description only if it adds information. |
-| Navigation list | Recognizable destination, focus marker independent of active state, stable order; description only to distinguish. |
-| Field | Persistent label, value, pertinent help, and associated error; placeholder does not replace label. |
-| Single selector | Unambiguous current value; comparable alternatives; moving focus neither confirms nor applies automatically. |
-| Multiple selection | State of each option, scope of "select all," and explicit restrictions; selection is not confused with focus. |
-| Primary action | Verb and object; one predominant goal per region; immediate activation feedback. |
-| Destructive action | Visible scope and consequence; danger color only where the consequence is destructive. No type-to-confirm except exceptionally justified risk. |
-| Notice | Named state, consequence, and action if needed; do not use for ordinary introductory text. |
-| Change summary | Separate added, modified, kept, and removed; omit empty categories; allow returning to edit without losing the rest. |
-| Comparison / diff | Identify versions and origin; human summary before detail; changes distinguishable without depending on red/green. |
-| Table | Explicit headers, alignment by type, sorting indicated; recoverable truncation; do not hide decisive differences. |
-| Progress | Verifiable operation and phase; percentage only with a real denominator; consultable details without stealing focus. |
-| Result | Success, partial, or failure; real scope, temporal effect, and next step. No confetti or ephemeral notification as sole evidence. |
-| Contextual help | Answers the doubt of the place; does not repeat the label; indispensable information is not locked in a tooltip. |
-| Web dialog / overlay | One bounded decision; focus contained and restored on close; unambiguous close. Long flows use their own view. |
+| View header | Concrete title, scope when ambiguous, and optional non-redundant description. |
+| Navigation list | Recognizable destination, focus distinct from active state, stable order. |
+| Field | Persistent label, value, relevant help, and field-linked error. |
+| Single selector | Unambiguous current value; moving focus never confirms or applies. |
+| Multiple selection | Independent option states distinct from focus. |
+| Primary action | Verb and object; one primary intent per region; immediate feedback. |
+| Destructive action | Visible scope and consequence before commitment; no automatic double confirmation. |
+| Notice | Named state, consequence, and action if required. |
+| Change summary | Categorized additions, modifications, kept items, and removals; omits empty categories. |
+| Comparison / diff | Identifies origin and versions; summarizes before raw detail without relying solely on color. |
+| Progress | Active operation and phase; percentage only with a real denominator. |
+| Result | Success, partial, or failure with real scope and next step. |
 
-### 9.1 Minimum state matrix
+Every data view covers initial loading, content, empty state with guidance, no-filter-results, failure, and partial results where applicable.
 
-Every interactive component specifies: rest, hover where it exists, focus, active/pressed, selected where applicable, disabled with reason, loading, and error. Not all states apply to every component; non-applicable ones are marked, not invented.
+## 8. Perceptual resilience and accessibility
 
-Every data view specifies: initial loading, content, initial empty, no filter results, failure, partial result when possible, and ongoing update. An empty state is not an error: it MUST explain what is missing and how to start, with no mandatory decorative illustrations.
+- Every operation is completable by keyboard with visible focus, logical order, and no traps.
+- States remain distinguishable without color; crucial information never relies on timers or hover.
+- Terminal surfaces require testing with real terminal environments and linear-output alternatives rather than inferring conformity from web contrast checks.
+- Long identifiers and paths wrap or expose full values without hiding decisive differences; secrets are excluded from default summaries and logs.
 
-If a new pattern does not define its states, it is not yet complete. No screen may resolve them with local styles foreign to these contracts.
+## 9. Governance and acceptance verification
 
-## 10. Icons, images, data, and motion
-
-### 10.1 Icons and images
-
-- Linear web icons on a 24 px grid, nominal 1.5 px stroke; usage sizes 16, 20, or 24 px. Pick a single family per surface.
-- An icon represents a recognizable action or category, not space filler. Less obvious actions carry text; an isolated icon needs an accessible name.
-- States with icons also include word or textual meaning. Do not assume a triangle or a color is interpreted equally in every environment.
-- Avoid emojis as functional iconography: style, width, and rendering depend on the environment.
-- Commercial photographs and illustrations show real work, structure, or understandable results. Do not use robots, brains, glowing networks, or hardware photos as a substitute for explaining Takt.
-- Captures MUST be legible, representative, and free of private information. Fictional demonstrations are identified as such. Do not present nonexistent features as available product.
-
-### 10.2 Diagrams and data
-
-Data only when it serves a decision. Do not add activity metrics to make a screen look powerful.
-
-- Diagrams: consistent left-to-right or top-down reading; neutral nodes; petrol for the relevant path; label on ambiguous relations.
-- Quantitative comparison: bars before ornaments; visible units, interval, and source; axes not manipulated to exaggerate differences.
-- Single series: petrol. Ordered series: petrol ramp with labels and verified contrast. Categories: up to four strokes using `P700`, `N700`, `G800`, `A800` on light, and `P300`, `N300`, `G300`, `A300` on dark, accompanied by direct labels and distinct line patterns or markers.
-- Categorical colors are not used in the same region to mean state. If that creates ambiguity, use small multiples or a table. More categories require another pattern, not a new improvised palette.
-- In diffs: `+`/`−`, labels, or structure besides color. Keep enough order and context to understand the change.
-
-### 10.3 Motion
-
-| Token | Web duration | Purpose |
-|---|---|---|
-| `motion.feedback` | 100 ms | Hover or press transition |
-| `motion.state` | 160 ms | Local change or help appearance |
-| `motion.enter` | 200 ms | Panel or dialog entrance |
-| `motion.exit` | 120 ms | Close without unnecessary perceptible delay |
-
-Base curve: `cubic-bezier(0.2, 0, 0, 1)`. Functional response to an action is immediate; it does not wait for an animation to finish to acknowledge it. No bounces, parallax, simulated typing, mandatory scroll animations, or decorative loops.
-
-Respect reduced motion: remove displacements and nonessential animations, keep state text. In terminal, avoid spatial transitions; discreet indicator only while real work exists. Never blinking as an urgency signal.
-
-## 11. Accessibility and perceptual resilience
-
-**Web surfaces meet full WCAG 2.2 AA**, evaluated on every applicable criterion.
-
-- Text and controls meet the contrast contracts of §5.4 in all their states.
-- Every web operation can be completed with keyboard, with visible focus, logical order, and no traps. Use native semantics before reproducing controls with generic elements.
-- Labels, errors, selection, and progress MUST be understandable with assistive technology. Announce relevant changes without reading every log line or moving focus for background updates.
-- Standalone pointer controls have a 44 × 44 CSS px target area, even if the drawing is smaller. That box is not required for links inside prose.
-- Test web reflow at 320 CSS px width and 200% text zoom. Necessary two-dimensional structures, like some tables, are evaluated with their exceptions, not by forcing the whole page to overflow.
-- States are distinguished without color; controls do not depend on hover; important information does not depend on animation nor disappear on a timer before it can be read.
-- Test long names, expanded translations, paths, Unicode characters, and absence of special icons. Truncate only if an accessible way exists to obtain the full value.
-- Credentials and secrets are not shown in summaries, captures, errors, or logs by default. Copying a diagnostic requires knowing what is copied; do not promise redaction that is not performed.
-- Web conformity does not automatically transfer to a TUI. Terminal accessibility requires testing with real environments and readers plus a linear-output alternative when interactive rendering is not accessible.
-
-## 12. Identity applications
-
-### 12.1 Product website
-
-**Main job:** understand Takt, judge whether it fits, and find a real next step.
-
-Base sequence L01: concrete value → brief explanation → example or evidence → how it fits the user's tools → scope and limits → access to installation or documentation.
-
-One predominant commercial intent per section. Do not repeat the CTA on every card. It may have more space and type scale than product, but no unevidenced claims, fictional testimonials, invented compatibility, third-party logos implying endorsement, or animations delaying reading.
-
-The brand may lead at the entrance; when explaining details, the content leads, without losing product identification. This prominence is not web-exclusive: it also belongs to the TUI entrance. Captures MUST demonstrate clarity, not be used as illegible texture.
-
-### 12.2 Technical documentation
-
-**Main job:** find an answer and execute it correctly.
-
-L02 pattern with navigation by user tasks and concepts. Each page identifies purpose and, when relevant, version, prerequisites, and scope. Procedures: expected result → steps → verification → recovery or known issues. Reference: exact definition → parameters or structure → examples → limits.
-
-Code is copyable, contains no real secrets, and distinguishes commands from output. Navigation and search complement each other. Side index only for pages needing it; do not narrow the article to show an empty column. Notices are reserved for relevant consequences, not for decorating every paragraph.
-
-### 12.3 Other surfaces
-
-An editor extension, GUI, or printed material keeps recognizable identity, voice, meanings, and hierarchy, but uses its environment's native conventions. Equivalence is conceptual, not a literal reproduction of pixels or keys. Adapting does not equal making the surface anonymous.
-
-## 13. Governance and verification
-
-### 13.1 What requires new design
-
-**Needs no new design definition:** another L03 menu, another L04 form, an L06 table, or a flow composing already described patterns and states. It requires implementation and verification.
-
-**Extending the system is required for:** a new interaction modality, a nonexistent semantic meaning, a task fitting no pattern, or an accessibility requirement demanding another contract. Before extending, demonstrate why the available composition does not serve.
-
-### 13.2 Surface extension contract
-
-Each derived surface profile MUST declare: surface; tasks and users; canonical brand assets and approved variants; entry, operation, and reduced-size compositions; applied principles (Bxx); used patterns (Lxx); tokens and native equivalents; navigation, states, and commitment points; accessibility, sizes, and supported environments; tests and evidence; declared gaps; and proposed extensions, if any.
-
-Do not duplicate the palette to keep a local variant. Reference the source and map tokens. If a technical limitation prevents meeting a rule, record it as a gap with scope, mitigation, and closing condition; the limitation does not redefine the brand.
-
-### 13.3 Changes and exceptions
-
-A local exception may not redefine state meanings, hide data loss, justify inaccessibility, or contradict intent preservation. If it needs to, the common contract MUST be reviewed, not a local component override.
-
-Chromatic or typographic values do not change for an isolated screen. A token change is evaluated on light, dark, monochrome, and every affected surface.
-
-### 13.4 Acceptance matrix
+Surface profiles reference this document's tokens and patterns rather than duplicating them, and record any platform limitation as an explicit gap with mitigation rather than silently altering shared semantics.
 
 | ID | Verifiable criterion | Minimum evidence |
 |---|---|---|
-| V01 | The surface describes its task and uses an Lxx pattern. | Specification and main walkthrough. |
-| V02 | The user can identify object, state, and next action without external explanation. | Task test with target-audience people; record doubts and detours. |
-| V03 | No local colors, radii, or spacings foreign to the system without justification. | Token and style review. |
-| V04 | Text, controls, and focus meet contrast in all their states. | Automatic computation and review on real rendering. |
-| V05 | Focus, selection, error, and progress are understood without color. | Monochrome captures and colorless walkthrough. |
-| V06 | All flows can be completed with the main input method without hidden shortcuts. | Keyboard walkthrough and applicable assistive evaluation. |
-| V07 | Layout keeps decisive content at minimum sizes and with long texts. | Captures on responsive or terminal matrix; web zoom test. |
-| V08 | Confirmations obey uncertainty and new consequences. | Install, custom, canonical upgrade, and external-conflict cases. |
-| V09 | Upgrade preserves managed customizations and exclusions. | Before/after state test; a capture is not enough. |
-| V10 | Uncertain risk and decisive incompatibility receive distinct treatments. | Informed-acceptance and explanatory-block cases. |
-| V11 | Partial failure and recovery communicate real state without reproach. | Controlled failure injection or equivalent fixture; exit walkthrough. |
-| V12 | Restore makes scope clear and promises no nonexistent undo. | Restore test and prior-summary review. |
-| V13 | Components include pertinent empty, loading, error, and disabled states. | State catalog and visual tests. |
-| V14 | Signature, voice, and demonstrations represent the product without exaggeration. | Editorial review and claim evidence. |
-| V15 | Home with recognizable canonical logo: lateral on wide, adaptation on narrow; operation with no mandatory logo repetition. | Wide, medium, narrow, and monochrome captures; asset reference and approved variants. |
-| V16 | The person recognizes Takt AI as a product, distinct from the base harness; composition keeps continuity across views. | Recognition test at entry and in operation with target audience; record attribution confusions. |
-| V17 | The brand hides no actions, hinders no reading, and imposes no waits, steps, or texts added only for identity. | Functional walkthrough and visual/editorial review of entry, operation, and reduced size. |
+| V01 | The surface declares its task and maps to an `Lxx` pattern. | Surface specification and main walkthrough. |
+| V02 | Users identify object, state, and next action without external explanation. | Target-user task walkthrough recording doubts and detours. |
+| V03 | No local colors or tokens conflict with the shared palette. | Token and style review. |
+| V04 | Text, controls, and focus meet contrast requirements in all states. | Palette check and rendered contrast verification. |
+| V05 | Focus, selection, error, and progress read clearly without color. | Monochrome captures and colorless walkthrough. |
+| V06 | All flows complete with primary keyboard input and assistive linear routes. | Keyboard and assistive evaluation. |
+| V07 | Decisive content remains legible at minimum sizes and with long strings. | Minimum-dimension and long-text captures. |
+| V13 | Components handle applicable empty, loading, error, and disabled states. | State fixtures and visual checks. |
+| V14 | Signature, voice, and product claims avoid exaggeration. | Editorial review against scope. |
+| V15 | Home displays the canonical logo cleanly; operational views avoid logo repetition. | Size and monochrome captures. |
+| V16 | Takt AI remains recognizable as distinct from the base harness. | Entry and operation recognition check. |
+| V17 | Brand presence hides no actions, impedes no reading, and adds no artificial waits. | Functional walkthrough and editorial review. |
 
-For new functionality inside an existing pattern, review V01–V07, preservation of the approved brand composition, and the applicable behavior criteria. Recognition evidence is reused while the approved pattern is kept. To declare a surface conformant, evaluate the full applicable matrix and justify the non-applicable; V15 fixes the home logo, it does not require repeating it on operating views.
-
-**Exit gate:** do not approve an anonymous home, an unrecognizable adaptation, a narrow composition imposed on every size, or a presence obstructing work.
-
-## 14. Reproducible palette validation
-
-A reproducible check reads the normative tables of this document, without duplicating the palette, and verifies that each of the five ramps decreases in luminance; that text, brand ink and link tokens reach 4.5:1 on every background they appear on; that borders and the focus ring reach 3:1; that action and state foreground and background pairs reach 4.5:1; and that the selection border and focus ring reach 3:1 on the selection background.
-
-The check excludes decorative separators and does not authorize arbitrary combinations of primitives. To add a new semantic pair or place controls on a colored background, extend its test cases. Categorical data combinations additionally require evaluating distinction by shape, label, and context on the real chart.
+Functional installation criteria (`PR-INS-*`, `PR-SET-*`) are evidenced under [PRD_INSTALLATION.md](app/installation/PRD_INSTALLATION.md) and [PRD_SETUP.md](app/PRD_SETUP.md).
