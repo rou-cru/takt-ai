@@ -95,12 +95,16 @@ func authorRoot(base string, key AgentID) string {
 	return filepath.Join(base, shortHash(string(key)))
 }
 
-func authorViewDir(base string, key AgentID) string {
-	return filepath.Join(authorRoot(base, key), "view")
-}
-
 func callRoot(base string, key AgentID, callID string) string {
 	return filepath.Join(authorRoot(base, key), "calls", shortHash(callID))
+}
+
+func callViewDir(base string, key AgentID, callID string) string {
+	return filepath.Join(callRoot(base, key, callID), "view")
+}
+
+func callBaselinePath(base string, key AgentID, callID string) string {
+	return filepath.Join(callRoot(base, key, callID), "baseline.json")
 }
 
 func shortHash(s string) string { return hashOf([]byte(s), true)[:shellRootHashLen] }
@@ -208,12 +212,22 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 	}
 	sensitiveWS, relExcludes := collectSensitiveWorkspacePaths(canonRoot)
 	if denyCodegraph {
-		relExcludes[".codegraph"] = true
+		relExcludes[model.CodegraphDirName] = true
 	}
 	realHome, _ := os.UserHomeDir()
 	baseEnv := os.Environ()
 	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownAuthorDir, sensitiveWS, denyCodegraph)
-	cacheDirs := collectCacheDirs(baseEnv, realHome, canonRoot, f.stateDir, base)
+	var readOnlyPaths []string
+	if realHome != "" {
+		skillsDir := filepath.Join(realHome, filepath.FromSlash(model.OpenCodeSkillsDir))
+		if _, statErr := os.Stat(skillsDir); statErr == nil {
+			readOnlyPaths = append(readOnlyPaths, skillsDir)
+		}
+	}
+	var cacheDirs []string
+	if stageKey != "" {
+		cacheDirs = collectCacheDirs(baseEnv, realHome, canonRoot, f.stateDir, base)
+	}
 
 	mode := SandboxModeReadOnly
 	capture := false
@@ -228,17 +242,37 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 	if stageKey != "" {
 		mode = SandboxModeStaged
 		capture = true
-		stageDir = authorViewDir(base, stageKey)
+		stageDir = callViewDir(base, stageKey, callID)
 		cwd = stageDir
 		homeDir = scratch
 		reason = "workspace execution captured over staged view: " + command
 
-		var overlay map[string][]byte
-		if d := f.staged[stageKey]; d != nil {
-			overlay = d.files
+		scope := f.scopeLocked(stageKey)
+		overlay := make(map[string][]byte, len(scope))
+		for _, rel := range scope {
+			content, present, rerr := f.readMergedLocked(stageKey, rel)
+			if rerr != nil {
+				return ShellPlan{}, rerr
+			}
+			if present {
+				if content == nil {
+					content = []byte{}
+				}
+				overlay[rel] = content
+			} else {
+				overlay[rel] = nil
+			}
 		}
-		if syncErr := syncWorkspaceView(canonRoot, stageDir, relExcludes, f.scopeLocked(stageKey), overlay); syncErr != nil {
+		baseline, syncErr := syncWorkspaceView(canonRoot, stageDir, relExcludes, scope, overlay)
+		if syncErr != nil {
 			return ShellPlan{}, syncErr
+		}
+		baselineBytes, merr := json.Marshal(baseline)
+		if merr != nil {
+			return ShellPlan{}, merr
+		}
+		if werr := os.WriteFile(callBaselinePath(base, stageKey, callID), baselineBytes, shellFileMode); werr != nil {
+			return ShellPlan{}, werr
 		}
 	}
 
@@ -252,6 +286,7 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 		ConfirmPath:   confirmPath,
 		HomeDir:       homeDir,
 		Cwd:           cwd,
+		ReadOnlyPaths: readOnlyPaths,
 		CacheDirs:     cacheDirs,
 		DenyReadPaths: denyReadPaths,
 		Env:           BuildSafeEnv(baseEnv, homeDir, scratch),
@@ -329,14 +364,25 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		f.finishLocked(&err)
 	}()
 	delete(f.shellCalls, shellCallKey(c.SessionID, callID))
+	defer func() {
+		_ = os.RemoveAll(call)
+	}()
 	if f.revisionOf(key) != expected || f.deltaHashLocked(key) != recorded.DeltaHash {
 		return result, errShellMoved
 	}
 	if _, err = f.admitLocked(Operation{Key: key, CallID: callID, Action: OpShell}, key, false); err != nil {
 		return result, err
 	}
+	baselineBytes, err := os.ReadFile(callBaselinePath(base, key, callID))
+	if err != nil {
+		return result, err
+	}
+	var baseline viewBaseline
+	if err = json.Unmarshal(baselineBytes, &baseline); err != nil {
+		return result, err
+	}
 	before := f.deltaHashLocked(key)
-	if err = f.captureLocked(key, authorViewDir(base, key)); err != nil {
+	if err = f.captureLocked(key, callViewDir(base, key, callID), baseline); err != nil {
 		return result, err
 	}
 	// One entry per command: input revision and delta hashes, caller identity,
@@ -349,9 +395,9 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	return result, os.RemoveAll(call)
 }
 
-func (f *FS) captureLocked(key AgentID, stageDir string) error {
+func (f *FS) captureLocked(key AgentID, stageDir string, baseline viewBaseline) error {
 	scope := f.scopeLocked(key)
-	delta, err := harvestDelta(f.rootDir, stageDir, scope)
+	delta, err := harvestDelta(f.rootDir, stageDir, scope, baseline)
 	if err != nil {
 		return err
 	}

@@ -22,11 +22,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -70,6 +69,7 @@ type SandboxPolicy struct {
 	ConfirmPath   string   `json:"confirm_path"`
 	HomeDir       string   `json:"home_dir"`
 	Cwd           string   `json:"cwd"`
+	ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
 	CacheDirs     []string `json:"cache_dirs,omitempty"`
 	DenyReadPaths []string `json:"deny_read_paths,omitempty"`
 	Env           []string `json:"env"`
@@ -103,43 +103,59 @@ var credentialLocators = []string{
 }
 
 var cacheEnvKeys = []string{
-	"UV_CACHE_DIR", "UV_TOOL_BIN_DIR", "UV_TOOL_DIR",
-	"UV_PYTHON_INSTALL_DIR", "npm_config_cache", "GOMODCACHE", "GOCACHE",
-	"CARGO_HOME", "RUSTUP_HOME",
-}
-
-var homeSecretRelPaths = []string{
-	".ssh", ".aws", ".kube", ".docker",
-	".config/gh", ".config/gcloud", ".config/helm",
-	".netrc", ".npmrc", ".pypirc",
-	"Library/Preferences/helm",
+	"UV_CACHE_DIR", "npm_config_cache", "GOMODCACHE", "GOCACHE",
 }
 
 // BuildSafeEnv returns a scrubbed environment containing only allowlisted host
 // variables, HOME/TMPDIR isolation, GIT_OPTIONAL_LOCKS=0 for read-only .git,
-// and credential locators redirected into scratch/no-credentials (PR-HAR-10).
+// git host-config/prompt isolation, credential-free proxies, and credential
+// locators redirected into scratch/no-credentials (PR-HAR-10).
 func BuildSafeEnv(baseEnv []string, home, scratch string) []string {
 	noCreds := filepath.Join(scratch, "no-credentials")
-	out := make([]string, 0, len(safeEnvKeys)+len(credentialLocators)+4)
+	out := make([]string, 0, len(safeEnvKeys)+len(credentialLocators)+8)
 	out = append(out,
 		"HOME="+home,
 		"TMPDIR="+scratch,
 		"XDG_CACHE_HOME="+filepath.Join(scratch, "xdg-cache"),
 		"GIT_OPTIONAL_LOCKS=0",
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
 	)
 	for _, key := range credentialLocators {
 		out = append(out, key+"="+noCreds)
 	}
 	for _, entry := range baseEnv {
-		key, _, ok := strings.Cut(entry, "=")
+		key, val, ok := strings.Cut(entry, "=")
 		if !ok {
 			continue
+		}
+		if key == "HTTP_PROXY" || key == "HTTPS_PROXY" || key == "http_proxy" || key == "https_proxy" {
+			if proxyHasCredentials(val) {
+				continue
+			}
 		}
 		if safeEnvKeys[key] || strings.HasPrefix(key, "LC_") {
 			out = append(out, entry)
 		}
 	}
 	return out
+}
+
+func proxyHasCredentials(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	candidate := trimmed
+	if !strings.Contains(candidate, "://") {
+		candidate = "http://" + candidate
+	}
+	u, err := url.Parse(candidate)
+	if err != nil {
+		return true
+	}
+	return u.User != nil
 }
 
 // ExecShell loads specPath, validates the policy, executes the command inside
@@ -246,63 +262,6 @@ func validateSandboxPolicy(p SandboxPolicy) error {
 	return nil
 }
 
-func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath string) (int, error) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	cmd.WaitDelay = 200 * time.Millisecond
-
-	if err := cmd.Start(); err != nil {
-		return ShellNotAdmitted, err
-	}
-	pgid := cmd.Process.Pid
-
-	waitErr := cmd.Wait()
-	if waitErr != nil && !errors.Is(waitErr, exec.ErrWaitDelay) && ctx.Err() == nil {
-		var exitErr *exec.ExitError
-		if !errors.As(waitErr, &exitErr) {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			_ = waitForProcessGroupExit(pgid)
-			return ShellNotAdmitted, waitErr
-		}
-	}
-
-	status := exitStatusOfProcessState(cmd.ProcessState)
-	if ctx.Err() != nil && status == 0 {
-		status = 130
-	}
-
-	// Reap every descendant before writing ConfirmPath so a backgrounded child
-	// cannot keep mutating the staged view after the call settles.
-	if !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		if !waitForProcessGroupExit(pgid) {
-			return ShellEscapedDescendants, nil
-		}
-	}
-
-	if err := os.WriteFile(confirmPath, []byte(strconv.Itoa(status)), shellFileMode); err != nil {
-		return ShellNotAdmitted, err
-	}
-	return status, nil
-}
-
-func waitForProcessGroupExit(pgid int) bool {
-	for i := 0; i < descendantSweepCount; i++ {
-		err := syscall.Kill(-pgid, 0)
-		if errors.Is(err, syscall.ESRCH) {
-			return true
-		}
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		time.Sleep(descendantSweepInterval)
-	}
-	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
-}
-
 func exitStatusOfProcessState(state *os.ProcessState) int {
 	if state == nil {
 		return 1
@@ -354,8 +313,15 @@ func collectCacheDirs(baseEnv []string, realHome, workspace, stateDir, shellBase
 	}
 	for _, entry := range baseEnv {
 		k, v, ok := strings.Cut(entry, "=")
-		if ok && wanted[k] {
+		if !ok {
+			continue
+		}
+		switch {
+		case wanted[k]:
 			add(v)
+		case k == "CARGO_HOME" && v != "":
+			add(filepath.Join(v, "registry"))
+			add(filepath.Join(v, "git"))
 		}
 	}
 	if userCache, err := os.UserCacheDir(); err == nil {
@@ -382,7 +348,7 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 		}
 		rel := filepath.ToSlash(relPath)
 		base := d.Name()
-		if d.IsDir() && (base == ".git" || base == model.OutboxDirName || heavyIgnoredDirs[base]) {
+		if d.IsDir() && (base == ".git" || base == model.OutboxDirName) {
 			return fs.SkipDir
 		}
 		isDir := d.IsDir()
@@ -434,12 +400,12 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir s
 		add(p)
 	}
 	if realHome != "" {
-		for _, rel := range homeSecretRelPaths {
+		for _, rel := range model.HomeSecretPaths() {
 			add(filepath.Join(realHome, filepath.FromSlash(rel)))
 		}
 	}
 	if denyCodegraph {
-		add(filepath.Join(rootDir, ".codegraph"))
+		add(filepath.Join(rootDir, model.CodegraphDirName))
 	}
 	// Hide sibling agents' staged views and scratches from other specialists.
 	if shellBase != "" {
@@ -482,6 +448,14 @@ func runSmokeCheck() error {
 			return err
 		}
 	}
+	okFile := filepath.Join(ws, "ok.txt")
+	if err := os.WriteFile(okFile, []byte("ok\n"), shellFileMode); err != nil {
+		return err
+	}
+	readonlyFile := filepath.Join(ws, "readonly.txt")
+	if err := os.WriteFile(readonlyFile, []byte("keep\n"), shellFileMode); err != nil {
+		return err
+	}
 	secret := filepath.Join(ws, ".env")
 	if err := os.WriteFile(secret, []byte("SECRET=1\n"), shellFileMode); err != nil {
 		return err
@@ -498,7 +472,10 @@ func runSmokeCheck() error {
 		Cwd:           ws,
 		DenyReadPaths: []string{secret},
 		Env:           BuildSafeEnv(os.Environ(), scratch, scratch),
-		Command:       fmt.Sprintf("echo x > %q 2>/dev/null && exit 1; cat %q >/dev/null 2>&1 && exit 2; echo ok > %q", outside, secret, filepath.Join(scratch, "ok")),
+		Command: fmt.Sprintf(
+			"/bin/cat %q >/dev/null || exit 1; echo x > %q 2>/dev/null && exit 2; /bin/cat %q >/dev/null 2>&1 && exit 3; if command -v truncate >/dev/null 2>&1; then truncate -s 0 %q 2>/dev/null && exit 4; fi; : > %q 2>/dev/null && exit 4; echo ok > %q || exit 5",
+			okFile, outside, secret, readonlyFile, readonlyFile, filepath.Join(scratch, "ok"),
+		),
 	}
 	data, err := json.Marshal(policy)
 	if err != nil {
@@ -516,6 +493,9 @@ func runSmokeCheck() error {
 	}
 	if _, err := os.Stat(outside); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("write outside allowed path succeeded")
+	}
+	if got, err := os.ReadFile(readonlyFile); err != nil || string(got) != "keep\n" {
+		return errors.New("readonly file was modified or truncated")
 	}
 	if _, err := os.Stat(filepath.Join(scratch, "ok")); err != nil {
 		return fmt.Errorf("allowed scratch write failed: %w", err)

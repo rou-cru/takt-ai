@@ -26,7 +26,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -57,6 +59,85 @@ func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reade
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return superviseProcessGroup(ctx, cmd, p.ConfirmPath)
+}
+
+func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath string) (int, error) {
+	sentinelR, sentinelW, err := os.Pipe()
+	if err != nil {
+		return ShellNotAdmitted, err
+	}
+	defer func() { _ = sentinelR.Close() }()
+
+	cmd.ExtraFiles = []*os.File{sentinelW}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = 200 * time.Millisecond
+
+	if err := cmd.Start(); err != nil {
+		_ = sentinelW.Close()
+		return ShellNotAdmitted, err
+	}
+	_ = sentinelW.Close()
+
+	sentinelDone := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, sentinelR)
+		close(sentinelDone)
+	}()
+
+	pgid := cmd.Process.Pid
+
+	waitErr := cmd.Wait()
+	if waitErr != nil && !errors.Is(waitErr, exec.ErrWaitDelay) && ctx.Err() == nil {
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			_ = waitForProcessGroupExit(pgid)
+			return ShellNotAdmitted, waitErr
+		}
+	}
+
+	status := exitStatusOfProcessState(cmd.ProcessState)
+	if ctx.Err() != nil && status == 0 {
+		status = 130
+	}
+
+	// Reap the process group and confirm the inherited sentinel pipe reached EOF
+	// before writing ConfirmPath, catching detached setsid/setpgid descendants
+	// that still hold open the inherited sentinel descriptor.
+	if !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		if !waitForProcessGroupExit(pgid) {
+			return ShellEscapedDescendants, nil
+		}
+	}
+	select {
+	case <-sentinelDone:
+	case <-time.After(time.Duration(descendantSweepCount) * descendantSweepInterval):
+		return ShellEscapedDescendants, nil
+	}
+
+	if err := os.WriteFile(confirmPath, []byte(strconv.Itoa(status)), shellFileMode); err != nil {
+		return ShellNotAdmitted, err
+	}
+	return status, nil
+}
+
+func waitForProcessGroupExit(pgid int) bool {
+	for i := 0; i < descendantSweepCount; i++ {
+		err := syscall.Kill(-pgid, 0)
+		if errors.Is(err, syscall.ESRCH) {
+			return true
+		}
+		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		time.Sleep(descendantSweepInterval)
+	}
+	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
 }
 
 func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
@@ -128,17 +209,25 @@ func sbplQuote(s string) string {
 	return `"` + escaped + `"`
 }
 
-func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) error {
+func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
 	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, copyAPFSOrFallback)
 }
 
-func copyAPFSOrFallback(src, dst string, mode fs.FileMode, modTime time.Time) error {
+func copyAPFSOrFallback(src, dst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
 	if err := unix.Clonefile(src, dst, 0); err == nil {
-		return nil
+		return 0, false, nil
 	} else if !errors.Is(err, unix.EXDEV) && !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.EOPNOTSUPP) {
-		return err
+		return 0, false, err
 	}
-	return copyRegularFile(src, dst, mode, modTime)
+	crc, err := copyRegularFile(src, dst, mode, modTime)
+	return crc, err == nil, err
+}
+
+func statInoCtime(info fs.FileInfo) (uint64, int64) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		return st.Ino, st.Ctimespec.Nano()
+	}
+	return 0, info.ModTime().UnixNano()
 }
 
 func checkSandbox(_ string) SandboxHealth {

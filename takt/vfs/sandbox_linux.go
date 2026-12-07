@@ -18,6 +18,7 @@
 package vfs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,9 +27,12 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
@@ -36,34 +40,204 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const landlockApplyEnv = "TAKT_VFS_LANDLOCK_APPLY_SPEC"
+const (
+	minLandlockABI  = 3
+	landlockPlanEnv = "TAKT_VFS_LANDLOCK_PLAN"
+)
 
-func init() {
-	specPath := os.Getenv(landlockApplyEnv)
-	if specPath == "" {
-		return
-	}
-	if len(os.Args) < 5 || os.Args[1] != "vfs" || os.Args[2] != "exec" || os.Args[3] != "--apply-spec" || os.Args[4] != specPath {
-		return
-	}
-	_ = os.Unsetenv(landlockApplyEnv)
-	if err := applySandboxAndExec(specPath); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(ShellNotAdmitted)
-	}
-	os.Exit(0)
+type landlockPlan struct {
+	Cwd         string   `json:"cwd"`
+	Command     string   `json:"command"`
+	Env         []string `json:"env"`
+	RODirs      []string `json:"ro_dirs,omitempty"`
+	ROFiles     []string `json:"ro_files,omitempty"`
+	ReadDirOnly []string `json:"read_dir_only,omitempty"`
+	RWDirs      []string `json:"rw_dirs,omitempty"`
+	RWFiles     []string `json:"rw_files,omitempty"`
 }
 
-func execConfined(ctx context.Context, specPath string, p SandboxPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+func init() {
+	planPath := os.Getenv(landlockPlanEnv)
+	if planPath == "" {
+		return
+	}
+	if len(os.Args) < 5 || os.Args[1] != "vfs" || os.Args[2] != "exec" || os.Args[3] != "--landlock-plan" || os.Args[4] != planPath {
+		return
+	}
+	_ = os.Unsetenv(landlockPlanEnv)
+	os.Exit(runLandlockChild(planPath))
+}
+
+func runLandlockChild(planPath string) int {
+	ctrl := os.NewFile(3, "ctrl")
+	failSetup := func(err error) int {
+		if ctrl != nil {
+			_, _ = io.WriteString(ctrl, "setup:"+err.Error())
+			_ = ctrl.Close()
+		}
+		return ShellNotAdmitted
+	}
+
+	_ = unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+	data, err := os.ReadFile(planPath)
+	if err != nil {
+		return failSetup(err)
+	}
+	var plan landlockPlan
+	if err := json.Unmarshal(data, &plan); err != nil {
+		return failSetup(err)
+	}
+	if err := os.Chdir(plan.Cwd); err != nil {
+		return failSetup(err)
+	}
+	if err := landlock.V3.RestrictPaths(landlockRules(plan)...); err != nil {
+		return failSetup(fmt.Errorf("landlock restrict: %w", err))
+	}
+
+	bashPath := "/bin/bash"
+	if resolved, lookErr := exec.LookPath("bash"); lookErr == nil {
+		bashPath = resolved
+	}
+	bash := exec.Command(bashPath, "-c", plan.Command)
+	bash.Env = plan.Env
+	bash.Stdin = os.Stdin
+	bash.Stdout = os.Stdout
+	bash.Stderr = os.Stderr
+	bash.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := bash.Start(); err != nil {
+		return failSetup(err)
+	}
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	stopSig := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-sigCh:
+				_ = syscall.Kill(-bash.Process.Pid, syscall.SIGKILL)
+			case <-stopSig:
+				return
+			}
+		}
+	}()
+
+	_ = bash.Wait()
+	close(stopSig)
+	signal.Stop(sigCh)
+	status := exitStatusOfProcessState(bash.ProcessState)
+	if !reapAndKillDescendants(bash.Process.Pid) {
+		if ctrl != nil {
+			_, _ = io.WriteString(ctrl, "escaped")
+			_ = ctrl.Close()
+		}
+		return ShellEscapedDescendants
+	}
+	if ctrl != nil {
+		_ = ctrl.Close()
+	}
+	return status
+}
+
+func reapAndKillDescendants(leadPID int) bool {
+	if leadPID > 0 {
+		_ = unix.Kill(-leadPID, unix.SIGKILL)
+	}
+	selfPID := os.Getpid()
+	for i := 0; i < descendantSweepCount; i++ {
+		for {
+			var ws unix.WaitStatus
+			wpid, err := unix.Wait4(-1, &ws, unix.WNOHANG, nil)
+			if wpid <= 0 || err != nil {
+				break
+			}
+		}
+		pids := listDescendantPIDs(selfPID)
+		if len(pids) == 0 {
+			return true
+		}
+		for _, pid := range pids {
+			_ = unix.Kill(-pid, unix.SIGKILL)
+			_ = unix.Kill(pid, unix.SIGKILL)
+		}
+		time.Sleep(descendantSweepInterval)
+	}
+	return len(listDescendantPIDs(selfPID)) == 0
+}
+
+func listDescendantPIDs(rootPID int) []int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	children := make(map[int][]int)
+	for _, entry := range entries {
+		pid, perr := strconv.Atoi(entry.Name())
+		if perr != nil || pid <= 0 {
+			continue
+		}
+		data, rerr := os.ReadFile(filepath.Join("/proc", entry.Name(), "stat"))
+		if rerr != nil {
+			continue
+		}
+		idx := bytes.LastIndexByte(data, ')')
+		if idx < 0 || idx+2 >= len(data) {
+			continue
+		}
+		fields := strings.Fields(string(data[idx+2:]))
+		if len(fields) < 2 || fields[0] == "Z" {
+			continue
+		}
+		if ppid, cerr := strconv.Atoi(fields[1]); cerr == nil && ppid > 0 {
+			children[ppid] = append(children[ppid], pid)
+		}
+	}
+	var out []int
+	seen := map[int]bool{rootPID: true}
+	queue := append([]int(nil), children[rootPID]...)
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = queue[1:]
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		out = append(out, pid)
+		queue = append(queue, children[pid]...)
+	}
+	return out
+}
+
+func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if _, err := probeLandlockABI(); err != nil {
 		return ShellNotAdmitted, err
 	}
+	plan, err := buildLandlockPlan(p)
+	if err != nil {
+		return ShellNotAdmitted, err
+	}
+	planBytes, err := json.Marshal(plan)
+	if err != nil {
+		return ShellNotAdmitted, err
+	}
+	planPath := filepath.Join(filepath.Dir(p.ConfirmPath), "landlock-plan.json")
+	if err := os.WriteFile(planPath, planBytes, shellFileMode); err != nil {
+		return ShellNotAdmitted, err
+	}
+	defer func() { _ = os.Remove(planPath) }()
+
 	exe, err := os.Executable()
 	if err != nil {
 		return ShellNotAdmitted, err
 	}
-	cmd := exec.CommandContext(ctx, exe, "vfs", "exec", "--apply-spec", specPath)
-	prefix := landlockApplyEnv + "="
+	ctrlR, ctrlW, err := os.Pipe()
+	if err != nil {
+		return ShellNotAdmitted, err
+	}
+	defer func() { _ = ctrlR.Close() }()
+
+	cmd := exec.CommandContext(ctx, exe, "vfs", "exec", "--landlock-plan", planPath)
+	prefix := landlockPlanEnv + "="
 	baseEnv := os.Environ()
 	env := make([]string, 0, len(baseEnv)+1)
 	for _, kv := range baseEnv {
@@ -72,122 +246,148 @@ func execConfined(ctx context.Context, specPath string, p SandboxPolicy, stdin i
 		}
 		env = append(env, kv)
 	}
-	env = append(env, prefix+specPath)
+	env = append(env, prefix+planPath)
 	cmd.Env = env
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	return superviseProcessGroup(ctx, cmd, p.ConfirmPath)
+	cmd.ExtraFiles = []*os.File{ctrlW}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return syscall.Kill(cmd.Process.Pid, syscall.SIGTERM)
+	}
+	cmd.WaitDelay = time.Second
+
+	if err := cmd.Start(); err != nil {
+		_ = ctrlW.Close()
+		return ShellNotAdmitted, err
+	}
+	_ = ctrlW.Close()
+
+	waitErr := cmd.Wait()
+	ctrlBytes, _ := io.ReadAll(ctrlR)
+	msg := strings.TrimSpace(string(ctrlBytes))
+	if strings.HasPrefix(msg, "setup:") {
+		return ShellNotAdmitted, fmt.Errorf("%w: %s", ErrSandboxUnavailable, strings.TrimPrefix(msg, "setup:"))
+	}
+	if msg == "escaped" || errors.Is(waitErr, exec.ErrWaitDelay) {
+		return ShellEscapedDescendants, nil
+	}
+	if waitErr != nil && ctx.Err() == nil {
+		var exitErr *exec.ExitError
+		if !errors.As(waitErr, &exitErr) {
+			return ShellNotAdmitted, waitErr
+		}
+	}
+	status := exitStatusOfProcessState(cmd.ProcessState)
+	if ctx.Err() != nil && status == 0 {
+		status = 130
+	}
+	if err := os.WriteFile(p.ConfirmPath, []byte(strconv.Itoa(status)), shellFileMode); err != nil {
+		return ShellNotAdmitted, err
+	}
+	return status, nil
 }
 
 func probeLandlockABI() (int, error) {
 	abi, err := ll.LandlockGetABIVersion()
-	if err != nil || abi < 1 {
+	if err != nil || abi < minLandlockABI {
 		if err == nil {
-			err = errors.New("ABI < 1")
+			err = fmt.Errorf("ABI v%d < required v%d (Linux kernel >= 6.2 required for truncate confinement)", abi, minLandlockABI)
 		}
 		return 0, fmt.Errorf("%w: Linux Landlock LSM unavailable: %w", ErrSandboxUnavailable, err)
 	}
 	return abi, nil
 }
 
-func applySandboxAndExec(specPath string) error {
-	abi, err := probeLandlockABI()
-	if err != nil {
-		return err
-	}
-	data, err := os.ReadFile(specPath)
-	if err != nil {
-		return err
-	}
-	var p SandboxPolicy
-	if err := json.Unmarshal(data, &p); err != nil {
-		return fmt.Errorf("vfs: invalid sandbox spec: %w", err)
-	}
-	if err := validateSandboxPolicy(p); err != nil {
-		return err
-	}
-	rules, err := buildLandlockRules(p, abi)
-	if err != nil {
-		return err
-	}
-	if err := os.Chdir(p.Cwd); err != nil {
-		return err
-	}
-	var cfg landlock.Config
-	switch {
-	case abi >= 3:
-		cfg = landlock.V3
-	case abi == 2:
-		cfg = landlock.V2
-	default:
-		cfg = landlock.V1
-	}
-	if err := cfg.RestrictPaths(rules...); err != nil {
-		return fmt.Errorf("%w: landlock restrict: %w", ErrSandboxUnavailable, err)
-	}
-	bashPath := "/bin/bash"
-	if resolved, lookErr := exec.LookPath("bash"); lookErr == nil {
-		bashPath = resolved
-	}
-	return unix.Exec(bashPath, []string{bashPath, "-c", p.Command}, p.Env)
-}
-
-func buildLandlockRules(p SandboxPolicy, abi int) ([]landlock.Rule, error) {
+func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 	canonWS, err := canonicalPathInRoot("", p.WorkspaceRoot)
 	if err != nil {
-		return nil, err
+		return landlockPlan{}, err
 	}
 	canonScratch, err := canonicalPathInRoot("", p.ScratchDir)
 	if err != nil {
-		return nil, err
+		return landlockPlan{}, err
 	}
-
-	roDirs := collectSystemRODirs(p.Env, p.DenyReadPaths)
-	rules := make([]landlock.Rule, 0, len(roDirs)+len(p.CacheDirs)+8)
-	if len(roDirs) > 0 {
-		rules = append(rules, landlock.RODirs(roDirs...).IgnoreIfMissing())
-	}
-
 	denySet := make(map[string]bool, len(p.DenyReadPaths))
 	for _, raw := range p.DenyReadPaths {
 		if canon, cerr := canonicalPathInRoot("", raw); cerr == nil && canon != "" {
 			denySet[canon] = true
 		}
 	}
-	rules = append(rules, allowedReadRules(canonWS, denySet)...)
 
-	rwDirList := []string{canonScratch}
+	roDirs := collectSystemRODirs(p.Env, denySet)
+	for _, rawRO := range p.ReadOnlyPaths {
+		canonRO, rerr := canonicalPathInRoot("", rawRO)
+		if rerr != nil || canonRO == "" {
+			continue
+		}
+		if _, serr := os.Stat(canonRO); serr != nil {
+			continue
+		}
+		if isDeniedPath(canonRO, denySet) || hasDeniedDescendant(canonRO, denySet) {
+			continue
+		}
+		if !slices.Contains(roDirs, canonRO) {
+			roDirs = append(roDirs, canonRO)
+		}
+	}
+
+	wsRODirs, wsROFiles, wsReadDirOnly := allowedReadPaths(canonWS, denySet)
+	roDirs = append(roDirs, wsRODirs...)
+
+	rwDirs := []string{canonScratch}
 	if p.Mode == SandboxModeStaged && p.StageDir != "" {
 		canonStage, serr := canonicalPathInRoot("", p.StageDir)
 		if serr != nil {
-			return nil, serr
+			return landlockPlan{}, serr
 		}
-		rwDirList = append(rwDirList, canonStage)
+		rwDirs = append(rwDirs, canonStage)
 	}
 	for _, cacheDir := range p.CacheDirs {
 		if canonCache, cerr := canonicalPathInRoot("", cacheDir); cerr == nil && canonCache != "" {
 			if err := os.MkdirAll(canonCache, shellDirMode); err == nil {
-				rwDirList = append(rwDirList, canonCache)
+				rwDirs = append(rwDirs, canonCache)
 			}
 		}
 	}
-	rwRule := landlock.RWDirs(rwDirList...).IgnoreIfMissing()
-	if abi >= 2 {
-		rwRule = rwRule.WithRefer()
-	}
-	rules = append(rules, rwRule)
-	rules = append(rules, landlock.RWFiles("/dev/null", "/dev/zero", "/dev/tty").IgnoreIfMissing())
-	return rules, nil
+
+	return landlockPlan{
+		Cwd:         p.Cwd,
+		Command:     p.Command,
+		Env:         p.Env,
+		RODirs:      roDirs,
+		ROFiles:     wsROFiles,
+		ReadDirOnly: wsReadDirOnly,
+		RWDirs:      rwDirs,
+		RWFiles:     []string{"/dev/null", "/dev/zero", "/dev/tty"},
+	}, nil
 }
 
-func collectSystemRODirs(env []string, denyPaths []string) []string {
-	denySet := make(map[string]bool, len(denyPaths))
-	for _, p := range denyPaths {
-		if canon, err := canonicalPathInRoot("", p); err == nil {
-			denySet[canon] = true
-		}
+func landlockRules(plan landlockPlan) []landlock.Rule {
+	var rules []landlock.Rule
+	if len(plan.RODirs) > 0 {
+		rules = append(rules, landlock.RODirs(plan.RODirs...).IgnoreIfMissing())
 	}
+	if len(plan.ReadDirOnly) > 0 {
+		rules = append(rules, landlock.PathAccess(ll.AccessFSReadDir, plan.ReadDirOnly...).IgnoreIfMissing())
+	}
+	if len(plan.ROFiles) > 0 {
+		rules = append(rules, landlock.ROFiles(plan.ROFiles...).IgnoreIfMissing())
+	}
+	if len(plan.RWDirs) > 0 {
+		rules = append(rules, landlock.RWDirs(plan.RWDirs...).WithRefer().IgnoreIfMissing())
+	}
+	if len(plan.RWFiles) > 0 {
+		rules = append(rules, landlock.RWFiles(plan.RWFiles...).IgnoreIfMissing())
+	}
+	return rules
+}
+
+func collectSystemRODirs(env []string, denySet map[string]bool) []string {
 	baseDirs := []string{"/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/sys", "/dev", "/run/systemd/resolve"}
 	for _, entry := range env {
 		if k, v, ok := strings.Cut(entry, "="); ok && k == "PATH" {
@@ -224,14 +424,12 @@ func collectSystemRODirs(env []string, denyPaths []string) []string {
 	return out
 }
 
-// allowedReadRules grants read access across canonWS while omitting every path
-// in denySet. Ancestors along a denied descendant only receive AccessFSReadDir
-// so `ls` works without inheriting file-read rights into secret files.
-func allowedReadRules(canonWS string, denySet map[string]bool) []landlock.Rule {
+// allowedReadPaths splits canonWS into readable directories, readable files,
+// and ancestor-only listable directories so denied paths stay unreadable.
+func allowedReadPaths(canonWS string, denySet map[string]bool) (roDirs, roFiles, dirListOnly []string) {
 	if !hasDeniedDescendant(canonWS, denySet) {
-		return []landlock.Rule{landlock.RODirs(canonWS)}
+		return []string{canonWS}, nil, nil
 	}
-	var roDirs, roFiles, dirListOnly []string
 	var walk func(dir string)
 	walk = func(dir string) {
 		dirListOnly = append(dirListOnly, dir)
@@ -275,18 +473,7 @@ func allowedReadRules(canonWS string, denySet map[string]bool) []landlock.Rule {
 		}
 	}
 	walk(canonWS)
-
-	var rules []landlock.Rule
-	if len(dirListOnly) > 0 {
-		rules = append(rules, landlock.PathAccess(ll.AccessFSReadDir, dirListOnly...).IgnoreIfMissing())
-	}
-	if len(roDirs) > 0 {
-		rules = append(rules, landlock.RODirs(roDirs...).IgnoreIfMissing())
-	}
-	if len(roFiles) > 0 {
-		rules = append(rules, landlock.ROFiles(roFiles...).IgnoreIfMissing())
-	}
-	return rules
+	return roDirs, roFiles, dirListOnly
 }
 
 func isDeniedPath(p string, denySet map[string]bool) bool {
@@ -307,19 +494,20 @@ func hasDeniedDescendant(dir string, denySet map[string]bool) bool {
 	return false
 }
 
-func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) error {
+func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
 	reflinkOK := true
-	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, func(src, dst string, mode fs.FileMode, modTime time.Time) error {
+	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, func(src, dst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
 		if reflinkOK {
 			err := cloneFileFICLONE(src, dst, mode, modTime)
 			if err == nil {
-				return nil
+				return 0, false, nil
 			}
 			if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {
 				reflinkOK = false
 			}
 		}
-		return copyRegularFile(src, dst, mode, modTime)
+		crc, err := copyRegularFile(src, dst, mode, modTime)
+		return crc, err == nil, err
 	})
 }
 
@@ -351,6 +539,13 @@ func cloneFileFICLONE(src, dst string, mode fs.FileMode, modTime time.Time) erro
 	return nil
 }
 
+func statInoCtime(info fs.FileInfo) (uint64, int64) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		return st.Ino, st.Ctim.Nano()
+	}
+	return 0, info.ModTime().UnixNano()
+}
+
 func checkSandbox(_ string) SandboxHealth {
 	abi, err := probeLandlockABI()
 	if err != nil {
@@ -358,7 +553,7 @@ func checkSandbox(_ string) SandboxHealth {
 			OK:      false,
 			Backend: "landlock",
 			Detail:  err.Error(),
-			Remedy:  "Run on Linux kernel >= 5.13 with Landlock LSM enabled (no root or userns required)",
+			Remedy:  "Run on Linux kernel >= 6.2 with Landlock LSM (ABI >= 3) enabled (no root or userns required)",
 		}
 	}
 	if smokeErr := runSmokeCheck(); smokeErr != nil {
@@ -366,7 +561,7 @@ func checkSandbox(_ string) SandboxHealth {
 			OK:      false,
 			Backend: fmt.Sprintf("landlock-v%d", abi),
 			Detail:  fmt.Sprintf("Landlock smoke check failed: %v", smokeErr),
-			Remedy:  "Verify container seccomp profile permits landlock_create_ruleset/landlock_add_rule/landlock_restrict_self",
+			Remedy:  "Verify container seccomp profile permits landlock_create_ruleset/landlock_add_rule/landlock_restrict_self and PR_SET_CHILD_SUBREAPER",
 		}
 	}
 	return SandboxHealth{

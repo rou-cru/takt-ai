@@ -256,3 +256,31 @@ func TestVFSShellExecCapturesThroughCLI(t *testing.T) {
 		t.Fatalf("staged data.txt = %q; want staged-cli", read.Content)
 	}
 }
+
+func TestVFSShellExecErrors(t *testing.T) {
+	fx := newVFSFixture(t, buildTaktAI(t))
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing spec", []string{"vfs", "exec"}, "specify --spec"},
+		{"invalid flag", []string{"vfs", "exec", "--unknown"}, "flag provided"},
+		{"missing file", []string{"vfs", "exec", "--spec", filepath.Join(t.TempDir(), "nope.json")}, "no such file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := fx.s.runIn("", tc.args...)
+			if res.code == 0 || !strings.Contains(res.stderr, tc.want) {
+				t.Fatalf("run %v = (%d, %q); want nonzero with %q", tc.args, res.code, res.stderr, tc.want)
+			}
+		})
+	}
+
+	author := fx.delegate(rootA, "u1", "dev", "data.txt")
+	_ = author
+	plan := prepareShell(t, fx, "exit-7", "exit 7")
+	res := fx.s.runIn("", "vfs", "exec", "--spec", plan.SpecPath)
+	if res.code != 7 {
+		t.Fatalf("vfs exec exit 7 = %d (stderr=%q); want 7", res.code, res.stderr)
+	}
+}

@@ -21,14 +21,23 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
+	"time"
 )
 
 func execConfined(_ context.Context, _ string, _ SandboxPolicy, _ io.Reader, _, _ io.Writer) (int, error) {
 	return ShellNotAdmitted, fmt.Errorf("%w: unsupported operating system", ErrSandboxUnavailable)
 }
 
-func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) error {
-	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, copyRegularFile)
+func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
+	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, func(src, dst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
+		crc, err := copyRegularFile(src, dst, mode, modTime)
+		return crc, err == nil, err
+	})
+}
+
+func statInoCtime(info fs.FileInfo) (uint64, int64) {
+	return 0, info.ModTime().UnixNano()
 }
 
 func checkSandbox(_ string) SandboxHealth {
@@ -36,6 +45,6 @@ func checkSandbox(_ string) SandboxHealth {
 		OK:      false,
 		Backend: "unsupported",
 		Detail:  "kernel confinement requires macOS Seatbelt or Linux Landlock",
-		Remedy:  "Run Takt on macOS ARM64 or Linux kernel >= 5.13",
+		Remedy:  "Run Takt on macOS ARM64 or Linux kernel >= 6.2 with Landlock ABI >= 3",
 	}
 }

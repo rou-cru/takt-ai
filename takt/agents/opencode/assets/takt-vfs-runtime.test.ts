@@ -2056,6 +2056,36 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
+  test("evaluate is strictly monotonic and never weakens ask to allow", async () => {
+    let evalDecision: "allow" | "deny" = "allow"
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      respond: (call) => {
+        if (call.command === "shell-prepare") return shellReply({ decision: "allow", reason: "plan-allow" })
+        if (call.command !== "shell-continue") return undefined
+        const phase = (call.request as { phase?: string }).phase
+        return phase === "evaluate"
+          ? shellReply({ decision: evalDecision, reason: `plan-${evalDecision}` })
+          : shellReply({ decision: "allow", reason: "plan-allow" })
+      },
+    })
+    try {
+      const keepAsk: HookEvent = { command: await admit(vfs, shellEvent({ id: "m1" })) }
+      await vfs.fire(vfs.shell, "create.before", keepAsk)
+      const evalAsk: HookEvent = { action: "shell", effect: "ask", message: "confirm push", sessionID: "dispatch", agent: "dev", source: toolSource("m1") }
+      await vfs.fire(vfs.permission, "evaluate", evalAsk)
+      expect([evalAsk.effect, evalAsk.message]).toEqual(["ask", "confirm push"])
+
+      evalDecision = "deny"
+      const tightenDeny: HookEvent = { command: await admit(vfs, shellEvent({ id: "m2" })) }
+      await vfs.fire(vfs.shell, "create.before", tightenDeny)
+      const evalDeny: HookEvent = { action: "shell", effect: "ask", message: "confirm push", sessionID: "dispatch", agent: "dev", source: toolSource("m2") }
+      await vfs.fire(vfs.permission, "evaluate", evalDeny)
+      expect(evalDeny.effect).toBe("deny")
+      expect(String(evalDeny.message)).toContain("plan-deny")
+    } finally { await vfs.stop() }
+  })
+
   test("a direct reservation whose call ends without create.before cannot be consumed later", async () => {
     const vfs = await startVfs()
     try {

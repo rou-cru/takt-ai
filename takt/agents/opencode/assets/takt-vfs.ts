@@ -865,8 +865,13 @@ export default Plugin.define({
         mine.evaluated = true
         try {
           const plan = shellPlanOf((await takt("shell-continue",{sessionID:mine.session,agent:mine.agent},{call_id:mine.callID,phase:"evaluate"})).shell,mine.agent,mine.session)
-          event.effect = plan.decision
-          event.message = plan.reason
+          // Monotonic tightening only: never weaken an existing `ask` or `deny` ruleset decision.
+          const rank = { allow: 0, ask: 1, deny: 2 } as const
+          const currentRank = rank[event.effect as keyof typeof rank] ?? 0
+          if (rank[plan.decision] > currentRank) {
+            event.effect = plan.decision
+            event.message = plan.reason
+          }
         } catch (error) {
           event.effect = "deny"
           event.message = renderPrompt("refusal.vfs.shell_eval_error", { reason: error instanceof Error ? error.message : String(error) })

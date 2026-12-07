@@ -23,11 +23,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/vfs"
+	"golang.org/x/sys/unix"
 )
 
 // shellRun stands in for a finished confined command when tests inspect
@@ -279,8 +284,11 @@ func TestShellScratchAndViewLastUntilWorkEnds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.Scratch != first.Scratch || second.Cwd != first.Cwd {
-		t.Fatalf("author layout changed: (%s, %s) -> (%s, %s)", first.Scratch, first.Cwd, second.Scratch, second.Cwd)
+	if second.Scratch != first.Scratch || second.Cwd == first.Cwd {
+		t.Fatalf("author layout = (%s, %s) -> (%s, %s); want shared scratch and private per-call view", first.Scratch, first.Cwd, second.Scratch, second.Cwd)
+	}
+	if _, err := os.Stat(first.Cwd); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("completed call view still exists: %v", err)
 	}
 	if _, err := os.Stat(kept); err != nil {
 		t.Fatalf("work kept in scratch is gone after a command: %v", err)
@@ -291,7 +299,7 @@ func TestShellScratchAndViewLastUntilWorkEnds(t *testing.T) {
 	if _, err := os.Stat(first.Scratch); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("scratch after discard: %v; want removed", err)
 	}
-	if _, err := os.Stat(first.Cwd); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(second.Cwd); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staged view after discard: %v; want removed", err)
 	}
 
@@ -704,8 +712,11 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 	if !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "other.go") || !strings.Contains(err.Error(), "deliver_result") {
 		t.Fatalf("CompleteShell(oos) = %v; want ErrScopeDenied naming other.go and autonomous guidance", err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(oosPlan.Cwd, "other.go")); string(got) != "package main\n" {
-		t.Fatalf("stageDir/other.go = %q; want restored baseline", got)
+	if _, statErr := os.Lstat(oosPlan.Cwd); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("per-call view survived failed CompleteShell: %v", statErr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "other.go")); string(got) != "package main\n" {
+		t.Fatalf("physical other.go = %q; want untouched baseline", got)
 	}
 	if got := stagedContentPtr(f, key, "data.txt"); got != "build-ok" {
 		t.Fatalf("tainted data.txt overwritten partial change: %q", got)
@@ -845,5 +856,609 @@ func TestShellRegressions(t *testing.T) {
 	}
 	if got, ok := stagedContent(f, key, "data.txt"); !ok || got != "update codegraph docs\n" {
 		t.Fatalf("staged data.txt = %q (%v); want captured write", got, ok)
+	}
+}
+
+func TestShellParallelCallsKeepIsolatedViews(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("b0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "a.txt", "b.txt")
+
+	p1, err := f.PrepareShell(c, "call-1", "printf a1 > a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeProjected(t, "a.txt", "a1")(p1.Cwd)
+	writeProjected(t, ".takt-outbox/first.bin", "out-1")(p1.Cwd)
+
+	// Preparing a second parallel call for the same author must not clobber call-1's view or outbox.
+	p2, err := f.PrepareShell(c, "call-2", "printf b2 > b.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1.Cwd == p2.Cwd {
+		t.Fatalf("parallel calls share view dir: %s", p1.Cwd)
+	}
+	if got, err := os.ReadFile(filepath.Join(p1.Cwd, "a.txt")); err != nil || string(got) != "a1" {
+		t.Fatalf("call-1 a.txt overwritten by parallel prepare: %q (%v)", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(p1.Cwd, ".takt-outbox", "first.bin")); err != nil || string(got) != "out-1" {
+		t.Fatalf("call-1 outbox clobbered by parallel prepare: %q (%v)", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(p2.Cwd, "a.txt")); err != nil || string(got) != "a0" {
+		t.Fatalf("call-2 saw uncommitted call-1 write: %q (%v)", got, err)
+	}
+
+	shellRun(t, p1, "0", nil)
+	if _, err := f.CompleteShell(c, "call-1"); err != nil {
+		t.Fatalf("CompleteShell(call-1) = %v", err)
+	}
+	if got, ok := stagedContent(f, key, "a.txt"); !ok || got != "a1" {
+		t.Fatalf("staged a.txt = %q (%v); want a1", got, ok)
+	}
+	if err := f.ReleaseShell(c, "call-2"); err != nil {
+		t.Fatalf("ReleaseShell(call-2) = %v", err)
+	}
+}
+
+func TestShellSeededFromMergedBaseAndMidShellHostEdit(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("captured-base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "unclaimed.txt"), []byte("v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt", "absent.txt")
+
+	// Orchestrator mutates physical disk before PrepareShell; the view must still reflect VFS captured bases.
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("host-drift"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "absent.txt"), []byte("host-created"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.PrepareShell(c, "seeded", "cat data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(p.Cwd, "data.txt")); err != nil || string(got) != "captured-base" {
+		t.Fatalf("projected data.txt = %q (%v); want captured-base", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(p.Cwd, "absent.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("projected absent.txt exists: %v; want absent per VFS base", err)
+	}
+
+	// Orchestrator edits and creates unclaimed host files while shell is in flight: harvest uses prepare baseline.
+	if err := os.WriteFile(filepath.Join(root, "unclaimed.txt"), []byte("v2-by-host"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "host-added.txt"), []byte("new-host"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	shellRun(t, p, "0", writeProjected(t, "data.txt", "specialist-write"))
+	if _, err := f.CompleteShell(c, "seeded"); err != nil {
+		t.Fatalf("CompleteShell failed due to mid-shell host edit: %v", err)
+	}
+	if got, ok := stagedContent(f, key, "data.txt"); !ok || got != "specialist-write" {
+		t.Fatalf("staged data.txt = %q (%v); want specialist-write", got, ok)
+	}
+}
+
+func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	otherPath := filepath.Join(root, "other.txt")
+	if err := os.WriteFile(otherPath, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("other.txt", filepath.Join(root, "sym.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "fifo-victim"), []byte("orig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	// 1. Same-length overwrite with preserved mtime/atime.
+	p1, err := f.PrepareShell(c, "ts-tamper", "echo tamper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p1, "0", func(stage string) {
+		target := filepath.Join(stage, "other.txt")
+		info, serr := os.Lstat(target)
+		if serr != nil {
+			t.Fatal(serr)
+		}
+		if werr := os.WriteFile(target, []byte("world"), 0o600); werr != nil {
+			t.Fatal(werr)
+		}
+		if cerr := os.Chtimes(target, info.ModTime(), info.ModTime()); cerr != nil {
+			t.Fatal(cerr)
+		}
+	})
+	if _, err := f.CompleteShell(c, "ts-tamper"); !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "other.txt") {
+		t.Fatalf("CompleteShell(same-len timestamp tamper) = %v; want ErrScopeDenied naming other.txt", err)
+	}
+
+	// 2. Deleted out-of-scope projected symlink.
+	p2, err := f.PrepareShell(c, "sym-del", "rm sym.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p2, "0", func(stage string) {
+		if rerr := os.Remove(filepath.Join(stage, "sym.txt")); rerr != nil {
+			t.Fatal(rerr)
+		}
+	})
+	if _, err := f.CompleteShell(c, "sym-del"); !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "sym.txt") {
+		t.Fatalf("CompleteShell(deleted symlink) = %v; want ErrScopeDenied naming sym.txt", err)
+	}
+
+	// 3. Non-regular entry (named pipe) in place of unclaimed regular file must fail without blocking.
+	p3, err := f.PrepareShell(c, "fifo", "mkfifo fifo-victim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p3, "0", func(stage string) {
+		fifo := filepath.Join(stage, "fifo-victim")
+		_ = os.Remove(fifo)
+		if merr := unix.Mkfifo(fifo, 0o600); merr != nil {
+			t.Fatal(merr)
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, cerr := f.CompleteShell(c, "fifo")
+		done <- cerr
+	}()
+	select {
+	case cerr := <-done:
+		if !errors.Is(cerr, vfs.ErrScopeDenied) || !strings.Contains(cerr.Error(), "fifo-victim") {
+			t.Fatalf("CompleteShell(fifo) = %v; want ErrScopeDenied naming fifo-victim", cerr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("CompleteShell(fifo) blocked opening named pipe")
+	}
+
+	// 4. Outbox secret file is rejected with ErrScopeDenied; outbox/scope FIFOs and scope symlinks with ErrInvalidPath.
+	p4, err := f.PrepareShell(c, "outbox-env", "touch .takt-outbox/.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p4, "0", writeProjected(t, ".takt-outbox/.env", "LEAK=1"))
+	if _, err := f.CompleteShell(c, "outbox-env"); !errors.Is(err, vfs.ErrScopeDenied) {
+		t.Fatalf("CompleteShell(.takt-outbox/.env) = %v; want ErrScopeDenied", err)
+	}
+
+	p5, err := f.PrepareShell(c, "outbox-fifo", "mkfifo .takt-outbox/pipe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p5, "0", func(stage string) {
+		if merr := unix.Mkfifo(filepath.Join(stage, ".takt-outbox", "pipe"), 0o600); merr != nil {
+			t.Fatal(merr)
+		}
+	})
+	if _, err := f.CompleteShell(c, "outbox-fifo"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(.takt-outbox/pipe) = %v; want ErrInvalidPath", err)
+	}
+
+	p6, err := f.PrepareShell(c, "scope-sym", "ln -s other.txt data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p6, "0", func(stage string) {
+		_ = os.Remove(filepath.Join(stage, "data.txt"))
+		if serr := os.Symlink("other.txt", filepath.Join(stage, "data.txt")); serr != nil {
+			t.Fatal(serr)
+		}
+	})
+	if _, err := f.CompleteShell(c, "scope-sym"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell(scope symlink) = %v; want ErrInvalidPath", err)
+	}
+
+	if runtime.GOOS == "linux" {
+		// On Linux copy/CRC path, metadata-only touch on identical bytes does not fail scope checks.
+		p7, err := f.PrepareShell(c, "touch-noop", "touch other.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		shellRun(t, p7, "0", func(stage string) {
+			now := time.Now().Add(time.Minute)
+			if cerr := os.Chtimes(filepath.Join(stage, "other.txt"), now, now); cerr != nil {
+				t.Fatal(cerr)
+			}
+		})
+		if _, err := f.CompleteShell(c, "touch-noop"); err != nil {
+			t.Fatalf("CompleteShell(metadata touch identical bytes) = %v; want nil", err)
+		}
+	}
+}
+
+func TestShellHarvestGitIgnoredNewDir(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("dist/\nnode_modules/\n.env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "node_modules", "pkg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "node_modules", "pkg", "index.js"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	plan, err := f.PrepareShell(c, "npm-ci", "rm node_modules && mkdir -p node_modules/newpkg && printf fresh > node_modules/newpkg/a.js && printf captured > data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, out, serr, execErr := execPlan(t, plan)
+	if execErr != nil || status != 0 {
+		t.Fatalf("execPlan = %d, %v (out=%q err=%q)", status, execErr, out, serr)
+	}
+	if _, err := f.CompleteShell(c, "npm-ci"); err != nil {
+		t.Fatalf("CompleteShell(recreated gitignored dir) = %v", err)
+	}
+	if got, ok := stagedContent(f, key, "data.txt"); !ok || got != "captured" {
+		t.Fatalf("staged data.txt = %q (%v); want captured", got, ok)
+	}
+	if disk, err := os.ReadFile(filepath.Join(root, "node_modules", "pkg", "index.js")); err != nil || string(disk) != "keep" {
+		t.Fatalf("physical node_modules altered: %q (%v)", disk, err)
+	}
+
+	// Secret paths stay rejected even when .gitignore lists them.
+	pEnv, err := f.PrepareShell(c, "gitignored-env", "touch .env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pEnv, "0", writeProjected(t, ".env", "SECRET=1"))
+	if _, err := f.CompleteShell(c, "gitignored-env"); !errors.Is(err, vfs.ErrScopeDenied) {
+		t.Fatalf("CompleteShell(gitignored .env) = %v; want ErrScopeDenied", err)
+	}
+}
+
+func TestShellClaimedFileInsideHeavyDir(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "vendor"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "vendor", "owned.go"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "vendor", "lib.go"), []byte("lib"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "vendor/owned.go")
+	plan, err := f.PrepareShell(c, "vendor-edit", "printf new > vendor/owned.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, lerr := os.Lstat(filepath.Join(plan.Cwd, "vendor")); lerr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("vendor in view = (%v, %v); want materialized dir because it intersects scope", info, lerr)
+	}
+	status, _, serr, execErr := execPlan(t, plan)
+	if execErr != nil || status != 0 {
+		t.Fatalf("execPlan = (%d, %v): stderr=%q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(c, "vendor-edit"); err != nil {
+		t.Fatalf("CompleteShell = %v", err)
+	}
+	if got, ok := stagedContent(f, key, "vendor/owned.go"); !ok || got != "new" {
+		t.Fatalf("staged vendor/owned.go = %q (%v); want new", got, ok)
+	}
+	if disk, err := os.ReadFile(filepath.Join(root, "vendor", "owned.go")); err != nil || string(disk) != "old" {
+		t.Fatalf("physical vendor/owned.go = %q (%v); want old", disk, err)
+	}
+}
+
+func TestShellDetachedSetsidDescendant(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	pidFileName := "detached.pid"
+	markFileName := "escaped.txt"
+	var cmd string
+	if runtime.GOOS == "linux" {
+		nodeBin, err := exec.LookPath("node")
+		if err != nil {
+			t.Skip("node not installed; skipping linux detached setsid test")
+		}
+		cmd = fmt.Sprintf(
+			`%q -e 'const {spawn}=require("child_process"),fs=require("fs"),path=require("path");`+
+				`const c=spawn(process.execPath,["-e","setTimeout(()=>fs.writeFileSync(path.join(process.env.TMPDIR,process.argv[1]),\"escaped\"),4500)",%q],{detached:true,stdio:"ignore"});`+
+				`fs.writeFileSync(path.join(process.env.TMPDIR,%q),String(c.pid));c.unref();'`,
+			nodeBin, markFileName, pidFileName,
+		)
+	} else {
+		cmd = `/usr/bin/perl -MPOSIX=setsid -e 'defined(my $p=fork) or die; if($p){open my $f,">","$ENV{TMPDIR}/detached.pid";print $f $p;exit 0;} setsid(); open STDIN,"<","/dev/null"; open STDOUT,">","/dev/null"; open STDERR,">","/dev/null"; sleep 5'`
+	}
+	plan, err := f.PrepareShell(c, "setsid-escape", cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if raw, rerr := os.ReadFile(filepath.Join(plan.Scratch, pidFileName)); rerr == nil {
+			if pid, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	status, _, serr, execErr := execPlan(t, plan)
+	if execErr != nil {
+		t.Fatalf("execPlan err = %v (stderr=%q)", execErr, serr)
+	}
+	if runtime.GOOS == "linux" {
+		if status != 0 {
+			t.Fatalf("linux subreaper status = %d; want 0 after reaping setsid descendant (stderr=%q)", status, serr)
+		}
+		if raw, rerr := os.ReadFile(filepath.Join(plan.Scratch, pidFileName)); rerr == nil {
+			if pid, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && pid > 0 {
+				if kerr := syscall.Kill(pid, 0); !errors.Is(kerr, syscall.ESRCH) {
+					t.Fatalf("detached setsid child pid %d still alive after subreaper sweep: %v", pid, kerr)
+				}
+			}
+		}
+		return
+	}
+	if status != vfs.ShellEscapedDescendants {
+		t.Fatalf("status = %d; want ShellEscapedDescendants (%d) for live setsid child (stderr=%q)", status, vfs.ShellEscapedDescendants, serr)
+	}
+	if _, err := f.CompleteShell(c, "setsid-escape"); !errors.Is(err, vfs.ErrShellDescendants) {
+		t.Fatalf("CompleteShell(setsid-escape) = %v; want ErrShellDescendants", err)
+	}
+}
+
+func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	skillsScript := filepath.Join(fakeHome, filepath.FromSlash(model.OpenCodeSkillsDir), "takt-archify", "scripts", "archify.mjs")
+	if err := os.MkdirAll(filepath.Dir(skillsScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillsScript, []byte("// skill launcher ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, secretRel := range []string{".azure/accessTokens.json", ".git-credentials", ".ssh/id_rsa"} {
+		sp := filepath.Join(fakeHome, filepath.FromSlash(secretRel))
+		if err := os.MkdirAll(filepath.Dir(sp), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sp, []byte("home-secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	toolTmp := t.TempDir()
+	cargoHome := filepath.Join(toolTmp, "cargo")
+	rustupHome := filepath.Join(toolTmp, "rustup")
+	uvToolBin := filepath.Join(toolTmp, "uv-bin")
+	goCache := filepath.Join(toolTmp, "gocache")
+	for _, d := range []string{filepath.Join(cargoHome, "bin"), filepath.Join(cargoHome, "registry"), rustupHome, uvToolBin, goCache} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("CARGO_HOME", cargoHome)
+	t.Setenv("RUSTUP_HOME", rustupHome)
+	t.Setenv("UV_TOOL_BIN_DIR", uvToolBin)
+	t.Setenv("GOCACHE", goCache)
+
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	vendorEnv := filepath.Join(root, "vendor", ".env")
+	if err := os.MkdirAll(filepath.Dir(vendorEnv), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(vendorEnv, []byte("VENDOR_SECRET=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "vendor", "lib.go"), []byte("package lib\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+
+	// Read-only role: skills script is readable; truncate, home secrets, vendor/.env, and all caches are blocked.
+	roChecks := []struct {
+		id  string
+		cmd string
+	}{
+		{"ro-skill", fmt.Sprintf("cat %q", skillsScript)},
+	}
+	for _, tc := range roChecks {
+		plan, err := f.PrepareShell(verifier, tc.id, tc.cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Confirm) == 0 || plan.Mode != vfs.SandboxModeReadOnly {
+			t.Fatalf("unexpected plan %+v", plan)
+		}
+		status, out, serr, execErr := execPlan(t, plan)
+		if execErr != nil || status != 0 || !strings.Contains(out, "skill launcher ok") {
+			t.Fatalf("%s failed (%d, %v): out=%q err=%q", tc.id, status, execErr, out, serr)
+		}
+		if _, err := f.CompleteShell(verifier, tc.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	blockedRO := []string{
+		"truncate -s 0 data.txt",
+		"cat " + vendorEnv,
+		"cat " + filepath.Join(fakeHome, ".azure", "accessTokens.json"),
+		"cat " + filepath.Join(fakeHome, ".git-credentials"),
+		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
+		"printf evil > " + filepath.Join(goCache, "ro-write"),
+		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
+	}
+	for i, cmd := range blockedRO {
+		callID := fmt.Sprintf("ro-blk-%d", i)
+		plan, err := f.PrepareShell(verifier, callID, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, out, _, execErr := execPlan(t, plan)
+		if execErr != nil || status == 0 {
+			t.Fatalf("readonly %q succeeded unexpectedly (%d, %v): out=%q", cmd, status, execErr, out)
+		}
+		if strings.Contains(out, "home-secret") || strings.Contains(out, "VENDOR_SECRET") {
+			t.Fatalf("secret leaked on %q: %q", cmd, out)
+		}
+		if _, err := f.CompleteShell(verifier, callID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if disk, _ := os.ReadFile(filepath.Join(root, "data.txt")); string(disk) != "base-data\n" {
+		t.Fatalf("truncate modified data.txt: %q", disk)
+	}
+
+	// Staged mode: CARGO_HOME/registry and GOCACHE are writable; executable tool bins and vendor/.env are blocked.
+	stOK, err := f.PrepareShell(c, "st-cache", fmt.Sprintf("printf ok > %q && printf ok > %q", filepath.Join(goCache, "ok"), filepath.Join(cargoHome, "registry", "ok")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _, serr, execErr := execPlan(t, stOK); execErr != nil || status != 0 {
+		t.Fatalf("staged pure cache write failed (%d, %v): stderr=%q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(c, "st-cache"); err != nil {
+		t.Fatal(err)
+	}
+	for i, cmd := range []string{
+		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
+		"printf evil > " + filepath.Join(rustupHome, "evil"),
+		"printf evil > " + filepath.Join(uvToolBin, "evil"),
+		"cat vendor/.env",
+	} {
+		callID := fmt.Sprintf("st-blk-%d", i)
+		plan, err := f.PrepareShell(c, callID, cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, out, _, execErr := execPlan(t, plan)
+		if execErr != nil || status == 0 || strings.Contains(out, "VENDOR_SECRET") {
+			t.Fatalf("staged %q unexpectedly succeeded/leaked (%d, %v): out=%q", cmd, status, execErr, out)
+		}
+		if _, err := f.CompleteShell(c, callID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBuildSafeEnvAndExecErrors(t *testing.T) {
+	baseEnv := []string{
+		"PATH=/usr/bin:/bin",
+		"SSH_AUTH_SOCK=/tmp/ssh.sock",
+		"HTTP_PROXY=",
+		"HTTP_PROXY=http://user:pass@proxy.local:8080",
+		"HTTPS_PROXY=https://tok:sec@proxy.local:8443",
+		"http_proxy=user:pass@proxy.local:8080",
+		"https_proxy=://bad",
+		"https_proxy=http://127.0.0.1:3128",
+		"NO_PROXY=localhost,127.0.0.1",
+		"MALFORMED",
+	}
+	env := vfs.BuildSafeEnv(baseEnv, "/tmp/home", "/tmp/scratch")
+	joined := strings.Join(env, "\n")
+	for _, want := range []string{
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"https_proxy=http://127.0.0.1:3128",
+		"NO_PROXY=localhost,127.0.0.1",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("BuildSafeEnv missing %q in:\n%s", want, joined)
+		}
+	}
+	for _, forbid := range []string{"user:pass", "tok:sec", "SSH_AUTH_SOCK"} {
+		if strings.Contains(joined, forbid) {
+			t.Errorf("BuildSafeEnv leaked %q in:\n%s", forbid, joined)
+		}
+	}
+
+	if status, err := vfs.ExecShell(context.Background(), "", nil, nil, nil); status != vfs.ShellNotAdmitted || !errors.Is(err, vfs.ErrIdentity) {
+		t.Errorf("ExecShell(\"\") = (%d, %v); want ShellNotAdmitted + ErrIdentity", status, err)
+	}
+	if status, err := vfs.ExecShell(context.Background(), filepath.Join(t.TempDir(), "missing.json"), nil, nil, nil); status != vfs.ShellNotAdmitted || err == nil {
+		t.Errorf("ExecShell(missing) = (%d, %v); want ShellNotAdmitted + error", status, err)
+	}
+	badJSON := filepath.Join(t.TempDir(), "bad.json")
+	if err := os.WriteFile(badJSON, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := vfs.ExecShell(context.Background(), badJSON, nil, nil, nil); status != vfs.ShellNotAdmitted || err == nil {
+		t.Errorf("ExecShell(bad json) = (%d, %v); want ShellNotAdmitted + error", status, err)
+	}
+	incomplete := filepath.Join(t.TempDir(), "incomplete.json")
+	if err := os.WriteFile(incomplete, []byte(`{"mode":"staged"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := vfs.ExecShell(context.Background(), incomplete, nil, nil, nil); status != vfs.ShellNotAdmitted || !errors.Is(err, vfs.ErrIdentity) {
+		t.Errorf("ExecShell(incomplete) = (%d, %v); want ShellNotAdmitted + ErrIdentity", status, err)
+	}
+	badMode := filepath.Join(t.TempDir(), "badmode.json")
+	if err := os.WriteFile(badMode, []byte(`{"mode":"unknown"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := vfs.ExecShell(context.Background(), badMode, nil, nil, nil); status != vfs.ShellNotAdmitted || !errors.Is(err, vfs.ErrIdentity) {
+		t.Errorf("ExecShell(badmode) = (%d, %v); want ShellNotAdmitted + ErrIdentity", status, err)
+	}
+
+	// Over-4KB stderr triggers stderrSniffer cap without error.
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+	bigErr, err := f.PrepareShell(verifier, "big-stderr", "head -c 5000 /dev/zero | tr '\\0' 'x' >&2; echo x > data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _, serr, execErr := execPlan(t, bigErr)
+	if execErr != nil || status == 0 || len(serr) < 5000 {
+		t.Fatalf("big stderr = (%d, %v, len=%d); want non-zero with 5000B stderr", status, execErr, len(serr))
+	}
+}
+
+func TestShellContextCancellation(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+
+	plan, err := f.PrepareShell(verifier, "cancel-sleep", "sleep 10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	var out, errBuf bytes.Buffer
+	status, execErr := vfs.ExecShell(ctx, plan.SpecPath, nil, &out, &errBuf)
+	if elapsed := time.Since(start); elapsed > 4*time.Second {
+		t.Fatalf("ExecShell cancellation took %v; want prompt return", elapsed)
+	}
+	if execErr != nil && !errors.Is(execErr, context.DeadlineExceeded) {
+		t.Fatalf("ExecShell(cancel) unexpected err = %v", execErr)
+	}
+	if status == 0 {
+		t.Fatalf("ExecShell(cancel) status = 0; want non-zero on cancellation")
 	}
 }
