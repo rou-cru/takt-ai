@@ -44,7 +44,7 @@
 | ID | Requirement |
 | --- | --- |
 | PR-QA-11 | `Q1` unit tests and `fix` regression tests are black-box against the unit's public interface rather than internals. |
-| PR-QA-12 | `test author` derives `Q2` tests strictly from specifications, frozen interfaces, and traceability rows without access to implementation code (isolated by harness read views), recording a failing baseline for missing behavior distinct from environment errors before implementation starts. |
+| PR-QA-12 | `test author` derives `Q2` tests strictly from slice specifications, acceptance criteria, frozen interfaces, and applicable traceability rows (when QA is planned per `PR-QA-9`) without access to implementation code (isolated by harness read views), recording a failing baseline for missing behavior distinct from environment errors before implementation starts. The harness protects the `Q2` acceptance suite from implementer writes through author-bound read-only views. |
 | PR-QA-13 | `Q2` tests act as an immutable oracle for implementers (`dev` never edits tests to pass). On spec-vs-test contradiction, the implementer returns a blocker naming both; only the contract owner rules whether `test author` updates the test. |
 | PR-QA-14 | Genuine `Q2` failures require implementation fixes (`PR-QA-13`). |
 

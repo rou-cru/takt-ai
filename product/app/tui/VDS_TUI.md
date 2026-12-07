@@ -29,7 +29,7 @@ This profile applies [brand.md](../../brand.md) to the Takt installation and con
 | PR-UX-4 | Color communicates semantic role only (`brand` petrol for orientation/focus, `success` green, `warning` amber, `danger` red). Focus, selection, info, success, warning, and failure remain legible through markers and labels without color. |
 | PR-UX-5 | Use the host monospace font with text hierarchy (`text.primary` bold headings, `text.primary` content, `text.secondary`, `text.muted`), spacing, and `P400` signature on `#0D0D0D`. Never use reduced-opacity styling on functional text or impose font sizes. |
 | PR-UX-26 | Reduced terminal color capability never blocks startup. Apply §3 capability fallback (verified mapping or monochrome) while preserving semantic labels and markers. |
-| PR-UX-6 | Baseline glyphs work in pure ASCII: `>` for focus, `[x]`/`[ ]` for multi-selection, `┃` (ASCII `|`) beside focused fields, and `✓` (ASCII `x`) / `*` for completed and active execution steps. Unicode glyphs never replace text labels or require Nerd Fonts. |
+| PR-UX-6 | Baseline glyphs work in pure ASCII: `>` for focus, `[x]`/`[ ]` for multi-selection, `┃` (ASCII `\|`) beside focused fields, and `✓` (ASCII `x`) / `*` for completed and active execution steps. Unicode glyphs never replace text labels or require Nerd Fonts. |
 
 ### 2.2 Hierarchy, Spacing, and Focus
 

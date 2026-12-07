@@ -70,7 +70,7 @@
 | --- | --- |
 | PR-SET-23 | Official integration supports global user-level OpenCode v2 installation only. Project-scoped installation is unsupported and never offered. |
 | PR-SET-24 | Using a repository inside the Docker integration environment does not constitute or imply project-scoped installation support. |
-| PR-SET-26 | Required release-blocking targets are ARM64 on the latest validated macOS major release and Ubuntu Server LTS. AMD64, other Linux distributions (such as Fedora), and WSL are expected compatibility targets rather than release-blocking targets, and must not be claimed as verified support. Native Windows is unsupported. |
+| PR-SET-26 | Required release-blocking targets are ARM64 on both the latest validated macOS major release and the latest validated Ubuntu Server LTS. AMD64 (including Ubuntu on AMD64), other Linux distributions (such as Fedora), and WSL are expected compatibility targets rather than release-blocking targets, and must not be claimed as verified support. Native Windows is unsupported. |
 
 ### 1.9 Acquisition Responsibility
 

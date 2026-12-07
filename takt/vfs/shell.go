@@ -588,6 +588,8 @@ func executedMutation(words []string, depth int) bool {
 		}
 	case slices.Contains(mutatingWords, name):
 		return true
+	case name == "kubectl":
+		return kubectlCpDest(words[1:]) != ""
 	case slices.Contains(inPlaceWords, name) && containsAny(words[1:], inPlaceFlags):
 		return true
 	}
@@ -984,6 +986,7 @@ func outboxMutatingOperands(name string, args []string) (fileTargets, dirTargets
 	var operands []string
 	var targetDir string
 	hasScriptFlag := false
+	dirMode := false
 	endFlags := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -1017,6 +1020,9 @@ func outboxMutatingOperands(name string, args []string) (fileTargets, dirTargets
 			if !allowedOutboxFlag(name, arg) {
 				return nil, nil, false
 			}
+			if name == "install" && !strings.HasPrefix(arg, "--") && strings.ContainsRune(arg[1:], 'd') {
+				dirMode = true
+			}
 			continue
 		}
 		operands = append(operands, arg)
@@ -1025,6 +1031,13 @@ func outboxMutatingOperands(name string, args []string) (fileTargets, dirTargets
 	case "mkdir":
 		return nil, operands, len(operands) > 0
 	case "cp", "install":
+		if name == "install" && dirMode {
+			dirs := append([]string(nil), operands...)
+			if targetDir != "" {
+				dirs = append(dirs, targetDir)
+			}
+			return nil, dirs, len(dirs) > 0
+		}
 		if targetDir != "" {
 			return nil, []string{targetDir}, len(operands) > 0
 		}
@@ -1061,7 +1074,10 @@ func allowedOutboxFlag(name, arg string) bool {
 	case "mkdir":
 		return arg == "-p" || arg == "-v" || arg == "--parents" || arg == "--verbose"
 	case "cp", "install":
-		return slices.Contains([]string{"-a", "-d", "-f", "-i", "-n", "-p", "-r", "-R", "-u", "-v", "-D", "-H", "-L", "-P", "-T", "--recursive", "--force", "--no-clobber", "--parents"}, arg)
+		if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && len(arg) > 1 {
+			return !strings.ContainsFunc(arg[1:], func(r rune) bool { return !strings.ContainsRune("adfinprRuvDHLPT", r) })
+		}
+		return slices.Contains([]string{"--recursive", "--force", "--no-clobber", "--parents"}, arg)
 	case "mv", "rm", "rmdir":
 		return slices.Contains([]string{"-f", "-i", "-n", "-r", "-R", "-rf", "-fr", "-p", "-v", "--force", "--recursive", "--parents"}, arg)
 	case "touch", "tee", "sponge":
@@ -1193,8 +1209,14 @@ func commandWordsTargetsMatch(words []string, rootDir string, depth int, match f
 		return true
 	}
 	for i, word := range unwrapped {
-		if (word == "-exec" || word == "-execdir" || word == "-ok") && commandWordsTargetsMatch(unwrapped[i+1:], rootDir, depth+1, match) {
-			return true
+		if word == "-exec" || word == "-execdir" || word == "-ok" {
+			child := unwrapped[i+1:]
+			if end := slices.IndexFunc(child, func(w string) bool { return w == ";" || w == "+" }); end >= 0 {
+				child = child[:end]
+			}
+			if commandWordsTargetsMatch(child, rootDir, depth+1, match) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1220,8 +1242,11 @@ func mutatingTargets(name string, args []string) []string {
 			return append(fileTargets, dirTargets...)
 		}
 		return args
-	case "ln":
-		return lnTargets(args)
+	case "kubectl":
+		if dst := kubectlCpDest(args); dst != "" {
+			return []string{dst}
+		}
+		return nil
 	default:
 		if slices.Contains(mutatingWords, name) || (slices.Contains(inPlaceWords, name) && containsAny(args, inPlaceFlags)) {
 			return args
@@ -1230,44 +1255,36 @@ func mutatingTargets(name string, args []string) []string {
 	}
 }
 
-func lnTargets(args []string) []string {
+// kubectlCpDest returns the local destination of `kubectl cp <src> <dst>`,
+// or "" when the invocation does not write a local file.
+func kubectlCpDest(args []string) string {
+	i := slices.Index(args, "cp")
+	if i < 0 {
+		return ""
+	}
 	var operands []string
-	var targetDir string
-	endFlags := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if !endFlags && arg == "--" {
-			endFlags = true
-			continue
+	for j := i + 1; j < len(args); j++ {
+		arg := args[j]
+		if arg == "--" {
+			operands = append(operands, args[j+1:]...)
+			break
 		}
-		if !endFlags && strings.HasPrefix(arg, "-") && arg != "-" {
-			switch {
-			case arg == "-t" || arg == "-S":
-				if i+1 >= len(args) {
-					return args
-				}
-				if arg == "-t" {
-					targetDir = args[i+1]
-				}
-				i++
-			case strings.HasPrefix(arg, "--target-directory="):
-				targetDir = strings.TrimPrefix(arg, "--target-directory=")
-			case strings.HasPrefix(arg, "--suffix="):
-			case slices.Contains([]string{"-b", "-d", "-F", "-f", "-i", "-L", "-n", "-P", "-r", "-s", "-T", "-v", "--backup", "--directory", "--force", "--interactive", "--logical", "--no-dereference", "--physical", "--relative", "--symbolic", "--no-target-directory", "--verbose"}, arg):
-			default:
-				return args
+		if strings.HasPrefix(arg, "-") {
+			if arg == "-c" || arg == "-n" || arg == "--container" || arg == "--namespace" || arg == "--retries" {
+				j++
 			}
 			continue
 		}
 		operands = append(operands, arg)
 	}
-	if targetDir != "" {
-		return []string{targetDir}
+	if len(operands) < 2 {
+		return ""
 	}
-	if len(operands) >= 2 {
-		return []string{operands[len(operands)-1]}
+	dst := operands[len(operands)-1]
+	if dst == "-" || strings.Contains(dst, ":") {
+		return ""
 	}
-	return nil
+	return dst
 }
 
 func isReadOnlyGitCommand(command string) bool {
@@ -1367,11 +1384,29 @@ func unwrapCommand(words []string) []string {
 	// Assignments, reserved words, wrappers and their flags, flag values or
 	// numeric arguments precede the command.
 	wrapper := ""
+	splits := 0
 prefix:
 	for len(words) > 0 {
 		word := words[0]
 		base := filepath.Base(word)
 		switch {
+		case word == "--":
+			wrapper = ""
+		case wrapper == "env" && splits < maxShellParseDepth && (word == "-S" || word == "--split-string" ||
+			(strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") && strings.HasSuffix(word, "S") && !strings.ContainsAny(word[1:], "uC"))) && len(words) > 1:
+			if cmds := shellCommands(words[1]); len(cmds) > 0 {
+				splits++
+				words = append(cmds[0], words[2:]...)
+				continue
+			}
+			words = words[1:]
+		case wrapper == "env" && splits < maxShellParseDepth && (strings.HasPrefix(word, "--split-string=") || (strings.HasPrefix(word, "-S") && len(word) > 2)):
+			payload := strings.TrimPrefix(strings.TrimPrefix(word, "--split-string="), "-S")
+			if cmds := shellCommands(payload); len(cmds) > 0 {
+				splits++
+				words = append(cmds[0], words[1:]...)
+				continue
+			}
 		case !strings.HasPrefix(word, "-") && !shellAssignment(word) && slices.Contains(gitWrappers, base):
 			wrapper = base
 		case slices.Contains(gitWrapperValueFlags[wrapper], word) && len(words) > 1:

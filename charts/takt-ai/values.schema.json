@@ -471,9 +471,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "readOnlyRootFilesystem": {
-          "type": "boolean"
-        },
         "runAsNonRoot": {
           "type": "boolean"
         },

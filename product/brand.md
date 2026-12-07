@@ -136,7 +136,7 @@ Application rules:
 - `text.muted` stays legible without reduced opacity; semantic backgrounds pair strictly with their matching `*.fg`.
 - Focus, selection, and hover remain distinct states: focus marks keyboard target, selection persists with a marker, and hover is transient.
 - Disabled actions provide an accessible reason rather than relying on faint styling alone.
-- In dark TUI views, the wordmark signature uses `P400` (`6.63:1` on `#0D0D0D`), keeping `P300` reserved for `focus.ring`.
+- In dark TUI views, the wordmark signature uses `P400` (`6.63:1` on `#0D0D0D`) rather than `P300`, leaving `P300` distinct for `focus.ring` and its other dark semantic roles.
 
 ### 5.4 Contrast and degradation
 
