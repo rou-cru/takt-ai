@@ -18,7 +18,10 @@
 package vfs
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -26,15 +29,21 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 )
 
-const sandboxExecPath = "/usr/bin/sandbox-exec"
+const (
+	sandboxExecPath     = "/usr/bin/sandbox-exec"
+	darwinCallTokenEnv  = "TAKT_SANDBOX_TOKEN"
+	darwinProcStatZomb  = 5
+)
 
 func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if _, err := os.Stat(sandboxExecPath); err != nil {
@@ -50,25 +59,40 @@ func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reade
 	}
 	defer func() { _ = os.Remove(profilePath) }()
 
+	token, err := newDarwinCallToken()
+	if err != nil {
+		return ShellNotAdmitted, err
+	}
+	prefix := darwinCallTokenEnv + "="
+	env := make([]string, 0, len(p.Env)+1)
+	for _, kv := range p.Env {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		env = append(env, kv)
+	}
+	env = append(env, prefix+token)
+
 	// Wrap the bash shell under Seatbelt so bash itself and all descendants
 	// inherit the immutable kernel profile.
 	cmd := exec.CommandContext(ctx, sandboxExecPath, "-f", profilePath, "/bin/bash", "-c", p.Command)
 	cmd.Dir = p.Cwd
-	cmd.Env = p.Env
+	cmd.Env = env
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	return superviseProcessGroup(ctx, cmd, p.ConfirmPath)
+	return superviseProcessGroup(ctx, cmd, p.ConfirmPath, token)
 }
 
-func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath string) (int, error) {
-	sentinelR, sentinelW, err := os.Pipe()
-	if err != nil {
-		return ShellNotAdmitted, err
+func newDarwinCallToken() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
 	}
-	defer func() { _ = sentinelR.Close() }()
+	return hex.EncodeToString(b[:]), nil
+}
 
-	cmd.ExtraFiles = []*os.File{sentinelW}
+func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath, token string) (int, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
@@ -78,26 +102,27 @@ func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath strin
 	}
 	cmd.WaitDelay = 200 * time.Millisecond
 
+	startFloor := time.Now().Add(-time.Second)
 	if err := cmd.Start(); err != nil {
-		_ = sentinelW.Close()
 		return ShellNotAdmitted, err
 	}
-	_ = sentinelW.Close()
-
-	sentinelDone := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(io.Discard, sentinelR)
-		close(sentinelDone)
-	}()
 
 	pgid := cmd.Process.Pid
+	var trackedMu sync.Mutex
+	tracked := map[int]bool{pgid: true}
+	stopTrack := make(chan struct{})
+	trackDone := make(chan struct{})
+	go trackDarwinForks(pgid, &trackedMu, tracked, stopTrack, trackDone)
 
 	waitErr := cmd.Wait()
+	close(stopTrack)
+	<-trackDone
+
 	if waitErr != nil && !errors.Is(waitErr, exec.ErrWaitDelay) && ctx.Err() == nil {
 		var exitErr *exec.ExitError
 		if !errors.As(waitErr, &exitErr) {
 			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			_ = waitForProcessGroupExit(pgid)
+			_ = reapDarwinCallProcesses(pgid, token, filepath.Dir(confirmPath), startFloor, &trackedMu, tracked)
 			return ShellNotAdmitted, waitErr
 		}
 	}
@@ -107,18 +132,10 @@ func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath strin
 		status = 130
 	}
 
-	// Reap the process group and confirm the inherited sentinel pipe reached EOF
-	// before writing ConfirmPath, catching detached setsid/setpgid descendants
-	// that still hold open the inherited sentinel descriptor.
-	if !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		if !waitForProcessGroupExit(pgid) {
-			return ShellEscapedDescendants, nil
-		}
-	}
-	select {
-	case <-sentinelDone:
-	case <-time.After(time.Duration(descendantSweepCount) * descendantSweepInterval):
+	// Verify termination of both the process group and any detached setsid
+	// descendants (even if they closed all inherited file descriptors) via
+	// kernel process-table and procargs inspection before writing ConfirmPath.
+	if !reapDarwinCallProcesses(pgid, token, filepath.Dir(confirmPath), startFloor, &trackedMu, tracked) {
 		return ShellEscapedDescendants, nil
 	}
 
@@ -128,16 +145,131 @@ func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath strin
 	return status, nil
 }
 
-func waitForProcessGroupExit(pgid int) bool {
+func trackDarwinForks(rootPID int, mu *sync.Mutex, tracked map[int]bool, stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	kq, err := unix.Kqueue()
+	if err != nil {
+		return
+	}
+	defer func() { _ = unix.Close(kq) }()
+
+	watched := make(map[int]bool)
+	watchPID := func(pid int) {
+		if pid <= 0 || watched[pid] {
+			return
+		}
+		var ev unix.Kevent_t
+		unix.SetKevent(&ev, pid, unix.EVFILT_PROC, unix.EV_ADD|unix.EV_CLEAR)
+		ev.Fflags = unix.NOTE_FORK | unix.NOTE_EXIT
+		if _, kerr := unix.Kevent(kq, []unix.Kevent_t{ev}, nil, nil); kerr == nil {
+			watched[pid] = true
+		}
+	}
+	watchPID(rootPID)
+
+	uid := os.Getuid()
+	events := make([]unix.Kevent_t, 16)
+	timeout := unix.Timespec{Nsec: int64(50 * time.Millisecond)}
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		n, kerr := unix.Kevent(kq, nil, events, &timeout)
+		if kerr != nil || n <= 0 {
+			continue
+		}
+		procs, perr := unix.SysctlKinfoProcSlice("kern.proc.uid", uid)
+		if perr != nil {
+			continue
+		}
+		mu.Lock()
+		changed := true
+		for changed {
+			changed = false
+			for i := range procs {
+				pid := int(procs[i].Proc.P_pid)
+				ppid := int(procs[i].Eproc.Ppid)
+				pg := int(procs[i].Eproc.Pgid)
+				if pid > 0 && !tracked[pid] && (pg == rootPID || tracked[ppid]) {
+					tracked[pid] = true
+					watchPID(pid)
+					changed = true
+				}
+			}
+		}
+		mu.Unlock()
+	}
+}
+
+func reapDarwinCallProcesses(pgid int, token, callDir string, startFloor time.Time, mu *sync.Mutex, tracked map[int]bool) bool {
+	selfPID := os.Getpid()
+	uid := os.Getuid()
+	tokenMarker := []byte(darwinCallTokenEnv + "=" + token)
+	var callDirBytes []byte
+	if canonCall, err := canonicalPathInRoot("", callDir); err == nil && canonCall != "" {
+		callDirBytes = []byte(canonCall)
+	}
+
 	for i := 0; i < descendantSweepCount; i++ {
-		err := syscall.Kill(-pgid, 0)
-		if errors.Is(err, syscall.ESRCH) {
+		if !errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		}
+		procs, err := unix.SysctlKinfoProcSlice("kern.proc.uid", uid)
+		if err != nil {
+			time.Sleep(descendantSweepInterval)
+			continue
+		}
+
+		mu.Lock()
+		changed := true
+		for changed {
+			changed = false
+			for j := range procs {
+				pid := int(procs[j].Proc.P_pid)
+				ppid := int(procs[j].Eproc.Ppid)
+				pg := int(procs[j].Eproc.Pgid)
+				if pid > 0 && pid != selfPID && !tracked[pid] && (pg == pgid || tracked[ppid]) {
+					tracked[pid] = true
+					changed = true
+				}
+			}
+		}
+		var live []int
+		for j := range procs {
+			p := &procs[j]
+			pid := int(p.Proc.P_pid)
+			if pid <= 0 || pid == selfPID || p.Proc.P_stat == darwinProcStatZomb {
+				continue
+			}
+			if tracked[pid] {
+				live = append(live, pid)
+				continue
+			}
+			started := time.Unix(p.Proc.P_starttime.Sec, int64(p.Proc.P_starttime.Usec)*1000)
+			if started.Before(startFloor) {
+				continue
+			}
+			if raw, rerr := unix.SysctlRaw("kern.procargs2", pid); rerr == nil {
+				if (token != "" && bytes.Contains(raw, tokenMarker)) || (len(callDirBytes) > 0 && bytes.Contains(raw, callDirBytes)) {
+					tracked[pid] = true
+					live = append(live, pid)
+				}
+			}
+		}
+		mu.Unlock()
+
+		if len(live) == 0 && errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
 			return true
 		}
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		for _, pid := range live {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
 		time.Sleep(descendantSweepInterval)
 	}
-	return errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH)
+	return false
 }
 
 func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
@@ -149,8 +281,17 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	denySet := make(map[string]bool, len(p.DenyReadPaths))
+	for _, raw := range p.DenyReadPaths {
+		if canon, cerr := canonicalPathInRoot("", raw); cerr == nil && canon != "" {
+			denySet[canon] = true
+		} else {
+			denySet[filepath.Clean(raw)] = true
+		}
+	}
+
 	var b strings.Builder
-	b.WriteString("(version 1)\n(allow default)\n(deny file-write*)\n")
+	b.WriteString("(version 1)\n(allow default)\n(deny job-creation)\n(deny file-write*)\n")
 	b.WriteString("(allow file-write*\n")
 	b.WriteString("  (literal \"/dev/null\")\n")
 	b.WriteString("  (literal \"/dev/zero\")\n")
@@ -158,9 +299,18 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	b.WriteString("  (literal \"/dev/dtracehelper\")\n")
 	b.WriteString("  (subpath \"/dev/fd\")\n")
 	fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canonScratch))
-	for _, cacheDir := range p.CacheDirs {
-		if canonCache, cerr := canonicalPathInRoot("", cacheDir); cerr == nil && canonCache != "" {
-			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canonCache))
+	var allowedWrite []string
+	for _, rwPath := range p.WritablePaths {
+		canonRW, cerr := canonicalPathInRoot("", rwPath)
+		if cerr != nil || canonRW == "" {
+			continue
+		}
+		if isDarwinDenied(canonRW, denySet) || hasDarwinDeniedDescendant(canonRW, denySet) {
+			continue
+		}
+		if !slices.Contains(allowedWrite, canonRW) {
+			allowedWrite = append(allowedWrite, canonRW)
+			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canonRW))
 		}
 	}
 	var canonStage string
@@ -203,18 +353,44 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	return b.String(), nil
 }
 
+func isDarwinDenied(p string, denySet map[string]bool) bool {
+	for d := range denySet {
+		if pathUnder(p, d) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasDarwinDeniedDescendant(dir string, denySet map[string]bool) bool {
+	for d := range denySet {
+		if pathUnder(d, dir) {
+			return true
+		}
+	}
+	return false
+}
+
 func sbplQuote(s string) string {
 	escaped := strings.ReplaceAll(s, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
 	return `"` + escaped + `"`
 }
 
-func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
-	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, copyAPFSOrFallback)
+func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
+	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, copyAPFSOrFallback)
 }
 
-func copyAPFSOrFallback(src, dst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
+func copyAPFSOrFallback(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
 	if err := unix.Clonefile(src, dst, 0); err == nil {
+		if baseDst != "" {
+			if mkErr := os.MkdirAll(filepath.Dir(baseDst), shellDirMode); mkErr != nil {
+				return 0, false, mkErr
+			}
+			if bErr := unix.Clonefile(dst, baseDst, 0); bErr != nil {
+				return 0, false, bErr
+			}
+		}
 		return 0, false, nil
 	} else if !errors.Is(err, unix.EXDEV) && !errors.Is(err, unix.ENOTSUP) && !errors.Is(err, unix.EOPNOTSUPP) {
 		return 0, false, err

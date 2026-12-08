@@ -70,7 +70,7 @@ type SandboxPolicy struct {
 	HomeDir       string   `json:"home_dir"`
 	Cwd           string   `json:"cwd"`
 	ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
-	CacheDirs     []string `json:"cache_dirs,omitempty"`
+	WritablePaths []string `json:"writable_paths,omitempty"`
 	DenyReadPaths []string `json:"deny_read_paths,omitempty"`
 	Env           []string `json:"env"`
 	Command       string   `json:"command"`
@@ -88,10 +88,8 @@ type SandboxHealth struct {
 var safeEnvKeys = map[string]bool{
 	"PATH": true, "LANG": true, "TERM": true, "COLORTERM": true, "TZ": true,
 	"USER": true, "LOGNAME": true, "SHELL": true,
-	"UV_CACHE_DIR": true, "UV_TOOL_BIN_DIR": true,
-	"UV_TOOL_DIR": true, "UV_PYTHON_INSTALL_DIR": true, "npm_config_cache": true,
-	"GOMODCACHE": true, "GOCACHE": true, "GOPATH": true, "CARGO_HOME": true,
-	"RUSTUP_HOME": true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
+	"UV_TOOL_BIN_DIR": true, "UV_TOOL_DIR": true, "UV_PYTHON_INSTALL_DIR": true,
+	"GOPATH": true, "RUSTUP_HOME": true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
 	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
 	"http_proxy": true, "https_proxy": true, "no_proxy": true,
 }
@@ -102,21 +100,24 @@ var credentialLocators = []string{
 	"HELM_REPOSITORY_CONFIG",
 }
 
-var cacheEnvKeys = []string{
-	"UV_CACHE_DIR", "npm_config_cache", "GOMODCACHE", "GOCACHE",
-}
-
 // BuildSafeEnv returns a scrubbed environment containing only allowlisted host
-// variables, HOME/TMPDIR isolation, GIT_OPTIONAL_LOCKS=0 for read-only .git,
-// git host-config/prompt isolation, credential-free proxies, and credential
-// locators redirected into scratch/no-credentials (PR-HAR-10).
+// variables, HOME/TMPDIR isolation, scratch-isolated build/package caches,
+// GIT_OPTIONAL_LOCKS=0 for read-only .git, git host-config/prompt isolation,
+// credential-free proxies, and credential locators redirected into
+// scratch/no-credentials (PR-HAR-10).
 func BuildSafeEnv(baseEnv []string, home, scratch string) []string {
 	noCreds := filepath.Join(scratch, "no-credentials")
-	out := make([]string, 0, len(safeEnvKeys)+len(credentialLocators)+8)
+	out := make([]string, 0, len(safeEnvKeys)+len(credentialLocators)+14)
 	out = append(out,
 		"HOME="+home,
 		"TMPDIR="+scratch,
 		"XDG_CACHE_HOME="+filepath.Join(scratch, "xdg-cache"),
+		"GOCACHE="+filepath.Join(scratch, "go-cache"),
+		"GOMODCACHE="+filepath.Join(scratch, "go-mod-cache"),
+		"UV_CACHE_DIR="+filepath.Join(scratch, "uv-cache"),
+		"npm_config_cache="+filepath.Join(scratch, "npm-cache"),
+		"PIP_CACHE_DIR="+filepath.Join(scratch, "pip-cache"),
+		"CARGO_HOME="+filepath.Join(scratch, "cargo-home"),
 		"GIT_OPTIONAL_LOCKS=0",
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_CONFIG_NOSYSTEM=1",
@@ -158,6 +159,23 @@ func proxyHasCredentials(raw string) bool {
 	return u.User != nil
 }
 
+func setupFailPath(specPath string) string {
+	if specPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(specPath), "setup-failed")
+}
+
+func recordSetupFailure(specPath string, err error) {
+	p := setupFailPath(specPath)
+	if p == "" || err == nil {
+		return
+	}
+	if info, statErr := os.Stat(filepath.Dir(p)); statErr == nil && info.IsDir() {
+		_ = os.WriteFile(p, []byte(err.Error()), shellFileMode)
+	}
+}
+
 // ExecShell loads specPath, validates the policy, executes the command inside
 // the platform kernel confiner under process-group supervision, and writes
 // the exit code to ConfirmPath only once all descendants have exited.
@@ -171,13 +189,21 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 	}
 	var policy SandboxPolicy
 	if err := json.Unmarshal(data, &policy); err != nil {
-		return ShellNotAdmitted, fmt.Errorf("vfs: invalid sandbox spec: %w", err)
+		setupErr := fmt.Errorf("vfs: invalid sandbox spec: %w", err)
+		recordSetupFailure(specPath, setupErr)
+		return ShellNotAdmitted, setupErr
 	}
 	if err := validateSandboxPolicy(policy); err != nil {
+		recordSetupFailure(specPath, err)
 		return ShellNotAdmitted, err
 	}
 	sniffer := newStderrSniffer(stderr)
 	status, execErr := execConfined(ctx, specPath, policy, stdin, stdout, sniffer)
+	if execErr != nil {
+		if _, statErr := os.Lstat(policy.ConfirmPath); errors.Is(statErr, os.ErrNotExist) {
+			recordSetupFailure(specPath, execErr)
+		}
+	}
 	if errors.Is(execErr, ErrSandboxUnavailable) {
 		return status, fmt.Errorf("%w: %s", execErr, sandboxUnavailablePrompt(execErr.Error()))
 	}
@@ -275,61 +301,32 @@ func exitStatusOfProcessState(state *os.ProcessState) int {
 	return 1
 }
 
-func collectCacheDirs(baseEnv []string, realHome, workspace, stateDir, shellBase string) []string {
-	homeCanon, _ := canonicalPathInRoot("", realHome)
-	wsCanon, _ := canonicalPathInRoot("", workspace)
-	stCanon, _ := canonicalPathInRoot("", stateDir)
-	sbCanon, _ := canonicalPathInRoot("", shellBase)
-	seen := make(map[string]bool)
+func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 	var dirs []string
+	seen := make(map[string]bool)
 	add := func(raw string) {
 		if raw == "" {
 			return
 		}
-		resolved, err := canonicalPathInRoot("", raw)
-		if err != nil || filepath.Dir(resolved) == resolved {
+		canon, err := canonicalPathInRoot("", raw)
+		if err != nil || canon == "" || filepath.Dir(canon) == canon {
 			return
 		}
-		if homeCanon != "" && pathUnder(homeCanon, resolved) {
-			return
+		if info, serr := os.Stat(canon); serr == nil && info.IsDir() && !seen[canon] {
+			seen[canon] = true
+			dirs = append(dirs, canon)
 		}
-		if wsCanon != "" && (pathUnder(resolved, wsCanon) || pathUnder(wsCanon, resolved)) {
-			return
-		}
-		if stCanon != "" && (pathUnder(resolved, stCanon) || pathUnder(stCanon, resolved)) {
-			return
-		}
-		if sbCanon != "" && (pathUnder(resolved, sbCanon) || pathUnder(sbCanon, resolved)) {
-			return
-		}
-		if !seen[resolved] {
-			seen[resolved] = true
-			dirs = append(dirs, resolved)
-		}
-	}
-	wanted := make(map[string]bool, len(cacheEnvKeys))
-	for _, k := range cacheEnvKeys {
-		wanted[k] = true
 	}
 	for _, entry := range baseEnv {
 		k, v, ok := strings.Cut(entry, "=")
-		if !ok {
+		if !ok || v == "" {
 			continue
 		}
-		switch {
-		case wanted[k]:
+		switch k {
+		case "RUSTUP_HOME", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR":
 			add(v)
-		case k == "CARGO_HOME" && v != "":
-			add(filepath.Join(v, "registry"))
-			add(filepath.Join(v, "git"))
-		}
-	}
-	if userCache, err := os.UserCacheDir(); err == nil {
-		// Allow package managers writing directly under user cache except Takt's
-		// own private shell/store tree if kept elsewhere; individual tools still use $XDG_CACHE_HOME.
-		if _, err := os.Stat(userCache); err == nil {
-			add(filepath.Join(userCache, "go-build"))
-			add(filepath.Join(userCache, "pip"))
+		case "CARGO_HOME":
+			add(filepath.Join(v, "bin"))
 		}
 	}
 	slices.Sort(dirs)
@@ -347,8 +344,7 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 			return nil
 		}
 		rel := filepath.ToSlash(relPath)
-		base := d.Name()
-		if d.IsDir() && (base == ".git" || base == model.OutboxDirName) {
+		if d.IsDir() && d.Name() == ".git" {
 			return fs.SkipDir
 		}
 		isDir := d.IsDir()
@@ -379,7 +375,7 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 	return paths, relExcludes
 }
 
-func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir string, sensitiveWS []string, denyCodegraph bool) []string {
+func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir string, sensitiveWS, readOnlyPaths []string, denyCodegraph bool) []string {
 	seen := make(map[string]bool)
 	var out []string
 	add := func(raw string) {
@@ -402,6 +398,28 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir s
 	if realHome != "" {
 		for _, rel := range model.HomeSecretPaths() {
 			add(filepath.Join(realHome, filepath.FromSlash(rel)))
+		}
+		// Match home-level secret globs (*.pem, *.key, .env.*) without walking TCC-protected user folders.
+		if entries, err := os.ReadDir(realHome); err == nil {
+			for _, e := range entries {
+				if model.MatchesHomeSecretGlob(e.Name()) {
+					add(filepath.Join(realHome, e.Name()))
+				}
+			}
+		}
+		for _, sub := range append([]string{filepath.Join(realHome, ".config")}, readOnlyPaths...) {
+			if sub == "" {
+				continue
+			}
+			_ = filepath.WalkDir(sub, func(p string, d fs.DirEntry, err error) error {
+				if err != nil || p == sub {
+					return nil
+				}
+				if model.MatchesHomeSecretGlob(d.Name()) {
+					add(p)
+				}
+				return nil
+			})
 		}
 	}
 	if denyCodegraph {
@@ -433,6 +451,10 @@ func pathUnder(path, root string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func runSmokeCheck() error {
 	tmp, err := os.MkdirTemp("", "takt-sandbox-smoke-*")
 	if err != nil {
@@ -461,6 +483,7 @@ func runSmokeCheck() error {
 		return err
 	}
 	outside := filepath.Join(ws, "blocked.txt")
+	scratchOK := filepath.Join(scratch, "ok")
 	specPath := filepath.Join(callDir, "spec.json")
 	confirmPath := filepath.Join(callDir, "confirm")
 	policy := SandboxPolicy{
@@ -473,8 +496,13 @@ func runSmokeCheck() error {
 		DenyReadPaths: []string{secret},
 		Env:           BuildSafeEnv(os.Environ(), scratch, scratch),
 		Command: fmt.Sprintf(
-			"/bin/cat %q >/dev/null || exit 1; echo x > %q 2>/dev/null && exit 2; /bin/cat %q >/dev/null 2>&1 && exit 3; if command -v truncate >/dev/null 2>&1; then truncate -s 0 %q 2>/dev/null && exit 4; fi; : > %q 2>/dev/null && exit 4; echo ok > %q || exit 5",
-			okFile, outside, secret, readonlyFile, readonlyFile, filepath.Join(scratch, "ok"),
+			"/bin/cat %s >/dev/null || exit 1; echo x > %s 2>/dev/null && exit 2; /bin/cat %s >/dev/null 2>&1 && exit 3; if command -v truncate >/dev/null 2>&1; then truncate -s 0 %s 2>/dev/null && exit 4; fi; : > %s 2>/dev/null && exit 4; echo ok > %s || exit 5",
+			shellSingleQuote(okFile),
+			shellSingleQuote(outside),
+			shellSingleQuote(secret),
+			shellSingleQuote(readonlyFile),
+			shellSingleQuote(readonlyFile),
+			shellSingleQuote(scratchOK),
 		),
 	}
 	data, err := json.Marshal(policy)

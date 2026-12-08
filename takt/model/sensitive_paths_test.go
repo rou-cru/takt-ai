@@ -41,6 +41,8 @@ func TestHomeSecretPaths(t *testing.T) {
 		"Library/Preferences/helm/registry",
 		"Library/Preferences/helm/repositories.yaml",
 		".git-credentials",
+		".gitconfig",
+		".config/git/config",
 		".config/git/credentials",
 		".netrc",
 		".npmrc",
@@ -71,5 +73,25 @@ func TestHomeSecretPaths(t *testing.T) {
 	paths[0] = "mutated"
 	if model.HomeSecretPaths()[0] == "mutated" {
 		t.Fatal("HomeSecretPaths() returned shared backing slice")
+	}
+
+	globs := model.HomeSecretGlobs()
+	for _, want := range []string{"*.key", "*.pem", ".env.*"} {
+		if !slices.Contains(globs, want) {
+			t.Errorf("HomeSecretGlobs() missing %q: %v", want, globs)
+		}
+	}
+	if !slices.IsSorted(globs) {
+		t.Errorf("HomeSecretGlobs() is not sorted: %v", globs)
+	}
+	for _, match := range []string{"release.pem", "signing.key", ".env.production"} {
+		if !model.MatchesHomeSecretGlob(match) {
+			t.Errorf("MatchesHomeSecretGlob(%q) = false; want true", match)
+		}
+	}
+	for _, nonMatch := range []string{"", "a/release.pem", "README.md", ".env", "credentials.json"} {
+		if model.MatchesHomeSecretGlob(nonMatch) {
+			t.Errorf("MatchesHomeSecretGlob(%q) = true; want false", nonMatch)
+		}
 	}
 }

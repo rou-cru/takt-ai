@@ -78,6 +78,9 @@ type ShellPlan struct {
 	Confirm string `json:"confirm,omitempty"`
 	// Capture reports whether CompleteShell imports changes from the staged view.
 	Capture bool `json:"capture"`
+	// Outbox reports whether an unbound specialist shell has an isolated
+	// .takt-outbox/ drop-zone to validate and publish on completion (PR-VFS-STG-10).
+	Outbox bool `json:"outbox,omitempty"`
 }
 
 func (f *FS) shellBase() (string, error) {
@@ -101,6 +104,10 @@ func callRoot(base string, key AgentID, callID string) string {
 
 func callViewDir(base string, key AgentID, callID string) string {
 	return filepath.Join(callRoot(base, key, callID), "view")
+}
+
+func callBaseDir(base string, key AgentID, callID string) string {
+	return filepath.Join(callRoot(base, key, callID), "base")
 }
 
 func callBaselinePath(base string, key AgentID, callID string) string {
@@ -167,7 +174,7 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 	if _, exists := f.shellCalls[shellCallKey(c.SessionID, callID)]; exists {
 		return ShellPlan{}, fmt.Errorf("%w: shell call already prepared; issue a new tool call", ErrDuplicateCall)
 	}
-	plan, err = f.prepareShellLocked(key, callID, command, codegraphErr != nil, codegraphQuery)
+	plan, err = f.prepareShellLocked(c.Agent, key, callID, command, codegraphErr != nil, codegraphQuery)
 	if err == nil && plan.Decision != ShellDeny {
 		index := shellCallKey(c.SessionID, callID)
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
@@ -184,7 +191,36 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 
 func shellCallKey(session, callID string) string { return session + "\x00" + callID }
 
-func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
+func eligibleOutboxAgent(agent AgentID) bool {
+	role, err := SpecialistRole(string(agent))
+	if err != nil {
+		return false
+	}
+	return role == model.RoleExecution || role == model.RoleDirectInterlocutor || role == model.RolePlanningAuthor
+}
+
+func ensureScratchSkillsLink(scratch, skillsDir string) error {
+	if skillsDir == "" {
+		return nil
+	}
+	dst := filepath.Join(scratch, filepath.FromSlash(model.OpenCodeSkillsDir))
+	if info, err := os.Lstat(dst); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			if target, rerr := os.Readlink(dst); rerr == nil && target == skillsDir {
+				return nil
+			}
+		}
+		if err := os.RemoveAll(dst); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), shellDirMode); err != nil {
+		return err
+	}
+	return os.Symlink(skillsDir, dst)
+}
+
+func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
 	base, err := f.shellBase()
 	if err != nil {
 		return ShellPlan{}, err
@@ -205,6 +241,12 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 			return ShellPlan{}, err
 		}
 	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(call)
+		}
+	}()
 
 	canonRoot, err := canonicalPathInRoot("", f.rootDir)
 	if err != nil {
@@ -216,36 +258,40 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 	}
 	realHome, _ := os.UserHomeDir()
 	baseEnv := os.Environ()
-	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownAuthorDir, sensitiveWS, denyCodegraph)
-	var readOnlyPaths []string
+	readOnlyPaths := collectToolchainReadOnlyPaths(baseEnv)
+	var skillsDir string
 	if realHome != "" {
-		skillsDir := filepath.Join(realHome, filepath.FromSlash(model.OpenCodeSkillsDir))
-		if _, statErr := os.Stat(skillsDir); statErr == nil {
+		cand := filepath.Join(realHome, filepath.FromSlash(model.OpenCodeSkillsDir))
+		if _, statErr := os.Stat(cand); statErr == nil {
+			skillsDir = cand
 			readOnlyPaths = append(readOnlyPaths, skillsDir)
 		}
 	}
-	var cacheDirs []string
-	if stageKey != "" {
-		cacheDirs = collectCacheDirs(baseEnv, realHome, canonRoot, f.stateDir, base)
-	}
+	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownAuthorDir, sensitiveWS, readOnlyPaths, denyCodegraph)
 
 	mode := SandboxModeReadOnly
 	capture := false
+	outbox := false
 	cwd := canonRoot
 	homeDir := realHome
 	if homeDir == "" {
 		homeDir = scratch
 	}
 	stageDir := ""
+	var writablePaths []string
 	reason := "read-only kernel-confined workspace inspection: " + command
 
 	if stageKey != "" {
 		mode = SandboxModeStaged
 		capture = true
 		stageDir = callViewDir(base, stageKey, callID)
+		baseDir := callBaseDir(base, stageKey, callID)
 		cwd = stageDir
 		homeDir = scratch
 		reason = "workspace execution captured over staged view: " + command
+		if err := ensureScratchSkillsLink(scratch, skillsDir); err != nil {
+			return ShellPlan{}, err
+		}
 
 		scope := f.scopeLocked(stageKey)
 		overlay := make(map[string][]byte, len(scope))
@@ -263,7 +309,7 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 				overlay[rel] = nil
 			}
 		}
-		baseline, syncErr := syncWorkspaceView(canonRoot, stageDir, relExcludes, scope, overlay)
+		baseline, syncErr := syncWorkspaceView(canonRoot, stageDir, baseDir, relExcludes, scope, overlay)
 		if syncErr != nil {
 			return ShellPlan{}, syncErr
 		}
@@ -274,6 +320,19 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 		if werr := os.WriteFile(callBaselinePath(base, stageKey, callID), baselineBytes, shellFileMode); werr != nil {
 			return ShellPlan{}, werr
 		}
+	} else if !readOnly && eligibleOutboxAgent(agent) {
+		outboxView := callViewDir(base, "", callID)
+		if err := prepareOutboxView(canonRoot, outboxView, relExcludes); err != nil {
+			return ShellPlan{}, err
+		}
+		if err := ensureScratchSkillsLink(scratch, skillsDir); err != nil {
+			return ShellPlan{}, err
+		}
+		homeDir = scratch
+		cwd = outboxView
+		readOnlyPaths = append(readOnlyPaths, outboxView)
+		writablePaths = []string{filepath.Join(outboxView, model.OutboxDirName)}
+		outbox = true
 	}
 
 	confirmPath := filepath.Join(call, "confirm")
@@ -287,7 +346,7 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 		HomeDir:       homeDir,
 		Cwd:           cwd,
 		ReadOnlyPaths: readOnlyPaths,
-		CacheDirs:     cacheDirs,
+		WritablePaths: writablePaths,
 		DenyReadPaths: denyReadPaths,
 		Env:           BuildSafeEnv(baseEnv, homeDir, scratch),
 		Command:       command,
@@ -300,6 +359,7 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 		return ShellPlan{}, err
 	}
 
+	ok = true
 	return ShellPlan{
 		Decision: ShellAllow,
 		Reason:   reason,
@@ -309,6 +369,7 @@ func (f *FS) prepareShellLocked(key AgentID, callID, command string, denyCodegra
 		Scratch:  scratch,
 		Confirm:  confirmPath,
 		Capture:  capture,
+		Outbox:   outbox,
 	}, nil
 }
 
@@ -342,6 +403,28 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	}
 	call := callRoot(base, callKey, callID)
 	if !recorded.Plan.Capture {
+		if recorded.Plan.Outbox {
+			if _, setupErr := os.Stat(setupFailPath(recorded.Plan.SpecPath)); setupErr != nil {
+				outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", callID))
+				if harvestErr != nil {
+					delete(f.shellCalls, shellCallKey(c.SessionID, callID))
+					f.finishLocked(&err)
+					_ = os.RemoveAll(call)
+					return result, harvestErr
+				}
+				if len(outboxFiles) > 0 {
+					if _, cerr := os.ReadFile(filepath.Join(call, "confirm")); cerr != nil {
+						return result, fmt.Errorf("%w: %v", ErrShellDescendants, cerr)
+					}
+					if pubErr := f.publishOutboxFilesLocked(outboxFiles); pubErr != nil {
+						delete(f.shellCalls, shellCallKey(c.SessionID, callID))
+						f.finishLocked(&err)
+						_ = os.RemoveAll(call)
+						return result, pubErr
+					}
+				}
+			}
+		}
 		delete(f.shellCalls, shellCallKey(c.SessionID, callID))
 		result.Revision, result.DeltaHash = f.revisionOf(recorded.Key), f.deltaHashLocked(recorded.Key)
 		f.finishLocked(&err)
@@ -353,6 +436,13 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	key, expected := recorded.Key, recorded.Revision
 	status, err := os.ReadFile(filepath.Join(call, "confirm"))
 	if err != nil {
+		if _, setupErr := os.Stat(setupFailPath(recorded.Plan.SpecPath)); setupErr == nil {
+			delete(f.shellCalls, shellCallKey(c.SessionID, callID))
+			err = nil
+			result.Revision, result.DeltaHash = f.revisionOf(key), f.deltaHashLocked(key)
+			f.finishLocked(&err)
+			return result, errors.Join(err, os.RemoveAll(call))
+		}
 		return result, fmt.Errorf("%w: %v", ErrShellDescendants, err)
 	}
 	start := len(f.journal)
@@ -382,7 +472,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		return result, err
 	}
 	before := f.deltaHashLocked(key)
-	if err = f.captureLocked(key, callViewDir(base, key, callID), baseline); err != nil {
+	if err = f.captureLocked(key, callViewDir(base, key, callID), callBaseDir(base, key, callID), baseline); err != nil {
 		return result, err
 	}
 	// One entry per command: input revision and delta hashes, caller identity,
@@ -395,9 +485,9 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	return result, os.RemoveAll(call)
 }
 
-func (f *FS) captureLocked(key AgentID, stageDir string, baseline viewBaseline) error {
+func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline) error {
 	scope := f.scopeLocked(key)
-	delta, err := harvestDelta(f.rootDir, stageDir, scope, baseline)
+	delta, err := harvestDelta(f.rootDir, stageDir, baseDir, scope, baseline)
 	if err != nil {
 		return err
 	}

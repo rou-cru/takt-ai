@@ -88,13 +88,14 @@ type viewBaseline struct {
 	Entries     map[string]baselineEntry `json:"entries"`
 }
 
-type copyViewFileFn func(src, dst string, mode fs.FileMode, modTime time.Time) (crc32c uint32, hasCRC bool, err error)
+type copyViewFileFn func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (crc32c uint32, hasCRC bool, err error)
 
 // syncViewTree populates a fresh per-call stageDir from rootDir, keeping .git
 // and un-scoped heavy dependency dirs linked read-only, omitting excludes,
-// materializing claimed paths from overlay, and recording the projected baseline.
+// materializing claimed paths from overlay via os.Root, and recording the
+// projected baseline (with COW reference clones in baseDir when cloning succeeds).
 func syncViewTree(
-	rootDir, stageDir string,
+	rootDir, stageDir, baseDir string,
 	excludes map[string]bool,
 	scope []string,
 	overlay map[string][]byte,
@@ -106,6 +107,11 @@ func syncViewTree(
 	}
 	if err := os.RemoveAll(stageDir); err != nil {
 		return viewBaseline{}, err
+	}
+	if baseDir != "" {
+		if err := os.RemoveAll(baseDir); err != nil {
+			return viewBaseline{}, err
+		}
 	}
 	if err := os.MkdirAll(stageDir, shellDirMode); err != nil {
 		return viewBaseline{}, err
@@ -158,6 +164,9 @@ func syncViewTree(
 		}
 
 		if d.Type()&os.ModeSymlink != 0 {
+			if hasScopeDescendant(rel, scope) {
+				return fmt.Errorf("%w: claimed path ancestor %q is a symlink", ErrInvalidPath, rel)
+			}
 			if scopeSet[rel] {
 				return nil
 			}
@@ -182,7 +191,11 @@ func syncViewTree(
 		if err := os.MkdirAll(filepath.Dir(dst), shellDirMode); err != nil {
 			return err
 		}
-		crc, hasCRC, copyErr := copyFileFn(p, dst, info.Mode().Perm(), info.ModTime())
+		var baseDst string
+		if baseDir != "" {
+			baseDst = filepath.Join(baseDir, relPath)
+		}
+		crc, hasCRC, copyErr := copyFileFn(p, dst, baseDst, info.Mode().Perm(), info.ModTime())
 		if copyErr != nil {
 			return copyErr
 		}
@@ -206,24 +219,32 @@ func syncViewTree(
 		return viewBaseline{}, walkErr
 	}
 
-	// Materialize every claimed path from VFS merged state.
+	// Materialize every claimed path from VFS merged state via os.Root so no
+	// symlink can redirect writes outside stageDir.
+	stageRoot, err := os.OpenRoot(stageDir)
+	if err != nil {
+		return viewBaseline{}, err
+	}
+	defer func() { _ = stageRoot.Close() }()
 	for rel, content := range overlay {
 		if excludes[rel] || sensitiveInspection(rel, false) || content == nil {
 			continue
 		}
-		dst := filepath.Join(stageDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), shellDirMode); err != nil {
-			return viewBaseline{}, err
+		relNative := filepath.FromSlash(rel)
+		if dir := filepath.Dir(relNative); dir != "." {
+			if err := stageRoot.MkdirAll(dir, shellDirMode); err != nil {
+				return viewBaseline{}, err
+			}
 		}
 		perm := shellFileMode
-		if baseInfo, lerr := os.Lstat(filepath.Join(canonRoot, filepath.FromSlash(rel))); lerr == nil && baseInfo.Mode().IsRegular() {
+		if baseInfo, lerr := os.Lstat(filepath.Join(canonRoot, relNative)); lerr == nil && baseInfo.Mode().IsRegular() {
 			perm = baseInfo.Mode().Perm()
 		}
-		if err := os.WriteFile(dst, content, perm); err != nil {
+		if err := stageRoot.WriteFile(relNative, content, perm); err != nil {
 			return viewBaseline{}, err
 		}
 		if perm != shellFileMode {
-			if err := os.Chmod(dst, perm); err != nil {
+			if err := stageRoot.Chmod(relNative, perm); err != nil {
 				return viewBaseline{}, err
 			}
 		}
@@ -231,6 +252,108 @@ func syncViewTree(
 
 	baseline.CreatedAtNs = time.Now().UnixNano()
 	return baseline, nil
+}
+
+// prepareOutboxView populates a lightweight read-only workspace view in viewDir
+// via symlinks to non-sensitive entries of canonRoot, plus an isolated writable
+// .takt-outbox directory for eligible unbound producers (PR-VFS-STG-10).
+func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool) error {
+	if err := os.RemoveAll(viewDir); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(viewDir, model.OutboxDirName), shellDirMode); err != nil {
+		return err
+	}
+	var linkDir func(srcDir, dstDir, relPrefix string) error
+	linkDir = func(srcDir, dstDir, relPrefix string) error {
+		entries, err := os.ReadDir(srcDir)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			rel := name
+			if relPrefix != "" {
+				rel = relPrefix + "/" + name
+			}
+			if rel == model.OutboxDirName {
+				continue
+			}
+			isDir := entry.IsDir()
+			srcPath := filepath.Join(srcDir, name)
+			if entry.Type()&os.ModeSymlink != 0 {
+				if info, serr := os.Stat(srcPath); serr == nil && info.IsDir() {
+					isDir = true
+				}
+			}
+			if excludes[rel] || sensitiveInspection(rel, isDir) {
+				continue
+			}
+			dstPath := filepath.Join(dstDir, name)
+			if entry.IsDir() && hasExcludedDescendant(rel, excludes) {
+				if err := os.MkdirAll(dstPath, shellDirMode); err != nil {
+					return err
+				}
+				if err := linkDir(srcPath, dstPath, rel); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := os.Symlink(srcPath, dstPath); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return linkDir(canonRoot, viewDir, "")
+}
+
+// harvestOutbox validates and reads regular non-sensitive files under
+// stageDir/.takt-outbox (including nested subdirectories).
+func harvestOutbox(stageDir string) ([]outboxFile, error) {
+	outboxRoot := filepath.Join(stageDir, model.OutboxDirName)
+	info, err := os.Lstat(outboxRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%w: projected outbox path %q cannot be a symlink", ErrInvalidPath, model.OutboxDirName)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, model.OutboxDirName)
+	}
+	var files []outboxFile
+	err = filepath.WalkDir(outboxRoot, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == outboxRoot {
+			return err
+		}
+		relPath, relErr := filepath.Rel(stageDir, p)
+		if relErr != nil {
+			return relErr
+		}
+		rel := filepath.ToSlash(relPath)
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: projected outbox path %q cannot be a symlink", ErrInvalidPath, rel)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+		}
+		if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
+			return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
+		}
+		data, readErr := os.ReadFile(p)
+		if readErr != nil {
+			return readErr
+		}
+		files = append(files, outboxFile{rel: rel, content: data})
+		return nil
+	})
+	return files, err
 }
 
 func ensureReadOnlyGitLink(canonRoot, stageDir string) error {
@@ -301,6 +424,62 @@ func intersectsScope(dirRel string, scope []string) bool {
 	return false
 }
 
+func hasScopeDescendant(dirRel string, scope []string) bool {
+	prefix := dirRel + "/"
+	for _, s := range scope {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func filesEqual(a, b string) (bool, error) {
+	fa, err := os.Open(a)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = fa.Close() }()
+	fb, err := os.Open(b)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = fb.Close() }()
+	const chunk = 32 * 1024
+	ba := make([]byte, chunk)
+	bb := make([]byte, chunk)
+	for {
+		na, erra := io.ReadFull(fa, ba)
+		nb, errb := io.ReadFull(fb, bb)
+		if erra != nil && !errors.Is(erra, io.EOF) && !errors.Is(erra, io.ErrUnexpectedEOF) {
+			return false, erra
+		}
+		if errb != nil && !errors.Is(errb, io.EOF) && !errors.Is(errb, io.ErrUnexpectedEOF) {
+			return false, errb
+		}
+		if na != nb || !bytes.Equal(ba[:na], bb[:nb]) {
+			return false, nil
+		}
+		if erra != nil {
+			return true, nil
+		}
+	}
+}
+
+func matchesBaselineContent(stagedPath, relPath, baseDir string, base baselineEntry) (bool, error) {
+	if base.HasCRC {
+		crc, err := fileCRC32C(stagedPath)
+		if err != nil {
+			return false, err
+		}
+		return crc == base.CRC32C, nil
+	}
+	if baseDir != "" {
+		return filesEqual(stagedPath, filepath.Join(baseDir, relPath))
+	}
+	return false, nil
+}
+
 func hasExcludedDescendant(dirRel string, excludes map[string]bool) bool {
 	prefix := dirRel + "/"
 	for ex := range excludes {
@@ -327,12 +506,12 @@ func baselineDirSet(baseline viewBaseline) map[string]bool {
 // harvestDelta inspects stageDir against the prepare-time baseline after a
 // command exits, extracting valid .takt-outbox files, ignoring newly created
 // compiler/test caches, and reporting any out-of-scope edits or deletions.
-func harvestDelta(rootDir, stageDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
+func harvestDelta(rootDir, stageDir, baseDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
 	var res shellDelta
-	if _, err := os.Stat(stageDir); errors.Is(err, os.ErrNotExist) {
-		return res, nil
-	} else if err != nil {
-		return res, err
+	if info, err := os.Lstat(stageDir); err != nil {
+		return res, fmt.Errorf("vfs: staged view unavailable: %w", err)
+	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return res, fmt.Errorf("%w: staged view %q is not a directory", ErrInvalidPath, stageDir)
 	}
 	canonRoot, err := canonicalPathInRoot("", rootDir)
 	if err != nil {
@@ -351,6 +530,12 @@ func harvestDelta(rootDir, stageDir string, scope []string, baseline viewBaselin
 		}
 	}
 
+	outboxFiles, err := harvestOutbox(stageDir)
+	if err != nil {
+		return shellDelta{}, err
+	}
+	res.OutboxFiles = outboxFiles
+
 	var newFiles []string
 	withinCoarseWindow := time.Now().UnixNano()-baseline.CreatedAtNs < int64(coarseStatGuard)
 
@@ -363,16 +548,13 @@ func harvestDelta(rootDir, stageDir string, scope []string, baseline viewBaselin
 			return relErr
 		}
 		rel := filepath.ToSlash(relPath)
-		if rel == ".git" {
+		if rel == ".git" || rel == model.OutboxDirName {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
-			if rel == model.OutboxDirName || strings.HasPrefix(rel, model.OutboxDirName+"/") {
-				return fmt.Errorf("%w: projected outbox path %q cannot be a symlink", ErrInvalidPath, rel)
-			}
 			if scopeSet[rel] {
 				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 			}
@@ -388,9 +570,6 @@ func harvestDelta(rootDir, stageDir string, scope []string, baseline viewBaselin
 			if scopeSet[rel] {
 				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 			}
-			if rel == model.OutboxDirName {
-				return nil
-			}
 			// Skip newly created ignored build/dependency trees (e.g. `npm ci` recreating node_modules).
 			if !intersectsScope(rel, scope) && !baseDirs[rel] && !sensitiveInspection(rel, true) {
 				if isEphemeralOutput(rel+"/") || checkGitIgnore(canonRoot, []string{rel})[rel] {
@@ -400,24 +579,13 @@ func harvestDelta(rootDir, stageDir string, scope []string, baseline viewBaselin
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			if scopeSet[rel] || strings.HasPrefix(rel, model.OutboxDirName+"/") {
+			if scopeSet[rel] {
 				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 			}
 			addOutOfScope(rel)
 			return nil
 		}
 		if scopeSet[rel] {
-			return nil
-		}
-		if strings.HasPrefix(rel, model.OutboxDirName+"/") {
-			if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
-				return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
-			}
-			data, readErr := os.ReadFile(p)
-			if readErr != nil {
-				return readErr
-			}
-			res.OutboxFiles = append(res.OutboxFiles, outboxFile{rel: rel, content: data})
 			return nil
 		}
 
@@ -434,23 +602,23 @@ func harvestDelta(rootDir, stageDir string, scope []string, baseline viewBaselin
 		statMatch := ino == base.Ino && info.Size() == base.Size &&
 			info.ModTime().UnixNano() == base.MtimeNs && ctimeNs == base.CtimeNs
 		if statMatch {
-			if base.HasCRC && withinCoarseWindow {
-				crc, crcErr := fileCRC32C(p)
-				if crcErr != nil {
-					return crcErr
+			if withinCoarseWindow {
+				same, matchErr := matchesBaselineContent(p, relPath, baseDir, base)
+				if matchErr != nil {
+					return matchErr
 				}
-				if crc != base.CRC32C {
+				if !same {
 					addOutOfScope(rel)
 				}
 			}
 			return nil
 		}
-		if base.HasCRC && info.Size() == base.Size {
-			crc, crcErr := fileCRC32C(p)
-			if crcErr != nil {
-				return crcErr
+		if info.Size() == base.Size {
+			same, matchErr := matchesBaselineContent(p, relPath, baseDir, base)
+			if matchErr != nil {
+				return matchErr
 			}
-			if crc == base.CRC32C {
+			if same {
 				return nil
 			}
 		}

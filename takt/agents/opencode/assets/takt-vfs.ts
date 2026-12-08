@@ -66,7 +66,7 @@ export function toolInput<T extends ToolInput = ToolInput>(value: unknown): T {
   return value as T
 }
 
-type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; mode?: string; spec_path?: string; scratch?: string; capture?: boolean; cwd?: string; confirm?: string }
+type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; mode?: string; spec_path?: string; scratch?: string; capture?: boolean; outbox?: boolean; cwd?: string; confirm?: string }
 // AdoptedGate is one gate the core adopted for the calling host session.
 type AdoptedGate = { key: string; author_key: string; scope: string[]; error?: string }
 type Repair = { kind: "manifest"; id: string; author: string; paths: string[]; state: string; preserve: boolean; reason: string }
@@ -131,11 +131,11 @@ export function parseVFSShell(value: unknown): VFSShellResponse | undefined {
   if (!isResponseObject(value) || (value.decision !== "allow" && value.decision !== "ask" && value.decision !== "deny") ||
       !isString(value.reason) || !isOptional(value.mode, isString) || !isOptional(value.spec_path, isString) ||
       !isOptional(value.cwd, isString) || !isOptional(value.scratch, isString) ||
-      !isOptional(value.confirm, isString) || !isOptional(value.capture, isBoolean)) return undefined
-  const { decision, reason, mode, spec_path, cwd, scratch, confirm, capture } = value
+      !isOptional(value.confirm, isString) || !isOptional(value.capture, isBoolean) || !isOptional(value.outbox, isBoolean)) return undefined
+  const { decision, reason, mode, spec_path, cwd, scratch, confirm, capture, outbox } = value
   return { decision, reason, ...(isString(mode) ? { mode } : {}), ...(isString(spec_path) ? { spec_path } : {}),
     ...(isString(cwd) ? { cwd } : {}), ...(isString(scratch) ? { scratch } : {}),
-    ...(isString(confirm) ? { confirm } : {}), ...(isBoolean(capture) ? { capture } : {}) }
+    ...(isString(confirm) ? { confirm } : {}), ...(isBoolean(capture) ? { capture } : {}), ...(isBoolean(outbox) ? { outbox } : {}) }
 }
 export function responseObject(value: unknown, command: string): Record<string, unknown> {
   if (!isResponseObject(value)) throw new Error(`takt-ai ${command} returned a non-object response`)
@@ -715,7 +715,7 @@ export default Plugin.define({
     // strips it and swaps the shell executable for a supervised one without
     // touching the command text; evaluate finds the call by its tool call id and
     // only applies the decision admission already took.
-    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; spec_path: string; capture: boolean }
+    type ShellPlan = { decision: "allow" | "ask" | "deny"; reason: string; spec_path: string; capture: boolean; outbox: boolean }
     const createShellWrapper = async (specPath: string): Promise<{ dir: string; wrapper: string }> => {
       const dir = await mkdtemp(join(tmpdir(), "takt-shell-"))
       const wrapper = join(dir, "sh")
@@ -735,7 +735,7 @@ export default Plugin.define({
     // started claims the call for create.before; wrapped says the confined shell is armed.
     type AdmittedShell = {
       ready?: boolean; callID: string; session: string; agent?: string; toolKey: string
-      started: boolean; wrapped: boolean; evaluated: boolean; capture: boolean; wrapper?: string
+      started: boolean; wrapped: boolean; evaluated: boolean; denied?: boolean; capture: boolean; outbox: boolean; wrapper?: string
     }
     type DirectShell = { toolKey: string; started: boolean }
     // Admission is one synchronous critical section per call token: the entry is
@@ -762,7 +762,7 @@ export default Plugin.define({
       if (!shell) throw new Error("takt-ai vfs shell-prepare response omitted shell plan")
       if (shell.decision === "deny") throw refused("shell_denied", agent ?? "", sessionID, new Error(renderPrompt("refusal.vfs.shell_refused", { reason: shell.reason })))
       if (typeof shell.spec_path !== "string" || !shell.spec_path || typeof shell.capture !== "boolean") throw new Error("takt-ai vfs shell-prepare response omitted an allowed shell plan field")
-      return { decision: shell.decision, reason: shell.reason, spec_path: shell.spec_path, capture: shell.capture }
+      return { decision: shell.decision, reason: shell.reason, spec_path: shell.spec_path, capture: shell.capture, outbox: shell.outbox === true }
     }
 
     // The first execute.before pins the tool call to the execution its session
@@ -791,13 +791,14 @@ export default Plugin.define({
           return
         }
         const callID = randomUUID()
-        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, evaluated: false, capture: false }
+        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, evaluated: false, capture: false, outbox: false }
         admittedShell.set(token, entry)
         try {
           // The core resolves kernel confinement policy and staged view from the caller's role and binding.
           const res = await takt("shell-prepare", event, { call_id: callID, command, tool_call_id:event.id })
           const plan = shellPlanOf(res.shell, event.agent, event.sessionID)
           entry.capture = plan.capture
+          entry.outbox = plan.outbox
           entry.ready = true
         } catch (e) {
           admittedShell.delete(token)
@@ -832,6 +833,7 @@ export default Plugin.define({
         try {
           const plan = shellPlanOf((await takt("shell-continue",{sessionID:admitted.session,agent:admitted.agent},{call_id:callID,phase:"start"})).shell,admitted.agent,admitted.session)
           admitted.capture = plan.capture
+          admitted.outbox = plan.outbox
           // The command text stays as admitted: OpenCode parses it for its own
           // permission check after this hook. The wrapper delegates execution,
           // environment scrubbing, kernel confinement, and process-group supervision
@@ -846,10 +848,7 @@ export default Plugin.define({
       })
 
       await ctx.permission.hook("evaluate", async (event) => {
-        if (!SHELL_ACTIONS.has(event.action)) return
-        // A configured denial is never weakened: the harness may only tighten what
-        // the ruleset already resolved, and a denied command is never admitted.
-        if (event.effect === "deny" || event.agent === ORCHESTRATOR_ID || deliversArtifact(event.agent)) return
+        if (!SHELL_ACTIONS.has(event.action) || event.agent === ORCHESTRATOR_ID) return
         // OpenCode asks over the commands it parsed out of the call, not the call
         // itself, so the admission is found by the tool call the request names.
         // The decision is resolved again for every execution, so a persistent
@@ -857,6 +856,12 @@ export default Plugin.define({
         // role: an approval-gated command is asked once per run (PR-HAR-9).
         const key = event.source ? toolKeyOf({ sessionID: event.sessionID, id: event.source.id }) : undefined
         const mine = key ? [...admittedShell.values()].find((a) => a.wrapped && !a.evaluated && a.toolKey === key && a.ready) : undefined
+        // A configured denial is never weakened: mark the call denied so finishShell
+        // releases its prepared view without attempting an import.
+        if (event.effect === "deny") {
+          if (mine) mine.denied = true
+          return
+        }
         if (!mine) {
           event.effect = "deny"
           event.message = renderPrompt("refusal.vfs.shell_not_admitted_permission")
@@ -873,17 +878,19 @@ export default Plugin.define({
             event.message = plan.reason
           }
         } catch (error) {
+          mine.denied = true
           event.effect = "deny"
           event.message = renderPrompt("refusal.vfs.shell_eval_error", { reason: error instanceof Error ? error.message : String(error) })
         }
       })
 
-      // The entry of an ended call is always released; only an armed staged call
-      // imports a VFS delta, while read-only calls release without importing.
+      // The entry of an ended call is always released; armed staged or outbox calls
+      // settle through shell-complete (which also retires setup-failed runs cleanly),
+      // while read-only or permission-denied calls release without importing.
       async function finishShell(token: string, admitted: AdmittedShell, sessionID: string, importDelta: boolean): Promise<void> {
         admittedShell.delete(token)
         if (admitted.wrapper) await rm(admitted.wrapper, { recursive: true, force: true })
-        if (!importDelta || !admitted.wrapped || !admitted.capture) {
+        if (!importDelta || !admitted.wrapped || admitted.denied || (!admitted.capture && !admitted.outbox)) {
           await takt("shell-release",{sessionID:admitted.session,agent:admitted.agent},{call_id:admitted.callID})
           return
         }
@@ -899,7 +906,7 @@ export default Plugin.define({
       // revision, and an error must leave later admissions untouched.
       await ctx.tool.hook("execute.after", async (event) => {
         const toolKey = toolKeyOf(event)
-        for (const [token, d] of [...directShell]) {
+        for (const [token, d] of directShell) {
           if (d.toolKey === toolKey) directShell.delete(token)
         }
         const ended = [...admittedShell].filter(([, a]) => a.session === event.sessionID && a.toolKey === toolKey)
@@ -910,7 +917,7 @@ export default Plugin.define({
       // session has no call in flight (its delta is still imported), a deleted one
       // has no binding left to import into.
       releaseShellSession = async (sessionID, importDelta) => {
-        for (const [token, d] of [...directShell]) {
+        for (const [token, d] of directShell) {
           if (d.toolKey.startsWith(`${sessionID}:`)) directShell.delete(token)
         }
         const ended = [...admittedShell].filter(([, admitted]) => admitted.session === sessionID)

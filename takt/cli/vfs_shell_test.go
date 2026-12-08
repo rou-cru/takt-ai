@@ -66,13 +66,22 @@ func TestVFSShellUnboundPlanProtectsWorkspace(t *testing.T) {
 			if !prepared.OK || plan == nil || plan.Decision != vfs.ShellAllow {
 				t.Fatalf("inspection plan = %+v", prepared)
 			}
-			if plan.Capture || plan.Cwd != canonicalRoot {
-				t.Errorf("unbound inspection must read the workspace without capturing: %+v", plan)
+			if plan.Capture || !plan.Outbox || strings.HasPrefix(plan.Cwd, canonicalRoot) {
+				t.Errorf("unbound eligible producer must isolate outbox view without VFS capture: %+v", plan)
 			}
 			if plan.Scratch == "" || strings.HasPrefix(plan.Scratch, canonicalRoot) {
 				t.Errorf("inspection scratch must lie outside the workspace: %+v", plan)
 			}
 		})
+	}
+	roPrepared, err := shellPrepare(fx, vfsReq("u1", "explorer", map[string]any{
+		"call_id": "inspect-ro", "command": "ls",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if roPlan := roPrepared.Shell; roPlan == nil || roPlan.Capture || roPlan.Outbox || roPlan.Cwd != canonicalRoot {
+		t.Errorf("pure read-only role must inspect canonical workspace without outbox: %+v", roPrepared.Shell)
 	}
 }
 

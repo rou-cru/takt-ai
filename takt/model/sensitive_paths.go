@@ -16,6 +16,7 @@
 package model
 
 import (
+	"path"
 	"slices"
 	"strings"
 )
@@ -53,13 +54,15 @@ var workspaceOnlySensitiveNames = map[string]bool{
 }
 
 var homeOnlySecretPaths = []string{
+	".config/git/config",
+	".gitconfig",
 	".netrc",
 	".npmrc",
 	".pypirc",
 }
 
-// HomeSecretPaths returns sorted, deduplicated home-relative credential paths
-// derived from SensitivePathGlobs plus home-only secret files.
+// HomeSecretPaths returns sorted, deduplicated literal home-relative credential
+// paths derived from SensitivePathGlobs plus home-only secret files.
 func HomeSecretPaths() []string {
 	seen := make(map[string]bool, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
 	out := make([]string, 0, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
@@ -82,4 +85,36 @@ func HomeSecretPaths() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// HomeSecretGlobs returns sorted, deduplicated wildcard patterns from
+// SensitivePathGlobs that protect credential files under a user's home directory.
+func HomeSecretGlobs() []string {
+	seen := make(map[string]bool, len(SensitivePathGlobs))
+	var out []string
+	for _, glob := range SensitivePathGlobs {
+		candidate := strings.TrimSuffix(glob, "/**")
+		if !strings.ContainsAny(candidate, "*?[") || workspaceOnlySensitiveNames[candidate] {
+			continue
+		}
+		if !seen[candidate] {
+			seen[candidate] = true
+			out = append(out, candidate)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
+func MatchesHomeSecretGlob(basename string) bool {
+	if basename == "" || strings.ContainsRune(basename, '/') {
+		return false
+	}
+	for _, glob := range HomeSecretGlobs() {
+		if ok, _ := path.Match(glob, basename); ok {
+			return true
+		}
+	}
+	return false
 }

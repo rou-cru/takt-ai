@@ -2110,8 +2110,18 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
-  test("result-agent shell routes through confined wrapper while orchestrator stays native", async () => {
-    const vfs = await startVfs({ sessions: unitSessions })
+  test("result-agent shell routes through confined wrapper, evaluates permissions, and settles outbox or denied calls", async () => {
+    let outboxEnabled = false
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      respond: (call) => {
+        if (call.command === "shell-prepare" || call.command === "shell-continue") {
+          return shellReply({ capture: false, outbox: outboxEnabled, spec_path: `/private/tmp/spec-${String(call.request.call_id)}.json` })
+        }
+        if (call.command === "shell-complete") return json({ ok: true, revision: 0, delta_hash: "" })
+        return undefined
+      },
+    })
     try {
       const resultCall = shellEvent({ agent: RESULT_AGENT, id: "ra-env", input: { command: "env" } })
       const created: HookEvent = { command: await admit(vfs, resultCall) }
@@ -2121,9 +2131,28 @@ describe("shell admission", () => {
       const wrapperDir = dirname(String(created.shell))
       expect(readFileSync(String(created.shell), "utf8")).toMatch(/^#!\/bin\/sh\nexec '__TAKT_AI_BINARY__' vfs exec --spec '.*'\n$/)
       expect(vfs.actions("vfs")).not.toContain("shell-guard")
+      const evalResult: HookEvent = { action: "shell", effect: "allow", sessionID: "dispatch", agent: RESULT_AGENT, source: toolSource("ra-env") }
+      await vfs.fire(vfs.permission, "evaluate", evalResult)
+      expect(evalResult.effect).toBe("ask")
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-env" })
       expect(existsSync(wrapperDir)).toBe(false)
       expect(vfs.requests("vfs", "shell-release")).toHaveLength(1)
+
+      // Unbound outbox-eligible call settles via shell-complete so outbox artifacts publish; static deny releases without import.
+      outboxEnabled = true
+      const outboxCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-outbox", input: { command: "cp a .takt-outbox/b" } })) }
+      await vfs.fire(vfs.shell, "create.before", outboxCreated)
+      await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-outbox" })
+      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(1)
+
+      const deniedCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-denied", input: { command: "git push" } })) }
+      await vfs.fire(vfs.shell, "create.before", deniedCreated)
+      const staticDeny: HookEvent = { action: "shell", effect: "deny", sessionID: "dispatch", agent: RESULT_AGENT, source: toolSource("ra-denied") }
+      await vfs.fire(vfs.permission, "evaluate", staticDeny)
+      expect(staticDeny.effect).toBe("deny")
+      await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-denied" })
+      expect(vfs.requests("vfs", "shell-release")).toHaveLength(2)
+      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(1)
 
       const orchCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: ORCHESTRATOR, sessionID: "root", id: "orch-env", input: { command: "echo direct" } })) }
       await vfs.fire(vfs.shell, "create.before", orchCreated)

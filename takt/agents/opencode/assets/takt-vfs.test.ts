@@ -324,7 +324,7 @@ describe("responseObject", () => {
 
 describe("parseVFSShell", () => {
   test("accepts a well-formed shell decision with every optional field", () => {
-    const raw = { decision: "ask" as const, reason: "confirm", cwd: "/work", scratch: "/tmp/x", confirm: "run it?", capture: true }
+    const raw = { decision: "ask" as const, reason: "confirm", mode: "staged", spec_path: "/tmp/s.json", cwd: "/work", scratch: "/tmp/x", confirm: "run it?", capture: true, outbox: true }
     expect(parseVFSShell(raw)).toEqual(raw)
   })
   test("accepts the minimal required shape", () => {
@@ -334,6 +334,7 @@ describe("parseVFSShell", () => {
     expect(parseVFSShell({ decision: "maybe", reason: "x" })).toBeUndefined()
     expect(parseVFSShell({ decision: "allow" })).toBeUndefined()
     expect(parseVFSShell({ decision: "allow", reason: "x", capture: "yes" })).toBeUndefined()
+    expect(parseVFSShell({ decision: "allow", reason: "x", outbox: "yes" })).toBeUndefined()
     expect(parseVFSShell({ decision: "allow", reason: "x", scratch: 7 })).toBeUndefined()
     expect(parseVFSShell({ decision: "allow", reason: "x", confirm: ["c"] })).toBeUndefined()
     expect(parseVFSShell("not an object")).toBeUndefined()

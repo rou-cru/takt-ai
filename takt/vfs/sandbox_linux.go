@@ -32,6 +32,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -69,7 +70,21 @@ func init() {
 }
 
 func runLandlockChild(planPath string) int {
-	ctrl := os.NewFile(3, "ctrl")
+	unix.CloseOnExec(3)
+	return runLandlockChildWith(
+		planPath,
+		os.NewFile(3, "ctrl"),
+		func() error { return unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) },
+		func(plan landlockPlan) error { return landlock.V3.RestrictPaths(landlockRules(plan)...) },
+	)
+}
+
+func runLandlockChildWith(
+	planPath string,
+	ctrl io.WriteCloser,
+	enableSubreaper func() error,
+	restrict func(landlockPlan) error,
+) int {
 	failSetup := func(err error) int {
 		if ctrl != nil {
 			_, _ = io.WriteString(ctrl, "setup:"+err.Error())
@@ -78,7 +93,9 @@ func runLandlockChild(planPath string) int {
 		return ShellNotAdmitted
 	}
 
-	_ = unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+	if err := enableSubreaper(); err != nil {
+		return failSetup(fmt.Errorf("subreaper: %w", err))
+	}
 	data, err := os.ReadFile(planPath)
 	if err != nil {
 		return failSetup(err)
@@ -87,11 +104,44 @@ func runLandlockChild(planPath string) int {
 	if err := json.Unmarshal(data, &plan); err != nil {
 		return failSetup(err)
 	}
-	if err := os.Chdir(plan.Cwd); err != nil {
-		return failSetup(err)
+	if info, serr := os.Stat(plan.Cwd); serr != nil || !info.IsDir() {
+		if serr == nil {
+			serr = fmt.Errorf("%w: cwd %q is not a directory", ErrInvalidPath, plan.Cwd)
+		}
+		return failSetup(serr)
 	}
-	if err := landlock.V3.RestrictPaths(landlockRules(plan)...); err != nil {
+	if err := restrict(plan); err != nil {
 		return failSetup(fmt.Errorf("landlock restrict: %w", err))
+	}
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	var procMu sync.Mutex
+	var bashPID int
+	canceled := false
+	stopSig := make(chan struct{})
+	sigDone := make(chan struct{})
+	go func() {
+		defer close(sigDone)
+		for {
+			select {
+			case <-sigCh:
+				procMu.Lock()
+				canceled = true
+				pid := bashPID
+				procMu.Unlock()
+				if pid > 0 {
+					_ = unix.Kill(-pid, unix.SIGKILL)
+				}
+			case <-stopSig:
+				return
+			}
+		}
+	}()
+	cleanupSig := func() {
+		signal.Stop(sigCh)
+		close(stopSig)
+		<-sigDone
 	}
 
 	bashPath := "/bin/bash"
@@ -99,34 +149,41 @@ func runLandlockChild(planPath string) int {
 		bashPath = resolved
 	}
 	bash := exec.Command(bashPath, "-c", plan.Command)
+	bash.Dir = plan.Cwd
 	bash.Env = plan.Env
 	bash.Stdin = os.Stdin
 	bash.Stdout = os.Stdout
 	bash.Stderr = os.Stderr
 	bash.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := bash.Start(); err != nil {
-		return failSetup(err)
+
+	procMu.Lock()
+	if canceled {
+		procMu.Unlock()
+		cleanupSig()
+		if ctrl != nil {
+			_, _ = io.WriteString(ctrl, "done:130")
+			_ = ctrl.Close()
+		}
+		return 130
+	}
+	startErr := bash.Start()
+	if startErr == nil && bash.Process != nil {
+		bashPID = bash.Process.Pid
+	}
+	killAfterStart := canceled
+	procMu.Unlock()
+	if startErr != nil {
+		cleanupSig()
+		return failSetup(startErr)
+	}
+	if killAfterStart && bashPID > 0 {
+		_ = unix.Kill(-bashPID, unix.SIGKILL)
 	}
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
-	stopSig := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-sigCh:
-				_ = syscall.Kill(-bash.Process.Pid, syscall.SIGKILL)
-			case <-stopSig:
-				return
-			}
-		}
-	}()
-
 	_ = bash.Wait()
-	close(stopSig)
-	signal.Stop(sigCh)
+	cleanupSig()
 	status := exitStatusOfProcessState(bash.ProcessState)
-	if !reapAndKillDescendants(bash.Process.Pid) {
+	if !reapAndKillDescendants(bashPID) {
 		if ctrl != nil {
 			_, _ = io.WriteString(ctrl, "escaped")
 			_ = ctrl.Close()
@@ -134,6 +191,7 @@ func runLandlockChild(planPath string) int {
 		return ShellEscapedDescendants
 	}
 	if ctrl != nil {
+		_, _ = io.WriteString(ctrl, "done:"+strconv.Itoa(status))
 		_ = ctrl.Close()
 	}
 	return status
@@ -145,30 +203,40 @@ func reapAndKillDescendants(leadPID int) bool {
 	}
 	selfPID := os.Getpid()
 	for i := 0; i < descendantSweepCount; i++ {
+		if pids, err := listDescendantPIDs(selfPID); err == nil {
+			for _, pid := range pids {
+				_ = unix.Kill(-pid, unix.SIGKILL)
+				_ = unix.Kill(pid, unix.SIGKILL)
+			}
+		}
 		for {
 			var ws unix.WaitStatus
 			wpid, err := unix.Wait4(-1, &ws, unix.WNOHANG, nil)
+			if errors.Is(err, unix.ECHILD) {
+				return true
+			}
 			if wpid <= 0 || err != nil {
 				break
 			}
 		}
-		pids := listDescendantPIDs(selfPID)
-		if len(pids) == 0 {
-			return true
-		}
-		for _, pid := range pids {
-			_ = unix.Kill(-pid, unix.SIGKILL)
-			_ = unix.Kill(pid, unix.SIGKILL)
-		}
 		time.Sleep(descendantSweepInterval)
 	}
-	return len(listDescendantPIDs(selfPID)) == 0
+	for {
+		var ws unix.WaitStatus
+		wpid, err := unix.Wait4(-1, &ws, unix.WNOHANG, nil)
+		if errors.Is(err, unix.ECHILD) {
+			return true
+		}
+		if wpid <= 0 || err != nil {
+			return false
+		}
+	}
 }
 
-func listDescendantPIDs(rootPID int) []int {
+func listDescendantPIDs(rootPID int) ([]int, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	children := make(map[int][]int)
 	for _, entry := range entries {
@@ -205,7 +273,19 @@ func listDescendantPIDs(rootPID int) []int {
 		out = append(out, pid)
 		queue = append(queue, children[pid]...)
 	}
-	return out
+	return out, nil
+}
+
+func parseDoneControlMessage(msg string) (int, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(msg), "done:")
+	if !ok || rest == "" {
+		return 0, false
+	}
+	code, err := strconv.Atoi(rest)
+	if err != nil {
+		return 0, false
+	}
+	return code, true
 }
 
 func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
@@ -238,9 +318,8 @@ func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reade
 
 	cmd := exec.CommandContext(ctx, exe, "vfs", "exec", "--landlock-plan", planPath)
 	prefix := landlockPlanEnv + "="
-	baseEnv := os.Environ()
-	env := make([]string, 0, len(baseEnv)+1)
-	for _, kv := range baseEnv {
+	env := make([]string, 0, len(p.Env)+1)
+	for _, kv := range p.Env {
 		if strings.HasPrefix(kv, prefix) {
 			continue
 		}
@@ -267,9 +346,20 @@ func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reade
 	}
 	_ = ctrlW.Close()
 
+	ctrlCh := make(chan string, 1)
+	go func() {
+		ctrlBytes, _ := io.ReadAll(io.LimitReader(ctrlR, 4096))
+		ctrlCh <- strings.TrimSpace(string(ctrlBytes))
+	}()
+
 	waitErr := cmd.Wait()
-	ctrlBytes, _ := io.ReadAll(ctrlR)
-	msg := strings.TrimSpace(string(ctrlBytes))
+	var msg string
+	select {
+	case msg = <-ctrlCh:
+	case <-time.After(time.Second):
+		_ = ctrlR.Close()
+		msg = <-ctrlCh
+	}
 	if strings.HasPrefix(msg, "setup:") {
 		return ShellNotAdmitted, fmt.Errorf("%w: %s", ErrSandboxUnavailable, strings.TrimPrefix(msg, "setup:"))
 	}
@@ -282,7 +372,11 @@ func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reade
 			return ShellNotAdmitted, waitErr
 		}
 	}
-	status := exitStatusOfProcessState(cmd.ProcessState)
+	doneStatus, ok := parseDoneControlMessage(msg)
+	if !ok {
+		return ShellEscapedDescendants, nil
+	}
+	status := doneStatus
 	if ctx.Err() != nil && status == 0 {
 		status = 130
 	}
@@ -347,11 +441,16 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		}
 		rwDirs = append(rwDirs, canonStage)
 	}
-	for _, cacheDir := range p.CacheDirs {
-		if canonCache, cerr := canonicalPathInRoot("", cacheDir); cerr == nil && canonCache != "" {
-			if err := os.MkdirAll(canonCache, shellDirMode); err == nil {
-				rwDirs = append(rwDirs, canonCache)
-			}
+	for _, rawRW := range p.WritablePaths {
+		canonRW, cerr := canonicalPathInRoot("", rawRW)
+		if cerr != nil || canonRW == "" {
+			continue
+		}
+		if isDeniedPath(canonRW, denySet) || hasDeniedDescendant(canonRW, denySet) {
+			continue
+		}
+		if err := os.MkdirAll(canonRW, shellDirMode); err == nil && !slices.Contains(rwDirs, canonRW) {
+			rwDirs = append(rwDirs, canonRW)
 		}
 	}
 
@@ -494,12 +593,30 @@ func hasDeniedDescendant(dir string, denySet map[string]bool) bool {
 	return false
 }
 
-func syncWorkspaceView(rootDir, stageDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
+func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
+	return syncWorkspaceViewWith(rootDir, stageDir, baseDir, excludes, scope, overlay, cloneFileFICLONE)
+}
+
+func syncWorkspaceViewWith(
+	rootDir, stageDir, baseDir string,
+	excludes map[string]bool,
+	scope []string,
+	overlay map[string][]byte,
+	cloneFn func(src, dst string, mode fs.FileMode, modTime time.Time) error,
+) (viewBaseline, error) {
 	reflinkOK := true
-	return syncViewTree(rootDir, stageDir, excludes, scope, overlay, func(src, dst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
+	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
 		if reflinkOK {
-			err := cloneFileFICLONE(src, dst, mode, modTime)
+			err := cloneFn(src, dst, mode, modTime)
 			if err == nil {
+				if baseDst != "" {
+					if mkErr := os.MkdirAll(filepath.Dir(baseDst), shellDirMode); mkErr != nil {
+						return 0, false, mkErr
+					}
+					if bErr := cloneFn(dst, baseDst, mode, modTime); bErr != nil {
+						return 0, false, bErr
+					}
+				}
 				return 0, false, nil
 			}
 			if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EXDEV) || errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) {

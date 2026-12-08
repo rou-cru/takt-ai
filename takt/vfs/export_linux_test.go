@@ -17,8 +17,17 @@
 
 package vfs
 
+import (
+	"io"
+	"io/fs"
+	"time"
+)
+
 // ListDescendantPIDs returns live non-zombie descendant PIDs of rootPID from /proc.
-func ListDescendantPIDs(rootPID int) []int { return listDescendantPIDs(rootPID) }
+func ListDescendantPIDs(rootPID int) []int {
+	pids, _ := listDescendantPIDs(rootPID)
+	return pids
+}
 
 // ReapAndKillDescendants terminates leadPID's process group and reaps descendants.
 func ReapAndKillDescendants(leadPID int) bool { return reapAndKillDescendants(leadPID) }
@@ -30,4 +39,39 @@ func BuildLandlockPlanRules(p SandboxPolicy) (int, error) {
 		return 0, err
 	}
 	return len(landlockRules(plan)), nil
+}
+
+// ParseDoneControlMessage exposes control-pipe completion parsing for tests.
+func ParseDoneControlMessage(msg string) (int, bool) {
+	return parseDoneControlMessage(msg)
+}
+
+// RunLandlockChildForTest runs runLandlockChildWith using caller-supplied hooks.
+func RunLandlockChildForTest(planPath string, ctrl io.WriteCloser, enableSubreaper func() error, restrict func() error) int {
+	return runLandlockChildWith(planPath, ctrl, enableSubreaper, func(landlockPlan) error {
+		if restrict != nil {
+			return restrict()
+		}
+		return nil
+	})
+}
+
+// SyncAndHarvestReflinkForTest exercises COW reference-clone staging (HasCRC == false)
+// and subsequent harvestDelta comparison over multi-chunk files on any Linux filesystem.
+func SyncAndHarvestReflinkForTest(rootDir, stageDir, baseDir string, scope []string, overlay map[string][]byte, mutate func(stageDir string) error) error {
+	cloneFn := func(src, dst string, mode fs.FileMode, modTime time.Time) error {
+		_, err := copyRegularFile(src, dst, mode, modTime)
+		return err
+	}
+	baseline, err := syncWorkspaceViewWith(rootDir, stageDir, baseDir, nil, scope, overlay, cloneFn)
+	if err != nil {
+		return err
+	}
+	if mutate != nil {
+		if err := mutate(stageDir); err != nil {
+			return err
+		}
+	}
+	_, err = harvestDelta(rootDir, stageDir, baseDir, scope, baseline)
+	return err
 }

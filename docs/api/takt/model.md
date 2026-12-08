@@ -16,7 +16,9 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func ArchifySkillDir\(root string\) string](<#ArchifySkillDir>)
 - [func CodegraphManagedPrefix\(root string\) string](<#CodegraphManagedPrefix>)
 - [func GitWritingOptions\(subcommand string\) \[\]string](<#GitWritingOptions>)
+- [func HomeSecretGlobs\(\) \[\]string](<#HomeSecretGlobs>)
 - [func HomeSecretPaths\(\) \[\]string](<#HomeSecretPaths>)
+- [func MatchesHomeSecretGlob\(basename string\) bool](<#MatchesHomeSecretGlob>)
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
@@ -265,6 +267,15 @@ func GitWritingOptions(subcommand string) []string
 
 GitWritingOptions returns the writing options for a read\-only git subcommand.
 
+<a name="HomeSecretGlobs"></a>
+## func HomeSecretGlobs
+
+```go
+func HomeSecretGlobs() []string
+```
+
+HomeSecretGlobs returns sorted, deduplicated wildcard patterns from SensitivePathGlobs that protect credential files under a user's home directory.
+
 <a name="HomeSecretPaths"></a>
 ## func HomeSecretPaths
 
@@ -272,7 +283,16 @@ GitWritingOptions returns the writing options for a read\-only git subcommand.
 func HomeSecretPaths() []string
 ```
 
-HomeSecretPaths returns sorted, deduplicated home\-relative credential paths derived from SensitivePathGlobs plus home\-only secret files.
+HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths derived from SensitivePathGlobs plus home\-only secret files.
+
+<a name="MatchesHomeSecretGlob"></a>
+## func MatchesHomeSecretGlob
+
+```go
+func MatchesHomeSecretGlob(basename string) bool
+```
+
+MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
 
 <a name="MemoryPrefixedToolName"></a>
 ## func MemoryPrefixedToolName

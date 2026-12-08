@@ -637,8 +637,8 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		if status == 0 {
 			t.Fatalf("%s (%q) succeeded unexpectedly; stderr=%q", callID, cmd, serr)
 		}
-		if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "deliver_result") {
-			t.Fatalf("%s stderr = %q; want autonomous staged guidance", callID, serr)
+		if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "isolated staged workspace view") || !strings.Contains(serr, ".takt-outbox/") || !strings.Contains(serr, "$TMPDIR") {
+			t.Fatalf("%s stderr = %q; want autonomous staged boundary guidance", callID, serr)
 		}
 		if strings.Contains(serr, "claim_assign") || strings.Contains(strings.ToLower(serr), "orchestrator") {
 			t.Fatalf("%s stderr leaked non-autonomous hint: %q", callID, serr)
@@ -1067,21 +1067,19 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 		t.Fatalf("CompleteShell(scope symlink) = %v; want ErrInvalidPath", err)
 	}
 
-	if runtime.GOOS == "linux" {
-		// On Linux copy/CRC path, metadata-only touch on identical bytes does not fail scope checks.
-		p7, err := f.PrepareShell(c, "touch-noop", "touch other.txt")
-		if err != nil {
-			t.Fatal(err)
+	// 5. Metadata-only touch on identical bytes does not fail scope checks on either clone (APFS/reflink) or copy baselines.
+	p7, err := f.PrepareShell(c, "touch-noop", "touch other.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, p7, "0", func(stage string) {
+		now := time.Now().Add(time.Minute)
+		if cerr := os.Chtimes(filepath.Join(stage, "other.txt"), now, now); cerr != nil {
+			t.Fatal(cerr)
 		}
-		shellRun(t, p7, "0", func(stage string) {
-			now := time.Now().Add(time.Minute)
-			if cerr := os.Chtimes(filepath.Join(stage, "other.txt"), now, now); cerr != nil {
-				t.Fatal(cerr)
-			}
-		})
-		if _, err := f.CompleteShell(c, "touch-noop"); err != nil {
-			t.Fatalf("CompleteShell(metadata touch identical bytes) = %v; want nil", err)
-		}
+	})
+	if _, err := f.CompleteShell(c, "touch-noop"); err != nil {
+		t.Fatalf("CompleteShell(metadata touch identical bytes) = %v; want nil", err)
 	}
 }
 
@@ -1183,7 +1181,7 @@ func TestShellDetachedSetsidDescendant(t *testing.T) {
 			nodeBin, markFileName, pidFileName,
 		)
 	} else {
-		cmd = `/usr/bin/perl -MPOSIX=setsid -e 'defined(my $p=fork) or die; if($p){open my $f,">","$ENV{TMPDIR}/detached.pid";print $f $p;exit 0;} setsid(); open STDIN,"<","/dev/null"; open STDOUT,">","/dev/null"; open STDERR,">","/dev/null"; sleep 5'`
+		cmd = `/usr/bin/perl -MPOSIX=setsid -e 'defined(my $p=fork) or die; if($p){open my $f,">","$ENV{TMPDIR}/detached.pid";print $f $p;exit 0;} setsid(); for my $fd (3..64){POSIX::close($fd);} open STDIN,"<","/dev/null"; open STDOUT,">","/dev/null"; open STDERR,">","/dev/null"; sleep 10'`
 	}
 	plan, err := f.PrepareShell(c, "setsid-escape", cmd)
 	if err != nil {
@@ -1197,27 +1195,22 @@ func TestShellDetachedSetsidDescendant(t *testing.T) {
 		}
 	})
 	status, _, serr, execErr := execPlan(t, plan)
-	if execErr != nil {
-		t.Fatalf("execPlan err = %v (stderr=%q)", execErr, serr)
+	if execErr != nil || status != 0 {
+		t.Fatalf("execPlan = (%d, %v); want (0, nil) after reaping setsid descendant (stderr=%q)", status, execErr, serr)
 	}
-	if runtime.GOOS == "linux" {
-		if status != 0 {
-			t.Fatalf("linux subreaper status = %d; want 0 after reaping setsid descendant (stderr=%q)", status, serr)
-		}
-		if raw, rerr := os.ReadFile(filepath.Join(plan.Scratch, pidFileName)); rerr == nil {
-			if pid, perr := strconv.Atoi(strings.TrimSpace(string(raw))); perr == nil && pid > 0 {
-				if kerr := syscall.Kill(pid, 0); !errors.Is(kerr, syscall.ESRCH) {
-					t.Fatalf("detached setsid child pid %d still alive after subreaper sweep: %v", pid, kerr)
-				}
-			}
-		}
-		return
+	raw, rerr := os.ReadFile(filepath.Join(plan.Scratch, pidFileName))
+	if rerr != nil {
+		t.Fatalf("read %s: %v", pidFileName, rerr)
 	}
-	if status != vfs.ShellEscapedDescendants {
-		t.Fatalf("status = %d; want ShellEscapedDescendants (%d) for live setsid child (stderr=%q)", status, vfs.ShellEscapedDescendants, serr)
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if perr != nil || pid <= 0 {
+		t.Fatalf("invalid detached pid %q: %v", string(raw), perr)
 	}
-	if _, err := f.CompleteShell(c, "setsid-escape"); !errors.Is(err, vfs.ErrShellDescendants) {
-		t.Fatalf("CompleteShell(setsid-escape) = %v; want ErrShellDescendants", err)
+	if kerr := syscall.Kill(pid, 0); !errors.Is(kerr, syscall.ESRCH) {
+		t.Fatalf("detached setsid child pid %d survived cleanup: %v", pid, kerr)
+	}
+	if _, err := f.CompleteShell(c, "setsid-escape"); err != nil {
+		t.Fatalf("CompleteShell(setsid-escape) = %v; want nil", err)
 	}
 }
 
@@ -1231,7 +1224,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.WriteFile(skillsScript, []byte("// skill launcher ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, secretRel := range []string{".azure/accessTokens.json", ".git-credentials", ".ssh/id_rsa"} {
+	for _, secretRel := range []string{".azure/accessTokens.json", ".git-credentials", ".gitconfig", ".ssh/id_rsa", "release.pem", "signing.key", ".env.production"} {
 		sp := filepath.Join(fakeHome, filepath.FromSlash(secretRel))
 		if err := os.MkdirAll(filepath.Dir(sp), 0o700); err != nil {
 			t.Fatal(err)
@@ -1245,16 +1238,21 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	cargoHome := filepath.Join(toolTmp, "cargo")
 	rustupHome := filepath.Join(toolTmp, "rustup")
 	uvToolBin := filepath.Join(toolTmp, "uv-bin")
-	goCache := filepath.Join(toolTmp, "gocache")
-	for _, d := range []string{filepath.Join(cargoHome, "bin"), filepath.Join(cargoHome, "registry"), rustupHome, uvToolBin, goCache} {
+	goCache := filepath.Join(fakeHome, ".cache", "go", "build")
+	goModCache := filepath.Join(fakeHome, ".cache", "go", "pkg", "mod")
+	for _, d := range []string{filepath.Join(cargoHome, "bin"), filepath.Join(cargoHome, "registry"), rustupHome, uvToolBin, goCache, goModCache} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(cargoHome, "bin", "cargo-stub"), []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	t.Setenv("CARGO_HOME", cargoHome)
 	t.Setenv("RUSTUP_HOME", rustupHome)
 	t.Setenv("UV_TOOL_BIN_DIR", uvToolBin)
 	t.Setenv("GOCACHE", goCache)
+	t.Setenv("GOMODCACHE", goModCache)
 
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
@@ -1268,41 +1266,45 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "vendor", "lib.go"), []byte("package lib\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	outboxSecret := filepath.Join(root, ".takt-outbox", ".env")
+	if err := os.MkdirAll(filepath.Dir(outboxSecret), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outboxSecret, []byte("OUTBOX_SECRET=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
-	// Read-only role: skills script is readable; truncate, home secrets, vendor/.env, and all caches are blocked.
-	roChecks := []struct {
-		id  string
-		cmd string
-	}{
-		{"ro-skill", fmt.Sprintf("cat %q", skillsScript)},
+	// Read-only role: ~/.opencode/skills/... is readable; truncate, home secrets (literal & glob), .takt-outbox/.env, vendor/.env, and host caches are blocked.
+	roPlan, err := f.PrepareShell(verifier, "ro-skill", "cat ~/.opencode/skills/takt-archify/scripts/archify.mjs")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range roChecks {
-		plan, err := f.PrepareShell(verifier, tc.id, tc.cmd)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(plan.Confirm) == 0 || plan.Mode != vfs.SandboxModeReadOnly {
-			t.Fatalf("unexpected plan %+v", plan)
-		}
-		status, out, serr, execErr := execPlan(t, plan)
-		if execErr != nil || status != 0 || !strings.Contains(out, "skill launcher ok") {
-			t.Fatalf("%s failed (%d, %v): out=%q err=%q", tc.id, status, execErr, out, serr)
-		}
-		if _, err := f.CompleteShell(verifier, tc.id); err != nil {
-			t.Fatal(err)
-		}
+	if len(roPlan.Confirm) == 0 || roPlan.Mode != vfs.SandboxModeReadOnly {
+		t.Fatalf("unexpected plan %+v", roPlan)
+	}
+	status, out, serr, execErr := execPlan(t, roPlan)
+	if execErr != nil || status != 0 || !strings.Contains(out, "skill launcher ok") {
+		t.Fatalf("ro-skill failed (%d, %v): out=%q err=%q", status, execErr, out, serr)
+	}
+	if _, err := f.CompleteShell(verifier, "ro-skill"); err != nil {
+		t.Fatal(err)
 	}
 
 	blockedRO := []string{
 		"truncate -s 0 data.txt",
 		"cat " + vendorEnv,
+		"cat " + outboxSecret,
 		"cat " + filepath.Join(fakeHome, ".azure", "accessTokens.json"),
 		"cat " + filepath.Join(fakeHome, ".git-credentials"),
+		"cat " + filepath.Join(fakeHome, ".gitconfig"),
+		"cat " + filepath.Join(fakeHome, "release.pem"),
+		"cat " + filepath.Join(fakeHome, "signing.key"),
+		"cat " + filepath.Join(fakeHome, ".env.production"),
 		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
-		"printf evil > " + filepath.Join(goCache, "ro-write"),
+		"printf evil > " + filepath.Join(skillsScript),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 	}
 	for i, cmd := range blockedRO {
@@ -1315,7 +1317,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		if execErr != nil || status == 0 {
 			t.Fatalf("readonly %q succeeded unexpectedly (%d, %v): out=%q", cmd, status, execErr, out)
 		}
-		if strings.Contains(out, "home-secret") || strings.Contains(out, "VENDOR_SECRET") {
+		if strings.Contains(out, "home-secret") || strings.Contains(out, "VENDOR_SECRET") || strings.Contains(out, "OUTBOX_SECRET") {
 			t.Fatalf("secret leaked on %q: %q", cmd, out)
 		}
 		if _, err := f.CompleteShell(verifier, callID); err != nil {
@@ -1326,21 +1328,29 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		t.Fatalf("truncate modified data.txt: %q", disk)
 	}
 
-	// Staged mode: CARGO_HOME/registry and GOCACHE are writable; executable tool bins and vendor/.env are blocked.
-	stOK, err := f.PrepareShell(c, "st-cache", fmt.Sprintf("printf ok > %q && printf ok > %q", filepath.Join(goCache, "ok"), filepath.Join(cargoHome, "registry", "ok")))
+	// Staged mode: ~/.opencode/skills/... resolves via scratch HOME symlink read-only,
+	// scratch-local GOCACHE/GOMODCACHE/CARGO_HOME work even with Helm-style home caches,
+	// while host caches, skills writes, and home/workspace secrets stay blocked.
+	stOK, err := f.PrepareShell(c, "st-skill-and-cache", `cat ~/.opencode/skills/takt-archify/scripts/archify.mjs && mkdir -p "$GOCACHE" "$GOMODCACHE" "$CARGO_HOME/registry" && printf ok > "$GOCACHE/ok" && printf ok > "$CARGO_HOME/registry/ok"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, _, serr, execErr := execPlan(t, stOK); execErr != nil || status != 0 {
-		t.Fatalf("staged pure cache write failed (%d, %v): stderr=%q", status, execErr, serr)
+	status, out, serr, execErr = execPlan(t, stOK)
+	if execErr != nil || status != 0 || !strings.Contains(out, "skill launcher ok") {
+		t.Fatalf("staged skill+scratch-cache failed (%d, %v): out=%q stderr=%q", status, execErr, out, serr)
 	}
-	if _, err := f.CompleteShell(c, "st-cache"); err != nil {
+	if _, err := f.CompleteShell(c, "st-skill-and-cache"); err != nil {
 		t.Fatal(err)
 	}
 	for i, cmd := range []string{
+		"printf evil > ~/.opencode/skills/takt-archify/scripts/archify.mjs",
+		"printf evil > " + filepath.Join(cargoHome, "registry", "poison"),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 		"printf evil > " + filepath.Join(rustupHome, "evil"),
 		"printf evil > " + filepath.Join(uvToolBin, "evil"),
+		"printf evil > " + filepath.Join(goCache, "poison"),
+		"cat " + filepath.Join(fakeHome, "release.pem"),
+		"cat " + outboxSecret,
 		"cat vendor/.env",
 	} {
 		callID := fmt.Sprintf("st-blk-%d", i)
@@ -1349,7 +1359,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 			t.Fatal(err)
 		}
 		status, out, _, execErr := execPlan(t, plan)
-		if execErr != nil || status == 0 || strings.Contains(out, "VENDOR_SECRET") {
+		if execErr != nil || status == 0 || strings.Contains(out, "VENDOR_SECRET") || strings.Contains(out, "OUTBOX_SECRET") || strings.Contains(out, "home-secret") {
 			t.Fatalf("staged %q unexpectedly succeeded/leaked (%d, %v): out=%q", cmd, status, execErr, out)
 		}
 		if _, err := f.CompleteShell(c, callID); err != nil {
@@ -1359,13 +1369,17 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 }
 
 func TestBuildSafeEnvAndExecErrors(t *testing.T) {
+	credUser := "u" + ":" + "p"
+	credTok := "t" + ":" + "s"
 	baseEnv := []string{
 		"PATH=/usr/bin:/bin",
 		"SSH_AUTH_SOCK=/tmp/ssh.sock",
+		"GOCACHE=/host/gocache",
+		"GOMODCACHE=/host/gomod",
 		"HTTP_PROXY=",
-		"HTTP_PROXY=http://user:pass@proxy.local:8080",
-		"HTTPS_PROXY=https://tok:sec@proxy.local:8443",
-		"http_proxy=user:pass@proxy.local:8080",
+		"HTTP_PROXY=http://" + credUser + "@proxy.local:8080",
+		"HTTPS_PROXY=https://" + credTok + "@proxy.local:8443",
+		"http_proxy=" + credUser + "@proxy.local:8080",
 		"https_proxy=://bad",
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
@@ -1377,6 +1391,8 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GOCACHE=" + filepath.Join("/tmp/scratch", "go-cache"),
+		"GOMODCACHE=" + filepath.Join("/tmp/scratch", "go-mod-cache"),
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
 	} {
@@ -1384,7 +1400,7 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 			t.Errorf("BuildSafeEnv missing %q in:\n%s", want, joined)
 		}
 	}
-	for _, forbid := range []string{"user:pass", "tok:sec", "SSH_AUTH_SOCK"} {
+	for _, forbid := range []string{credUser, credTok, "SSH_AUTH_SOCK", "/host/gocache", "/host/gomod"} {
 		if strings.Contains(joined, forbid) {
 			t.Errorf("BuildSafeEnv leaked %q in:\n%s", forbid, joined)
 		}
@@ -1460,5 +1476,173 @@ func TestShellContextCancellation(t *testing.T) {
 	}
 	if status == 0 {
 		t.Fatalf("ExecShell(cancel) status = 0; want non-zero on cancellation")
+	}
+}
+
+func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
+	// Smoke check with literal '$' in TMPDIR must not shell-expand paths.
+	dollarBase := filepath.Join(t.TempDir(), "tmp$literal")
+	if err := os.MkdirAll(dollarBase, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("smoke-dollar-tmpdir", func(t *testing.T) {
+		t.Setenv("TMPDIR", dollarBase)
+		if health := vfs.CheckSandbox(dollarBase); !health.OK {
+			t.Fatalf("CheckSandbox with '$' in TMPDIR failed: %+v", health)
+		}
+	})
+
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(".takt-outbox/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "claimed.txt"), []byte("initial"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "keep.txt"), []byte("untouched"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "cfg"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cfg", ".env"), []byte("CFG_SECRET=1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "cfg", "app.yaml"), []byte("port: 8080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "sub/claimed.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", key)
+
+	// 1. Staged author nested outbox directory (.takt-outbox/dist/render.bin) is NOT pruned even when .gitignore ignores .takt-outbox/.
+	pNested, err := f.PrepareShell(c, "staged-nested-outbox", "mkdir -p .takt-outbox/dist && printf bin-staged > .takt-outbox/dist/render.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _, serr, execErr := execPlan(t, pNested); execErr != nil || status != 0 {
+		t.Fatalf("staged nested outbox exec = (%d, %v): %q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(c, "staged-nested-outbox"); err != nil {
+		t.Fatalf("CompleteShell(staged-nested-outbox) = %v", err)
+	}
+	if got, rerr := os.ReadFile(filepath.Join(root, ".takt-outbox", "dist", "render.bin")); rerr != nil || string(got) != "bin-staged" {
+		t.Fatalf("published nested outbox = %q (%v); want bin-staged", got, rerr)
+	}
+
+	// 2. Unbound eligible producer (analyst / fix) publishes .takt-outbox/sub/asset.bin with Capture=false while blocking general workspace writes and cfg/.env reads.
+	unboundProducer := vfs.Caller{SessionID: testSession, HostSession: "unbound-prod", Agent: "analyst"}
+	pUnbound, err := f.PrepareShell(unboundProducer, "unbound-outbox", "cat cfg/app.yaml >/dev/null && mkdir -p .takt-outbox/sub && printf unbound-bin > .takt-outbox/sub/asset.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pUnbound.Capture || !pUnbound.Outbox {
+		t.Fatalf("unbound producer plan = %+v; want Capture=false, Outbox=true", pUnbound)
+	}
+	if status, _, serr, execErr := execPlan(t, pUnbound); execErr != nil || status != 0 {
+		t.Fatalf("unbound outbox exec = (%d, %v): %q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(unboundProducer, "unbound-outbox"); err != nil {
+		t.Fatalf("CompleteShell(unbound-outbox) = %v", err)
+	}
+	if got, rerr := os.ReadFile(filepath.Join(root, ".takt-outbox", "sub", "asset.bin")); rerr != nil || string(got) != "unbound-bin" {
+		t.Fatalf("unbound published asset = %q (%v); want unbound-bin", got, rerr)
+	}
+
+	// Unbound producer general workspace write and cfg/.env read are blocked in kernel.
+	for i, badCmd := range []string{"printf evil > keep.txt", "cat cfg/.env"} {
+		callID := fmt.Sprintf("unbound-blk-%d", i)
+		pBlk, perr := f.PrepareShell(unboundProducer, callID, badCmd)
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		status, out, _, execErr := execPlan(t, pBlk)
+		if execErr != nil || status == 0 || strings.Contains(out, "CFG_SECRET") {
+			t.Fatalf("unbound %q unexpectedly succeeded (%d, %v): %q", badCmd, status, execErr, out)
+		}
+		if _, cerr := f.CompleteShell(unboundProducer, callID); cerr != nil {
+			t.Fatal(cerr)
+		}
+	}
+	// Verifier is NOT an outbox producer: writing .takt-outbox/ fails.
+	pVer, err := f.PrepareShell(verifier, "ver-no-outbox", "mkdir -p .takt-outbox && printf no > .takt-outbox/ver.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pVer.Outbox {
+		t.Fatalf("verifier plan unexpectedly enabled Outbox: %+v", pVer)
+	}
+	if status, _, _, execErr := execPlan(t, pVer); execErr != nil || status == 0 {
+		t.Fatalf("verifier outbox write unexpectedly succeeded (%d, %v)", status, execErr)
+	}
+	if _, err := f.CompleteShell(verifier, "ver-no-outbox"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Missing staged view root returns an explicit error instead of importing deletions.
+	pMissingView, err := f.PrepareShell(c, "missing-view", "echo ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pMissingView, "0", func(stage string) {
+		if rerr := os.RemoveAll(stage); rerr != nil {
+			t.Fatal(rerr)
+		}
+	})
+	if _, err := f.CompleteShell(c, "missing-view"); err == nil {
+		t.Fatal("CompleteShell with missing staged view succeeded; want error rather than silent deletion")
+	}
+	if len(f.InspectDelta(key).Files) != 0 {
+		t.Fatalf("missing staged view imported deletions: %+v", f.InspectDelta(key).Files)
+	}
+
+	// 4. Staged call that fails confinement setup retires cleanly and deletes its call directory without importing.
+	pSetupFail, err := f.PrepareShell(c, "setup-fail", "printf should-not-run > sub/claimed.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callDir := filepath.Dir(pSetupFail.SpecPath)
+	if err := os.WriteFile(pSetupFail.SpecPath, []byte(`{"mode":"unknown"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, eerr := vfs.ExecShell(context.Background(), pSetupFail.SpecPath, nil, nil, nil); st != vfs.ShellNotAdmitted || eerr == nil {
+		t.Fatalf("ExecShell(corrupt spec) = (%d, %v); want ShellNotAdmitted + error", st, eerr)
+	}
+	if _, err := f.CompleteShell(c, "setup-fail"); err != nil {
+		t.Fatalf("CompleteShell(setup-fail) = %v; want clean retirement without ErrShellDescendants", err)
+	}
+	if _, statErr := os.Stat(callDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("call directory %s leaked after setup-failed retirement: %v", callDir, statErr)
+	}
+	if len(f.InspectDelta(key).Files) != 0 {
+		t.Fatalf("setup-failed call imported delta: %+v", f.InspectDelta(key).Files)
+	}
+
+	// 5. Claimed path whose parent directory was replaced on host disk by a symlink after claim is refused during PrepareShell without writing through the symlink and cleans up callDir.
+	write(t, f, c, "stage-claimed", "sub/claimed.txt", "staged-secret-overlay")
+	outsideVictimDir := t.TempDir()
+	outsideVictimFile := filepath.Join(outsideVictimDir, "claimed.txt")
+	if err := os.WriteFile(outsideVictimFile, []byte("live-host-victim"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideVictimDir, filepath.Join(root, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.PrepareShell(c, "symlink-parent", "cat sub/claimed.txt"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("PrepareShell(symlink ancestor of claimed path) = %v; want ErrInvalidPath", err)
+	}
+	if got, rerr := os.ReadFile(outsideVictimFile); rerr != nil || string(got) != "live-host-victim" {
+		t.Fatalf("PrepareShell overwrote external symlink target: %q (%v)", got, rerr)
+	}
+	authorShellDir := filepath.Dir(filepath.Dir(callDir))
+	if entries, rerr := os.ReadDir(filepath.Join(authorShellDir, "calls")); rerr == nil && len(entries) != 0 {
+		t.Fatalf("failed PrepareShell leaked call directories: %v", entries)
 	}
 }
