@@ -1328,8 +1328,13 @@ type SandboxPolicy struct {
     ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
     WritablePaths []string `json:"writable_paths,omitempty"`
     DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-    Env           []string `json:"env"`
-    Command       string   `json:"command"`
+    // SecretGlobRoots are directories under which every file matching
+    // model.HomeSecretGlobs is denied at any depth. Backends that allow reads
+    // by default (Seatbelt) enforce them as path patterns; allow-list
+    // backends (Landlock) already deny paths outside their grants.
+    SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
+    Env             []string `json:"env"`
+    Command         string   `json:"command"`
 }
 ```
 
