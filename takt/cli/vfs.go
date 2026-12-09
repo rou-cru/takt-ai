@@ -32,10 +32,13 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// runVFS exposes offline evidence, explicit recovery, and mutation IPC.
+// runVFS exposes offline evidence, confined shell execution, recovery, and mutation IPC.
 func runVFS(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usageVFS)
+	}
+	if args[0] == "exec" {
+		return runVFSExec(args[1:], stdin, stdout, stderr)
 	}
 	if args[0] == "journal" || args[0] == "history" || args[0] == "recover" {
 		return runVFSOffline(args, stdout, stderr)
@@ -43,12 +46,38 @@ func runVFS(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return runVFSOperation(args, stdin, stdout, stderr)
 }
 
+func runVFSExec(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("vfs exec", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	spec := flags.String("spec", "", "sandbox policy spec file path")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 || *spec == "" {
+		return errors.New("vfs exec: specify --spec <file>")
+	}
+	ctx, cancel := interruptContext()
+	defer cancel()
+	status, err := vfs.ExecShell(ctx, *spec, stdin, stdout, stderr)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		if status == 0 {
+			status = vfs.ShellNotAdmitted
+		}
+		return exitCode(status)
+	}
+	if status != 0 {
+		return exitCode(status)
+	}
+	return nil
+}
+
 // vfsCommands lists every request-driven vfs command.
 var vfsCommands = []string{"claims", "assign", "release", "bind", "adopt-gates", "op", "verify", "consolidate", "discard",
-	"shell-prepare", "shell-complete", "shell-guard", "shell-continue", "shell-release", "edit-guard", "native-inspection-start", "native-inspection-end", "native-inspections"}
+	"shell-prepare", "shell-complete", "shell-continue", "shell-release", "edit-guard", "native-inspection-start", "native-inspection-end", "native-inspections"}
 
 // usageVFS lists valid vfs commands so callers can recover after a mistake.
-var usageVFS = "usage: takt-ai vfs journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | " +
+var usageVFS = "usage: takt-ai vfs exec --spec <file> | journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | " +
 	strings.Join(vfsCommands, "|") + " --workspace <dir> [--state <private-dir>] < request.json"
 
 const defaultVFSPageSize = 100
@@ -280,17 +309,6 @@ func runVFSOperation(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 	}
 	if _, claim := claimCommandCapability[command]; claim {
 		return runVFSClaimControl(*workspace, *state, command, req, stdout)
-	}
-	// A shell that runs natively holds no plan; its Git mutations and sensitive
-	// path reads are still judged.
-	if command == "shell-guard" {
-		if err := vfs.GuardShellGit(req.Command); err != nil {
-			return err
-		}
-		if err := vfs.GuardShellSensitive(*workspace, req.Command); err != nil {
-			return err
-		}
-		return json.NewEncoder(stdout).Encode(response{OK: true})
 	}
 	// A bind for an identity outside the catalog is refused before any store is
 	// opened or created; the store would reject it anyway.

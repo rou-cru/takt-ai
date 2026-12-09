@@ -19,7 +19,7 @@
 | ID | Requirement |
 | --- | --- |
 | PR-HAR-10 | The harness enforces VFS isolation, strips server, inference, publication, and infrastructure credentials (including home-directory credential files) from specialist shell environments, and gates execution-boundary crossings. Process and network isolation belong to the runtime environment (the host locally, or an unprivileged restricted container/pod per workspace in Kubernetes), where external infrastructure credentials are brokered strictly through a configured gateway rather than entering crew containers or shells. Actions inside the execution boundary run unattended under the role's profile. |
-| PR-HAR-11 | Shell authorization inspects executable, parsed arguments, flags, quoting, and composition rather than matching keywords inside arguments. Read-only inspection and workspace-captured local dependency installs run unattended; uncaptured external effects require scoped authorization. Verification, QA, and planning shell rules follow `PRD_CREW.md`. |
+| PR-HAR-11 | Shell confinement enforces execution-boundary path restrictions in the runtime kernel per role profile (`Seatbelt` on macOS, `Landlock` on Linux and Kubernetes) alongside launcher environment filtering (`PR-HAR-10`), capturing workspace writes for VFS-governed specialists over an isolated staged view (`PR-VFS-STG-5`). Specialist shells write only inside their staged view, the `PR-VFS-STG-10` drop-zone where permitted, or `$TMPDIR`, and block writes outside those approved paths; uncaptured external or publishing actions run only through the orchestrator under scoped authorization (`PR-CRW-5`). Verification, QA, and planning shell rules follow `PRD_CREW.md`. |
 
 ### 1.3 Customization and Conflict Management
 

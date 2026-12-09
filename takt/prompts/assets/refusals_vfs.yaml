@@ -72,6 +72,50 @@ entries:
     vars: [reason]
     text: "Takt refused this shell command: {{reason}}; issue it again as a new tool call"
 
+  - id: refusal.vfs.shell_plan_unavailable
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [reason]
+    text: "shell plan unavailable ({{reason}}); issue the shell command again as a new tool call or continue using native read tools"
+
+  - id: refusal.vfs.shell_out_of_scope
+    surface: refusal_guidance
+    owner: vfs/sandbox
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [paths, outbox]
+    text: "Staged view reverted out-of-scope changes ({{paths}}). Edit claimed paths with vfs_write or shell, place VFS-incompatible binaries under {{outbox}}/, or use $TMPDIR for scratch; if those paths are required, complete your claimed work and call deliver_result with blocker true naming each path and why it is needed."
+
+  - id: refusal.vfs.shell_kernel_blocked_staged
+    surface: refusal_guidance
+    owner: vfs/sandbox
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [outbox]
+    text: "Command failed on a kernel-confined path. Act only within your isolated staged workspace view, {{outbox}}/, or $TMPDIR; keep .git read-only (status, diff, log, show, blame) and use declared non-secret inputs."
+
+  - id: refusal.vfs.shell_kernel_blocked_readonly
+    surface: refusal_guidance
+    owner: vfs/sandbox
+    audience: [delegated]
+    correlates_with:
+      - shared/BASELINE.md
+    text: "Command failed on a read-only or restricted path. Act only within approved paths: read non-sensitive workspace files and read-only git (status, diff, log, show, blame), write temporary files under $TMPDIR (or .takt-outbox/ when generating eligible drop-zone assets), and return any required workspace paths in your result."
+
+  - id: refusal.vfs.shell_sandbox_unavailable
+    surface: refusal_guidance
+    owner: vfs/sandbox
+    audience: [delegated]
+    correlates_with:
+      - shared/BASELINE.md
+    vars: [reason]
+    text: "Kernel shell confinement is unavailable ({{reason}}). Continue using native read tools where permitted, or stop and report this environment diagnostic in your result."
+
   - id: refusal.vfs.unsettled_delegations
     surface: refusal_guidance
     owner: plugin/takt-vfs

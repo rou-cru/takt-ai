@@ -12,10 +12,9 @@ Package vfs implements the Virtual File System, the transactional execution laye
 
 - [Constants](<#constants>)
 - [Variables](<#variables>)
-- [func GitShellDecision\(role model.RoleClass, command string\) \(decision, reason string\)](<#GitShellDecision>)
+- [func BuildSafeEnv\(baseEnv \[\]string, home, scratch string\) \[\]string](<#BuildSafeEnv>)
+- [func ExecShell\(ctx context.Context, specPath string, stdin io.Reader, stdout, stderr io.Writer\) \(int, error\)](<#ExecShell>)
 - [func GuardGitMutation\(role model.RoleClass\) error](<#GuardGitMutation>)
-- [func GuardShellGit\(command string\) error](<#GuardShellGit>)
-- [func GuardShellSensitive\(rootDir, command string\) error](<#GuardShellSensitive>)
 - [func MemoryInvariant\(id int64\) string](<#MemoryInvariant>)
 - [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
 - [func RequireVFSCapability\(instance string, capability model.VFSCapability\) error](<#RequireVFSCapability>)
@@ -101,6 +100,9 @@ Package vfs implements the Virtual File System, the transactional execution laye
 - [type OwnershipClaim](<#OwnershipClaim>)
 - [type Repair](<#Repair>)
 - [type RepairApproval](<#RepairApproval>)
+- [type SandboxHealth](<#SandboxHealth>)
+  - [func CheckSandbox\(workspace string\) SandboxHealth](<#CheckSandbox>)
+- [type SandboxPolicy](<#SandboxPolicy>)
 - [type ShellPlan](<#ShellPlan>)
 - [type StagedState](<#StagedState>)
 - [type StagedView](<#StagedView>)
@@ -121,15 +123,35 @@ const (
 )
 ```
 
-<a name="ShellAllow"></a>Shell decisions. PR\-HAR\-8 resolves every governed action to exactly one of them, and PR\-HAR\-11 routes shell execution through the same three.
+<a name="SandboxModeStaged"></a>Sandbox execution modes describe the kernel confinement profile applied to a specialist shell command.
 
 ```go
 const (
-    // ShellAllow runs the command inside the sandbox with no approval.
+    // SandboxModeStaged confines a VFS-governed specialist to write only inside
+    // its private staged workspace view, scratch directory, and declared caches.
+    SandboxModeStaged = "staged"
+    // SandboxModeReadOnly confines a non-VFS or unbound caller to read the
+    // non-sensitive workspace while blocking all workspace and .git writes.
+    SandboxModeReadOnly = "readonly"
+
+    // ShellEscapedDescendants is the exit status reported when child processes
+    // outlive the supervision sweep; ConfirmPath is left unwritten so deltas stay unimported.
+    ShellEscapedDescendants = 121
+    // ShellNotAdmitted is the exit status reported when confinement setup fails
+    // or a shell invocation was not admitted by the coordinator.
+    ShellNotAdmitted = 122
+)
+```
+
+<a name="ShellAllow"></a>Shell decisions resolve every governed shell call under PR\-HAR\-8 and PR\-HAR\-11.
+
+```go
+const (
+    // ShellAllow runs the command inside kernel confinement with no approval.
     ShellAllow = "allow"
-    // ShellAsk holds the exact command for a single-execution approval.
+    // ShellAsk holds an action outside the execution boundary for single-run approval.
     ShellAsk = "ask"
-    // ShellDeny refuses the command instead of running it unstaged.
+    // ShellDeny refuses the shell invocation before launching a process.
     ShellDeny = "deny"
 )
 ```
@@ -185,22 +207,6 @@ var (
 )
 ```
 
-<a name="ErrShellUncapturable"></a>Shell errors mark outcomes the caller must treat as no\-import, never retry blind.
-
-```go
-var (
-    // ErrShellUncapturable is returned when a caller that stages nothing (no
-    // binding, or a verifier's empty scope) runs a workspace-mutating command:
-    // PR-HAR-15 denies it rather than running it unstaged.
-    ErrShellUncapturable = errors.New("this agent does not modify the workspace through the shell")
-
-    // ErrShellDescendants is returned when a command's descendants were not
-    // confirmed terminated. Its delta is retained, unimported: a surviving
-    // process could still be writing into the projection.
-    ErrShellDescendants = errors.New("vfs: shell descendants not confirmed terminated; delta retained unimported")
-)
-```
-
 <a name="ErrGitMutationDenied"></a>Sentinel errors of FS operations; callers distinguish refusals with errors.Is, so each error states one cause they can act on.
 
 ```go
@@ -253,20 +259,41 @@ var (
 )
 ```
 
+<a name="ErrSandboxUnavailable"></a>ErrSandboxUnavailable indicates the current OS kernel or runtime lacks the required unprivileged confinement primitives \(Seatbelt or Landlock LSM\).
+
+```go
+var ErrSandboxUnavailable = errors.New("vfs: kernel confinement backend unavailable")
+```
+
+<a name="ErrShellDescendants"></a>ErrShellDescendants is returned when a command's descendants were not confirmed terminated. Its delta is retained, unimported: a surviving process could still be writing into the staged view.
+
+```go
+var ErrShellDescendants = errors.New("vfs: shell descendants not confirmed terminated; delta retained unimported")
+```
+
 <a name="ErrWorkspaceBusy"></a>ErrWorkspaceBusy is returned when another process held the workspace lock for longer than the bounded wait.
 
 ```go
 var ErrWorkspaceBusy = errors.New("workspace busy")
 ```
 
-<a name="GitShellDecision"></a>
-## func GitShellDecision
+<a name="BuildSafeEnv"></a>
+## func BuildSafeEnv
 
 ```go
-func GitShellDecision(role model.RoleClass, command string) (decision, reason string)
+func BuildSafeEnv(baseEnv []string, home, scratch string) []string
 ```
 
-GitShellDecision is the disposition of the Git a command runs for role in the VFS shell plan, which serves bound identities; it runs nothing. A command executing no Git mutation is ShellAllow, so read\-only inspection stays available \(PR\-VFS\-GIT\-2\); any other Git command is ShellDeny for every role but the orchestrator \(PR\-VFS\-GIT\-1\), whose native shell follows GitPermissionRules.
+BuildSafeEnv returns a scrubbed environment containing only allowlisted host variables, HOME/TMPDIR isolation, scratch\-isolated build/package caches, GIT\_OPTIONAL\_LOCKS=0 for read\-only .git, git host\-config/prompt isolation, credential\-free proxies, and credential locators redirected into scratch/no\-credentials \(PR\-HAR\-10\).
+
+<a name="ExecShell"></a>
+## func ExecShell
+
+```go
+func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
+```
+
+ExecShell loads specPath, validates the policy, executes the command inside the platform kernel confiner under process\-group supervision, and writes the exit code to ConfirmPath only once all descendants have exited.
 
 <a name="GuardGitMutation"></a>
 ## func GuardGitMutation
@@ -275,25 +302,7 @@ GitShellDecision is the disposition of the Git a command runs for role in the VF
 func GuardGitMutation(role model.RoleClass) error
 ```
 
-GuardGitMutation returns ErrGitMutationDenied if role is not permitted to execute mutating git commands; only model.RoleOrchestrator is \(PR\-CRW\-5\).
-
-<a name="GuardShellGit"></a>
-## func GuardShellGit
-
-```go
-func GuardShellGit(command string) error
-```
-
-GuardShellGit refuses a command that executes a Git mutation, for a caller that is not the orchestrator and whose shell runs natively, outside any shell plan.
-
-<a name="GuardShellSensitive"></a>
-## func GuardShellSensitive
-
-```go
-func GuardShellSensitive(rootDir, command string) error
-```
-
-GuardShellSensitive refuses a command that references a secret\-bearing path in model.SensitivePathGlobs, for shells running natively outside PrepareShell.
+GuardGitMutation enforces PR\-VFS\-GIT\-1: non\-orchestrator roles cannot execute mutating git commands; only model.RoleOrchestrator is \(PR\-CRW\-5\).
 
 <a name="MemoryInvariant"></a>
 ## func MemoryInvariant
@@ -598,7 +607,7 @@ CompleteCycle releases cycleID's discard state after it closed without regressin
 func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err error)
 ```
 
-CompleteShell settles a host completion for the command prepared under callID, importing the captured delta as one VFS transaction into the binding recorded at preparation, or releasing an inspection. Work staged since preparation is refused, never overwritten, and a failing command keeps its delta retained and unverified \(PR\-VFS\-CSL\-5\).
+CompleteShell settles a host shell execution prepared under callID, importing staged scope deltas and outbox artifacts as one VFS transaction, or releasing a read\-only call.
 
 <a name="FS.ConsolidateAs"></a>
 ### func \(\*FS\) ConsolidateAs
@@ -625,7 +634,7 @@ ConsolidateCheckpoint consolidates an author's staged work for its coordinator. 
 func (f *FS) ContinueShell(c Caller, callID, phase string) (plan ShellPlan, err error)
 ```
 
-ContinueShell consumes the next native hook against the current caller, binding, staged revision and maintenance barrier. A preparation response is never authority for a later create or permission callback.
+ContinueShell consumes the next native hook against the current caller, binding, staged revision, and maintenance barrier.
 
 <a name="FS.CycleInterrupted"></a>
 ### func \(\*FS\) CycleInterrupted
@@ -832,7 +841,7 @@ PrepareMaintenance reserves the collector scope and independent verifier togethe
 func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error)
 ```
 
-PrepareShell reserves the shell files for one command under the author binding c holds, without running it. A caller holding no binding may only touch VFS\-incompatible generated assets under OutboxDirName; a policy denial returns a ShellDeny plan with a nil error. A capturing plan records, under callID, the binding and staged state its import still requires unchanged.
+PrepareShell resolves the kernel confinement profile and, for VFS\-bound authors, synchronizes the isolated staged view before writing a single\-call SandboxPolicy.
 
 <a name="FS.PreserveInterruptedCycle"></a>
 ### func \(\*FS\) PreserveInterruptedCycle
@@ -1216,7 +1225,7 @@ const (
 )
 ```
 
-<a name="OpShell"></a>OpShell records one shell command as a single VFS transaction: its input revision and delta hash, the resulting delta hash, the identity, and the command's own outcome. PR\-VFS\-JRN §2.5 scopes journaling to the command, not to its internal reads or syscalls.
+<a name="OpShell"></a>OpShell records one shell command as a single VFS transaction: its input revision and delta hash, the resulting delta hash, the identity, and the command's own outcome \(PR\-VFS\-JRN\-4\).
 
 ```go
 const OpShell OperationType = "shell"
@@ -1279,27 +1288,82 @@ type RepairApproval struct {
 }
 ```
 
+<a name="SandboxHealth"></a>
+## type SandboxHealth
+
+SandboxHealth summarizes runtime availability of kernel confinement for \`takt\-ai doctor\`.
+
+```go
+type SandboxHealth struct {
+    OK      bool
+    Backend string
+    Detail  string
+    Remedy  string
+}
+```
+
+<a name="CheckSandbox"></a>
+### func CheckSandbox
+
+```go
+func CheckSandbox(workspace string) SandboxHealth
+```
+
+CheckSandbox verifies kernel confinement support for workspace.
+
+<a name="SandboxPolicy"></a>
+## type SandboxPolicy
+
+SandboxPolicy describes the exact paths, mode, environment, and command for one confined specialist shell execution.
+
+```go
+type SandboxPolicy struct {
+    Mode          string   `json:"mode"`
+    WorkspaceRoot string   `json:"workspace_root"`
+    StageDir      string   `json:"stage_dir,omitempty"`
+    ScratchDir    string   `json:"scratch_dir"`
+    ConfirmPath   string   `json:"confirm_path"`
+    HomeDir       string   `json:"home_dir"`
+    Cwd           string   `json:"cwd"`
+    ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
+    WritablePaths []string `json:"writable_paths,omitempty"`
+    DenyReadPaths []string `json:"deny_read_paths,omitempty"`
+    // SecretGlobRoots are directories under which every file matching
+    // model.HomeSecretGlobs is denied at any depth. Backends that allow reads
+    // by default (Seatbelt) enforce them as path patterns; allow-list
+    // backends (Landlock) already deny paths outside their grants.
+    SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
+    Env             []string `json:"env"`
+    Command         string   `json:"command"`
+}
+```
+
 <a name="ShellPlan"></a>
 ## type ShellPlan
 
-ShellPlan is what the coordinator hands the supervised shell for one command. Every path in it is resolved here from the binding's own scope; none of it is ever accepted from the model.
+ShellPlan is the execution layout resolved from the caller's role and held VFS binding. Every path and policy decision comes from the harness; none is accepted from the model.
 
 ```go
 type ShellPlan struct {
     Decision string `json:"decision"`
     Reason   string `json:"reason"`
-    // Cwd is the directory the command runs in: the private projection for a
-    // captured mutation, the workspace itself for inspection.
+    // Mode selects the kernel confinement profile ("staged" or "readonly").
+    Mode string `json:"mode,omitempty"`
+    // SpecPath points to the JSON SandboxPolicy consumed by `takt-ai vfs exec --spec`.
+    SpecPath string `json:"spec_path,omitempty"`
+    // Cwd is the command's working directory: the isolated staged view when
+    // Capture is true, or the physical workspace root when read-only.
     Cwd string `json:"cwd,omitempty"`
-    // Scratch is the command's temporary directory; it is wiped with the
-    // projection when the result is imported.
+    // Scratch is the command's isolated temporary directory ($TMPDIR).
     Scratch string `json:"scratch,omitempty"`
-    // Confirm is where the supervisor records the command's status once it has
-    // confirmed no descendant survives. Its absence blocks the import.
+    // Confirm is where the supervisor writes the exit status once the entire
+    // process group has terminated. Its absence blocks delta import.
     Confirm string `json:"confirm,omitempty"`
-    // Capture reports that the command's result must be imported as a VFS
-    // transaction once it ends.
+    // Capture reports whether CompleteShell imports changes from the staged view.
     Capture bool `json:"capture"`
+    // Outbox reports whether an unbound specialist shell has an isolated
+    // .takt-outbox/ drop-zone to validate and publish on completion (PR-VFS-STG-10).
+    Outbox bool `json:"outbox,omitempty"`
 }
 ```
 

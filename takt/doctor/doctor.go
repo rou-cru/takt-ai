@@ -41,6 +41,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
 const (
@@ -127,6 +128,7 @@ func Run(stdout io.Writer) error {
 	report := DoctorReport{Checks: toolChecks()}
 	workspace := workingDirOrHome(home)
 	report.Checks = append(report.Checks, controlPlaneCheck(workspace))
+	report.Checks = append(report.Checks, sandboxCheck(workspace))
 	report.Checks = append(report.Checks, deploymentChecks(home)...)
 	report.Checks = append(report.Checks, memoryServiceCheck(context.Background()))
 	report.Checks = append(report.Checks, codegraphChecks(home)...)
@@ -136,6 +138,21 @@ func Run(stdout io.Writer) error {
 	report.Checks = append(report.Checks, opencodeVersionCheck(), opencodeVFSPluginCheck(home), opencodeMemoryPluginCheck(home), opencodeDAGPluginCheck(home))
 	report.Checks = append(report.Checks, diskCheck(home))
 	return render(stdout, report)
+}
+
+func sandboxCheck(workspace string) CheckResult {
+	const name = "sandbox:confinement"
+	health := vfs.CheckSandbox(workspace)
+	status := CheckStatusPass
+	if !health.OK {
+		status = CheckStatusFail
+	}
+	return CheckResult{
+		Name:   name,
+		Status: status,
+		Detail: health.Detail,
+		Remedy: health.Remedy,
+	}
 }
 
 // toolChecks returns one result per tool binary in doctorTools.

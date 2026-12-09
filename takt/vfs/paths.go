@@ -22,7 +22,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -83,54 +82,6 @@ func (f *FS) validatePath(rel string) error {
 		return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
 	}
 	return f.validatePathParts(parts, false)
-}
-
-// isOutboxPath reports whether raw resolves to the exact .takt-outbox/
-// subtree under the canonical workspace root. Promotion trusts this answer,
-// so it refuses aliases, symlink components and sensitive paths rather than
-// accept a path that only looks like the outbox.
-func (f *FS) isOutboxPath(raw string, dirOK bool) bool {
-	if raw == "" || strings.HasPrefix(raw, "~") {
-		return false
-	}
-	for _, seg := range strings.Split(filepath.ToSlash(filepath.Clean(raw)), "/") {
-		if strings.EqualFold(seg, model.OutboxDirName) && seg != model.OutboxDirName {
-			return false
-		}
-	}
-	resolved, err := f.canonicalPath(raw)
-	if err != nil {
-		return false
-	}
-	rel, err := filepath.Rel(f.rootDir, resolved)
-	if err != nil || !filepath.IsLocal(rel) || rel == "." {
-		return false
-	}
-	slash := filepath.ToSlash(rel)
-	if !lexicallyCanonical(slash) {
-		return false
-	}
-	if slash == model.OutboxDirName {
-		if !dirOK {
-			return false
-		}
-	} else if !strings.HasPrefix(slash, model.OutboxDirName+"/") {
-		return false
-	}
-	if _, err := f.checkSiblings(".", model.OutboxDirName); err != nil {
-		return false
-	}
-	parts := strings.Split(slash, "/")
-	for i := range parts {
-		info, err := f.root.Lstat(strings.Join(parts[:i+1], "/"))
-		if errors.Is(err, os.ErrNotExist) {
-			break
-		}
-		if err != nil || info.Mode()&os.ModeSymlink != 0 {
-			return false
-		}
-	}
-	return !sensitiveInspection(slash, false) && !sensitiveInspection(slash, true)
 }
 
 // outboxFile pairs a validated .takt-outbox/ path with the content to publish

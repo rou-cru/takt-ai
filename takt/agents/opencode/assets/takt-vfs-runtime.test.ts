@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test"
-import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname } from "node:path"
 import type { OpenCodeEvent } from "@opencode/client"
 import { Schema } from "effect"
-import vfsPlugin, { modelName, withoutIdentity, STREAM_INACTIVITY_MS, supervise, SHELL_ESCAPED_DESCENDANTS, SUPERVISOR_SHELL } from "./takt-vfs"
+import vfsPlugin, { modelName, withoutIdentity, STREAM_INACTIVITY_MS } from "./takt-vfs"
 import { historyFixture, type FixtureActivity, type FixtureExecution } from "../testdata/history-fixture.mjs"
 
 const contracts = JSON.parse(readFileSync(new URL("../testdata/contracts.json", import.meta.url), "utf8"))
@@ -30,7 +29,6 @@ const BROKEN_AGENT = "broken-agent"
 // OVER_HOST_OUTPUT_CAP is a staged file length past any tool-output cap the host applies.
 const OVER_HOST_OUTPUT_CAP = 100_000
 const WORKSPACE = "/workspace"
-const SHELL_NOT_ADMITTED = 122
 const SETTLE_ATTEMPTS = 100
 const SETTLE_STEP_MS = 2
 // DRAIN_MS lets work a disposal triggers finish before the scripted takt-ai goes.
@@ -84,7 +82,7 @@ const unitSessions = { dispatch: { parentID: "root", title: "unit-a" } }
 const claim = (extra: Record<string, unknown>) =>
   ({ key: "claim-1", root_session_id: "root", work_unit_id: "unit-a", agent_id: "dev", target_instance: "dev", ...extra })
 const shellPlan = (extra: Record<string, unknown> = {}) => ({
-  decision: "ask", reason: "review each run", cwd: WORKSPACE, scratch: "/private/tmp/scratch", confirm: "/private/tmp/confirm",
+  decision: "ask", reason: "review each run", mode: "readonly", spec_path: "/private/tmp/spec.json", cwd: WORKSPACE, scratch: "/private/tmp/scratch", confirm: "/private/tmp/confirm",
   capture: false, ...extra,
 })
 const shellReply = (extra: Record<string, unknown> = {}): Reply => ({ out: JSON.stringify({ ok: true, shell: shellPlan(extra) }) })
@@ -97,8 +95,8 @@ function defaultReply({ kind, command, request }: Call, claims: unknown[]): Repl
   if (kind === "dispatch") return json({ ok: true })
   if (command === "claims") return json({ ok: true, claims })
   if (command === "bind") return json({ ok: true, key: "author-1", attempt_id: "attempt-1", invariants_version: "inv-1", revision: 0, delta_hash: "d0" })
-  // Each call's confirm record names its call, so a wrapper shows which plan it runs.
-  if (command === "shell-prepare" || command === "shell-continue") return shellReply({ confirm: `/private/tmp/confirm-${String(request.call_id)}` })
+  // Each call's spec_path names its call, so a wrapper shows which plan it runs.
+  if (command === "shell-prepare" || command === "shell-continue") return shellReply({ confirm: `/private/tmp/confirm-${String(request.call_id)}`, spec_path: `/private/tmp/spec-${String(request.call_id)}.json` })
   return json({ ok: true, revision: 1, delta_hash: "d1", content: "staged content" })
 }
 
@@ -1799,15 +1797,15 @@ describe("shell admission", () => {
   const command = "echo it's"
   const shellEvent = (extra: HookEvent = {}) => ({ tool: "shell", input: { command }, sessionID: "dispatch", id: "s1", agent: "dev", ...extra })
   const toolSource = (id: string) => ({ type: "tool", messageID: "m1", id })
-  const importOk = (call: { command: string }) => call.command === "shell-prepare" ? shellReply({ capture: true }) : call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5" }) : undefined
+  const importOk = (call: { command: string; request: Record<string, unknown> }) => (call.command === "shell-prepare" || call.command === "shell-continue") ? shellReply({ capture: true, spec_path: `/private/tmp/spec-${String(call.request.call_id)}.json` }) : call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5" }) : undefined
   // admit runs execute.before and returns the command the host will execute: the
   // call's text carrying its token.
   const admit = async (vfs: Awaited<ReturnType<typeof startVfs>>, event: HookEvent) => {
     await vfs.fire(vfs.tool, "execute.before", event)
     return String((event.input as { command: string }).command)
   }
-  test("an unbound specialist is admitted as an inspector and runs through the supervised wrapper", async () => {
-    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => (call.command === "shell-prepare" || call.command==="shell-continue") ? shellReply({ cwd: "/elsewhere" }) : undefined })
+  test("an unbound specialist is admitted read-only and delegates execution to takt-ai vfs exec", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => (call.command === "shell-prepare" || call.command==="shell-continue") ? shellReply({ cwd: "/elsewhere", spec_path: "/private/tmp/spec-ro.json" }) : undefined })
     try {
       const marked = await admit(vfs, shellEvent())
       expect(marked.startsWith(`${command}\n#takt-call:`)).toBe(true)
@@ -1816,10 +1814,7 @@ describe("shell admission", () => {
       await vfs.fire(vfs.shell, "create.before", created)
       expect(created.command).toBe(command)
       const wrapper = readFileSync(String(created.shell), "utf8")
-      expect(wrapper).toContain(`cd '/elsewhere' || exit ${SHELL_NOT_ADMITTED}`)
-      expect(wrapper).toContain("exec env -i ")
-      expect(wrapper).toContain("'HOME=/private/tmp/scratch'")
-      expect(wrapper).toContain(supervise(command, "/private/tmp/scratch", "/private/tmp/confirm").replaceAll("'", String.raw`'\''`))
+      expect(wrapper).toBe("#!/bin/sh\nexec '__TAKT_AI_BINARY__' vfs exec --spec '/private/tmp/spec-ro.json'\n")
 
       const replay: HookEvent = { command: marked }
       await vfs.fire(vfs.shell, "create.before", replay)
@@ -1835,7 +1830,8 @@ describe("shell admission", () => {
 
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(existsSync(dirname(String(created.shell)))).toBe(false)
-      expect(vfs.requests("vfs","shell-complete")).toHaveLength(1)
+      expect(vfs.requests("vfs","shell-release")).toHaveLength(1)
+      expect(vfs.requests("vfs","shell-complete")).toHaveLength(0)
     } finally { await vfs.stop() }
   })
 
@@ -1848,11 +1844,7 @@ describe("shell admission", () => {
       const created: HookEvent = { command: marked }
       await vfs.fire(vfs.shell, "create.before", created)
       const wrapper = readFileSync(String(created.shell), "utf8")
-      expect(wrapper).toContain("exec env -i ")
-      expect(wrapper).not.toContain("'HOME=/private/tmp/scratch'")
-      for (const key of ["KUBECONFIG", "CLOUDSDK_CONFIG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "PULUMI_HOME", "HELM_REGISTRY_CONFIG"]) {
-        expect(wrapper).toContain(`'${key}=/private/tmp/scratch/no-credentials'`)
-      }
+      expect(wrapper).toBe(`#!/bin/sh\nexec '__TAKT_AI_BINARY__' vfs exec --spec '/private/tmp/spec-${String(prepare.call_id)}.json'\n`)
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(vfs.requests("vfs", "shell-complete")).toEqual([{ ipc_version: IPC_VERSION, session_id: "root", caller_session: "dispatch", caller_agent: "dev", call_id: prepare.call_id }])
     } finally { await vfs.stop() }
@@ -1879,7 +1871,7 @@ describe("shell admission", () => {
     const moved = "the staged work changed while the command ran; run the command again"
     const vfs = await startVfs({
       sessions: unitSessions,
-      respond: (call) => call.command === "shell-prepare" ? shellReply({ capture: true }) : call.command === "shell-complete" ? json({ ok: false, error: moved }) : undefined,
+      respond: (call) => (call.command === "shell-prepare" || call.command === "shell-continue") ? shellReply({ capture: true }) : call.command === "shell-complete" ? json({ ok: false, error: moved }) : undefined,
     })
     try {
       await vfs.fire(vfs.shell, "create.before", { command: await admit(vfs, shellEvent()) })
@@ -1912,7 +1904,7 @@ describe("shell admission", () => {
       await Promise.all([a, b, c].map((created) => vfs.fire(vfs.shell, "create.before", created)))
       for (const [created, prepare] of [[a, p1], [b, p2], [c, p3]] as const) {
         expect(created.command).toBe(command)
-        expect(readFileSync(String(created.shell), "utf8")).toContain(`confirm-${prepare.call_id}`)
+        expect(readFileSync(String(created.shell), "utf8")).toContain(`spec-${prepare.call_id}.json`)
       }
       expect(new Set([a.shell, b.shell, c.shell]).size).toBe(3)
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "other", id: "s2" })
@@ -1934,7 +1926,7 @@ describe("shell admission", () => {
       const ran = [one, two].filter((event) => event.shell !== undefined)
       expect(ran).toHaveLength(1)
       expect(String([one, two].find((event) => event.shell === undefined)?.command)).toContain("this shell command was not admitted")
-      expect(readFileSync(String(ran[0].shell), "utf8")).toContain(`confirm-${prepare.call_id}`)
+      expect(readFileSync(String(ran[0].shell), "utf8")).toContain(`spec-${prepare.call_id}.json`)
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(vfs.requests("vfs", "shell-complete")).toEqual([expect.objectContaining({ call_id: prepare.call_id })])
     } finally { await vfs.stop() }
@@ -1949,8 +1941,8 @@ describe("shell admission", () => {
       const a: HookEvent = { command: first }
       const b: HookEvent = { command: second }
       await Promise.all([vfs.fire(vfs.shell, "create.before", b), vfs.fire(vfs.shell, "create.before", a)])
-      expect(readFileSync(String(a.shell), "utf8")).toContain(`confirm-${p1.call_id}`)
-      expect(readFileSync(String(b.shell), "utf8")).toContain(`confirm-${p2.call_id}`)
+      expect(readFileSync(String(a.shell), "utf8")).toContain(`spec-${p1.call_id}.json`)
+      expect(readFileSync(String(b.shell), "utf8")).toContain(`spec-${p2.call_id}.json`)
     } finally { await vfs.stop() }
   })
 
@@ -2064,6 +2056,36 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
+  test("evaluate is strictly monotonic and never weakens ask to allow", async () => {
+    let evalDecision: "allow" | "deny" = "allow"
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      respond: (call) => {
+        if (call.command === "shell-prepare") return shellReply({ decision: "allow", reason: "plan-allow" })
+        if (call.command !== "shell-continue") return undefined
+        const phase = (call.request as { phase?: string }).phase
+        return phase === "evaluate"
+          ? shellReply({ decision: evalDecision, reason: `plan-${evalDecision}` })
+          : shellReply({ decision: "allow", reason: "plan-allow" })
+      },
+    })
+    try {
+      const keepAsk: HookEvent = { command: await admit(vfs, shellEvent({ id: "m1" })) }
+      await vfs.fire(vfs.shell, "create.before", keepAsk)
+      const evalAsk: HookEvent = { action: "shell", effect: "ask", message: "confirm push", sessionID: "dispatch", agent: "dev", source: toolSource("m1") }
+      await vfs.fire(vfs.permission, "evaluate", evalAsk)
+      expect([evalAsk.effect, evalAsk.message]).toEqual(["ask", "confirm push"])
+
+      evalDecision = "deny"
+      const tightenDeny: HookEvent = { command: await admit(vfs, shellEvent({ id: "m2" })) }
+      await vfs.fire(vfs.shell, "create.before", tightenDeny)
+      const evalDeny: HookEvent = { action: "shell", effect: "ask", message: "confirm push", sessionID: "dispatch", agent: "dev", source: toolSource("m2") }
+      await vfs.fire(vfs.permission, "evaluate", evalDeny)
+      expect(evalDeny.effect).toBe("deny")
+      expect(String(evalDeny.message)).toContain("plan-deny")
+    } finally { await vfs.stop() }
+  })
+
   test("a direct reservation whose call ends without create.before cannot be consumed later", async () => {
     const vfs = await startVfs()
     try {
@@ -2088,102 +2110,18 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
-  test("the supervisor confirms a command only once no descendant outlives it", () => {
-    const dir = mkdtempSync(join(tmpdir(), "takt-supervise-"))
-    try {
-      const scratch = join(dir, "scratch")
-      const confirm = join(dir, "confirm")
-      const run = (command: string) => spawnSync(SUPERVISOR_SHELL, ["-c", supervise(command, scratch, confirm)], { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] })
-      const settled = run(`printf %s "$TMPDIR"; exit 3`)
-      expect([settled.status, settled.stdout]).toEqual([3, scratch])
-      expect(readFileSync(confirm, "utf8")).toBe("3")
-      rmSync(confirm)
-      for (const [cmd, wantStatus] of [
-        ["printf ok;", 0],
-        ["printf ok\n", 0],
-        ["printf ok # trailing comment", 0],
-        ["printf ok; exit 4 # note", 4],
-      ] as const) {
-        const res = run(cmd)
-        expect([res.status, res.stdout]).toEqual([wantStatus, "ok"])
-        expect(readFileSync(confirm, "utf8")).toBe(String(wantStatus))
-        rmSync(confirm)
-      }
-      // A descendant that ignores TERM is killed with the rest of its group; the
-      // command is confirmed only after it is gone.
-      const orphan = join(dir, "orphan")
-      const killed = run(`(trap '' TERM; sleep 1; printf escaped > '${orphan}') & true`)
-      expect(killed.status).toBe(0)
-      expect(readFileSync(confirm, "utf8")).toBe("0")
-      spawnSync("sleep", ["1.5"])
-      expect(existsSync(orphan)).toBe(false)
-      expect(SHELL_ESCAPED_DESCENDANTS).toBe(121)
-    } finally { rmSync(dir, { recursive: true, force: true }) }
-  })
-
-  test("specialist shell wrapper scrubs credentials while keeping safe environment", async () => {
-    const tempDir = mkdtempSync(join(tmpdir(), "takt-env-test-"))
-    const scratch = join(tempDir, "scratch")
-    const confirm = join(tempDir, "confirm")
-    const prevEnv = {
-      OPENCODE_PASSWORD: process.env.OPENCODE_PASSWORD,
-      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-      GH_TOKEN: process.env.GH_TOKEN,
-      KUBECONFIG: process.env.KUBECONFIG,
-    }
-    process.env.OPENCODE_PASSWORD = "pw-secret-value"
-    process.env.ANTHROPIC_API_KEY = "sk-ant-secret-value"
-    process.env.OPENAI_API_KEY = "sk-openai-secret-value"
-    process.env.GH_TOKEN = "ghp-secret-value"
-    process.env.KUBECONFIG = "/users/kubeconfig-secret-path"
+  test("result-agent shell routes through confined wrapper, evaluates permissions, and settles outbox or denied calls", async () => {
+    let outboxEnabled = false
     const vfs = await startVfs({
       sessions: unitSessions,
-      respond: (call) => call.command === "shell-prepare" || call.command === "shell-continue"
-        ? shellReply({ cwd: tempDir, scratch, confirm })
-        : undefined,
+      respond: (call) => {
+        if (call.command === "shell-prepare" || call.command === "shell-continue") {
+          return shellReply({ capture: false, outbox: outboxEnabled, spec_path: `/private/tmp/spec-${String(call.request.call_id)}.json` })
+        }
+        if (call.command === "shell-complete") return json({ ok: true, revision: 0, delta_hash: "" })
+        return undefined
+      },
     })
-    try {
-      const created: HookEvent = { command: await admit(vfs, shellEvent({ input: { command: "env" } })) }
-      await vfs.fire(vfs.shell, "create.before", created)
-      const out = execFileSync(String(created.shell), [], { encoding: "utf8" })
-      for (const secret of ["OPENCODE_PASSWORD", "pw-secret-value", "ANTHROPIC_API_KEY", "sk-ant-secret-value", "OPENAI_API_KEY", "sk-openai-secret-value", "GH_TOKEN", "ghp-secret-value", "kubeconfig-secret-path"]) {
-        expect(out).not.toContain(secret)
-      }
-      expect(out).toContain(`HOME=${scratch}`)
-      expect(out).toContain(`KUBECONFIG=${join(scratch, "no-credentials")}`)
-      expect(out).toContain(`TMPDIR=${scratch}`)
-      expect(out).toContain("PATH=")
-      // The supervisor records the status only once the command's group is gone.
-      expect(readFileSync(confirm, "utf8")).toBe("0")
-    } finally {
-      await vfs.stop()
-      rmSync(tempDir, { recursive: true, force: true })
-      for (const [k, v] of Object.entries(prevEnv)) {
-        if (v === undefined) delete process.env[k]
-        else process.env[k] = v
-      }
-    }
-  })
-
-  test("result-agent direct shell scrubs credentials and redirects credential locators while orchestrator stays native", async () => {
-    const prevEnv = {
-      OPENCODE_PASSWORD: process.env.OPENCODE_PASSWORD,
-      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-      GH_TOKEN: process.env.GH_TOKEN,
-      KUBECONFIG: process.env.KUBECONFIG,
-      HELM_REGISTRY_CONFIG: process.env.HELM_REGISTRY_CONFIG,
-      HELM_REPOSITORY_CONFIG: process.env.HELM_REPOSITORY_CONFIG,
-    }
-    process.env.OPENCODE_PASSWORD = "pw-secret-value"
-    process.env.ANTHROPIC_API_KEY = "sk-ant-secret-value"
-    process.env.OPENAI_API_KEY = "sk-openai-secret-value"
-    process.env.GH_TOKEN = "ghp-secret-value"
-    process.env.KUBECONFIG = "/users/kubeconfig-secret-path"
-    process.env.HELM_REGISTRY_CONFIG = "/users/helm-registry-secret.json"
-    process.env.HELM_REPOSITORY_CONFIG = "/users/helm-repos-secret.yaml"
-    const vfs = await startVfs({ sessions: unitSessions })
     try {
       const resultCall = shellEvent({ agent: RESULT_AGENT, id: "ra-env", input: { command: "env" } })
       const created: HookEvent = { command: await admit(vfs, resultCall) }
@@ -2191,25 +2129,30 @@ describe("shell admission", () => {
       expect(created.command).toBe("env")
       expect(typeof created.shell).toBe("string")
       const wrapperDir = dirname(String(created.shell))
-      const out = execFileSync(String(created.shell), [], { encoding: "utf8" })
-      for (const secret of [
-        "OPENCODE_PASSWORD", "pw-secret-value",
-        "ANTHROPIC_API_KEY", "sk-ant-secret-value",
-        "OPENAI_API_KEY", "sk-openai-secret-value",
-        "GH_TOKEN", "ghp-secret-value",
-        "kubeconfig-secret-path", "helm-registry-secret.json", "helm-repos-secret.yaml",
-      ]) {
-        expect(out).not.toContain(secret)
-      }
-      for (const locator of [
-        "KUBECONFIG", "CLOUDSDK_CONFIG", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
-        "AZURE_CONFIG_DIR", "DOCKER_CONFIG", "PULUMI_HOME", "HELM_REGISTRY_CONFIG", "HELM_REPOSITORY_CONFIG",
-      ]) {
-        expect(out).toContain(`${locator}=${join(wrapperDir, "no-credentials")}`)
-      }
-      expect(out).toContain("PATH=")
+      expect(readFileSync(String(created.shell), "utf8")).toMatch(/^#!\/bin\/sh\nexec '__TAKT_AI_BINARY__' vfs exec --spec '.*'\n$/)
+      expect(vfs.actions("vfs")).not.toContain("shell-guard")
+      const evalResult: HookEvent = { action: "shell", effect: "allow", sessionID: "dispatch", agent: RESULT_AGENT, source: toolSource("ra-env") }
+      await vfs.fire(vfs.permission, "evaluate", evalResult)
+      expect(evalResult.effect).toBe("ask")
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-env" })
       expect(existsSync(wrapperDir)).toBe(false)
+      expect(vfs.requests("vfs", "shell-release")).toHaveLength(1)
+
+      // Unbound outbox-eligible call settles via shell-complete so outbox artifacts publish; static deny releases without import.
+      outboxEnabled = true
+      const outboxCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-outbox", input: { command: "cp a .takt-outbox/b" } })) }
+      await vfs.fire(vfs.shell, "create.before", outboxCreated)
+      await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-outbox" })
+      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(1)
+
+      const deniedCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-denied", input: { command: "git push" } })) }
+      await vfs.fire(vfs.shell, "create.before", deniedCreated)
+      const staticDeny: HookEvent = { action: "shell", effect: "deny", sessionID: "dispatch", agent: RESULT_AGENT, source: toolSource("ra-denied") }
+      await vfs.fire(vfs.permission, "evaluate", staticDeny)
+      expect(staticDeny.effect).toBe("deny")
+      await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-denied" })
+      expect(vfs.requests("vfs", "shell-release")).toHaveLength(2)
+      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(1)
 
       const orchCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: ORCHESTRATOR, sessionID: "root", id: "orch-env", input: { command: "echo direct" } })) }
       await vfs.fire(vfs.shell, "create.before", orchCreated)
@@ -2217,10 +2160,6 @@ describe("shell admission", () => {
       expect(orchCreated.shell).toBeUndefined()
     } finally {
       await vfs.stop()
-      for (const [k, v] of Object.entries(prevEnv)) {
-        if (v === undefined) delete process.env[k]
-        else process.env[k] = v
-      }
     }
   })
 

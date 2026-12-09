@@ -80,7 +80,7 @@ entries:
       - agents/takt-verify/OPERATIONS.md
       - agents/takt-judge/OPERATIONS.md
     vars: [unit, reading, verdict, gates]
-    text: "You judge the staged work of these authors for work unit {{unit}}; every gate is already bound. {{reading}} read project context with native read tools. This staged assignment inspects the delta and issues its verdict; acceptance checks run later on the materialized workspace.{{verdict}}\n{{gates}}"
+    text: "You judge the staged work of these authors for work unit {{unit}}; every gate is already bound. {{reading}} read project context with native read tools (shell runs with workspace and .git read-only; use $TMPDIR for scratch). This staged assignment inspects the delta and issues its verdict; acceptance checks run later on the materialized workspace.{{verdict}}\n{{gates}}"
 
   - id: context.gate_read_clause
     surface: context_injection
@@ -124,7 +124,7 @@ entries:
       - skills/takt-vfs-mutation/SKILL.md
       - agents/takt-dev/OPERATIONS.md
     vars: [unit, scope, unbound, conduct]
-    text: "Work unit {{unit}} owns exactly these workspace-relative paths: {{scope}}.{{unbound}} {{conduct}}"
+    text: "Work unit {{unit}} owns exactly these workspace-relative paths: {{scope}}.{{unbound}} {{conduct}} Shell runs in your isolated staged view (.git read-only, $TMPDIR writable); only claimed paths and .takt-outbox/ persist."
 
   - id: context.author_conduct_write
     surface: context_injection

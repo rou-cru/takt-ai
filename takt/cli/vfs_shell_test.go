@@ -66,13 +66,22 @@ func TestVFSShellUnboundPlanProtectsWorkspace(t *testing.T) {
 			if !prepared.OK || plan == nil || plan.Decision != vfs.ShellAllow {
 				t.Fatalf("inspection plan = %+v", prepared)
 			}
-			if plan.Capture || plan.Cwd != canonicalRoot {
-				t.Errorf("unbound inspection must read the workspace without capturing: %+v", plan)
+			if plan.Capture || !plan.Outbox || strings.HasPrefix(plan.Cwd, canonicalRoot) {
+				t.Errorf("unbound eligible producer must isolate outbox view without VFS capture: %+v", plan)
 			}
 			if plan.Scratch == "" || strings.HasPrefix(plan.Scratch, canonicalRoot) {
 				t.Errorf("inspection scratch must lie outside the workspace: %+v", plan)
 			}
 		})
+	}
+	roPrepared, err := shellPrepare(fx, vfsReq("u1", "explorer", map[string]any{
+		"call_id": "inspect-ro", "command": "ls",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if roPlan := roPrepared.Shell; roPlan == nil || roPlan.Capture || roPlan.Outbox || roPlan.Cwd != canonicalRoot {
+		t.Errorf("pure read-only role must inspect canonical workspace without outbox: %+v", roPrepared.Shell)
 	}
 }
 
@@ -201,34 +210,86 @@ func runSupervised(t *testing.T, plan *vfs.ShellPlan, content string) {
 	}
 }
 
-// A command whose mutations cannot be captured is denied, and the denial carries
-// no shell layout to run with.
-func TestVFSShellUncapturableDenied(t *testing.T) {
+func TestVFSShellReadOnlyRoleBlocksWorkspaceWritesInKernel(t *testing.T) {
 	fx := newVFSFixture(t, buildTaktAI(t))
+	if err := os.WriteFile(filepath.Join(fx.root, "data.txt"), []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	author := fx.delegate(rootA, "u1", "dev", "data.txt")
 	fx.judge(rootA, "review", "verify", author)
-	prepared := mustShellPrepare(fx, vfsReq("review", "verify", map[string]any{"call_id": "shell-deny", "command": "printf x > data.txt"}))
-	if prepared.Shell.Decision != vfs.ShellDeny || prepared.Shell.Cwd != "" || prepared.Shell.Scratch != "" {
-		t.Fatalf("shell plan = %+v; want a denial with no shell layout", prepared.Shell)
+
+	prepared := mustShellPrepare(fx, vfsReq("review", "verify", map[string]any{
+		"call_id": "ro-block", "command": "printf mutated > data.txt",
+	}))
+	plan := prepared.Shell
+	if plan == nil || plan.Decision != vfs.ShellAllow || plan.Capture || plan.Mode != vfs.SandboxModeReadOnly || plan.SpecPath == "" {
+		t.Fatalf("shell plan = %+v; want readonly kernel-confined plan", plan)
 	}
-	if !strings.Contains(prepared.Shell.Reason, "printf x > data.txt") {
-		t.Fatalf("reason %q does not identify the exact command", prepared.Shell.Reason)
+
+	res := fx.s.runIn("", "vfs", "exec", "--spec", plan.SpecPath)
+	if res.code == 0 {
+		t.Fatalf("vfs exec unexpectedly succeeded writing workspace in readonly mode: stdout=%q stderr=%q", res.stdout, res.stderr)
+	}
+	if !strings.Contains(res.stderr, "Takt:") {
+		t.Fatalf("stderr = %q; want autonomous guidance on kernel block", res.stderr)
+	}
+	if got := fx.disk("data.txt"); got != "original" {
+		t.Fatalf("workspace data.txt = %q; want untouched original", got)
+	}
+	_ = fx.must("shell-release", vfsReq("review", "verify", map[string]any{"call_id": "ro-block"}))
+}
+
+func TestVFSShellExecCapturesThroughCLI(t *testing.T) {
+	fx := newVFSFixture(t, buildTaktAI(t))
+	if err := os.WriteFile(filepath.Join(fx.root, "data.txt"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fx.delegate(rootA, "u1", "dev", "data.txt")
+
+	plan := prepareShell(t, fx, "exec-cap", "printf staged-cli > data.txt")
+	if plan.SpecPath == "" || plan.Mode != vfs.SandboxModeStaged {
+		t.Fatalf("plan = %+v; want staged mode with spec_path", plan)
+	}
+	res := fx.s.runIn("", "vfs", "exec", "--spec", plan.SpecPath)
+	if res.code != 0 {
+		t.Fatalf("vfs exec failed (%d): stdout=%q stderr=%q", res.code, res.stdout, res.stderr)
+	}
+	imported := fx.must("shell-complete", vfsReq("u1", "dev", map[string]any{"call_id": "exec-cap"}))
+	if imported.Revision == nil || *imported.Revision == 0 {
+		t.Fatalf("import = %+v; want staged revision", imported)
+	}
+	if got := fx.disk("data.txt"); got != "base" {
+		t.Fatalf("physical workspace = %q; want untouched base", got)
+	}
+	if read := fx.read(rootA, "u1", "dev", "r-cli", "data.txt", ""); read.Content != "staged-cli" {
+		t.Fatalf("staged data.txt = %q; want staged-cli", read.Content)
 	}
 }
 
-// An unbound caller attempting a mutation is still denied, but with the
-// uncapturable-mutation reason, not a spurious identity mismatch.
-func TestVFSShellUnboundCallerMutationDenied(t *testing.T) {
-	prepared, err := shellPrepare(newVFSFixture(t, buildTaktAI(t)), vfsReq("u1", "analyst", map[string]any{
-		"call_id": "shell-unbound-mutate", "command": "printf x > data.txt",
-	}))
-	if err != nil {
-		t.Fatal(err)
+func TestVFSShellExecErrors(t *testing.T) {
+	fx := newVFSFixture(t, buildTaktAI(t))
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing spec", []string{"vfs", "exec"}, "specify --spec"},
+		{"invalid flag", []string{"vfs", "exec", "--unknown"}, "flag provided"},
+		{"missing file", []string{"vfs", "exec", "--spec", filepath.Join(t.TempDir(), "nope.json")}, "no such file"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := fx.s.runIn("", tc.args...)
+			if res.code == 0 || !strings.Contains(res.stderr, tc.want) {
+				t.Fatalf("run %v = (%d, %q); want nonzero with %q", tc.args, res.code, res.stderr, tc.want)
+			}
+		})
 	}
-	if prepared.Shell.Decision != vfs.ShellDeny {
-		t.Fatalf("shell plan = %+v; want the mutation denied", prepared.Shell)
-	}
-	if !strings.Contains(prepared.Shell.Reason, "does not modify the workspace through the shell") {
-		t.Fatalf("reason %q; want the uncapturable-mutation reason, not an identity error", prepared.Shell.Reason)
+
+	author := fx.delegate(rootA, "u1", "dev", "data.txt")
+	_ = author
+	plan := prepareShell(t, fx, "exit-7", "exit 7")
+	res := fx.s.runIn("", "vfs", "exec", "--spec", plan.SpecPath)
+	if res.code != 7 {
+		t.Fatalf("vfs exec exit 7 = %d (stderr=%q); want 7", res.code, res.stderr)
 	}
 }

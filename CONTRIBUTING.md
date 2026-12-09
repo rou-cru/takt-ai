@@ -13,7 +13,6 @@ Thanks for your interest in Takt AI.
 | --- | --- |
 | `make test-host` | Go tests that do not mutate user state or run external binaries. Run it before opening a pull request. |
 | `make test-containerized` | Tests that mutate the filesystem or run binaries, inside a disposable container. |
-| `make test-shell` | Offline regressions for the shell scripts. |
 | `make lint` | `golangci-lint` with its default linters, as in CI. |
 | `make docs` | Regenerates `docs/api/` from Go doc comments. |
 | `make dev` | Opens the disposable development container. |

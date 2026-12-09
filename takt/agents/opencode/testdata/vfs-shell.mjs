@@ -97,14 +97,13 @@ const finish = async (tool = "shell", ctx = author) => {
 const wrapperOf = (input) => readFileSync(input.shell, "utf8")
 
 const capturing = {
-  decision: "allow", reason: "workspace mutation captured as a staged VFS delta: printf staged > data.txt",
-  cwd: "/projection", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm", capture: true,
+  decision: "allow", reason: "workspace execution captured over staged view: printf staged > data.txt",
+  mode: "staged", spec_path: "/private/shell/spec.json", cwd: "/projection", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm", capture: true,
 }
 
-// 1. A workspace mutation is admitted before the shell exists, runs through a
-//    supervised shell against the coordinator's projection, and its result is
-//    imported as one VFS transaction. The command text is never rewritten,
-//    since OpenCode parses it for its own permission check.
+// 1. A workspace mutation is admitted before the shell exists, delegates confinement
+//    and supervision to `takt-ai vfs exec --spec`, and its result is imported as one VFS transaction.
+//    The command text stays untouched since OpenCode parses it for permission rules.
 plan = capturing
 await before("printf staged > data.txt")
 const prepared = messages.at(-1)
@@ -116,30 +115,24 @@ const wrapped = await create("printf staged > data.txt")
 assert.equal(wrapped.command, "printf staged > data.txt", "the command text must stay as admitted")
 assert.equal(wrapped.cwd, "/workspace", "OpenCode keeps authorizing the real working directory")
 const script = wrapperOf(wrapped)
-assert.match(script, /printf staged > data\.txt/, "the wrapper runs the admitted command")
-assert.match(script, /set -m; /, "the command must run supervised in its own process group")
-assert.match(script, /export TMPDIR='\\''\/private\/shell\/scratch'\\''/, "the command gets the scratch as its temporary directory")
-assert.match(script, /\/private\/shell\/confirm/, "the status is recorded at the coordinator's confirm path")
-assert.match(script, /cd '\/projection'/)
-assert.match(script, /exec env -i .*'HOME=\/private\/shell\/scratch'/)
+assert.equal(script, "#!/bin/sh\nexec '/test/takt-ai' vfs exec --spec '/private/shell/spec.json'\n", "the wrapper delegates confinement and execution to takt-ai vfs exec")
 assert.equal((await evaluate("printf staged > data.txt")).effect, "allow", "a capturable mutation must not need approval")
 await finish()
 const imported = messages.at(-1)
 assert.equal(imported.command, "shell-complete")
 assert.equal(imported.request.call_id, prepared.request.call_id)
 assert.equal(imported.request.caller_session, "author-a")
-assert.equal(existsSync(wrapped.shell), false, "the supervised shell is removed once the call ended")
+assert.equal(existsSync(wrapped.shell), false, "the wrapper is removed once the call ended")
 
-// 2. Read-only inspection runs without approval and without a projection.
-plan = { decision: "allow", reason: "inspection: grep -rn todo .", cwd: "/workspace", scratch: "/private/shell/scratch",
-  confirm: "/private/shell/confirm", capture: true }
+// 2. Read-only inspection runs confined via spec_path and releases without importing a delta.
+plan = { decision: "allow", reason: "inspection: grep -rn todo .", mode: "readonly", spec_path: "/private/shell/ro-spec.json", cwd: "/workspace", scratch: "/private/shell/scratch",
+  confirm: "/private/shell/confirm", capture: false }
 await before("grep -rn todo .")
 const inspected = await create("grep -rn todo .")
-assert.match(wrapperOf(inspected), /cd '\/workspace'/)
-assert.match(wrapperOf(inspected), /exec env -i /)
-assert.doesNotMatch(wrapperOf(inspected), /'HOME=\/private\/shell\/scratch'/, "inspection keeps the real home")
+assert.equal(wrapperOf(inspected), "#!/bin/sh\nexec '/test/takt-ai' vfs exec --spec '/private/shell/ro-spec.json'\n")
 assert.equal((await evaluate("grep -rn todo .")).effect, "allow")
 await finish()
+assert.equal(messages.at(-1).command, "shell-release", "read-only shell releases without importing a delta")
 
 // 3. An uncapturable mutation is refused before the shell exists.
 plan = { decision: "deny", reason: "this agent does not modify the workspace through the shell: printf x > out.txt" }
@@ -151,7 +144,7 @@ assert.equal(refused.shell, "/bin/sh")
 // 4. Effects outside the workspace are approval-gated, and every execution is
 //    gated again: no approval may broaden a later command.
 plan = { decision: "ask", reason: "privilege escalation, which the VFS cannot capture: sudo rm /etc/hosts",
-  cwd: "/workspace", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm", capture: true }
+  mode: "readonly", spec_path: "/private/shell/ask-spec.json", cwd: "/workspace", scratch: "/private/shell/scratch", confirm: "/private/shell/confirm", capture: true }
 for (const attempt of [1, 2]) {
   await before("sudo rm /etc/hosts")
   await create("sudo rm /etc/hosts")
@@ -201,7 +194,7 @@ const importsBeforeOrchestrator = messages.filter((message) => message.command =
 await before("npm create vite@latest", orchestrator)
 const directInput = await create("npm create vite@latest",orchestrator)
 assert.equal((await evaluate("npm create vite@latest", orchestrator)).effect, "allow")
-assert.equal(messages.slice(callsBeforeOrchestrator).filter(m=>m.command!=="shell-guard").length,0,"orchestrator shell must not invoke VFS state IPC")
+assert.equal(messages.slice(callsBeforeOrchestrator).length,0,"orchestrator shell must not invoke VFS state IPC")
 assert.equal(directInput.command, "npm create vite@latest", "orchestrator command runs without VFS replacement")
 assert.equal(directInput.shell, "/bin/sh")
 assert.equal(directInput.env.HOME, "/home/real")

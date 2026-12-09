@@ -15,6 +15,12 @@
 
 package model
 
+import (
+	"path"
+	"slices"
+	"strings"
+)
+
 // SensitivePathGlobs lists secret-bearing paths every target must block from agent reads and writes.
 var SensitivePathGlobs = []string{
 	".env",
@@ -33,8 +39,82 @@ var SensitivePathGlobs = []string{
 	"Library/Preferences/helm/registry/**",
 	"Library/Preferences/helm/repositories.yaml",
 	".config/gh/hosts.yml",
+	".git-credentials",
+	".config/git/credentials",
 	"*.pem",
 	"*.key",
 	"secrets/**",
 	"credentials.json",
+}
+
+var workspaceOnlySensitiveNames = map[string]bool{
+	".env":             true,
+	"secrets":          true,
+	"credentials.json": true,
+}
+
+var homeOnlySecretPaths = []string{
+	".config/git/config",
+	".gitconfig",
+	".netrc",
+	".npmrc",
+	".pypirc",
+}
+
+// HomeSecretPaths returns sorted, deduplicated literal home-relative credential
+// paths derived from SensitivePathGlobs plus home-only secret files.
+func HomeSecretPaths() []string {
+	seen := make(map[string]bool, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
+	out := make([]string, 0, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
+	add := func(rel string) {
+		if rel == "" || seen[rel] {
+			return
+		}
+		seen[rel] = true
+		out = append(out, rel)
+	}
+	for _, glob := range SensitivePathGlobs {
+		candidate := strings.TrimSuffix(glob, "/**")
+		if strings.ContainsAny(candidate, "*?[") || workspaceOnlySensitiveNames[candidate] {
+			continue
+		}
+		add(candidate)
+	}
+	for _, rel := range homeOnlySecretPaths {
+		add(rel)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// HomeSecretGlobs returns sorted, deduplicated wildcard patterns from
+// SensitivePathGlobs that protect credential files under a user's home directory.
+func HomeSecretGlobs() []string {
+	seen := make(map[string]bool, len(SensitivePathGlobs))
+	var out []string
+	for _, glob := range SensitivePathGlobs {
+		candidate := strings.TrimSuffix(glob, "/**")
+		if !strings.ContainsAny(candidate, "*?[") || workspaceOnlySensitiveNames[candidate] {
+			continue
+		}
+		if !seen[candidate] {
+			seen[candidate] = true
+			out = append(out, candidate)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
+func MatchesHomeSecretGlob(basename string) bool {
+	if basename == "" || strings.ContainsRune(basename, '/') {
+		return false
+	}
+	for _, glob := range HomeSecretGlobs() {
+		if ok, _ := path.Match(glob, basename); ok {
+			return true
+		}
+	}
+	return false
 }

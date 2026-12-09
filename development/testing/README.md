@@ -21,9 +21,3 @@
   `-flag value` and `-flag=value`; use the latter for newly added Go flags.
   A relative `-coverprofile 'coverage file.out'` or `-coverprofile=file.out` is
   copied back to the repository only after success, then the container is removed.
-- `make test-shell` runs offline regression fixtures with fake Docker/downloads,
-  real archive/checksum validation, and temporary install/home directories. It
-  does not invoke a Docker daemon, contact GitHub, or install into a user path.
-
-The installer accepts any archive size. Checksum verification, successful
-extraction, and presence of `takt-ai` determine validity, not a byte threshold.
