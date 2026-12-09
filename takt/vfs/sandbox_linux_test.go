@@ -535,3 +535,75 @@ func TestLinuxReflinkBaselineAndOutboxEdgeCases(t *testing.T) {
 		t.Fatal("CompleteShell(host .takt-outbox symlink) = nil; want error")
 	}
 }
+
+func TestLinuxControlMessageRequiresEOF(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = w.Close() })
+	// A descendant still holding the write end after "done:0" leaves the
+	// disposition unproven: it must not be parsed as completion.
+	if _, err := w.WriteString("done:0"); err != nil {
+		t.Fatal(err)
+	}
+	if msg, complete := vfs.ReadControlMessageForTest(r, 100*time.Millisecond); complete || msg != "" {
+		t.Fatalf("ReadControlMessage(open writer) = (%q, %v); want (\"\", false)", msg, complete)
+	}
+
+	r2, w2, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w2.WriteString("done:7\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = w2.Close()
+	if msg, complete := vfs.ReadControlMessageForTest(r2, time.Second); !complete || msg != "done:7" {
+		t.Fatalf("ReadControlMessage(closed writer) = (%q, %v); want (\"done:7\", true)", msg, complete)
+	}
+	_ = r2.Close()
+}
+
+func TestLinuxPostLaunchErrorKeepsCallRetained(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "ws")
+	scratch := filepath.Join(tmp, "scratch")
+	callDir := filepath.Join(tmp, "call")
+	for _, d := range []string{ws, scratch, callDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The command launches and occupies ConfirmPath with a directory, so the
+	// supervisor fails only after launch, when writing the confirmation.
+	confirm := filepath.Join(scratch, "confirm")
+	spec := filepath.Join(callDir, "spec.json")
+	policy := vfs.SandboxPolicy{
+		Mode:          vfs.SandboxModeReadOnly,
+		WorkspaceRoot: ws,
+		ScratchDir:    scratch,
+		ConfirmPath:   confirm,
+		HomeDir:       scratch,
+		Cwd:           ws,
+		Env:           vfs.BuildSafeEnv(os.Environ(), scratch, scratch),
+		Command:       "mkdir " + confirm,
+	}
+	raw, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spec, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, execErr := vfs.ExecShell(context.Background(), spec, nil, nil, nil)
+	if execErr == nil || status != vfs.ShellNotAdmitted {
+		t.Fatalf("ExecShell(post-launch confirm failure) = (%d, %v); want ShellNotAdmitted + error", status, execErr)
+	}
+	if errors.Is(execErr, vfs.ErrSandboxUnavailable) {
+		t.Fatalf("post-launch failure reported as setup failure: %v", execErr)
+	}
+	if _, statErr := os.Lstat(filepath.Join(callDir, "setup-failed")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("setup-failed marker written after launch (%v); the call must stay retained", statErr)
+	}
+}

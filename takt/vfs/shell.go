@@ -236,17 +236,20 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 		scratch = filepath.Join(authorRoot(base, stageKey), "scratch")
 		ownAuthorDir = authorRoot(base, stageKey)
 	}
-	for _, dir := range []string{scratch, call} {
-		if err := os.MkdirAll(dir, shellDirMode); err != nil {
-			return ShellPlan{}, err
-		}
-	}
+	// Register cleanup before allocation: an unbound call's scratch lives under
+	// call, so a failed MkdirAll must not leave a partial per-call directory.
+	// The shared author scratch is outside call and is never removed here.
 	ok := false
 	defer func() {
 		if !ok {
 			_ = os.RemoveAll(call)
 		}
 	}()
+	for _, dir := range []string{scratch, call} {
+		if err := os.MkdirAll(dir, shellDirMode); err != nil {
+			return ShellPlan{}, err
+		}
+	}
 
 	canonRoot, err := canonicalPathInRoot("", f.rootDir)
 	if err != nil {
@@ -338,18 +341,19 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 	confirmPath := filepath.Join(call, "confirm")
 	specPath := filepath.Join(call, "spec.json")
 	policy := SandboxPolicy{
-		Mode:          mode,
-		WorkspaceRoot: canonRoot,
-		StageDir:      stageDir,
-		ScratchDir:    scratch,
-		ConfirmPath:   confirmPath,
-		HomeDir:       homeDir,
-		Cwd:           cwd,
-		ReadOnlyPaths: readOnlyPaths,
-		WritablePaths: writablePaths,
-		DenyReadPaths: denyReadPaths,
-		Env:           BuildSafeEnv(baseEnv, homeDir, scratch),
-		Command:       command,
+		Mode:            mode,
+		WorkspaceRoot:   canonRoot,
+		StageDir:        stageDir,
+		ScratchDir:      scratch,
+		ConfirmPath:     confirmPath,
+		HomeDir:         homeDir,
+		Cwd:             cwd,
+		ReadOnlyPaths:   readOnlyPaths,
+		WritablePaths:   writablePaths,
+		DenyReadPaths:   denyReadPaths,
+		SecretGlobRoots: secretGlobRoots(realHome),
+		Env:             BuildSafeEnv(baseEnv, homeDir, scratch),
+		Command:         command,
 	}
 	specBytes, err := json.Marshal(policy)
 	if err != nil {
@@ -643,4 +647,12 @@ func (f *FS) ReleaseShell(c Caller, callID string) (err error) {
 		callKey = ""
 	}
 	return os.RemoveAll(callRoot(base, callKey, callID))
+}
+
+// secretGlobRoots scopes home credential patterns to the real home directory.
+func secretGlobRoots(realHome string) []string {
+	if realHome == "" {
+		return nil
+	}
+	return []string{realHome}
 }

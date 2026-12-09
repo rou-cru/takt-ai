@@ -20,6 +20,7 @@ package vfs
 import (
 	"io"
 	"io/fs"
+	"os"
 	"time"
 )
 
@@ -74,4 +75,10 @@ func SyncAndHarvestReflinkForTest(rootDir, stageDir, baseDir string, scope []str
 	}
 	_, err = harvestDelta(rootDir, stageDir, baseDir, scope, baseline)
 	return err
+}
+
+// ReadControlMessageForTest reads a helper control pipe with the production
+// EOF deadline semantics.
+func ReadControlMessageForTest(r *os.File, deadline time.Duration) (string, bool) {
+	return readControlMessage(r)(deadline)
 }

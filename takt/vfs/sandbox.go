@@ -72,8 +72,13 @@ type SandboxPolicy struct {
 	ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
 	WritablePaths []string `json:"writable_paths,omitempty"`
 	DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-	Env           []string `json:"env"`
-	Command       string   `json:"command"`
+	// SecretGlobRoots are directories under which every file matching
+	// model.HomeSecretGlobs is denied at any depth. Backends that allow reads
+	// by default (Seatbelt) enforce them as path patterns; allow-list
+	// backends (Landlock) already deny paths outside their grants.
+	SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
+	Env             []string `json:"env"`
+	Command         string   `json:"command"`
 }
 
 // SandboxHealth summarizes runtime availability of kernel confinement for
@@ -166,6 +171,16 @@ func setupFailPath(specPath string) string {
 	return filepath.Join(filepath.Dir(specPath), "setup-failed")
 }
 
+// notLaunchedError marks a backend failure proven to precede launch of the
+// confined command, so no process can still be acting on the staged view.
+type notLaunchedError struct{ err error }
+
+func (e notLaunchedError) Error() string { return e.err.Error() }
+func (e notLaunchedError) Unwrap() error { return e.err }
+
+// notLaunched wraps err as a confirmed pre-launch failure.
+func notLaunched(err error) error { return notLaunchedError{err: err} }
+
 func recordSetupFailure(specPath string, err error) {
 	p := setupFailPath(specPath)
 	if p == "" || err == nil {
@@ -199,10 +214,11 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 	}
 	sniffer := newStderrSniffer(stderr)
 	status, execErr := execConfined(ctx, specPath, policy, stdin, stdout, sniffer)
-	if execErr != nil {
-		if _, statErr := os.Lstat(policy.ConfirmPath); errors.Is(statErr, os.ErrNotExist) {
-			recordSetupFailure(specPath, execErr)
-		}
+	// Only a backend-confirmed pre-launch failure retires the call; any later
+	// error leaves termination unproven, so the staged view stays retained.
+	var nl notLaunchedError
+	if errors.As(execErr, &nl) {
+		recordSetupFailure(specPath, execErr)
 	}
 	if errors.Is(execErr, ErrSandboxUnavailable) {
 		return status, fmt.Errorf("%w: %s", execErr, sandboxUnavailablePrompt(execErr.Error()))

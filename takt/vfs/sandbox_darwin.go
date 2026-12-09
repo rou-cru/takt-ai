@@ -29,39 +29,43 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/rou-cru/takt-ai/takt/model"
 )
 
 const (
-	sandboxExecPath     = "/usr/bin/sandbox-exec"
-	darwinCallTokenEnv  = "TAKT_SANDBOX_TOKEN"
-	darwinProcStatZomb  = 5
+	sandboxExecPath    = "/usr/bin/sandbox-exec"
+	darwinCallTokenEnv = "TAKT_SANDBOX_TOKEN"
+	darwinProcStatZomb = 5
 )
 
 func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if _, err := os.Stat(sandboxExecPath); err != nil {
-		return ShellNotAdmitted, fmt.Errorf("%w: %s: %w", ErrSandboxUnavailable, sandboxExecPath, err)
+		return ShellNotAdmitted, notLaunched(fmt.Errorf("%w: %s: %w", ErrSandboxUnavailable, sandboxExecPath, err))
 	}
 	profile, err := buildSeatbeltProfile(p)
 	if err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	profilePath := filepath.Join(filepath.Dir(p.ConfirmPath), "sandbox.sb")
 	if err := os.WriteFile(profilePath, []byte(profile), shellFileMode); err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	defer func() { _ = os.Remove(profilePath) }()
 
 	token, err := newDarwinCallToken()
 	if err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	prefix := darwinCallTokenEnv + "="
 	env := make([]string, 0, len(p.Env)+1)
@@ -104,7 +108,7 @@ func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath, toke
 
 	startFloor := time.Now().Add(-time.Second)
 	if err := cmd.Start(); err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 
 	pgid := cmd.Process.Pid
@@ -112,7 +116,8 @@ func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath, toke
 	tracked := map[int]bool{pgid: true}
 	stopTrack := make(chan struct{})
 	trackDone := make(chan struct{})
-	go trackDarwinForks(pgid, &trackedMu, tracked, stopTrack, trackDone)
+	var trackFailed atomic.Bool
+	go trackDarwinForks(pgid, &trackedMu, tracked, &trackFailed, stopTrack, trackDone)
 
 	waitErr := cmd.Wait()
 	close(stopTrack)
@@ -138,6 +143,11 @@ func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath, toke
 	if !reapDarwinCallProcesses(pgid, token, filepath.Dir(confirmPath), startFloor, &trackedMu, tracked) {
 		return ShellEscapedDescendants, nil
 	}
+	// Without complete fork tracking, a re-exec'd detached child that dropped
+	// the call token can be invisible to the sweep: refuse confirmation.
+	if trackFailed.Load() {
+		return ShellEscapedDescendants, nil
+	}
 
 	if err := os.WriteFile(confirmPath, []byte(strconv.Itoa(status)), shellFileMode); err != nil {
 		return ShellNotAdmitted, err
@@ -145,10 +155,14 @@ func superviseProcessGroup(ctx context.Context, cmd *exec.Cmd, confirmPath, toke
 	return status, nil
 }
 
-func trackDarwinForks(rootPID int, mu *sync.Mutex, tracked map[int]bool, stop <-chan struct{}, done chan<- struct{}) {
+// trackDarwinForks follows the call's process lineage through kqueue fork
+// events. Any failure that could hide a descendant sets failed, which makes
+// the supervisor refuse confirmation instead of trusting partial tracking.
+func trackDarwinForks(rootPID int, mu *sync.Mutex, tracked map[int]bool, failed *atomic.Bool, stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
 	kq, err := unix.Kqueue()
 	if err != nil {
+		failed.Store(true)
 		return
 	}
 	defer func() { _ = unix.Close(kq) }()
@@ -161,30 +175,26 @@ func trackDarwinForks(rootPID int, mu *sync.Mutex, tracked map[int]bool, stop <-
 		var ev unix.Kevent_t
 		unix.SetKevent(&ev, pid, unix.EVFILT_PROC, unix.EV_ADD|unix.EV_CLEAR)
 		ev.Fflags = unix.NOTE_FORK | unix.NOTE_EXIT
-		if _, kerr := unix.Kevent(kq, []unix.Kevent_t{ev}, nil, nil); kerr == nil {
+		_, kerr := unix.Kevent(kq, []unix.Kevent_t{ev}, nil, nil)
+		switch {
+		case kerr == nil:
 			watched[pid] = true
+		case errors.Is(kerr, syscall.ESRCH):
+			// Already exited; its group members remain visible to the sweep.
+		default:
+			failed.Store(true)
 		}
 	}
-	watchPID(rootPID)
 
 	uid := os.Getuid()
-	events := make([]unix.Kevent_t, 16)
-	timeout := unix.Timespec{Nsec: int64(50 * time.Millisecond)}
-	for {
-		select {
-		case <-stop:
-			return
-		default:
-		}
-		n, kerr := unix.Kevent(kq, nil, events, &timeout)
-		if kerr != nil || n <= 0 {
-			continue
-		}
+	scan := func() {
 		procs, perr := unix.SysctlKinfoProcSlice("kern.proc.uid", uid)
 		if perr != nil {
-			continue
+			failed.Store(true)
+			return
 		}
 		mu.Lock()
+		defer mu.Unlock()
 		changed := true
 		for changed {
 			changed = false
@@ -199,7 +209,31 @@ func trackDarwinForks(rootPID int, mu *sync.Mutex, tracked map[int]bool, stop <-
 				}
 			}
 		}
-		mu.Unlock()
+	}
+	watchPID(rootPID)
+	// Forks that happened between Start and registration emit no event.
+	scan()
+
+	events := make([]unix.Kevent_t, 16)
+	timeout := unix.Timespec{Nsec: int64(50 * time.Millisecond)}
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		n, kerr := unix.Kevent(kq, nil, events, &timeout)
+		if kerr != nil {
+			if errors.Is(kerr, syscall.EINTR) {
+				continue
+			}
+			failed.Store(true)
+			return
+		}
+		if n <= 0 {
+			continue
+		}
+		scan()
 	}
 }
 
@@ -237,6 +271,7 @@ func reapDarwinCallProcesses(pgid int, token, callDir string, startFloor time.Ti
 			}
 		}
 		var live []int
+		unverified := false
 		for j := range procs {
 			p := &procs[j]
 			pid := int(p.Proc.P_pid)
@@ -251,16 +286,23 @@ func reapDarwinCallProcesses(pgid int, token, callDir string, startFloor time.Ti
 			if started.Before(startFloor) {
 				continue
 			}
-			if raw, rerr := unix.SysctlRaw("kern.procargs2", pid); rerr == nil {
-				if (token != "" && bytes.Contains(raw, tokenMarker)) || (len(callDirBytes) > 0 && bytes.Contains(raw, callDirBytes)) {
-					tracked[pid] = true
-					live = append(live, pid)
+			raw, rerr := unix.SysctlRaw("kern.procargs2", pid)
+			if rerr != nil {
+				// A process that cannot be inspected might belong to the call;
+				// it is not ours to kill, so it only withholds confirmation.
+				if !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+					unverified = true
 				}
+				continue
+			}
+			if (token != "" && bytes.Contains(raw, tokenMarker)) || (len(callDirBytes) > 0 && bytes.Contains(raw, callDirBytes)) {
+				tracked[pid] = true
+				live = append(live, pid)
 			}
 		}
 		mu.Unlock()
 
-		if len(live) == 0 && errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
+		if len(live) == 0 && !unverified && errors.Is(syscall.Kill(-pgid, 0), syscall.ESRCH) {
 			return true
 		}
 		for _, pid := range live {
@@ -350,7 +392,45 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 		}
 		b.WriteString(")\n")
 	}
+	secretRules, err := seatbeltSecretGlobRules(p.SecretGlobRoots)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(secretRules)
 	return b.String(), nil
+}
+
+// seatbeltSecretGlobRules denies reads and writes of credential-named files at
+// any depth under each root. Seatbelt allows reads by default, so enumerating
+// literal paths cannot cover keys stored in arbitrary home subdirectories.
+func seatbeltSecretGlobRules(roots []string) (string, error) {
+	globs := model.HomeSecretGlobs()
+	if len(roots) == 0 || len(globs) == 0 {
+		return "", nil
+	}
+	var names []string
+	for _, g := range globs {
+		if strings.ContainsAny(g, "[]") {
+			return "", fmt.Errorf("vfs: unsupported secret glob %q", g)
+		}
+		re := regexp.QuoteMeta(g)
+		re = strings.ReplaceAll(re, `\*`, `[^/]*`)
+		re = strings.ReplaceAll(re, `\?`, `[^/]`)
+		names = append(names, re)
+	}
+	var rules []string
+	for _, root := range roots {
+		canon, err := canonicalPathInRoot("", root)
+		if err != nil || canon == "" {
+			canon = filepath.Clean(root)
+		}
+		if strings.ContainsAny(canon, `"`) {
+			return "", fmt.Errorf("vfs: secret glob root %q cannot be expressed in a Seatbelt profile", canon)
+		}
+		rules = append(rules, fmt.Sprintf(`  (regex #"^%s/(.*/)?(%s)$")`, regexp.QuoteMeta(canon), strings.Join(names, "|")))
+	}
+	body := strings.Join(rules, "\n")
+	return "(deny file-read*\n" + body + "\n)\n(deny file-write*\n" + body + "\n)\n", nil
 }
 
 func isDarwinDenied(p string, denySet map[string]bool) bool {

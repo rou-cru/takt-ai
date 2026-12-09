@@ -276,6 +276,29 @@ func listDescendantPIDs(rootPID int) ([]int, error) {
 	return out, nil
 }
 
+// readControlMessage starts reading the helper's control pipe to EOF and
+// returns a waiter. The waiter reports complete=false, closing r, when EOF
+// does not arrive within the deadline, so a partial message is never trusted.
+func readControlMessage(r *os.File) func(time.Duration) (string, bool) {
+	ch := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(io.LimitReader(r, 4096))
+		ch <- strings.TrimSpace(string(b))
+	}()
+	return func(deadline time.Duration) (string, bool) {
+		timer := time.NewTimer(deadline)
+		defer timer.Stop()
+		select {
+		case msg := <-ch:
+			return msg, true
+		case <-timer.C:
+			_ = r.Close()
+			<-ch
+			return "", false
+		}
+	}
+}
+
 func parseDoneControlMessage(msg string) (int, bool) {
 	rest, ok := strings.CutPrefix(strings.TrimSpace(msg), "done:")
 	if !ok || rest == "" {
@@ -290,29 +313,29 @@ func parseDoneControlMessage(msg string) (int, bool) {
 
 func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if _, err := probeLandlockABI(); err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	plan, err := buildLandlockPlan(p)
 	if err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	planBytes, err := json.Marshal(plan)
 	if err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	planPath := filepath.Join(filepath.Dir(p.ConfirmPath), "landlock-plan.json")
 	if err := os.WriteFile(planPath, planBytes, shellFileMode); err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	defer func() { _ = os.Remove(planPath) }()
 
 	exe, err := os.Executable()
 	if err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	ctrlR, ctrlW, err := os.Pipe()
 	if err != nil {
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	defer func() { _ = ctrlR.Close() }()
 
@@ -342,26 +365,19 @@ func execConfined(ctx context.Context, _ string, p SandboxPolicy, stdin io.Reade
 
 	if err := cmd.Start(); err != nil {
 		_ = ctrlW.Close()
-		return ShellNotAdmitted, err
+		return ShellNotAdmitted, notLaunched(err)
 	}
 	_ = ctrlW.Close()
 
-	ctrlCh := make(chan string, 1)
-	go func() {
-		ctrlBytes, _ := io.ReadAll(io.LimitReader(ctrlR, 4096))
-		ctrlCh <- strings.TrimSpace(string(ctrlBytes))
-	}()
-
+	awaitCtrl := readControlMessage(ctrlR)
 	waitErr := cmd.Wait()
-	var msg string
-	select {
-	case msg = <-ctrlCh:
-	case <-time.After(time.Second):
-		_ = ctrlR.Close()
-		msg = <-ctrlCh
+	msg, complete := awaitCtrl(time.Second)
+	if !complete {
+		// A disposition without EOF may be partial; termination is unproven.
+		return ShellEscapedDescendants, nil
 	}
 	if strings.HasPrefix(msg, "setup:") {
-		return ShellNotAdmitted, fmt.Errorf("%w: %s", ErrSandboxUnavailable, strings.TrimPrefix(msg, "setup:"))
+		return ShellNotAdmitted, notLaunched(fmt.Errorf("%w: %s", ErrSandboxUnavailable, strings.TrimPrefix(msg, "setup:")))
 	}
 	if msg == "escaped" || errors.Is(waitErr, exec.ErrWaitDelay) {
 		return ShellEscapedDescendants, nil

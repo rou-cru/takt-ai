@@ -1181,7 +1181,7 @@ func TestShellDetachedSetsidDescendant(t *testing.T) {
 			nodeBin, markFileName, pidFileName,
 		)
 	} else {
-		cmd = `/usr/bin/perl -MPOSIX=setsid -e 'defined(my $p=fork) or die; if($p){open my $f,">","$ENV{TMPDIR}/detached.pid";print $f $p;exit 0;} setsid(); for my $fd (3..64){POSIX::close($fd);} open STDIN,"<","/dev/null"; open STDOUT,">","/dev/null"; open STDERR,">","/dev/null"; sleep 10'`
+		cmd = `/usr/bin/perl -MPOSIX=setsid -e 'defined(my $p=fork) or die; if($p){open my $f,">","$ENV{TMPDIR}/detached.pid";print $f $p;exit 0;} setsid(); for my $fd (3..64){POSIX::close($fd);} open STDIN,"<","/dev/null"; open STDOUT,">","/dev/null"; open STDERR,">","/dev/null"; %ENV=(); exec "/bin/sleep","10"'`
 	}
 	plan, err := f.PrepareShell(c, "setsid-escape", cmd)
 	if err != nil {
@@ -1221,10 +1221,24 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(skillsScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(skillsScript, []byte("// skill launcher ok\n"), 0o600); err != nil {
+	// The launcher mirrors installed skills: it resolves a sibling resource
+	// relative to itself, so Node must read the whole skill tree, not one file.
+	launcher := "// skill launcher ok\n" +
+		"import { readFileSync } from \"node:fs\";\n" +
+		"const guide = readFileSync(new URL(\"../references/guide.md\", import.meta.url), \"utf8\").trim();\n" +
+		"console.log(`launcher:${process.argv[2]}:${guide}`);\n"
+	if err := os.WriteFile(skillsScript, []byte(launcher), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, secretRel := range []string{".azure/accessTokens.json", ".git-credentials", ".gitconfig", ".ssh/id_rsa", "release.pem", "signing.key", ".env.production"} {
+	skillGuide := filepath.Join(filepath.Dir(filepath.Dir(skillsScript)), "references", "guide.md")
+	if err := os.MkdirAll(filepath.Dir(skillGuide), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillGuide, []byte("guide-ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	nestedSecrets := []string{"private/release.pem", "work/deploy/tls.key", "projects/app/.env.staging"}
+	for _, secretRel := range append([]string{".azure/accessTokens.json", ".git-credentials", ".gitconfig", ".ssh/id_rsa", "release.pem", "signing.key", ".env.production"}, nestedSecrets...) {
 		sp := filepath.Join(fakeHome, filepath.FromSlash(secretRel))
 		if err := os.MkdirAll(filepath.Dir(sp), 0o700); err != nil {
 			t.Fatal(err)
@@ -1304,6 +1318,9 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		"cat " + filepath.Join(fakeHome, "signing.key"),
 		"cat " + filepath.Join(fakeHome, ".env.production"),
 		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
+		"cat " + filepath.Join(fakeHome, "private", "release.pem"),
+		"cat " + filepath.Join(fakeHome, "work", "deploy", "tls.key"),
+		"cat " + filepath.Join(fakeHome, "projects", "app", ".env.staging"),
 		"printf evil > " + filepath.Join(skillsScript),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 	}
@@ -1342,8 +1359,25 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if _, err := f.CompleteShell(c, "st-skill-and-cache"); err != nil {
 		t.Fatal(err)
 	}
+	// The documented launcher command runs under the staged policy.
+	if _, nodeErr := exec.LookPath("node"); nodeErr == nil {
+		stNode, err := f.PrepareShell(c, "st-skill-node", "node ~/.opencode/skills/takt-archify/scripts/archify.mjs guide")
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, out, serr, execErr = execPlan(t, stNode)
+		if execErr != nil || status != 0 || !strings.Contains(out, "launcher:guide:guide-ok") {
+			t.Fatalf("staged node launcher failed (%d, %v): out=%q stderr=%q", status, execErr, out, serr)
+		}
+		if _, err := f.CompleteShell(c, "st-skill-node"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for i, cmd := range []string{
 		"printf evil > ~/.opencode/skills/takt-archify/scripts/archify.mjs",
+		"printf evil > ~/.opencode/skills/takt-archify/references/guide.md",
+		"cat " + filepath.Join(fakeHome, "private", "release.pem"),
+		"cat " + filepath.Join(fakeHome, "projects", "app", ".env.staging"),
 		"printf evil > " + filepath.Join(cargoHome, "registry", "poison"),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 		"printf evil > " + filepath.Join(rustupHome, "evil"),
