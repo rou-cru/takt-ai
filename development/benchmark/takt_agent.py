@@ -16,7 +16,7 @@ from harbor.models.agent.context import AgentContext
 
 # Same pins as deploy/images/Dockerfile; OpenCode 2.x is not published on npm.
 OPENCODE_VERSION = "2.4.5"
-OPENCODE_INSTALL_SHA256 = "b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b"
+OPENCODE_INSTALL_SHA256 = "64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255"
 # Built by `make bench` from this worktree, so the measured prose is the binary's.
 TAKT_BINARY = Path(__file__).resolve().parents[2] / "dist" / "bench" / "takt-ai"
 # bash runs the supervised specialist shells; nodejs/npm back codegraph.

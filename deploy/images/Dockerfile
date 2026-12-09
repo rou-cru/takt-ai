@@ -129,7 +129,7 @@ ARG OPENCODE_VERSION=2.4.5
 # so this pin substitutes one and the build verifies it before ever executing
 # the script (docker:S8482). When OpenCode legitimately updates the installer,
 # this check fails closed: re-download, review the diff, refresh the pin.
-ARG OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
+ARG OPENCODE_INSTALL_SHA256=64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255
 ENV PATH="/usr/local/go/bin:/home/takt/.opencode/bin:/home/takt/.local/bin:/home/takt/.takt-ai/bin:/home/takt/.takt-ai/codegraph/node_modules/.bin:${PATH}"
 # The memory store lives on the persisted XDG data mount of chart workspaces;
 # setup image renders the crew configuration against the same path.
@@ -186,7 +186,7 @@ LABEL org.opencontainers.image.source="https://github.com/rou-cru/takt-ai" \
       org.opencontainers.image.title="takt-ai (dev)" \
       org.opencontainers.image.description="Takt AI + OpenCode v2, ready for interactive Go/TS/Python work"
 ARG OPENCODE_VERSION=2.4.5
-ARG OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
+ARG OPENCODE_INSTALL_SHA256=64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255
 ARG DEV_UID=1000
 ARG DEV_GID=1000
 ENV PATH="/usr/local/go/bin:/home/dev/.opencode/bin:/home/dev/.local/bin:${PATH}"

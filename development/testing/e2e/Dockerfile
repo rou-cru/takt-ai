@@ -12,7 +12,7 @@ FROM node:26.13.1-trixie-slim
 # npm; install the same pinned release, through the same checksum-verified
 # installer, as deploy/images/Dockerfile. Keep both pins in sync.
 ARG OPENCODE_VERSION=2.4.5
-ARG OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
+ARG OPENCODE_INSTALL_SHA256=64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl jq && \
     rm -rf /var/lib/apt/lists/* && \
     useradd -m -s /bin/bash runner
