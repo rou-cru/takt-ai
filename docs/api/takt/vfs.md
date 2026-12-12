@@ -607,7 +607,7 @@ CompleteCycle releases cycleID's discard state after it closed without regressin
 func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err error)
 ```
 
-CompleteShell settles a host shell execution prepared under callID, importing staged scope deltas and outbox artifacts as one VFS transaction, or releasing a read\-only call.
+CompleteShell settles a host shell execution prepared under callID. A confirmed run imports its staged scope deltas or publishes its outbox artifacts as one journaled VFS transaction; a read\-only or never\-launched call is released; an unconfirmed run is retained, unread.
 
 <a name="FS.ConsolidateAs"></a>
 ### func \(\*FS\) ConsolidateAs
