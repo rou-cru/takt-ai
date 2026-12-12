@@ -224,7 +224,11 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 		return status, fmt.Errorf("%w: %s", execErr, sandboxUnavailablePrompt(execErr.Error()))
 	}
 	if execErr == nil && status != 0 && sniffer.hasKernelBlock() && stderr != nil {
-		_, _ = fmt.Fprintf(stderr, "\nTakt: %s\n", kernelBlockedPrompt(policy.Mode))
+		guidance := kernelBlockedPrompt(policy.Mode)
+		if sniffer.hasGitConfigBlock() {
+			guidance = prompts.Default().MustRender("refusal.vfs.shell_git_credentials", nil)
+		}
+		_, _ = fmt.Fprintf(stderr, "\nTakt: %s\n", guidance)
 	}
 	return status, execErr
 }
@@ -259,6 +263,13 @@ func (s *stderrSniffer) hasKernelBlock() bool {
 	return strings.Contains(text, "Operation not permitted") ||
 		strings.Contains(text, "Permission denied") ||
 		strings.Contains(text, "Read-only file system")
+}
+
+// hasGitConfigBlock reports git's own refusal to read a repository config
+// file, which confinement denies when it carries transport credentials.
+func (s *stderrSniffer) hasGitConfigBlock() bool {
+	text := s.buf.String()
+	return strings.Contains(text, "unable to access '") && strings.Contains(text, "config': ")
 }
 
 func outOfScopePrompt(paths []string) string {
@@ -349,6 +360,10 @@ func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 	return dirs
 }
 
+// collectSensitiveWorkspacePaths returns the workspace's secret-bearing paths,
+// which confined shells cannot read or write, and the slash paths of those
+// the staged view omits. Repository config that carries transport
+// credentials is among them; views never copy .git, so it has no exclude.
 func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes map[string]bool) {
 	relExcludes = make(map[string]bool)
 	_ = filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {
@@ -388,7 +403,7 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 		}
 		return nil
 	})
-	return paths, relExcludes
+	return append(paths, repoCredentialConfigFiles(rootDir)...), relExcludes
 }
 
 func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir string, sensitiveWS, readOnlyPaths []string, denyCodegraph bool) []string {

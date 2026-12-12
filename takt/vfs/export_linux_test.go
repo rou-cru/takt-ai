@@ -73,7 +73,7 @@ func SyncAndHarvestReflinkForTest(rootDir, stageDir, baseDir string, scope []str
 			return err
 		}
 	}
-	_, err = harvestDelta(rootDir, stageDir, baseDir, scope, baseline)
+	_, err = harvestDelta(stageDir, baseDir, scope, baseline)
 	return err
 }
 

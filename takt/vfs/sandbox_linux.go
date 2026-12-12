@@ -429,7 +429,22 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		}
 	}
 
-	roDirs := collectSystemRODirs(p.Env, denySet)
+	// Every read grant is partitioned the same way: a root inside a denied
+	// path is skipped, and a root holding a denied descendant is granted
+	// around it, so one protected file never costs its siblings their access.
+	var roDirs, roFiles, readDirOnly []string
+	grantRead := func(root string) {
+		if isDeniedPath(root, denySet) {
+			return
+		}
+		dirs, files, listOnly := allowedReadPaths(root, denySet)
+		roDirs = append(roDirs, dirs...)
+		roFiles = append(roFiles, files...)
+		readDirOnly = append(readDirOnly, listOnly...)
+	}
+	for _, root := range systemReadRoots(p.Env) {
+		grantRead(root)
+	}
 	for _, rawRO := range p.ReadOnlyPaths {
 		canonRO, rerr := canonicalPathInRoot("", rawRO)
 		if rerr != nil || canonRO == "" {
@@ -438,16 +453,9 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if _, serr := os.Stat(canonRO); serr != nil {
 			continue
 		}
-		if isDeniedPath(canonRO, denySet) || hasDeniedDescendant(canonRO, denySet) {
-			continue
-		}
-		if !slices.Contains(roDirs, canonRO) {
-			roDirs = append(roDirs, canonRO)
-		}
+		grantRead(canonRO)
 	}
-
-	wsRODirs, wsROFiles, wsReadDirOnly := allowedReadPaths(canonWS, denySet)
-	roDirs = append(roDirs, wsRODirs...)
+	grantRead(canonWS)
 
 	rwDirs := []string{canonScratch}
 	if p.Mode == SandboxModeStaged && p.StageDir != "" {
@@ -475,8 +483,8 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		Command:     p.Command,
 		Env:         p.Env,
 		RODirs:      roDirs,
-		ROFiles:     wsROFiles,
-		ReadDirOnly: wsReadDirOnly,
+		ROFiles:     roFiles,
+		ReadDirOnly: readDirOnly,
 		RWDirs:      rwDirs,
 		RWFiles:     []string{"/dev/null", "/dev/zero", "/dev/tty"},
 	}, nil
@@ -502,7 +510,9 @@ func landlockRules(plan landlockPlan) []landlock.Rule {
 	return rules
 }
 
-func collectSystemRODirs(env []string, denySet map[string]bool) []string {
+// systemReadRoots returns the canonical, existing system and PATH
+// directories every confined shell may read.
+func systemReadRoots(env []string) []string {
 	baseDirs := []string{"/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/sys", "/dev", "/run/systemd/resolve"}
 	for _, entry := range env {
 		if k, v, ok := strings.Cut(entry, "="); ok && k == "PATH" {
@@ -516,20 +526,10 @@ func collectSystemRODirs(env []string, denySet map[string]bool) []string {
 			continue
 		}
 		canon, err := canonicalPathInRoot("", raw)
-		if err != nil {
+		if err != nil || seen[canon] {
 			continue
 		}
 		if _, err := os.Stat(canon); err != nil {
-			continue
-		}
-		blocked := false
-		for d := range denySet {
-			if pathUnder(d, canon) || pathUnder(canon, d) {
-				blocked = true
-				break
-			}
-		}
-		if blocked || seen[canon] {
 			continue
 		}
 		seen[canon] = true
@@ -539,11 +539,12 @@ func collectSystemRODirs(env []string, denySet map[string]bool) []string {
 	return out
 }
 
-// allowedReadPaths splits canonWS into readable directories, readable files,
+// allowedReadPaths splits root into readable directories, readable files,
 // and ancestor-only listable directories so denied paths stay unreadable.
-func allowedReadPaths(canonWS string, denySet map[string]bool) (roDirs, roFiles, dirListOnly []string) {
-	if !hasDeniedDescendant(canonWS, denySet) {
-		return []string{canonWS}, nil, nil
+// A symlink is granted only when it resolves inside root.
+func allowedReadPaths(root string, denySet map[string]bool) (roDirs, roFiles, dirListOnly []string) {
+	if !hasDeniedDescendant(root, denySet) {
+		return []string{root}, nil, nil
 	}
 	var walk func(dir string)
 	walk = func(dir string) {
@@ -571,7 +572,7 @@ func allowedReadPaths(canonWS string, denySet map[string]bool) (roDirs, roFiles,
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
 				info, serr := os.Stat(child)
-				if serr != nil || !pathUnder(canonChild, canonWS) || isDeniedPath(canonChild, denySet) {
+				if serr != nil || !pathUnder(canonChild, root) || isDeniedPath(canonChild, denySet) {
 					continue
 				}
 				if info.IsDir() {
@@ -587,7 +588,7 @@ func allowedReadPaths(canonWS string, denySet map[string]bool) (roDirs, roFiles,
 			roFiles = append(roFiles, child)
 		}
 	}
-	walk(canonWS)
+	walk(root)
 	return roDirs, roFiles, dirListOnly
 }
 

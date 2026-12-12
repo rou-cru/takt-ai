@@ -354,15 +354,22 @@ func TestLinuxControlProtocolAndChildLifecycle(t *testing.T) {
 	if health := vfs.CheckSandbox(""); !health.OK || !strings.HasPrefix(health.Backend, "landlock-v") {
 		t.Fatalf("CheckSandbox() = %+v; want healthy landlock", health)
 	}
+	// The child installs its handler before it starts bash, so bash creating
+	// the ready file proves SIGHUP reaches the handler, not guardSig.
+	ready := filepath.Join(tmp, "sleep-ready")
 	sleepPlan := filepath.Join(tmp, "sleep.json")
-	if err := os.WriteFile(sleepPlan, []byte(`{"cwd":`+`"`+tmp+`","command":"sleep 5","env":["PATH=/usr/bin:/bin"]}`), 0o600); err != nil {
+	if err := os.WriteFile(sleepPlan, []byte(`{"cwd":`+`"`+tmp+`","command":": > `+ready+`; sleep 5","env":["PATH=/usr/bin:/bin"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	guardSig := make(chan os.Signal, 2)
 	signal.Notify(guardSig, syscall.SIGHUP)
 	defer signal.Stop(guardSig)
 	go func() {
-		time.Sleep(40 * time.Millisecond)
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+		}
 		_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
 	}()
 	if code, msg := runChild(sleepPlan, nil, nil); code == 0 || !strings.HasPrefix(msg, "done:") {

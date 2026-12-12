@@ -199,21 +199,14 @@ func eligibleOutboxAgent(agent AgentID) bool {
 	return role == model.RoleExecution || role == model.RoleDirectInterlocutor || role == model.RolePlanningAuthor
 }
 
-func ensureScratchSkillsLink(scratch, skillsDir string) error {
+// linkInstalledSkills exposes the installed skills directory at its documented
+// location under home, a fresh harness-created per-call directory: no shell
+// has written to it, so creating the link cannot follow a planted symlink.
+func linkInstalledSkills(home, skillsDir string) error {
 	if skillsDir == "" {
 		return nil
 	}
-	dst := filepath.Join(scratch, filepath.FromSlash(model.OpenCodeSkillsDir))
-	if info, err := os.Lstat(dst); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			if target, rerr := os.Readlink(dst); rerr == nil && target == skillsDir {
-				return nil
-			}
-		}
-		if err := os.RemoveAll(dst); err != nil {
-			return err
-		}
-	}
+	dst := filepath.Join(home, filepath.FromSlash(model.OpenCodeSkillsDir))
 	if err := os.MkdirAll(filepath.Dir(dst), shellDirMode); err != nil {
 		return err
 	}
@@ -236,15 +229,19 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 		scratch = filepath.Join(authorRoot(base, stageKey), "scratch")
 		ownAuthorDir = authorRoot(base, stageKey)
 	}
-	// Register cleanup before allocation: an unbound call's scratch lives under
-	// call, so a failed MkdirAll must not leave a partial per-call directory.
-	// The shared author scratch is outside call and is never removed here.
+	// Every call starts from a directory the harness creates now, so host-side
+	// preparation never operates on entries an earlier shell could have
+	// written. The shared author scratch is outside call and is never removed
+	// here; the harness only names it, never walks or edits it.
 	ok := false
 	defer func() {
 		if !ok {
 			_ = os.RemoveAll(call)
 		}
 	}()
+	if err := os.RemoveAll(call); err != nil {
+		return ShellPlan{}, err
+	}
 	for _, dir := range []string{scratch, call} {
 		if err := os.MkdirAll(dir, shellDirMode); err != nil {
 			return ShellPlan{}, err
@@ -283,6 +280,17 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 	stageDir := ""
 	var writablePaths []string
 	reason := "read-only kernel-confined workspace inspection: " + command
+	// Writing shells get a per-call HOME instead of the real one: tools that
+	// write under ~ stay confined, and the installed skills stay reachable at
+	// their documented ~/.opencode/skills path.
+	isolateHome := func() error {
+		homeDir = filepath.Join(call, "home")
+		writablePaths = append(writablePaths, homeDir)
+		if err := os.Mkdir(homeDir, shellDirMode); err != nil {
+			return err
+		}
+		return linkInstalledSkills(homeDir, skillsDir)
+	}
 
 	if stageKey != "" {
 		mode = SandboxModeStaged
@@ -290,9 +298,8 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 		stageDir = callViewDir(base, stageKey, callID)
 		baseDir := callBaseDir(base, stageKey, callID)
 		cwd = stageDir
-		homeDir = scratch
 		reason = "workspace execution captured over staged view: " + command
-		if err := ensureScratchSkillsLink(scratch, skillsDir); err != nil {
+		if err := isolateHome(); err != nil {
 			return ShellPlan{}, err
 		}
 
@@ -328,13 +335,12 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 		if err := prepareOutboxView(canonRoot, outboxView, relExcludes); err != nil {
 			return ShellPlan{}, err
 		}
-		if err := ensureScratchSkillsLink(scratch, skillsDir); err != nil {
+		if err := isolateHome(); err != nil {
 			return ShellPlan{}, err
 		}
-		homeDir = scratch
 		cwd = outboxView
 		readOnlyPaths = append(readOnlyPaths, outboxView)
-		writablePaths = []string{filepath.Join(outboxView, model.OutboxDirName)}
+		writablePaths = append(writablePaths, filepath.Join(outboxView, model.OutboxDirName))
 		outbox = true
 	}
 
@@ -377,9 +383,30 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 	}, nil
 }
 
-// CompleteShell settles a host shell execution prepared under callID,
-// importing staged scope deltas and outbox artifacts as one VFS transaction,
-// or releasing a read-only call.
+// errShellNotLaunched marks a call whose backend proved that setup failed
+// before the command launched: nothing ran, so nothing can be imported.
+var errShellNotLaunched = errors.New("vfs: shell command was not launched")
+
+// shellSettlement is the single gate between a shell run and any import of
+// its effects. It returns the supervisor's recorded exit status once every
+// descendant was confirmed terminated, errShellNotLaunched when setup failed
+// before launch, and ErrShellDescendants otherwise: until then a survivor
+// could still be writing, so nothing shell-writable may be read.
+func shellSettlement(plan ShellPlan) (string, error) {
+	status, err := os.ReadFile(plan.Confirm)
+	if err == nil {
+		return strings.TrimSpace(string(status)), nil
+	}
+	if _, setupErr := os.Stat(setupFailPath(plan.SpecPath)); setupErr == nil {
+		return "", errShellNotLaunched
+	}
+	return "", fmt.Errorf("%w: %v", ErrShellDescendants, err)
+}
+
+// CompleteShell settles a host shell execution prepared under callID. A
+// confirmed run imports its staged scope deltas or publishes its outbox
+// artifacts as one journaled VFS transaction; a read-only or never-launched
+// call is released; an unconfirmed run is retained, unread.
 func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -390,7 +417,8 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	if err != nil {
 		return result, err
 	}
-	recorded, ok := f.shellCalls[shellCallKey(c.SessionID, callID)]
+	index := shellCallKey(c.SessionID, callID)
+	recorded, ok := f.shellCalls[index]
 	if !ok || callID == "" || recorded.Command == "" {
 		return result, fmt.Errorf("%w: no command was prepared under this call; run the command again", ErrIdentity)
 	}
@@ -401,66 +429,65 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	if err != nil {
 		return result, err
 	}
-	callKey := recorded.Key
-	if !recorded.Plan.Capture {
+	plan, key := recorded.Plan, recorded.Key
+	callKey := key
+	if !plan.Capture {
 		callKey = ""
 	}
 	call := callRoot(base, callKey, callID)
-	if !recorded.Plan.Capture {
-		if recorded.Plan.Outbox {
-			if _, setupErr := os.Stat(setupFailPath(recorded.Plan.SpecPath)); setupErr != nil {
-				outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", callID))
-				if harvestErr != nil {
-					delete(f.shellCalls, shellCallKey(c.SessionID, callID))
-					f.finishLocked(&err)
-					_ = os.RemoveAll(call)
-					return result, harvestErr
-				}
-				if len(outboxFiles) > 0 {
-					if _, cerr := os.ReadFile(filepath.Join(call, "confirm")); cerr != nil {
-						return result, fmt.Errorf("%w: %v", ErrShellDescendants, cerr)
-					}
-					if pubErr := f.publishOutboxFilesLocked(outboxFiles); pubErr != nil {
-						delete(f.shellCalls, shellCallKey(c.SessionID, callID))
-						f.finishLocked(&err)
-						_ = os.RemoveAll(call)
-						return result, pubErr
-					}
-				}
-			}
-		}
-		delete(f.shellCalls, shellCallKey(c.SessionID, callID))
-		result.Revision, result.DeltaHash = f.revisionOf(recorded.Key), f.deltaHashLocked(recorded.Key)
-		f.finishLocked(&err)
-		return result, errors.Join(err, os.RemoveAll(call))
-	}
-	if !c.holds(f.bindings[recorded.Key]) {
+	if plan.Capture && !c.holds(f.bindings[key]) {
 		return result, errNoHeldBinding
 	}
-	key, expected := recorded.Key, recorded.Revision
-	status, err := os.ReadFile(filepath.Join(call, "confirm"))
-	if err != nil {
-		if _, setupErr := os.Stat(setupFailPath(recorded.Plan.SpecPath)); setupErr == nil {
-			delete(f.shellCalls, shellCallKey(c.SessionID, callID))
+	settled, status := false, ""
+	if plan.Capture || plan.Outbox {
+		status, err = shellSettlement(plan)
+		switch {
+		case err == nil:
+			settled = true
+		case errors.Is(err, errShellNotLaunched):
 			err = nil
-			result.Revision, result.DeltaHash = f.revisionOf(key), f.deltaHashLocked(key)
-			f.finishLocked(&err)
-			return result, errors.Join(err, os.RemoveAll(call))
+		default:
+			return result, err
 		}
-		return result, fmt.Errorf("%w: %v", ErrShellDescendants, err)
+	}
+	delete(f.shellCalls, index)
+	defer func() { err = errors.Join(err, os.RemoveAll(call)) }()
+	if !settled {
+		// Read-only, or never launched: nothing to import.
+		result.Revision, result.DeltaHash = f.revisionOf(key), f.deltaHashLocked(key)
+		f.finishLocked(&err)
+		return result, err
+	}
+
+	// One journal entry per settled command, denied or applied (PR-VFS-JRN-4).
+	agent := key
+	if agent == "" {
+		agent = c.Agent
 	}
 	start := len(f.journal)
 	defer func() {
 		if err != nil && len(f.journal) == start {
-			f.appendJournalLocked(JournalEntry{Agent: key, Operation: OpShell, Outcome: "denied"})
+			f.appendJournalLocked(JournalEntry{Agent: agent, Operation: OpShell, Outcome: "denied"})
 		}
-		f.correlateLocked(start, key, key, callID)
+		f.correlateShellLocked(start, key, c, callID)
 		f.finishLocked(&err)
 	}()
-	delete(f.shellCalls, shellCallKey(c.SessionID, callID))
-	defer func() {
-		_ = os.RemoveAll(call)
-	}()
+	if !plan.Capture {
+		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", callID))
+		if harvestErr != nil {
+			return result, harvestErr
+		}
+		if err = f.publishOutboxFilesLocked(outboxFiles); err != nil {
+			return result, err
+		}
+		f.appendJournalLocked(JournalEntry{
+			Agent: agent, Operation: OpShell,
+			Outcome: "status " + status + ", published " + strconv.Itoa(len(outboxFiles)) + " " + model.OutboxDirName + " files",
+		})
+		return result, nil
+	}
+
+	expected := recorded.Revision
 	if f.revisionOf(key) != expected || f.deltaHashLocked(key) != recorded.DeltaHash {
 		return result, errShellMoved
 	}
@@ -483,15 +510,29 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	// and command exit status (PR-VFS-JRN-4).
 	f.appendJournalLocked(JournalEntry{
 		Agent: key, Operation: OpShell, BeforeHash: before, AfterHash: f.deltaHashLocked(key),
-		Outcome: "status " + strings.TrimSpace(string(status)) + " from revision " + strconv.FormatUint(expected, 10),
+		Outcome: "status " + status + " from revision " + strconv.FormatUint(expected, 10),
 	})
 	result.Revision, result.DeltaHash = f.revisionOf(key), f.deltaHashLocked(key)
-	return result, os.RemoveAll(call)
+	return result, nil
+}
+
+// correlateShellLocked stamps the entries a shell completion appended with
+// its call. A bound author's entries carry its binding's identity; an unbound
+// caller has no binding, so its entries carry the caller's own identity.
+func (f *FS) correlateShellLocked(start int, key AgentID, c Caller, callID string) {
+	if key != "" {
+		f.correlateLocked(start, key, key, callID)
+		return
+	}
+	for i := start; i < len(f.journal); i++ {
+		e := &f.journal[i]
+		e.CallID, e.SessionID, e.WorkUnitID, e.AttemptID = callID, c.SessionID, c.WorkUnitID, c.AttemptID
+	}
 }
 
 func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline) error {
 	scope := f.scopeLocked(key)
-	delta, err := harvestDelta(f.rootDir, stageDir, baseDir, scope, baseline)
+	delta, err := harvestDelta(stageDir, baseDir, scope, baseline)
 	if err != nil {
 		return err
 	}
@@ -516,7 +557,7 @@ func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewB
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 		}
-		content, readErr := os.ReadFile(target)
+		content, readErr := readRegularFile(target, rel)
 		if readErr != nil {
 			return readErr
 		}

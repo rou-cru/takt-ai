@@ -23,12 +23,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/rou-cru/takt-ai/takt/model"
 )
@@ -86,6 +87,7 @@ type baselineEntry struct {
 type viewBaseline struct {
 	CreatedAtNs int64                    `json:"created_at_ns"`
 	Entries     map[string]baselineEntry `json:"entries"`
+	Ignore      *ignoreRules             `json:"ignore,omitempty"`
 }
 
 type copyViewFileFn func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (crc32c uint32, hasCRC bool, err error)
@@ -127,7 +129,7 @@ func syncViewTree(
 	for _, rel := range scope {
 		scopeSet[rel] = true
 	}
-	baseline := viewBaseline{Entries: make(map[string]baselineEntry)}
+	baseline := viewBaseline{Entries: make(map[string]baselineEntry), Ignore: newIgnoreRules(canonRoot)}
 
 	walkErr := filepath.WalkDir(canonRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == canonRoot {
@@ -184,6 +186,13 @@ func syncViewTree(
 		if !d.Type().IsRegular() || scopeSet[rel] {
 			return nil
 		}
+		if baseline.Ignore != nil && d.Name() == ".gitignore" {
+			rules, readErr := os.ReadFile(p)
+			if readErr != nil {
+				return readErr
+			}
+			baseline.Ignore.Files[rel] = string(rules)
+		}
 		info, statErr := d.Info()
 		if statErr != nil {
 			return statErr
@@ -229,6 +238,9 @@ func syncViewTree(
 	for rel, content := range overlay {
 		if excludes[rel] || sensitiveInspection(rel, false) || content == nil {
 			continue
+		}
+		if baseline.Ignore != nil && path.Base(rel) == ".gitignore" {
+			baseline.Ignore.Files[rel] = string(content)
 		}
 		relNative := filepath.FromSlash(rel)
 		if dir := filepath.Dir(relNative); dir != "." {
@@ -308,8 +320,31 @@ func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool) erro
 	return linkDir(canonRoot, viewDir, "")
 }
 
+// readRegularFile reads p, named rel in refusals, only if it is still a
+// regular file once opened: a final symlink is refused, and a FIFO or device
+// that replaced the inspected file is detected without blocking on it.
+func readRegularFile(p, rel string) ([]byte, error) {
+	file, err := os.OpenFile(p, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if errors.Is(err, unix.ELOOP) {
+		return nil, fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+	}
+	return io.ReadAll(file)
+}
+
 // harvestOutbox validates and reads regular non-sensitive files under
-// stageDir/.takt-outbox (including nested subdirectories).
+// stageDir/.takt-outbox (including nested subdirectories). Callers read it
+// only once the shell that wrote it is confirmed terminated.
 func harvestOutbox(stageDir string) ([]outboxFile, error) {
 	outboxRoot := filepath.Join(stageDir, model.OutboxDirName)
 	info, err := os.Lstat(outboxRoot)
@@ -346,7 +381,7 @@ func harvestOutbox(stageDir string) ([]outboxFile, error) {
 		if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
 			return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
 		}
-		data, readErr := os.ReadFile(p)
+		data, readErr := readRegularFile(p, rel)
 		if readErr != nil {
 			return readErr
 		}
@@ -506,21 +541,19 @@ func baselineDirSet(baseline viewBaseline) map[string]bool {
 // harvestDelta inspects stageDir against the prepare-time baseline after a
 // command exits, extracting valid .takt-outbox files, ignoring newly created
 // compiler/test caches, and reporting any out-of-scope edits or deletions.
-func harvestDelta(rootDir, stageDir, baseDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
+func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
 	var res shellDelta
 	if info, err := os.Lstat(stageDir); err != nil {
 		return res, fmt.Errorf("vfs: staged view unavailable: %w", err)
 	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return res, fmt.Errorf("%w: staged view %q is not a directory", ErrInvalidPath, stageDir)
 	}
-	canonRoot, err := canonicalPathInRoot("", rootDir)
-	if err != nil {
-		return res, err
-	}
 	scopeSet := make(map[string]bool, len(scope))
 	for _, rel := range scope {
 		scopeSet[rel] = true
 	}
+	ignore := &ignoreClassifier{rules: baseline.Ignore, parent: filepath.Dir(stageDir)}
+	defer ignore.close()
 	baseDirs := baselineDirSet(baseline)
 	oosSeen := make(map[string]bool)
 	addOutOfScope := func(rel string) {
@@ -572,7 +605,7 @@ func harvestDelta(rootDir, stageDir, baseDir string, scope []string, baseline vi
 			}
 			// Skip newly created ignored build/dependency trees (e.g. `npm ci` recreating node_modules).
 			if !intersectsScope(rel, scope) && !baseDirs[rel] && !sensitiveInspection(rel, true) {
-				if isEphemeralOutput(rel+"/") || checkGitIgnore(canonRoot, []string{rel})[rel] {
+				if isEphemeralOutput(rel+"/") || ignore.ignored([]string{rel + "/"})[rel+"/"] {
 					return fs.SkipDir
 				}
 			}
@@ -636,7 +669,7 @@ func harvestDelta(rootDir, stageDir, baseDir string, scope []string, baseline vi
 				checkRels = append(checkRels, rel)
 			}
 		}
-		gitIgnored := checkGitIgnore(canonRoot, checkRels)
+		gitIgnored := ignore.ignored(checkRels)
 		for _, rel := range newFiles {
 			if !sensitiveInspection(rel, false) && !sensitiveInspection(rel, true) && (isEphemeralOutput(rel) || gitIgnored[rel]) {
 				continue
@@ -682,35 +715,4 @@ func isEphemeralOutput(rel string) bool {
 		}
 	}
 	return false
-}
-
-func checkGitIgnore(canonRoot string, rels []string) map[string]bool {
-	ignored := make(map[string]bool)
-	if len(rels) == 0 {
-		return ignored
-	}
-	if _, err := os.Lstat(filepath.Join(canonRoot, ".git")); err != nil {
-		return ignored
-	}
-	var stdin bytes.Buffer
-	for _, rel := range rels {
-		stdin.WriteString(rel)
-		stdin.WriteByte(0)
-	}
-	cmd := exec.Command("git", "-C", canonRoot, "check-ignore", "--no-index", "--stdin", "-z")
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-	cmd.Stdin = &stdin
-	out, err := cmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-			return ignored
-		}
-	}
-	for _, entry := range bytes.Split(out, []byte{0}) {
-		if len(entry) > 0 {
-			ignored[string(entry)] = true
-		}
-	}
-	return ignored
 }

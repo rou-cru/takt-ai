@@ -97,7 +97,15 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
     vars: [outbox]
-    text: "Command failed on a kernel-confined path. Act only within your isolated staged workspace view, {{outbox}}/, or $TMPDIR; keep .git read-only (status, diff, log, show, blame) and use declared non-secret inputs."
+    text: "Command failed on a kernel-confined path. Act only within your isolated staged workspace view, {{outbox}}/, or $TMPDIR; keep .git read-only (status, diff, log, show, blame) and use declared non-secret inputs. If the work needs a path beyond these, finish the work inside your scope, then call deliver_result with blocker true naming each needed path and why the work needs it."
+
+  - id: refusal.vfs.shell_git_credentials
+    surface: refusal_guidance
+    owner: vfs/sandbox
+    audience: [delegated]
+    correlates_with:
+      - shared/BASELINE.md
+    text: "Git cannot read this repository's configuration inside a confined shell because it carries transport credentials (a credential helper, an extra HTTP header, or a token in a remote URL). Inspect files with native read tools; if the work needs git, finish what you can and name the git commands it needs in your result."
 
   - id: refusal.vfs.shell_kernel_blocked_readonly
     surface: refusal_guidance

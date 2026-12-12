@@ -640,6 +640,10 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "isolated staged workspace view") || !strings.Contains(serr, ".takt-outbox/") || !strings.Contains(serr, "$TMPDIR") {
 			t.Fatalf("%s stderr = %q; want autonomous staged boundary guidance", callID, serr)
 		}
+		// PR-HAR-7: the denial also names the continuation when the blocked path is needed.
+		if !strings.Contains(serr, "deliver_result with blocker true") {
+			t.Fatalf("%s stderr = %q; want the blocker continuation", callID, serr)
+		}
 		if strings.Contains(serr, "claim_assign") || strings.Contains(strings.ToLower(serr), "orchestrator") {
 			t.Fatalf("%s stderr leaked non-autonomous hint: %q", callID, serr)
 		}
@@ -1181,7 +1185,9 @@ func TestShellDetachedSetsidDescendant(t *testing.T) {
 			nodeBin, markFileName, pidFileName,
 		)
 	} else {
-		cmd = `/usr/bin/perl -MPOSIX=setsid -e 'defined(my $p=fork) or die; if($p){open my $f,">","$ENV{TMPDIR}/detached.pid";print $f $p;exit 0;} setsid(); for my $fd (3..64){POSIX::close($fd);} open STDIN,"<","/dev/null"; open STDOUT,">","/dev/null"; open STDERR,">","/dev/null"; %ENV=(); exec "/bin/sleep","10"'`
+		// The parent exits only after the child reports a completed setsid(),
+		// so ordinary process-group cleanup cannot be what ends the child.
+		cmd = `/usr/bin/perl -MPOSIX=setsid -e 'pipe(my $r, my $w) or die; defined(my $p=fork) or die; if($p){close $w; local $SIG{ALRM}=sub{die "child never detached\n"}; alarm 5; my $ok=<$r>; alarm 0; die "child never detached\n" unless defined $ok && $ok eq "detached"; open my $f,">","$ENV{TMPDIR}/detached.pid";print $f $p;exit 0;} close $r; setsid() > 0 or die; print $w "detached"; close $w; for my $fd (3..64){POSIX::close($fd);} open STDIN,"<","/dev/null"; open STDOUT,">","/dev/null"; open STDERR,">","/dev/null"; %ENV=(); exec "/bin/sleep","10"'`
 	}
 	plan, err := f.PrepareShell(c, "setsid-escape", cmd)
 	if err != nil {
@@ -1206,12 +1212,32 @@ func TestShellDetachedSetsidDescendant(t *testing.T) {
 	if perr != nil || pid <= 0 {
 		t.Fatalf("invalid detached pid %q: %v", string(raw), perr)
 	}
-	if kerr := syscall.Kill(pid, 0); !errors.Is(kerr, syscall.ESRCH) {
-		t.Fatalf("detached setsid child pid %d survived cleanup: %v", pid, kerr)
+	if !detachedChildTerminated(pid) {
+		t.Fatalf("detached setsid child pid %d survived cleanup", pid)
 	}
 	if _, err := f.CompleteShell(c, "setsid-escape"); err != nil {
 		t.Fatalf("CompleteShell(setsid-escape) = %v; want nil", err)
 	}
+}
+
+// detachedChildTerminated reports whether the killed detached child is gone.
+// On Linux the confining subreaper has already reaped it. On Darwin launchd
+// collects it asynchronously, and kill(pid, 0) still succeeds on a zombie, so
+// an exited child is one that disappears or shows the zombie state.
+func detachedChildTerminated(pid int) bool {
+	if runtime.GOOS == "linux" {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return true
+		}
+		state, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+		if err == nil && strings.HasPrefix(strings.TrimSpace(string(state)), "Z") {
+			return true
+		}
+	}
+	return false
 }
 
 func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
@@ -1345,10 +1371,11 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		t.Fatalf("truncate modified data.txt: %q", disk)
 	}
 
-	// Staged mode: ~/.opencode/skills/... resolves via scratch HOME symlink read-only,
-	// scratch-local GOCACHE/GOMODCACHE/CARGO_HOME work even with Helm-style home caches,
-	// while host caches, skills writes, and home/workspace secrets stay blocked.
-	stOK, err := f.PrepareShell(c, "st-skill-and-cache", `cat ~/.opencode/skills/takt-archify/scripts/archify.mjs && mkdir -p "$GOCACHE" "$GOMODCACHE" "$CARGO_HOME/registry" && printf ok > "$GOCACHE/ok" && printf ok > "$CARGO_HOME/registry/ok"`)
+	// Staged mode: ~/.opencode/skills/... resolves read-only through the per-call
+	// HOME link, scratch-local GOCACHE/GOMODCACHE/CARGO_HOME are writable even
+	// with Helm-style home caches, while host caches, skills writes, and
+	// home/workspace secrets stay blocked.
+	stOK, err := f.PrepareShell(c, "st-skill-and-cache", `cat ~/.opencode/skills/takt-archify/scripts/archify.mjs && mkdir -p "$GOCACHE" "$GOMODCACHE" "$CARGO_HOME/registry" && printf ok > "$GOCACHE/ok" && printf ok > "$GOMODCACHE/ok" && printf ok > "$CARGO_HOME/registry/ok"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1358,6 +1385,12 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	}
 	if _, err := f.CompleteShell(c, "st-skill-and-cache"); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(stOK.Scratch, "go-mod-cache", "ok")); err != nil {
+		t.Fatalf("GOMODCACHE marker is not in the shell scratch: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(goModCache, "ok")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("GOMODCACHE marker reached the host module cache: %v", err)
 	}
 	// The documented launcher command runs under the staged policy.
 	if _, nodeErr := exec.LookPath("node"); nodeErr == nil {
@@ -1676,7 +1709,13 @@ func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
 		t.Fatalf("PrepareShell overwrote external symlink target: %q (%v)", got, rerr)
 	}
 	authorShellDir := filepath.Dir(filepath.Dir(callDir))
-	if entries, rerr := os.ReadDir(filepath.Join(authorShellDir, "calls")); rerr == nil && len(entries) != 0 {
+	// A missing calls directory or an empty listing proves no leak; any other
+	// listing failure leaves the question open, so it fails the test.
+	entries, rerr := os.ReadDir(filepath.Join(authorShellDir, "calls"))
+	if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+		t.Fatalf("list call directories: %v", rerr)
+	}
+	if len(entries) != 0 {
 		t.Fatalf("failed PrepareShell leaked call directories: %v", entries)
 	}
 }

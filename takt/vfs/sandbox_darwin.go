@@ -295,9 +295,15 @@ func reapDarwinCallProcesses(pgid int, token, callDir string, startFloor time.Ti
 				}
 				continue
 			}
-			if (token != "" && bytes.Contains(raw, tokenMarker)) || (len(callDirBytes) > 0 && bytes.Contains(raw, callDirBytes)) {
+			switch {
+			case token != "" && bytes.Contains(raw, tokenMarker):
+				// The call token proves membership: the process is ours to kill.
 				tracked[pid] = true
 				live = append(live, pid)
+			case len(callDirBytes) > 0 && bytes.Contains(raw, callDirBytes):
+				// A reference to the call directory suggests, but does not
+				// prove, membership: withhold confirmation without a signal.
+				unverified = true
 			}
 		}
 		mu.Unlock()
@@ -392,7 +398,11 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 		}
 		b.WriteString(")\n")
 	}
-	secretRules, err := seatbeltSecretGlobRules(p.SecretGlobRoots)
+	writable := append([]string{canonScratch}, allowedWrite...)
+	if canonStage != "" {
+		writable = append(writable, canonStage)
+	}
+	secretRules, err := seatbeltSecretGlobRules(p.SecretGlobRoots, writable)
 	if err != nil {
 		return "", err
 	}
@@ -403,7 +413,10 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 // seatbeltSecretGlobRules denies reads and writes of credential-named files at
 // any depth under each root. Seatbelt allows reads by default, so enumerating
 // literal paths cannot cover keys stored in arbitrary home subdirectories.
-func seatbeltSecretGlobRules(roots []string) (string, error) {
+// The rule protects existing user files, so it excludes the writable roots:
+// what the command creates there is its own, as under Landlock, whose
+// read-write grants carry no name patterns.
+func seatbeltSecretGlobRules(roots, writable []string) (string, error) {
 	globs := model.HomeSecretGlobs()
 	if len(roots) == 0 || len(globs) == 0 {
 		return "", nil
@@ -418,6 +431,10 @@ func seatbeltSecretGlobRules(roots []string) (string, error) {
 		re = strings.ReplaceAll(re, `\?`, `[^/]`)
 		names = append(names, re)
 	}
+	var exempt []string
+	for _, w := range writable {
+		exempt = append(exempt, fmt.Sprintf("(require-not (subpath %s))", sbplQuote(w)))
+	}
 	var rules []string
 	for _, root := range roots {
 		canon, err := canonicalPathInRoot("", root)
@@ -427,7 +444,8 @@ func seatbeltSecretGlobRules(roots []string) (string, error) {
 		if strings.ContainsAny(canon, `"`) {
 			return "", fmt.Errorf("vfs: secret glob root %q cannot be expressed in a Seatbelt profile", canon)
 		}
-		rules = append(rules, fmt.Sprintf(`  (regex #"^%s/(.*/)?(%s)$")`, regexp.QuoteMeta(canon), strings.Join(names, "|")))
+		match := fmt.Sprintf(`(regex #"^%s/(.*/)?(%s)$")`, regexp.QuoteMeta(canon), strings.Join(names, "|"))
+		rules = append(rules, "  (require-all "+match+" "+strings.Join(exempt, " ")+")")
 	}
 	body := strings.Join(rules, "\n")
 	return "(deny file-read*\n" + body + "\n)\n(deny file-write*\n" + body + "\n)\n", nil
