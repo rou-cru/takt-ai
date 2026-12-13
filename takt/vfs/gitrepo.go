@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -87,12 +88,11 @@ func repoCredentialConfigFiles(root string) []string {
 	fields := bytes.Split(out, []byte{0})
 	for i := 0; i+2 < len(fields); i += 3 {
 		scope, origin := string(fields[i]), string(fields[i+1])
-		key, value, _ := strings.Cut(string(fields[i+2]), "\n")
 		if scope != "local" && scope != "worktree" {
 			continue
 		}
 		file, ok := strings.CutPrefix(origin, "file:")
-		if !ok || !configEntryCarriesCredentials(key, value) {
+		if !ok || !configEntryCarriesCredentials(fields[i+2]) {
 			continue
 		}
 		if !filepath.IsAbs(file) {
@@ -106,7 +106,30 @@ func repoCredentialConfigFiles(root string) []string {
 	return files
 }
 
-func configEntryCarriesCredentials(key, value string) bool {
+// configCarriesCredentials reports whether content, read as git config,
+// carries transport credentials. It judges the bytes a view would expose, so a
+// captured copy stays protected after its physical file changes. The token
+// check is a superset of what configEntryCarriesCredentials accepts (every
+// credential key name, or the "@" of URL user information), so content
+// without any of them needs no git run.
+func configCarriesCredentials(content []byte) bool {
+	lower := bytes.ToLower(content)
+	if !slices.ContainsFunc([]string{"helper", "askpass", "extraheader", "cookiefile", "@"}, func(token string) bool {
+		return bytes.Contains(lower, []byte(token))
+	}) {
+		return false
+	}
+	out, err := hostGit("", content, shellGitConfigEnv, "config", "--file", "-", "-z", "--list")
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(bytes.Split(out, []byte{0}), configEntryCarriesCredentials)
+}
+
+// configEntryCarriesCredentials reports whether one "key\nvalue" entry of
+// git config -z --list output carries transport credentials.
+func configEntryCarriesCredentials(entry []byte) bool {
+	key, value, _ := strings.Cut(string(entry), "\n")
 	section, rest, _ := strings.Cut(key, ".")
 	subsection, name := "", rest
 	if i := strings.LastIndexByte(rest, '.'); i >= 0 {

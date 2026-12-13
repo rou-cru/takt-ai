@@ -372,8 +372,23 @@ func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 // which confined shells cannot read or write, and the slash paths of those
 // the staged view omits. Repository config that carries transport
 // credentials is among them; views never copy .git, so it has no exclude.
+// Kernel rules and views both match by path, so a hardlink alias of a
+// protected file is protected under its own path too.
 func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes map[string]bool) {
 	relExcludes = make(map[string]bool)
+	type linkedFile struct {
+		path, rel string
+		info      fs.FileInfo
+	}
+	var protectedLinks, otherLinks []linkedFile
+	multiLinked := func(p string) (fs.FileInfo, bool) {
+		info, err := os.Lstat(p)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		return info, ok && st.Nlink > 1
+	}
 	_ = filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == rootDir {
 			return nil
@@ -402,12 +417,32 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 				}
 			}
 		}
-		if sensitiveInspection(rel, isDir) {
+		sensitive := sensitiveInspection(rel, isDir)
+		if sensitive {
 			relExcludes[rel] = true
 			paths = append(paths, p)
-			if isDir {
-				return fs.SkipDir
+		}
+		if !isDir {
+			if info, ok := multiLinked(p); ok {
+				link := linkedFile{p, rel, info}
+				if sensitive {
+					protectedLinks = append(protectedLinks, link)
+				} else {
+					otherLinks = append(otherLinks, link)
+				}
 			}
+			return nil
+		}
+		if sensitive {
+			_ = filepath.WalkDir(p, func(inner string, d fs.DirEntry, err error) error {
+				if err == nil && d.Type().IsRegular() {
+					if info, ok := multiLinked(inner); ok {
+						protectedLinks = append(protectedLinks, linkedFile{path: inner, info: info})
+					}
+				}
+				return nil
+			})
+			return fs.SkipDir
 		}
 		return nil
 	})
@@ -415,6 +450,9 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 	// views as well as denied, so a staged copy never exposes it.
 	for _, file := range repoCredentialConfigFiles(rootDir) {
 		paths = append(paths, file)
+		if info, ok := multiLinked(file); ok {
+			protectedLinks = append(protectedLinks, linkedFile{path: file, info: info})
+		}
 		if resolved, err := filepath.EvalSymlinks(file); err == nil {
 			file = resolved
 		}
@@ -422,6 +460,12 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 			if rel := filepath.ToSlash(r); rel != ".git" && !strings.HasPrefix(rel, ".git/") {
 				relExcludes[rel] = true
 			}
+		}
+	}
+	for _, link := range otherLinks {
+		if slices.ContainsFunc(protectedLinks, func(protected linkedFile) bool { return os.SameFile(link.info, protected.info) }) {
+			relExcludes[link.rel] = true
+			paths = append(paths, link.path)
 		}
 	}
 	return paths, relExcludes

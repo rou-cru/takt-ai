@@ -239,7 +239,7 @@ func syncViewTree(
 	}
 	defer func() { _ = stageRoot.Close() }()
 	for rel, content := range overlay {
-		if excludes[rel] || sensitiveInspection(rel, false) {
+		if excludes[rel] || sensitiveInspection(rel, false) || configCarriesCredentials(content) {
 			baseline.Withheld = append(baseline.Withheld, rel)
 			continue
 		}

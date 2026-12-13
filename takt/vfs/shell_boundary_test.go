@@ -378,3 +378,72 @@ func TestShellCallStateIsPerSession(t *testing.T) {
 		}
 	}
 }
+
+func TestShellHardlinkAliasOfProtectedFileStaysOutOfViews(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	include := filepath.Join(root, "ci", "git-creds.inc")
+	if err := os.MkdirAll(filepath.Dir(include), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(include, []byte("[http]\n\textraheader = AUTHORIZATION: basic c2VjcmV0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "config", "include.path", "../ci/git-creds.inc")
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=c2VjcmV0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "shared.txt"), []byte("ordinary\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for src, alias := range map[string]string{
+		"ci/git-creds.inc": "ci/template.inc",
+		".env":             "settings.txt",
+		"shared.txt":       "shared-alias.txt",
+	} {
+		if err := os.Link(filepath.Join(root, src), filepath.Join(root, alias)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+	analyst := vfs.Caller{SessionID: testSession, HostSession: "producer", Agent: "analyst"}
+
+	for _, who := range []struct {
+		name string
+		c    vfs.Caller
+	}{{"staged", c}, {"readonly", verifier}, {"outbox", analyst}} {
+		for _, alias := range []string{"ci/template.inc", "settings.txt"} {
+			if status, out, _ := runConfined(t, f, who.c, who.name+"-"+alias, "cat "+alias); status == 0 || strings.Contains(out, "c2VjcmV0") {
+				t.Fatalf("%s view exposed %s, an alias of a protected file (%d): %q", who.name, alias, status, out)
+			}
+		}
+		if status, out, serr := runConfined(t, f, who.c, who.name+"-shared", "cat shared-alias.txt"); status != 0 || out != "ordinary\n" {
+			t.Fatalf("%s view withheld an ordinary hardlink (%d): %q %q", who.name, status, out, serr)
+		}
+	}
+}
+
+func TestShellCapturedCredentialIncludeStaysWithheld(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	include := filepath.Join(root, "ci", "git-creds.inc")
+	if err := os.MkdirAll(filepath.Dir(include), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(include, []byte("[http]\n\textraheader = AUTHORIZATION: basic c2VjcmV0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "config", "include.path", "../ci/git-creds.inc")
+	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt", "ci/git-creds.inc")
+	if err := os.WriteFile(include, []byte("[core]\n\tautocrlf = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if status, out, _ := runConfined(t, f, c, "captured", "cat ci/git-creds.inc"); strings.Contains(out, "c2VjcmV0") {
+		t.Fatalf("staged view exposed credentials captured before the file was sanitized (%d): %q", status, out)
+	}
+	if got, staged := f.InspectDelta(author).Files["ci/git-creds.inc"]; staged {
+		t.Fatalf("withheld captured include was staged as %v", got)
+	}
+}
