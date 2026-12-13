@@ -49,7 +49,7 @@ jobs:
           pnpm --dir takt/agents/opencode/assets run lint
       - name: Validate shell and workflows
         run: |
-          shellcheck -x development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh
+          shellcheck -x development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh deploy/images/*.sh
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
 
   test-go-host:

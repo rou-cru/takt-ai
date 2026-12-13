@@ -111,6 +111,8 @@ RUN set -eux; \
     golangci-lint version; \
     gomarkdoc -h 2>&1 | head -1
 COPY --from=builder /out/takt-ai /usr/local/bin/takt-ai
+# Installs the OpenCode release pinned in that script (its single home).
+COPY --chmod=0755 deploy/images/install-opencode.sh /usr/local/bin/install-opencode
 
 # ---------------------------------------------------------------------------
 # workspace: disposable Kubernetes/`docker run` runtime, OpenCode served as a
@@ -122,14 +124,6 @@ LABEL org.opencontainers.image.source="https://github.com/rou-cru/takt-ai" \
       org.opencontainers.image.vendor="Takt AI Contributors" \
       org.opencontainers.image.title="takt-ai" \
       org.opencontainers.image.description="Prepared Takt AI + OpenCode v2 workspace runtime"
-# Pinned to OpenCode 2.x on purpose; never "latest".
-ARG OPENCODE_VERSION=2.4.5
-# SHA-256 of https://opencode.ai/v2/install. The installer endpoint is shared
-# across all CLI versions and carries no vendor-published checksum of its own,
-# so this pin substitutes one and the build verifies it before ever executing
-# the script (docker:S8482). When OpenCode legitimately updates the installer,
-# this check fails closed: re-download, review the diff, refresh the pin.
-ARG OPENCODE_INSTALL_SHA256=64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255
 ENV PATH="/usr/local/go/bin:/home/takt/.opencode/bin:/home/takt/.local/bin:/home/takt/.takt-ai/bin:/home/takt/.takt-ai/codegraph/node_modules/.bin:${PATH}"
 # The memory store lives on the persisted XDG data mount of chart workspaces;
 # setup image renders the crew configuration against the same path.
@@ -152,15 +146,7 @@ WORKDIR /home/takt
 # OpenCode scans the config-level `skills/` directory, so mirror those
 # packages into its discovery location.
 RUN set -eux; \
-    case "${OPENCODE_VERSION}" in \
-      2.[0-9]*.[0-9]*) ;; \
-      *) echo "OPENCODE_VERSION must be 2.x.y, got '${OPENCODE_VERSION}'" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/opencode-install.sh https://opencode.ai/v2/install; \
-    echo "${OPENCODE_INSTALL_SHA256}  /tmp/opencode-install.sh" | sha256sum -c -; \
-    bash /tmp/opencode-install.sh --no-modify-path --version "${OPENCODE_VERSION}"; \
-    rm -f /tmp/opencode-install.sh; \
-    opencode --version; \
+    install-opencode; \
     takt-ai version; \
     takt-ai setup default-request | takt-ai setup image --root /home/takt --yes --json; \
     install -d -o takt -g takt /home/takt/.config/opencode/skills; \
@@ -185,8 +171,6 @@ LABEL org.opencontainers.image.source="https://github.com/rou-cru/takt-ai" \
       org.opencontainers.image.vendor="Takt AI Contributors" \
       org.opencontainers.image.title="takt-ai (dev)" \
       org.opencontainers.image.description="Takt AI + OpenCode v2, ready for interactive Go/TS/Python work"
-ARG OPENCODE_VERSION=2.4.5
-ARG OPENCODE_INSTALL_SHA256=64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255
 ARG DEV_UID=1000
 ARG DEV_GID=1000
 ENV PATH="/usr/local/go/bin:/home/dev/.opencode/bin:/home/dev/.local/bin:${PATH}"
@@ -208,15 +192,7 @@ USER dev
 WORKDIR /home/dev
 
 RUN set -eux; \
-    case "${OPENCODE_VERSION}" in \
-      2.[0-9]*.[0-9]*) ;; \
-      *) echo "OPENCODE_VERSION must be 2.x.y, got '${OPENCODE_VERSION}'" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/opencode-install.sh https://opencode.ai/v2/install; \
-    echo "${OPENCODE_INSTALL_SHA256}  /tmp/opencode-install.sh" | sha256sum -c -; \
-    bash /tmp/opencode-install.sh --no-modify-path --version "${OPENCODE_VERSION}"; \
-    rm -f /tmp/opencode-install.sh; \
-    opencode --version; \
+    install-opencode; \
     takt-ai version; \
     takt-ai setup default-request | takt-ai setup image --root /home/dev --yes --json; \
     install -d -o dev -g dev /home/dev/.config/opencode/skills; \

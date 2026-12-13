@@ -14,9 +14,8 @@ from harbor.agents.installed.opencode import OpenCode
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-# Same pins as deploy/images/Dockerfile; OpenCode 2.x is not published on npm.
-OPENCODE_VERSION = "2.4.5"
-OPENCODE_INSTALL_SHA256 = "64b7f16c3c7113a5d088435c355027b0e83ff42d1362780a491a48a4ecd7e255"
+# Installs the OpenCode release pinned there, the same one the images run.
+OPENCODE_INSTALLER = Path(__file__).resolve().parents[2] / "deploy" / "images" / "install-opencode.sh"
 # Built by `make bench` from this worktree, so the measured prose is the binary's.
 TAKT_BINARY = Path(__file__).resolve().parents[2] / "dist" / "bench" / "takt-ai"
 # bash runs the supervised specialist shells; nodejs/npm back codegraph.
@@ -57,14 +56,13 @@ class TaktOpenCode(OpenCode):
             f"apt-get install -y -q --no-install-recommends {APT_PACKAGES}",
         )
         await environment.upload_file(TAKT_BINARY, "/usr/local/bin/takt-ai")
-        await self.exec_as_root(environment, "chmod 0755 /usr/local/bin/takt-ai")
+        await environment.upload_file(OPENCODE_INSTALLER, "/usr/local/bin/install-opencode")
+        await self.exec_as_root(environment, "chmod 0755 /usr/local/bin/takt-ai /usr/local/bin/install-opencode")
         model = shlex.quote(self.model_name or "")
         result = await self.exec_as_agent(
             environment,
             "set -eu; "
-            "curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o /tmp/opencode-install.sh https://opencode.ai/v2/install; "
-            f"echo '{OPENCODE_INSTALL_SHA256}  /tmp/opencode-install.sh' | sha256sum -c -; "
-            f"bash /tmp/opencode-install.sh --no-modify-path --version {OPENCODE_VERSION}; "
+            "install-opencode; "
             f"takt-ai setup default-request | jq --arg m {model} --argjson o {shlex.quote(OVERRIDES)} "
             "'.opencode.model=$m | .opencode_model_overrides=$o' "
             "| takt-ai setup image --root \"$HOME\" --yes --json; "
