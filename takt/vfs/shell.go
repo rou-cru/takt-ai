@@ -98,20 +98,23 @@ func authorRoot(base string, key AgentID) string {
 	return filepath.Join(base, shortHash(string(key)))
 }
 
-func callRoot(base string, key AgentID, callID string) string {
-	return filepath.Join(authorRoot(base, key), "calls", shortHash(callID))
+// callRoot is the per-call directory for the session-qualified call index
+// (shellCallKey), so concurrent sessions that reuse a host call ID never share
+// or remove each other's call state.
+func callRoot(base string, key AgentID, index string) string {
+	return filepath.Join(authorRoot(base, key), "calls", shortHash(index))
 }
 
-func callViewDir(base string, key AgentID, callID string) string {
-	return filepath.Join(callRoot(base, key, callID), "view")
+func callViewDir(base string, key AgentID, index string) string {
+	return filepath.Join(callRoot(base, key, index), "view")
 }
 
-func callBaseDir(base string, key AgentID, callID string) string {
-	return filepath.Join(callRoot(base, key, callID), "base")
+func callBaseDir(base string, key AgentID, index string) string {
+	return filepath.Join(callRoot(base, key, index), "base")
 }
 
-func callBaselinePath(base string, key AgentID, callID string) string {
-	return filepath.Join(callRoot(base, key, callID), "baseline.json")
+func callBaselinePath(base string, key AgentID, index string) string {
+	return filepath.Join(callRoot(base, key, index), "baseline.json")
 }
 
 func shortHash(s string) string { return hashOf([]byte(s), true)[:shellRootHashLen] }
@@ -171,12 +174,12 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 	if codegraphQuery && codegraphErr != nil {
 		return ShellPlan{}, codegraphErr
 	}
-	if _, exists := f.shellCalls[shellCallKey(c.SessionID, callID)]; exists {
+	index := shellCallKey(c.SessionID, callID)
+	if _, exists := f.shellCalls[index]; exists {
 		return ShellPlan{}, fmt.Errorf("%w: shell call already prepared; issue a new tool call", ErrDuplicateCall)
 	}
-	plan, err = f.prepareShellLocked(c.Agent, key, callID, command, codegraphErr != nil, codegraphQuery)
+	plan, err = f.prepareShellLocked(c.Agent, key, index, command, codegraphErr != nil, codegraphQuery)
 	if err == nil && plan.Decision != ShellDeny {
-		index := shellCallKey(c.SessionID, callID)
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
 		if len(hostCallID) > 0 {
 			call.HostCallID = hostCallID[0]
@@ -213,7 +216,7 @@ func linkInstalledSkills(home, skillsDir string) error {
 	return os.Symlink(skillsDir, dst)
 }
 
-func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
+func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
 	base, err := f.shellBase()
 	if err != nil {
 		return ShellPlan{}, err
@@ -222,7 +225,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 	if readOnly {
 		stageKey = ""
 	}
-	call := callRoot(base, stageKey, callID)
+	call := callRoot(base, stageKey, index)
 	scratch := filepath.Join(call, "scratch")
 	ownAuthorDir := call
 	if stageKey != "" {
@@ -295,8 +298,8 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 	if stageKey != "" {
 		mode = SandboxModeStaged
 		capture = true
-		stageDir = callViewDir(base, stageKey, callID)
-		baseDir := callBaseDir(base, stageKey, callID)
+		stageDir = callViewDir(base, stageKey, index)
+		baseDir := callBaseDir(base, stageKey, index)
 		cwd = stageDir
 		reason = "workspace execution captured over staged view: " + command
 		if err := isolateHome(); err != nil {
@@ -327,11 +330,11 @@ func (f *FS) prepareShellLocked(agent, key AgentID, callID, command string, deny
 		if merr != nil {
 			return ShellPlan{}, merr
 		}
-		if werr := os.WriteFile(callBaselinePath(base, stageKey, callID), baselineBytes, shellFileMode); werr != nil {
+		if werr := os.WriteFile(callBaselinePath(base, stageKey, index), baselineBytes, shellFileMode); werr != nil {
 			return ShellPlan{}, werr
 		}
 	} else if !readOnly && eligibleOutboxAgent(agent) {
-		outboxView := callViewDir(base, "", callID)
+		outboxView := callViewDir(base, "", index)
 		if err := prepareOutboxView(canonRoot, outboxView, relExcludes); err != nil {
 			return ShellPlan{}, err
 		}
@@ -434,7 +437,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	if !plan.Capture {
 		callKey = ""
 	}
-	call := callRoot(base, callKey, callID)
+	call := callRoot(base, callKey, index)
 	if plan.Capture && !c.holds(f.bindings[key]) {
 		return result, errNoHeldBinding
 	}
@@ -473,7 +476,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		f.finishLocked(&err)
 	}()
 	if !plan.Capture {
-		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", callID))
+		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", index))
 		if harvestErr != nil {
 			return result, harvestErr
 		}
@@ -494,7 +497,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 	if _, err = f.admitLocked(Operation{Key: key, CallID: callID, Action: OpShell}, key, false); err != nil {
 		return result, err
 	}
-	baselineBytes, err := os.ReadFile(callBaselinePath(base, key, callID))
+	baselineBytes, err := os.ReadFile(callBaselinePath(base, key, index))
 	if err != nil {
 		return result, err
 	}
@@ -503,7 +506,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		return result, err
 	}
 	before := f.deltaHashLocked(key)
-	if err = f.captureLocked(key, callViewDir(base, key, callID), callBaseDir(base, key, callID), baseline); err != nil {
+	if err = f.captureLocked(key, callViewDir(base, key, index), callBaseDir(base, key, index), baseline); err != nil {
 		return result, err
 	}
 	// One entry per command: input revision and delta hashes, caller identity,
@@ -539,6 +542,9 @@ func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewB
 
 	var changes []stagedChange
 	for _, rel := range scope {
+		if slices.Contains(baseline.Withheld, rel) {
+			continue
+		}
 		before, existed, err := f.readMergedLocked(key, rel)
 		if err != nil {
 			return err
@@ -687,7 +693,7 @@ func (f *FS) ReleaseShell(c Caller, callID string) (err error) {
 	if !call.Plan.Capture {
 		callKey = ""
 	}
-	return os.RemoveAll(callRoot(base, callKey, callID))
+	return os.RemoveAll(callRoot(base, callKey, index))
 }
 
 // secretGlobRoots scopes home credential patterns to the real home directory.

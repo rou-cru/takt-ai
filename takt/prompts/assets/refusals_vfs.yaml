@@ -97,7 +97,7 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
     vars: [outbox]
-    text: "Command failed on a kernel-confined path. Act only within your isolated staged workspace view, {{outbox}}/, or $TMPDIR; keep .git read-only (status, diff, log, show, blame) and use declared non-secret inputs. If the work needs a path beyond these, finish the work inside your scope, then call deliver_result with blocker true naming each needed path and why the work needs it."
+    text: "Command failed on a kernel-confined path. Act only within your isolated staged workspace view, {{outbox}}/, or $TMPDIR; keep .git read-only (status, diff, log, show, blame) and use declared non-secret inputs. If the work needs a path the shell denied, finish the work inside your scope, then call deliver_result with blocker true naming each denied path and why the work needs it."
 
   - id: refusal.vfs.shell_git_credentials
     surface: refusal_guidance

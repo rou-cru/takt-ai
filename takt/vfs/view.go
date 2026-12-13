@@ -88,6 +88,9 @@ type viewBaseline struct {
 	CreatedAtNs int64                    `json:"created_at_ns"`
 	Entries     map[string]baselineEntry `json:"entries"`
 	Ignore      *ignoreRules             `json:"ignore,omitempty"`
+	// Withheld lists claimed paths the view omits because they are excluded
+	// or sensitive; their absence in the view is not a deletion.
+	Withheld []string `json:"withheld,omitempty"`
 }
 
 type copyViewFileFn func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (crc32c uint32, hasCRC bool, err error)
@@ -236,7 +239,11 @@ func syncViewTree(
 	}
 	defer func() { _ = stageRoot.Close() }()
 	for rel, content := range overlay {
-		if excludes[rel] || sensitiveInspection(rel, false) || content == nil {
+		if excludes[rel] || sensitiveInspection(rel, false) {
+			baseline.Withheld = append(baseline.Withheld, rel)
+			continue
+		}
+		if content == nil {
 			continue
 		}
 		if baseline.Ignore != nil && path.Base(rel) == ".gitignore" {

@@ -188,6 +188,10 @@ func TestShellRepositoryCredentialsStayOutOfConfinedGit(t *testing.T) {
 	if status, _, serr := runConfined(t, f, verifier, "clean-status", "git status --short"); status != 0 {
 		t.Fatalf("git status without repository credentials failed: %q", serr)
 	}
+	networkFailure := `echo "fatal: unable to access 'https://example.com/r.git/': Could not resolve host: example.com" >&2; printf x > data.txt`
+	if status, _, serr := runConfined(t, f, verifier, "network-failure", networkFailure); status == 0 || strings.Contains(serr, "carries transport credentials") {
+		t.Fatalf("a remote failure was reported as withheld credentials (%d): %q", status, serr)
+	}
 	gitIn(t, root, "config", "http.https://example.com/.extraheader", "AUTHORIZATION: basic c2VjcmV0")
 	gitIn(t, root, "config", "remote.origin.url", "https://token-value@example.com/org/repo.git")
 
@@ -267,5 +271,110 @@ func TestShellCommandOwnsCredentialNamedScratchFiles(t *testing.T) {
 	}
 	if status, out, _ := runConfined(t, f, c, "user-key", "cat "+userKey); status == 0 || strings.Contains(out, "user-secret") {
 		t.Fatalf("user's credential file was readable (%d): %q", status, out)
+	}
+}
+
+func TestShellWorkspaceCredentialIncludeStaysOutOfViews(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	include := filepath.Join(root, "ci", "git-creds.inc")
+	if err := os.MkdirAll(filepath.Dir(include), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(include, []byte("[http \"https://example.com/\"]\n\textraheader = AUTHORIZATION: basic c2VjcmV0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "config", "include.path", "../ci/git-creds.inc")
+	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt", "ci/git-creds.inc")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+	analyst := vfs.Caller{SessionID: testSession, HostSession: "producer", Agent: "analyst"}
+
+	for _, who := range []struct {
+		name string
+		c    vfs.Caller
+	}{{"staged", c}, {"readonly", verifier}, {"outbox", analyst}} {
+		if status, out, _ := runConfined(t, f, who.c, who.name+"-include", "cat ci/git-creds.inc"); status == 0 || strings.Contains(out, "c2VjcmV0") {
+			t.Fatalf("%s view exposed a credential-bearing include (%d): %q", who.name, status, out)
+		}
+	}
+	if status, _, serr := runConfined(t, f, c, "edit", "printf edited > data.txt"); status != 0 {
+		t.Fatalf("claimed edit failed: %q", serr)
+	}
+	delta := f.InspectDelta(author)
+	if got := delta.Files["data.txt"]; got == nil || *got != "edited" {
+		t.Fatalf("claimed edit was not imported: %v", got)
+	}
+	if got, staged := delta.Files["ci/git-creds.inc"]; staged {
+		t.Fatalf("withheld claimed include was staged as %v", got)
+	}
+}
+
+func TestShellHarnessGitIgnoresInheritedRepositoryEnvironment(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/build/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, root, "config", "http.https://example.com/.extraheader", "AUTHORIZATION: basic c2VjcmV0")
+	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+	decoy := t.TempDir()
+	t.Setenv("GIT_DIR", decoy)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(decoy, "global"))
+
+	if status, out, _ := runConfined(t, f, verifier, "read-config", "cat .git/config"); status == 0 || strings.Contains(out, "c2VjcmV0") {
+		t.Fatalf("inherited GIT_DIR hid repository credentials from the scan (%d): %q", status, out)
+	}
+	if status, _, serr := runConfined(t, f, c, "build", "mkdir -p build && printf x > build/out"); status != 0 {
+		t.Fatalf("ignored build output was not classified under the workspace rules: %q", serr)
+	}
+	if entries, err := os.ReadDir(decoy); err != nil || len(entries) != 0 {
+		t.Fatalf("harness git wrote to the inherited GIT_DIR: %v, %v", entries, err)
+	}
+}
+
+func TestShellUnreadableRepositoryConfigIsWithheld(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	config, err := os.OpenFile(filepath.Join(root, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, werr := config.WriteString("[http]\n\textraheader = AUTHORIZATION: basic c2VjcmV0\n[broken\n")
+	if err := errors.Join(werr, config.Close()); err != nil {
+		t.Fatal(err)
+	}
+	_, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+
+	if status, out, _ := runConfined(t, f, verifier, "read-config", "cat .git/config"); status == 0 || strings.Contains(out, "c2VjcmV0") {
+		t.Fatalf("a config the scan could not read was exposed (%d): %q", status, out)
+	}
+}
+
+func TestShellCallStateIsPerSession(t *testing.T) {
+	f, root, _ := newStore(t)
+	first := vfs.Caller{SessionID: testSession, HostSession: "producer", Agent: "analyst"}
+	second := vfs.Caller{SessionID: "other", HostSession: "producer-2", Agent: "analyst"}
+	plans := make([]vfs.ShellPlan, 2)
+	for i, c := range []vfs.Caller{first, second} {
+		plan, err := f.PrepareShell(c, "same-call", "true")
+		if err != nil {
+			t.Fatal(err)
+		}
+		plans[i] = plan
+	}
+	if plans[0].Cwd == plans[1].Cwd {
+		t.Fatalf("sessions share a call directory: %s", plans[0].Cwd)
+	}
+	for i, c := range []vfs.Caller{first, second} {
+		name := []string{"first.txt", "second.txt"}[i]
+		shellRun(t, plans[i], "0", writeProjected(t, model.OutboxDirName+"/"+name, name))
+		if _, err := f.CompleteShell(c, "same-call"); err != nil {
+			t.Fatalf("CompleteShell(%s) = %v", c.SessionID, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(root, model.OutboxDirName, name)); err != nil || string(got) != name {
+			t.Fatalf("%s artifact = %q, %v", c.SessionID, got, err)
+		}
 	}
 }

@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -105,6 +106,10 @@ var credentialLocators = []string{
 	"HELM_REPOSITORY_CONFIG",
 }
 
+// shellGitConfigEnv limits git in a confined shell to repository-scoped
+// configuration; the credential scan reads config through the same layers.
+var shellGitConfigEnv = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
+
 // BuildSafeEnv returns a scrubbed environment containing only allowlisted host
 // variables, HOME/TMPDIR isolation, scratch-isolated build/package caches,
 // GIT_OPTIONAL_LOCKS=0 for read-only .git, git host-config/prompt isolation,
@@ -125,9 +130,8 @@ func BuildSafeEnv(baseEnv []string, home, scratch string) []string {
 		"CARGO_HOME="+filepath.Join(scratch, "cargo-home"),
 		"GIT_OPTIONAL_LOCKS=0",
 		"GIT_TERMINAL_PROMPT=0",
-		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL=/dev/null",
 	)
+	out = append(out, shellGitConfigEnv...)
 	for _, key := range credentialLocators {
 		out = append(out, key+"="+noCreds)
 	}
@@ -265,11 +269,15 @@ func (s *stderrSniffer) hasKernelBlock() bool {
 		strings.Contains(text, "Read-only file system")
 }
 
+// gitConfigDenied matches git's report that confinement refused a file it
+// reads, such as a repository config or include withheld for carrying
+// transport credentials; a remote URL failing for network reasons does not match.
+var gitConfigDenied = regexp.MustCompile(`unable to access '[^']*': (Permission denied|Operation not permitted)`)
+
 // hasGitConfigBlock reports git's own refusal to read a repository config
 // file, which confinement denies when it carries transport credentials.
 func (s *stderrSniffer) hasGitConfigBlock() bool {
-	text := s.buf.String()
-	return strings.Contains(text, "unable to access '") && strings.Contains(text, "config': ")
+	return gitConfigDenied.MatchString(s.buf.String())
 }
 
 func outOfScopePrompt(paths []string) string {
@@ -403,7 +411,20 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 		}
 		return nil
 	})
-	return append(paths, repoCredentialConfigFiles(rootDir)...), relExcludes
+	// A credential-bearing config include inside the workspace is withheld from
+	// views as well as denied, so a staged copy never exposes it.
+	for _, file := range repoCredentialConfigFiles(rootDir) {
+		paths = append(paths, file)
+		if resolved, err := filepath.EvalSymlinks(file); err == nil {
+			file = resolved
+		}
+		if r, err := filepath.Rel(rootDir, file); err == nil && filepath.IsLocal(r) {
+			if rel := filepath.ToSlash(r); rel != ".git" && !strings.HasPrefix(rel, ".git/") {
+				relExcludes[rel] = true
+			}
+		}
+	}
+	return paths, relExcludes
 }
 
 func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir string, sensitiveWS, readOnlyPaths []string, denyCodegraph bool) []string {

@@ -358,7 +358,15 @@ func TestLinuxControlProtocolAndChildLifecycle(t *testing.T) {
 	// the ready file proves SIGHUP reaches the handler, not guardSig.
 	ready := filepath.Join(tmp, "sleep-ready")
 	sleepPlan := filepath.Join(tmp, "sleep.json")
-	if err := os.WriteFile(sleepPlan, []byte(`{"cwd":`+`"`+tmp+`","command":": > `+ready+`; sleep 5","env":["PATH=/usr/bin:/bin"]}`), 0o600); err != nil {
+	sleepSpec, err := json.Marshal(map[string]any{
+		"cwd":     tmp,
+		"command": ": > '" + strings.ReplaceAll(ready, "'", `'\''`) + "'; sleep 5",
+		"env":     []string{"PATH=/usr/bin:/bin"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sleepPlan, sleepSpec, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	guardSig := make(chan os.Signal, 2)

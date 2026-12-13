@@ -26,10 +26,19 @@ import (
 )
 
 // hostGit runs git for the harness itself, outside any confinement, against
-// the repository at dir.
-func hostGit(dir string, stdin []byte, args ...string) ([]byte, error) {
+// the repository at dir. Inherited GIT_* variables are dropped so a
+// repository, index, or config chosen by the harness's own environment (for
+// example GIT_DIR from a git hook) can never redirect these commands; extraEnv
+// adds the variables a call needs.
+func hostGit(dir string, stdin []byte, extraEnv []string, args ...string) ([]byte, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	env := make([]string, 0, len(os.Environ())+len(extraEnv)+1)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = append(append(env, "GIT_OPTIONAL_LOCKS=0"), extraEnv...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -47,7 +56,7 @@ func gitCommonDir(root string) string {
 	if info.IsDir() {
 		return gitPath
 	}
-	out, err := hostGit(root, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	out, err := hostGit(root, nil, nil, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return ""
 	}
@@ -62,13 +71,16 @@ func gitCommonDir(root string) string {
 // these files too leaves git in the shell without any way to authenticate to
 // a remote, so publishing stays with the orchestrator (PR-HAR-10, PR-HAR-11).
 // Git then fails closed in that shell instead of running with credentials.
+// The scan reads the configuration with the same layers the shell sees; when
+// it cannot be read, the repository config is withheld rather than trusted.
 func repoCredentialConfigFiles(root string) []string {
-	if gitCommonDir(root) == "" {
+	common := gitCommonDir(root)
+	if common == "" {
 		return nil
 	}
-	out, err := hostGit(root, nil, "config", "--includes", "--show-scope", "--show-origin", "-z", "--list")
+	out, err := hostGit(root, nil, shellGitConfigEnv, "config", "--includes", "--show-scope", "--show-origin", "-z", "--list")
 	if err != nil {
-		return nil
+		return []string{filepath.Join(common, "config")}
 	}
 	seen := make(map[string]bool)
 	var files []string
@@ -168,7 +180,7 @@ func (c *ignoreClassifier) ignored(rels []string) map[string]bool {
 		stdin.WriteString(rel)
 		stdin.WriteByte(0)
 	}
-	out, err := hostGit(c.repo, stdin.Bytes(), "check-ignore", "--no-index", "--stdin", "-z")
+	out, err := hostGit(c.repo, stdin.Bytes(), nil, "check-ignore", "--no-index", "--stdin", "-z")
 	if err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
@@ -199,7 +211,7 @@ func (r *ignoreRules) materialize(parent string) (dir string, err error) {
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	if _, err = hostGit(dir, nil, "init", "-q", "--template="); err != nil {
+	if _, err = hostGit(dir, nil, nil, "init", "-q", "--template="); err != nil {
 		return "", err
 	}
 	root, err := os.OpenRoot(dir)
