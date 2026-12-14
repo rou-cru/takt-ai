@@ -5,8 +5,6 @@
 import { randomUUID } from "node:crypto"
 import { Plugin } from "@opencode/plugin"
 import { Error as ToolError } from "@opencode/plugin/promise/tool"
-import { OpenCode } from "@opencode/client"
-import { Service } from "@opencode/client/service"
 
 const TAKT_AI = "__TAKT_AI_BINARY__"
 // The catalog instances, rendered from the catalog; only they may use memory.
@@ -32,11 +30,10 @@ const ADMIN_URL = `http://memory${WIRE.admin_path}`
 const BIND = WIRE.bind
 const DESCRIBE = WIRE.describe
 
-// Confirmation actions the user is asked about.
-const GLOBAL_ACTION = "memory_global"
-const USER_ORDER_ACTION = "memory_user_order"
-// A permission request is created within this time; the human's answer has no deadline.
-const PERMISSION_CREATE_TIMEOUT_MS = 60_000
+// Confirmation actions the user is asked about; every agent's rules ask for the prefix.
+const CONFIRMATION_PREFIX = "__TAKT_CONFIRMATION_PREFIX__"
+const GLOBAL_ACTION = `${CONFIRMATION_PREFIX}memory_global`
+const USER_ORDER_ACTION = `${CONFIRMATION_PREFIX}memory_user_order`
 
 const CODE_FENCE = "```"
 
@@ -142,67 +139,12 @@ export default Plugin.define({
       return entry as Described
     }
 
-    // The permission API is reached through the local OpenCode service, the endpoint every built-in
-    // approval rides on; the plugin context offers hooks and replies but not permission.create.
-    let endpoint: Awaited<ReturnType<typeof Service.discover>>
-    let client: ReturnType<typeof OpenCode.make> | undefined
-    async function confirmations() {
-      if (client) return client
-      endpoint = await Service.discover()
-      if (!endpoint) throw new Error("cannot reach the local OpenCode service to ask for confirmation")
-      client = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-      return client
+    // confirm asks the user through OpenCode's own permission flow. A refusal throws, which fails the
+    // tool call: nothing is recorded without an explicit approval.
+    function confirm(action: string, title: string, metadata: { [key: string]: JsonValue }, c: Call) {
+      return ctx.permission.assert({ sessionID: c.sessionID, agent: c.agent, action, resources: [title], metadata,
+        source: { type: "tool", messageID: c.messageID, id: c.id } })
     }
-
-    // Replies arrive as events, so a pending confirmation parks here until its request id comes back.
-    const pending = new Map<string, { session: string; controller: AbortController; resolve: (reply: string) => void; reject: (error: Error) => void }>()
-    const abort = new AbortController()
-    let eventsRunning = false
-    let disposed = false
-    function endApprovals(reason: string, session?: string) {
-      for (const [id, waiter] of pending) {
-        if (session && waiter.session !== session) continue
-        pending.delete(id)
-        waiter.controller.abort()
-        waiter.reject(new Error(`${reason}; no approval was granted; request approval again through the original operation`))
-      }
-    }
-    // confirm blocks until the user answers. A denial throws, which fails the tool call: nothing is
-    // recorded without an explicit approval.
-    async function confirm(action: string, title: string, metadata: { [key: string]: JsonValue }, c: Call) {
-      startEvents()
-      if (disposed) throw new Error("approvals are no longer available; no approval was granted; request approval again")
-      const api = await confirmations()
-      // The permission service accepts only its own `per` identifier prefix.
-      const id = `per_${randomUUID()}`
-      const controller = new AbortController()
-      const reply = new Promise<string>((resolve, reject) => pending.set(id, { session: c.sessionID, controller, resolve, reject }))
-      void reply.catch(() => undefined)
-      const denied = () => new Error(renderPrompt("refusal.memory.user_declined", { action }))
-      try {
-        const request = await Promise.race([api.permission.create({ id, sessionID: c.sessionID, action, resources: [title], metadata, agent: c.agent,
-          source: { type: "tool", messageID: c.messageID, id: c.id } }, { signal: AbortSignal.any([abort.signal, controller.signal, AbortSignal.timeout(PERMISSION_CREATE_TIMEOUT_MS)]) }), reply.then(() => new Promise<never>(() => {}))])
-        if (disposed || !eventsRunning || !pending.has(id)) throw new Error("confirmation channel ended; no approval granted; request approval again")
-        if (request.id !== id) throw new Error("permission service changed the confirmation correlation")
-        if (request.effect === "deny") throw denied()
-        if (request.effect !== "allow" && await reply === "reject") throw denied()
-      } finally { controller.abort(); pending.delete(id) }
-    }
-
-    function startEvents() {
-      if (eventsRunning || disposed) return
-      eventsRunning = true
-      void (async () => {
-        for await (const event of ctx.event.subscribe({ signal: abort.signal })) {
-          if (event.type === "permission.replied") pending.get(event.data.requestID)?.resolve(event.data.reply)
-          else if (event.type === "session.deleted") endApprovals("session deleted", event.data.sessionID)
-        }
-      })().catch(error => console.error("Takt memory event stream disconnected", error)).finally(() => {
-        eventsRunning = false; client = undefined
-        endApprovals("confirmation event stream ended")
-      })
-    }
-    startEvents()
 
     // The top of the parentID chain; a lent session has no parent and is its own claimed root.
     async function claimedRoot(sessionID: string): Promise<string> {
@@ -294,8 +236,5 @@ export default Plugin.define({
       if (event.status !== "error" || !event.tool.startsWith(TOOL_PREFIX) || !event.error.message.startsWith(INVALID_ARGUMENTS)) return
       event.error = new ToolError({ message: `${event.error.message}\n\n${contractPointer(event.tool)}`, error: event.error.error, metadata: event.error.metadata })
     })
-
-    // Exiting OpenCode is not a session end: a resumed session (--continue) must keep recording.
-    return () => { disposed = true; endApprovals("approvals are no longer available"); abort.abort() }
   },
 })

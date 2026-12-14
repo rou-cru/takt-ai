@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto"
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
-import type { OpenCode, OpenCodeEvent } from "@opencode/client"
+import type { OpenCodeEvent } from "@opencode/client"
 import { join, resolve } from "node:path"
 import { Plugin } from "@opencode/plugin"
 
@@ -331,6 +331,9 @@ const VFS_SHELL_ENFORCED: boolean = "__TAKT_VFS_SHELL_ENFORCED__" as unknown as 
 // only to deliver a blocker.
 const RESULT_AGENTS: string[] = "__TAKT_RESULT_AGENTS__" as unknown as string[]
 
+// CONFIRMATION_PREFIX starts the permission action of every consent this plugin
+// asks; every agent's rules ask the user for it.
+const CONFIRMATION_PREFIX = "__TAKT_CONFIRMATION_PREFIX__"
 // VFS_AUTHORS are the catalog instances granted VFS writes; only their native
 // inspections reserve a read scope, so no other agent's read needs the core.
 const VFS_AUTHORS: string[] = "__TAKT_VFS_AUTHORS__" as unknown as string[]
@@ -1176,11 +1179,6 @@ export default Plugin.define({
         attributes, delegation?.unit ?? "")
     }
 
-    // A user's acceptance is asked through the local OpenCode service, the
-    // endpoint every built-in approval rides on, and answered as an event. The
-    // model never supplies it.
-    let confirmations: ReturnType<(typeof OpenCode)["make"]> | undefined
-    const pendingReplies = new Map<string, { session: string; controller: AbortController; resolve: (reply: string) => void; reject: (error: Error) => void }>()
     let eventsRunning = false
     let disposed = false
     // inactivity fires once per silence of the open host stream; the next host event arms it again.
@@ -1191,48 +1189,11 @@ export default Plugin.define({
       inactivity = setTimeout(() => { if (eventsRunning) void observeStream("inactive") }, STREAM_INACTIVITY_MS)
       inactivity.unref?.()
     }
-    function endApprovals(reason: string, session?: string) {
-      for (const [id, waiter] of pendingReplies) {
-        if (session && waiter.session !== session) continue
-        pendingReplies.delete(id)
-        waiter.controller.abort()
-        waiter.reject(new Error(`${reason}; no approval was granted; request approval again through the original operation`))
-      }
-    }
-    // confirmWithUser asks the user through OpenCode and throws on a refusal.
-    // fallback names a real tool call that proceeds when the user cannot be asked
-    // here. Without one, the failure to ask is the harness's own error, reported as is.
-    async function confirmWithUser(action: string, resource: string, metadata: Record<string, string>, c: { sessionID: string; agent: string; messageID: string; id: string }, fallback?: string) {
-      try { await askUser(action, resource, metadata, c) }
-      catch (error) {
-        if (fallback && error instanceof Error && !error.message.startsWith("Permission denied")) error.message += `; the user could not be asked here: ${fallback}`
-        throw error
-      }
-    }
-    async function askUser(action: string, resource: string, metadata: Record<string, string>, c: { sessionID: string; agent: string; messageID: string; id: string }) {
-      if (!confirmations) {
-        // Loaded only when a user is actually asked: no other path needs the client.
-        const [{ OpenCode }, { Service }] = await Promise.all([import("@opencode/client"), import("@opencode/client/service")])
-        const endpoint = await Service.discover()
-        if (!endpoint) throw new Error("cannot reach the local OpenCode service to ask for confirmation")
-        confirmations = OpenCode.make({ baseUrl: endpoint.url, headers: Service.headers(endpoint) })
-      }
-      startEvents()
-      if (disposed) throw new Error("VFS plugin stopped; no approval was granted")
-      // The permission service accepts only its own `per` identifier prefix.
-      const id = `per_${randomUUID()}`
-      const controller = new AbortController()
-      const reply = new Promise<string>((resolve, reject) => pendingReplies.set(id, { session: c.sessionID, controller, resolve, reject }))
-      void reply.catch(() => undefined)
-      try {
-        const request = await Promise.race([confirmations.permission.create({ id,
-          sessionID: c.sessionID, action, resources: [resource], metadata, agent: c.agent,
-          source: { type: "tool", messageID: c.messageID, id: c.id } }, { signal: AbortSignal.any([abort.signal, controller.signal, AbortSignal.timeout(60_000)]) }), reply.then(() => new Promise<never>(() => {}))])
-        if (disposed || !eventsRunning || !pendingReplies.has(id)) throw new Error("confirmation channel ended; no approval granted; request approval again")
-        if (request.id !== id) throw new Error("permission service changed the confirmation correlation")
-        if (request.effect === "deny") throw new Error(`Permission denied: ${action}`)
-        if (request.effect !== "allow" && await reply === "reject") throw new Error(`Permission denied: ${action}`)
-      } finally { controller.abort(); pendingReplies.delete(id) }
+    // confirmWithUser asks the user through OpenCode's own permission flow and
+    // throws on a refusal. The model never supplies the acceptance.
+    function confirmWithUser(action: string, resource: string, metadata: Record<string, string>, c: { sessionID: string; agent: string; messageID: string; id: string }) {
+      return ctx.permission.assert({ sessionID: c.sessionID, agent: c.agent, action: `${CONFIRMATION_PREFIX}${action}`, resources: [resource], metadata,
+        source: { type: "tool", messageID: c.messageID, id: c.id } })
     }
     function startEvents() {
       if (eventsRunning || disposed) return
@@ -1242,11 +1203,6 @@ export default Plugin.define({
       void (async () => {
         for await (const event of ctx.event.subscribe({ signal: abort.signal })) {
           armInactivity()
-          // Replies never queue behind context lookups, telemetry or lifecycle IPC.
-          if (event.type === "permission.replied") {
-            pendingReplies.get(event.data.requestID)?.resolve(event.data.reply)
-            continue
-          }
           void observeModelUsage(event).catch(error => console.error("Takt usage context unavailable", error))
           if (event.type === "session.created") {
             void onSessionCreated(event.data.sessionID, event.data.agent).catch(error => console.error("Takt session created", error))
@@ -1259,15 +1215,13 @@ export default Plugin.define({
               await onChildIdle(session)
             })().catch(error => console.error("Takt session idle", error))
           } else if (event.type === "session.deleted") {
-            endApprovals("session deleted", event.data.sessionID)
             void onSessionDeleted(event.data.sessionID).catch(error => console.error("Takt session deleted", error))
           }
         }
       })().catch(error => { failed = true; console.error("Takt event stream disconnected", error) }).finally(() => {
-        eventsRunning = false; confirmations = undefined
+        eventsRunning = false
         stopInactivity()
         hostWaits.abort(); hostWaits = new AbortController()
-        endApprovals("confirmation event stream ended")
         // The plugin's own disposal is closure, a stream error a disconnection,
         // and a stream that just ended EOF: three distinct observations (PR-OBS-BUS-6).
         let cause: "closed" | "disconnected" | "eof" = "eof"
@@ -1776,8 +1730,7 @@ export default Plugin.define({
               const { revision, delta_hash: hash } = error.response
               if (typeof revision !== "number" || typeof hash !== "string") throw new Error(`${error.message}; the refusal omitted the staged state it refused`, { cause: error })
               // The core's refusal lists every failing finding; the user sees them.
-              await confirmWithUser("vfs_consolidate_failing", args.author_key, { author_key: args.author_key, findings: error.message }, c,
-                renderPrompt("refusal.vfs.consolidate_failing_fallback", { author_key: args.author_key }))
+              await confirmWithUser("vfs_consolidate_failing", args.author_key, { author_key: args.author_key, findings: error.message }, c)
               // The acceptance covers exactly the staged state the refusal named.
               await consolidate({ accept_failing: true, accepted_revision: revision, accepted_hash: hash })
             }
@@ -1905,6 +1858,6 @@ export default Plugin.define({
     // The renewal never keeps the host process alive on its own.
     leaseTimer.unref?.()
     void renewLease().catch(error => console.error("Takt lease renewal", error))
-    return () => { clearInterval(leaseTimer); stopInactivity(); disposed = true; endApprovals("VFS plugin stopped"); abort.abort() }
+    return () => { clearInterval(leaseTimer); stopInactivity(); disposed = true; abort.abort() }
   },
 })

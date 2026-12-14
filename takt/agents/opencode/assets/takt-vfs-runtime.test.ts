@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test"
+import { beforeEach, describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname } from "node:path"
@@ -63,6 +63,17 @@ type Options = {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+// CONFIRM is the unrendered prefix of every consent the plugin asserts.
+const CONFIRM = "__TAKT_CONFIRMATION_PREFIX__"
+// assertPermission answers each consent the plugin asserts; without a user, none is granted.
+const noUser = async () => { throw new Error("no user to ask") }
+let assertPermission: (request: Record<string, unknown>) => Promise<void> = noUser
+beforeEach(() => { assertPermission = noUser })
+// answering records each consent in asked and grants it while the answer is allow.
+const answering = (asked: Array<Record<string, unknown>>, answer: () => "allow" | "deny") => async (request: Record<string, unknown>) => {
+  asked.push(request)
+  if (answer() === "deny") throw new Error(`Permission denied: ${String(request.action)}`)
+}
 // until reports whether ready held before the attempts ran out.
 const until = async (ready: () => boolean, attempts = SETTLE_ATTEMPTS): Promise<boolean> => {
   if (ready()) return true
@@ -211,7 +222,7 @@ async function startVfs(options: Options = {}) {
         if (agentID === BROKEN_AGENT) throw new Error("agent lookup failed")
         return { data: { id: agentID, permissions: options.permissions?.[agentID] ?? [], ...(options.models?.[agentID] ? { model: options.models[agentID] } : {}) } }
       } },
-      permission: { hook: register(permissionHooks) },
+      permission: { hook: register(permissionHooks), assert: (request: Record<string, unknown>) => assertPermission(request) },
       shell: { hook: register(shellHooks) },
       tool: {
         hook: register(toolHooks),
@@ -1061,11 +1072,7 @@ describe("seat restoration", () => {
   let asked: Array<Record<string, unknown>> = []
   beforeEach(() => {
     asked = []
-    mock.module("@opencode/client/service", () => ({ Service: { discover: async () => ({ url: "http://service.invalid" }), headers: () => ({}) } }))
-    mock.module("@opencode/client", () => ({ OpenCode: { make: () => ({ permission: { create: async (r: Record<string, unknown>) => {
-      asked.push(r)
-      return { id: r.id, effect: "allow" }
-    } } }) } }))
+    assertPermission = answering(asked, () => "allow")
   })
   const launch = (input: Record<string, unknown>) => ({ tool: "subagent", sessionID: "root", id: "call-s", agent: ORCHESTRATOR, messageID: "m", input })
   const models = { [RESULT_AGENT]: { providerID: "p", id: "a" } }
@@ -1121,7 +1128,7 @@ describe("seat restoration", () => {
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-s", result_ids: [] }, orchestrator)
       await vfs.fire(vfs.tool, "execute.before", launch({ description: "unit-s", agent: RESULT_AGENT, model: "p/b", seat_reason: "the instance timed out twice" }))
       expect(asked).toHaveLength(1)
-      expect(asked[0]).toMatchObject({ action: "seat_restore", resources: [RESULT_AGENT], metadata: { model: "p/b", reason: "the instance timed out twice" } })
+      expect(asked[0]).toMatchObject({ action: `${CONFIRM}seat_restore`, resources: [RESULT_AGENT], metadata: { model: "p/b", reason: "the instance timed out twice" } })
       const prepared = vfs.requests("dispatch", "prepare")
       expect(prepared).toHaveLength(2)
       expect(prepared[1]).toMatchObject({ model: "p/b", previous_model: "p/a", seat_reason: "the instance timed out twice", user_confirmed: true })
@@ -1143,11 +1150,7 @@ describe("interlocutor switch", () => {
   beforeEach(() => {
     asked = []
     answer = "allow"
-    mock.module("@opencode/client/service", () => ({ Service: { discover: async () => ({ url: "http://service.invalid" }), headers: () => ({}) } }))
-    mock.module("@opencode/client", () => ({ OpenCode: { make: () => ({ permission: { create: async (r: Record<string, unknown>) => {
-      asked.push(r)
-      return { id: r.id, effect: answer }
-    } } }) } }))
+    assertPermission = answering(asked, () => answer)
   })
   const envelope = { result: "Standard", additional_context: "done", extra_artifacts: [], memory: [3] }
   const aborted = { ...envelope, result: "Aborted", additional_context: "ended" }
@@ -1263,15 +1266,15 @@ describe("interlocutor switch", () => {
     const caller = { ...orchestrator, messageID: "message", id: "tool-call" }
     try {
       answer = "deny"
-      await expect(vfs.run("dispatch_switch", request, caller)).rejects.toThrow("Permission denied: interlocutor_switch")
-      expect(asked[0]).toMatchObject({ sessionID: "root", action: "interlocutor_switch", resources: ["dev"], metadata: { objective: "Ship it" } })
+      await expect(vfs.run("dispatch_switch", request, caller)).rejects.toThrow(`Permission denied: ${CONFIRM}interlocutor_switch`)
+      expect(asked[0]).toMatchObject({ sessionID: "root", action: `${CONFIRM}interlocutor_switch`, resources: ["dev"], metadata: { objective: "Ship it" } })
       expect(vfs.log.created).toEqual([])
       expect(vfs.requests("dispatch", "switch")).toEqual([])
       answer = "allow"
       await vfs.run("dispatch_switch", request, caller)
       answer = "deny"
       const holder = { sessionID: "child", agent: "dev", messageID: "m", id: "t" }
-      await expect(vfs.run("dispatch_handoff", { result: "Standard", additional_context: "done", extra_artifacts: [], result_ids: [3] }, holder)).rejects.toThrow("Permission denied: interlocutor_handoff")
+      await expect(vfs.run("dispatch_handoff", { result: "Standard", additional_context: "done", extra_artifacts: [], result_ids: [3] }, holder)).rejects.toThrow(`Permission denied: ${CONFIRM}interlocutor_handoff`)
       expect(vfs.requests("dispatch", "handoff")).toEqual([])
       expect(vfs.log.interrupts).toEqual([])
     } finally { await vfs.stop() }
@@ -1405,21 +1408,15 @@ describe("claims and consolidation", () => {
 
   test("a limit exception is recorded only once the user accepts it", async () => {
     const created: Array<Record<string, unknown>> = []
-    mock.module("@opencode/client/service", () => ({ Service: { discover: async () => ({ url: "http://service.invalid" }), headers: () => ({}) } }))
-    mock.module("@opencode/client", () => ({
-      OpenCode: { make: () => ({ permission: { create: async (request: Record<string, unknown>) => {
-        created.push(request)
-        return { effect: created.length === 1 ? "allow" : "deny", id: request.id }
-      } } }) },
-    }))
+    assertPermission = answering(created, () => created.length === 1 ? "allow" : "deny")
     const vfs = await startVfs({ sessions: unitSessions })
     const caller = { ...orchestrator, messageID: "message", id: "tool-call" }
     const exception = { bound: "budget/unplanned-units", allowance: 1, evidence: "four units are pending" }
     try {
       await vfs.run("dispatch_exception", exception, caller)
-      expect(created[0]).toMatchObject({ sessionID: "root", action: "dispatch_exception", metadata: { bound: "budget/unplanned-units", allowance: "1", evidence: "four units are pending" } })
+      expect(created[0]).toMatchObject({ sessionID: "root", action: `${CONFIRM}dispatch_exception`, metadata: { bound: "budget/unplanned-units", allowance: "1", evidence: "four units are pending" } })
       expect(vfs.requests("dispatch", "exception")).toEqual([expect.objectContaining({ action: "exception", bound: "budget/unplanned-units", allowance: 1 })])
-      await expect(vfs.run("dispatch_exception", exception, caller)).rejects.toThrow("Permission denied: dispatch_exception")
+      await expect(vfs.run("dispatch_exception", exception, caller)).rejects.toThrow(`Permission denied: ${CONFIRM}dispatch_exception`)
       expect(vfs.requests("dispatch", "exception")).toHaveLength(1)
       await expect(vfs.run("dispatch_exception", exception, { sessionID: "dispatch", agent: ORCHESTRATOR })).rejects.toThrow("dispatch_exception belongs to the root orchestrator")
     } finally { await vfs.stop() }
@@ -1733,15 +1730,9 @@ describe("claims and consolidation", () => {
   describe("consolidating over a failing verdict", () => {
     const failing = "vfs: a current verification verdict failed; consolidating needs the user's explicit acceptance: gate-a: misses the edge case"
     const caller = { ...orchestrator, messageID: "message", id: "tool-call" }
-    const withService = (effects: Array<"allow" | "deny" | "ask">) => {
+    const withUser = (answer: "allow" | "deny") => {
       const created: Array<Record<string, unknown>> = []
-      mock.module("@opencode/client/service", () => ({ Service: { discover: async () => ({ url: "http://service.invalid" }), headers: () => ({}) } }))
-      mock.module("@opencode/client", () => ({
-        OpenCode: { make: () => ({ permission: { create: async (request: Record<string, unknown>) => {
-          created.push(request)
-          return { effect: effects.shift() ?? "allow", id: request.id }
-        } } }) },
-      }))
+      assertPermission = answering(created, () => answer)
       return created
     }
     const start = (refuse: boolean) => startVfs({
@@ -1752,16 +1743,13 @@ describe("claims and consolidation", () => {
     })
 
     test("the user's acceptance consolidates with it; the model never supplies it", async () => {
-      const created = withService(["ask"])
+      const created = withUser("allow")
       const vfs = await start(true)
       try {
         await vfs.run("vfs_bind", { scope: ["src/a.go"] })
         const done = vfs.run("vfs_consolidate", { author_key: "author-1", checkpoint: "cp", accept_failing: true }, caller)
-        await until(() => created.length === 1)
-        await sleep(1)
-        expect(created[0]).toMatchObject({ sessionID: "root", action: "vfs_consolidate_failing", metadata: { findings: failing } })
-        vfs.publish({ id: "evt-reply", created: 1, type: "permission.replied", data: { requestID: String(created[0].id), reply: "once" } } as OpenCodeEvent)
         expect((await done).content).toBe("Consolidated to workspace")
+        expect(created).toEqual([expect.objectContaining({ sessionID: "root", action: `${CONFIRM}vfs_consolidate_failing`, metadata: expect.objectContaining({ findings: failing }) })])
         // The acceptance echoes the staged state the refusal named.
         expect(vfs.requests("vfs", "consolidate")).toEqual([
           expect.not.objectContaining({ accept_failing: expect.anything() }),
@@ -1771,18 +1759,18 @@ describe("claims and consolidation", () => {
     })
 
     test("a refusal keeps the work staged", async () => {
-      const created = withService(["deny"])
+      const created = withUser("deny")
       const vfs = await start(true)
       try {
         await vfs.run("vfs_bind", { scope: ["src/a.go"] })
-        await expect(vfs.run("vfs_consolidate", { author_key: "author-1" }, caller)).rejects.toThrow("Permission denied: vfs_consolidate_failing")
+        await expect(vfs.run("vfs_consolidate", { author_key: "author-1" }, caller)).rejects.toThrow(`Permission denied: ${CONFIRM}vfs_consolidate_failing`)
         expect(created).toHaveLength(1)
         expect(vfs.requests("vfs", "consolidate")).toHaveLength(1)
       } finally { await vfs.stop() }
     })
 
     test("without a failing verdict nobody is asked", async () => {
-      const created = withService([])
+      const created = withUser("allow")
       const vfs = await start(false)
       try {
         await vfs.run("vfs_bind", { scope: ["src/a.go"] })
@@ -2256,24 +2244,7 @@ describe("delegated VFS context", () => {
   })
 })
 
-describe("permission responses are outside telemetry's critical path",()=>{
-  test("a usage lookup failure cannot kill the approval consumer",async()=>{
-    let created:Record<string,unknown>|undefined
-    mock.module("@opencode/client/service",()=>({Service:{discover:async()=>({url:"http://fixture"}),headers:()=>({})}}))
-    mock.module("@opencode/client",()=>({OpenCode:{make:()=>({permission:{create:async(r:Record<string,unknown>)=>{created=r;return {id:r.id,effect:"ask"}}}})}}))
-    const failing="a current verification verdict failed"
-    const vfs=await startVfs({respond:call=>call.kind==="dispatch"&&call.command==="resolve"&&call.request.child==="usage-only"
-      ? {code:1,err:"telemetry execution lookup failed"}
-      : call.command==="consolidate" && !call.request.accept_failing ? json({ok:false,error:failing,revision:1,delta_hash:"h1"}):undefined})
-    try {
-      vfs.publish({id:"bad-usage",created:1,type:"session.usage.updated",data:{sessionID:"usage-only",cost:1,tokens:{input:1,output:1,reasoning:0,cache:{read:0,write:0}}}} as OpenCodeEvent)
-      const result=vfs.run("vfs_consolidate",{author_key:"author"},{...orchestrator,id:"approve",messageID:"m"} as Ctx)
-      await until(()=>created!==undefined)
-      vfs.publish({id:"reply",created:1,type:"permission.replied",data:{requestID:String(created!.id),reply:"once"}} as OpenCodeEvent)
-      expect((await result).content).toBe("Consolidated to workspace")
-      expect(vfs.errors.some(e=>e[0]==="Takt usage context unavailable")).toBe(true)
-    } finally {await vfs.stop()}
-  })
+describe("orchestrator questions",()=>{
   test("an orchestrator question has no delegation correlation to resolve",async()=>{
     const vfs=await startVfs({respond:call=>call.kind==="dispatch"&&call.command==="resolve"?{code:1,err:"queries unavailable"}:undefined})
     try {

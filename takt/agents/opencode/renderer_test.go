@@ -14,6 +14,29 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
+// pluginConfirmationPrefix is the consent action prefix both rendered plugins
+// assert, which must agree.
+func pluginConfirmationPrefix(t *testing.T) string {
+	t.Helper()
+	declared := regexp.MustCompile(`const CONFIRMATION_PREFIX = ("[^"]+")`)
+	var prefixes []string
+	for _, artifact := range []opencode.Artifact{opencode.TaktMemoryPluginArtifact("takt-ai"), opencode.TaktVFSPluginArtifact("takt-ai", true)} {
+		match := declared.FindSubmatch(artifact.Content)
+		if match == nil {
+			t.Fatalf("%s declares no rendered confirmation prefix", artifact.Path)
+		}
+		var prefix string
+		if err := json.Unmarshal(match[1], &prefix); err != nil {
+			t.Fatal(err)
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	if prefixes[0] != prefixes[1] || prefixes[0] == "" {
+		t.Fatalf("confirmation prefixes = %q, want one shared prefix", prefixes)
+	}
+	return prefixes[0]
+}
+
 func vfsCaps(capabilities ...model.VFSCapability) []model.VFSCapability {
 	return append([]model.VFSCapability{}, capabilities...)
 }
@@ -71,6 +94,7 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := decodeConfig(t, artifact.Content)
+	confirmation := pluginConfirmationPrefix(t)
 	for _, spec := range specs {
 		t.Run(spec.ID, func(t *testing.T) {
 			rules := config.Agents[spec.ID].Permissions
@@ -85,6 +109,11 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 			}
 			if got := effectOf(rules, "interrupt", "*"); got != interrupt {
 				t.Errorf("interrupt = %q, want %q", got, interrupt)
+			}
+			// Every consent a plugin asks for reaches the user, whatever the
+			// agent's broader rules allow.
+			if want := (rule{Action: confirmation + "*", Resource: "*", Effect: "ask"}); rules[len(rules)-1] != want {
+				t.Errorf("last rule = %+v, want %+v", rules[len(rules)-1], want)
 			}
 			for _, tool := range []string{"dispatch_switch"} {
 				want := "deny"

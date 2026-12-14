@@ -187,15 +187,6 @@ entries:
       - skills/takt-vfs-verification/SKILL.md
     text: "vfs_bind only binds implementation scope; verifier access is automatic"
 
-  - id: refusal.vfs.consolidate_failing_fallback
-    surface: refusal_guidance
-    owner: plugin/takt-vfs
-    audience: [orchestrator]
-    correlates_with:
-      - skills/takt-verification-consolidation/SKILL.md
-    vars: [author_key]
-    text: "correct the work instead: claim_assign with author_key {{author_key}}, delegate the correction of each finding, then delegate Verify again"
-
   - id: refusal.vfs.consolidate_base_changed
     surface: refusal_guidance
     owner: plugin/takt-vfs

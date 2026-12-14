@@ -80,7 +80,7 @@ await plugin.setup({
       interrupted.push(sessionID)
     },
   },
-  permission: { hook: async (name, callback) => { permissionHooks[name] ??= []; permissionHooks[name].push(callback); return { dispose() {} } } },
+  permission: { hook: async (name, callback) => { permissionHooks[name] ??= []; permissionHooks[name].push(callback); return { dispose() {} } }, assert:r=>globalThis.assertPermission?globalThis.assertPermission(r):Promise.reject(new Error('no user to ask')) },
   agent: { get: async () => ({ data: { permissions: [] } }) },
   shell: { hook: async () => () => {} },
   tool: {
@@ -273,7 +273,7 @@ const contextOf = async (agent) => {
 assert.deepEqual(await contextOf("takt"), [])
 
 // From here the user accepts every transition the harness asks about.
-globalThis.createPermission = async (r) => ({ id: r.id, effect: "allow" })
+globalThis.assertPermission = async () => {}
 
 // A switch registers with Go, carrying the created child session id, before
 // the child is ever prompted; a registration failure stops that
