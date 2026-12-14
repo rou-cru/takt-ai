@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
@@ -467,6 +468,63 @@ func TestRestoreRefusesToDiscardWhatTheUserAddedToAConfig(t *testing.T) {
 		t.Fatalf("Restore() = %+v, %v; want the config reported, not replaced", result, err)
 	}
 	assertForeignServerKept(t, readConfig(t, root))
+}
+
+func TestUninstallAndRestorePutBackABackupThatIsNoJSONObject(t *testing.T) {
+	for name, existing := range map[string]string{"empty": "", "malformed": `{"theme":`, "an array": `[]`} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(filepath.FromSlash(opencode.ConfigPath()))
+			uninstalled := t.TempDir()
+			installPreExisting(t, uninstalled, existing)
+			result, err := setup.UninstallContext(context.Background(), uninstalled, setup.TargetOpenCode)
+			if err != nil || !slices.Equal(result.Restored, []string{opencode.ConfigPath()}) {
+				t.Fatalf("UninstallContext() = %+v, %v; want the config restored", result, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(uninstalled, path)); err != nil || string(got) != existing {
+				t.Fatalf("config after uninstall = %q, %v; want the original bytes", got, err)
+			}
+
+			restored := t.TempDir()
+			installPreExisting(t, restored, existing)
+			manifest, err := setup.LoadOwnershipManifest(restored)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result, err := setup.Restore(restored, manifest); err != nil || len(result.Conflicts) != 0 {
+				t.Fatalf("Restore() = %+v, %v; want the backup restored", result, err)
+			}
+			if got, err := os.ReadFile(filepath.Join(restored, path)); err != nil || string(got) != existing {
+				t.Fatalf("config after restore = %q, %v; want the original bytes", got, err)
+			}
+		})
+	}
+}
+
+func TestUninstallKeepsWhatTheUserAddedOverABackupThatIsNoJSONObject(t *testing.T) {
+	root := t.TempDir()
+	installPreExisting(t, root, `[]`)
+	addForeignServer(t, root)
+	if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"mcp": map[string]any{"servers": map[string]any{"mine": map[string]any{"type": "local"}}}}
+	if got := readConfig(t, root); !reflect.DeepEqual(got, want) {
+		t.Fatalf("config = %v, want only the user's addition left", got)
+	}
+}
+
+func TestPlannedChangesRefusesAConfigItCannotRead(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, filepath.FromSlash(opencode.ConfigPath()))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"note":"`+strings.Repeat("x", 16<<20)+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := setup.PlannedChanges(root, configPlan(configV1), false); err == nil {
+		t.Fatal("PlannedChanges() listed a config the deployment refuses, want an error")
+	}
 }
 
 // twoConfigPlan plans two pre-existing JSON configs.

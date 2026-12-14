@@ -268,9 +268,8 @@ func PlannedChanges(rootDir string, plans []TargetPlan, syncing bool) (add, modi
 			add = append(add, artifact.Path)
 			continue
 		case err != nil:
-			// Not a file Takt can compare: the deployment replaces or refuses it.
-			modify = append(modify, artifact.Path)
-			continue
+			// The deployment refuses what it cannot read, so the preview does too.
+			return nil, nil, nil, fmt.Errorf("inspect %q: %w", artifact.Path, err)
 		}
 		entry := manifest.Entries[artifact.Path]
 		planned, err := plannedConfig(rootDir, artifact, entry, wins)
@@ -330,16 +329,22 @@ func releaseConfigFields(root, destination string, entry OwnershipEntry) (releas
 	if err != nil {
 		return releasedConfig{}, err
 	}
+	// Content before the takeover that is no JSON object held no field of
+	// Takt's to give back.
+	var priorFields []byte
+	if isJSONObject(prior) {
+		priorFields = prior
+	}
 	released := live
 	for _, writer := range slices.Sorted(maps.Keys(entry.Applied)) {
 		if writer == DeployWriter {
 			continue
 		}
-		if released, err = filemerge.ReleaseEntry(released, entry.Applied[writer], prior, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, writer); err != nil {
+		if released, err = filemerge.ReleaseEntry(released, entry.Applied[writer], priorFields, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, writer); err != nil {
 			return releasedConfig{}, fmt.Errorf("release the %s server from %q: %w", writer, entry.Path, err)
 		}
 	}
-	previous, err := filemerge.ProjectFields(prior, entry.Applied[DeployWriter])
+	previous, err := filemerge.ProjectFields(priorFields, entry.Applied[DeployWriter])
 	if err != nil {
 		return releasedConfig{}, fmt.Errorf("read the backup of %q: %w", entry.Path, err)
 	}
@@ -350,15 +355,18 @@ func releaseConfigFields(root, destination string, entry OwnershipEntry) (releas
 	if err != nil {
 		return releasedConfig{}, err
 	}
-	if prior != nil && sameJSON(remaining, prior) {
-		// Byte-for-byte, comments and formatting included.
+	if prior != nil && sameJSON(remaining, priorFields) {
+		// Nothing but the content before Takt remains, so its bytes come
+		// back: comments and formatting included, or content that was no
+		// JSON object at all.
 		return releasedConfig{live: live, content: prior, restored: true}, nil
 	}
 	return releasedConfig{live: live, content: released, emptied: len(remaining) == 0 && !entry.PreExisting}, nil
 }
 
 // priorContent reads the backup of a pre-existing file's content before the
-// takeover, or nil when Takt created the file or the backup is gone.
+// takeover, verified against its recorded digest, or nil when Takt created
+// the file or the backup is gone or no longer what was taken over.
 func priorContent(root string, entry OwnershipEntry) ([]byte, error) {
 	if !entry.PreExisting || entry.BackupPath == "" {
 		return nil, nil
@@ -374,13 +382,14 @@ func priorContent(root string, entry OwnershipEntry) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the backup of %q: %w", entry.Path, err)
 	}
-	if hashOf(content) != entry.PriorSHA256 || !isJSONObject(content) {
+	if hashOf(content) != entry.PriorSHA256 {
 		return nil, nil
 	}
 	return content, nil
 }
 
-// sameJSON reports whether content holds the same JSON object as object.
+// sameJSON reports whether content holds the same JSON object as object;
+// empty content holds an empty one.
 func sameJSON(object map[string]any, content []byte) bool {
 	other, err := filemerge.ParseJSONObject(content)
 	return err == nil && reflect.DeepEqual(object, other)
