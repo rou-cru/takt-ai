@@ -11,6 +11,7 @@ Package filemerge merges Takt\-managed content into user\-owned JSON, TOML, and 
 ## Index
 
 - [Constants](<#constants>)
+- [func FieldPointer\(keys ...string\) string](<#FieldPointer>)
 - [func InjectMCPServer\(path, name string, command \[\]string\) \(model.InjectionResult, error\)](<#InjectMCPServer>)
 - [func MergeJSONObjects\(baseJSON, overlayJSON \[\]byte\) \(\[\]byte, error\)](<#MergeJSONObjects>)
 - [func NormalizeJSON\(raw \[\]byte\) \[\]byte](<#NormalizeJSON>)
@@ -20,6 +21,8 @@ Package filemerge merges Takt\-managed content into user\-owned JSON, TOML, and 
 - [func RemoveMCPServer\(path, name string\) \(model.InjectionResult, error\)](<#RemoveMCPServer>)
 - [func StageTempFile\(dir, pattern string, content \[\]byte, perm fs.FileMode\) \(\_ string, err error\)](<#StageTempFile>)
 - [func SyncDir\(dir string\) error](<#SyncDir>)
+- [type FieldConflict](<#FieldConflict>)
+  - [func ApplyFields\(live, last, next \[\]byte, taktWins func\(path string\) bool\) \(\[\]byte, \[\]FieldConflict, error\)](<#ApplyFields>)
 - [type InvalidJSONError](<#InvalidJSONError>)
   - [func \(e \*InvalidJSONError\) Error\(\) string](<#InvalidJSONError.Error>)
 - [type WriteResult](<#WriteResult>)
@@ -48,6 +51,15 @@ const (
 ```go
 const ReplaceSentinel = "__replace__"
 ```
+
+<a name="FieldPointer"></a>
+## func FieldPointer
+
+```go
+func FieldPointer(keys ...string) string
+```
+
+FieldPointer returns the JSON Pointer of the field at keys, the form FieldConflict.Path and the taktWins argument of ApplyFields use.
 
 <a name="InjectMCPServer"></a>
 ## func InjectMCPServer
@@ -129,6 +141,38 @@ func SyncDir(dir string) error
 ```
 
 SyncDir flushes a directory entry to disk, tolerating filesystems that reject directory synchronization \(EINVAL\).
+
+<a name="FieldConflict"></a>
+## type FieldConflict
+
+FieldConflict is a field Takt owns whose value on disk is no longer the one Takt wrote.
+
+```go
+type FieldConflict struct {
+    // Path is the field's JSON Pointer.
+    Path string `json:"path"`
+    // Live is the value on disk, nil when the field was removed.
+    Live any `json:"live"`
+    // Next is the value Takt writes now.
+    Next any `json:"next"`
+    // Changed reports that Takt writes a different value than before, so the
+    // operation itself changes the field.
+    Changed bool `json:"changed"`
+}
+```
+
+<a name="ApplyFields"></a>
+### func ApplyFields
+
+```go
+func ApplyFields(live, last, next []byte, taktWins func(path string) bool) ([]byte, []FieldConflict, error)
+```
+
+ApplyFields writes next, the fields Takt writes now, onto live, the JSON object on disk, against last, the fields Takt wrote before \(empty when Takt adopts the file\). Only paths in last or next are read or written, so content Takt never wrote is never compared or touched.
+
+A leaf \(a scalar, an array, or an empty object\) Takt never wrote, or still holding Takt's value, takes next; one Takt stopped writing is removed while it still holds Takt's value. A leaf the user changed is a conflict: it takes next only where taktWins reports so \(nil keeps every user change\). Arrays under arrayUnionKeys are registries the user extends, so Takt adds and removes only its own entries there.
+
+Conflicts are sorted by path. When nothing changes, live is returned byte\-for\-byte, so comments and formatting survive a no\-op.
 
 <a name="InvalidJSONError"></a>
 ## type InvalidJSONError
