@@ -13,21 +13,22 @@ Package filemerge merges Takt\-managed content into user\-owned JSON, TOML, and 
 - [Constants](<#constants>)
 - [func FieldPointer\(keys ...string\) string](<#FieldPointer>)
 - [func InjectMCPServer\(path, name string, command \[\]string\) \(model.InjectionResult, error\)](<#InjectMCPServer>)
-- [func MergeJSONObjects\(baseJSON, overlayJSON \[\]byte\) \(\[\]byte, error\)](<#MergeJSONObjects>)
 - [func NormalizeJSON\(raw \[\]byte\) \[\]byte](<#NormalizeJSON>)
 - [func ParseJSONObject\(raw \[\]byte\) \(map\[string\]any, error\)](<#ParseJSONObject>)
+- [func ProjectFields\(source \[\]byte, shapes ...\[\]byte\) \(\[\]byte, error\)](<#ProjectFields>)
 - [func ReadRegularFile\(path string\) \(\[\]byte, error\)](<#ReadRegularFile>)
+- [func ReleaseEntry\(live, last, prior \[\]byte, keys ...string\) \(\[\]byte, error\)](<#ReleaseEntry>)
 - [func RemoveJSONKey\(path string, key string, parents ...string\) \(bool, error\)](<#RemoveJSONKey>)
 - [func RemoveMCPServer\(path, name string\) \(model.InjectionResult, error\)](<#RemoveMCPServer>)
 - [func StageTempFile\(dir, pattern string, content \[\]byte, perm fs.FileMode\) \(\_ string, err error\)](<#StageTempFile>)
 - [func SyncDir\(dir string\) error](<#SyncDir>)
 - [type FieldConflict](<#FieldConflict>)
-  - [func ApplyFields\(live, last, next \[\]byte, taktWins func\(path string\) bool\) \(\[\]byte, \[\]FieldConflict, error\)](<#ApplyFields>)
+  - [func ApplyFields\(live, last, next \[\]byte, taktWins TaktWins\) \(\[\]byte, \[\]FieldConflict, error\)](<#ApplyFields>)
 - [type InvalidJSONError](<#InvalidJSONError>)
   - [func \(e \*InvalidJSONError\) Error\(\) string](<#InvalidJSONError.Error>)
+- [type TaktWins](<#TaktWins>)
 - [type WriteResult](<#WriteResult>)
   - [func EditFileAtomic\(path string, content \[\]byte\) \(WriteResult, error\)](<#EditFileAtomic>)
-  - [func MergeJSONFile\(path string, overlay \[\]byte\) \(WriteResult, error\)](<#MergeJSONFile>)
   - [func WriteFileAtomic\(path string, content \[\]byte, perm fs.FileMode\) \(WriteResult, error\)](<#WriteFileAtomic>)
 
 
@@ -46,12 +47,6 @@ const (
 )
 ```
 
-<a name="ReplaceSentinel"></a>ReplaceSentinel marks an overlay value for atomic replacement instead of deep merge: the sentinel's value is used verbatim.
-
-```go
-const ReplaceSentinel = "__replace__"
-```
-
 <a name="FieldPointer"></a>
 ## func FieldPointer
 
@@ -68,16 +63,7 @@ FieldPointer returns the JSON Pointer of the field at keys, the form FieldConfli
 func InjectMCPServer(path, name string, command []string) (model.InjectionResult, error)
 ```
 
-InjectMCPServer registers a local stdio MCP server under name in the OpenCode config at path, with command as an array because OpenCode rejects the separate "args" shape. ReplaceSentinel converges a server from an older shape instead of accumulating both, and other user keys stay untouched.
-
-<a name="MergeJSONObjects"></a>
-## func MergeJSONObjects
-
-```go
-func MergeJSONObjects(baseJSON, overlayJSON []byte) ([]byte, error)
-```
-
-MergeJSONObjects deep\-merges overlayJSON into baseJSON, overlay keys winning. Empty input reads as an empty object and JSONC comments and trailing commas are accepted. Anything that is not a JSON object is rejected with an \*InvalidJSONError, never coerced to empty, so unreadable user content can never pass for content safe to replace.
+InjectMCPServer registers a local stdio MCP server under name in the OpenCode config at path, with command as an array because OpenCode rejects the separate "args" shape. Only Takt's fields of the entry are written: keys the user added to it, and the rest of the file, stay untouched.
 
 <a name="NormalizeJSON"></a>
 ## func NormalizeJSON
@@ -95,7 +81,16 @@ NormalizeJSON blanks comments and trailing commas with spaces, keeping line brea
 func ParseJSONObject(raw []byte) (map[string]any, error)
 ```
 
-ParseJSONObject reads raw as a JSON object under MergeJSONObjects' rules, returning an \*InvalidJSONError when it is not one; unreadable input is refused rather than read as empty, so no caller mistakes broken content for replaceable content.
+ParseJSONObject reads raw as a JSON object: empty input reads as an empty object and JSONC comments and trailing commas are accepted. It returns an \*InvalidJSONError when it is not one; unreadable input is refused rather than read as empty, so no caller mistakes broken content for replaceable content.
+
+<a name="ProjectFields"></a>
+## func ProjectFields
+
+```go
+func ProjectFields(source []byte, shapes ...[]byte) ([]byte, error)
+```
+
+ProjectFields returns the fields of source at the paths any of shapes holds, with the leaves ApplyFields compares: under a registry key, only the entries the shape lists too. It recovers the values a set of fields had in another version of the file.
 
 <a name="ReadRegularFile"></a>
 ## func ReadRegularFile
@@ -104,7 +99,16 @@ ParseJSONObject reads raw as a JSON object under MergeJSONObjects' rules, return
 func ReadRegularFile(path string) ([]byte, error)
 ```
 
-ReadRegularFile reads path without following a symlink at path itself, bounded to the atomic\-write size; ancestors are the caller's to confine.
+ReadRegularFile reads path only when it is a regular file, never through a symlink at path itself, bounded to the atomic\-write size; ancestors are the caller's to confine.
+
+<a name="ReleaseEntry"></a>
+## func ReleaseEntry
+
+```go
+func ReleaseEntry(live, last, prior []byte, keys ...string) ([]byte, error)
+```
+
+ReleaseEntry removes the object at keys that Takt registered in live and the user may extend, as one unit: a fragment of it is no valid entry \(an MCP server needs its type\). While every field last holds there still has Takt's value, the object goes, or becomes prior's object at keys when prior holds one; parents left empty go too unless prior holds them. A field the user changed keeps the object as it is. Nothing to release returns live byte\-for\-byte.
 
 <a name="RemoveJSONKey"></a>
 ## func RemoveJSONKey
@@ -153,7 +157,7 @@ type FieldConflict struct {
     Path string `json:"path"`
     // Live is the value on disk, nil when the field was removed.
     Live any `json:"live"`
-    // Next is the value Takt writes now.
+    // Next is the value Takt writes now, nil when Takt stops writing the field.
     Next any `json:"next"`
     // Changed reports that Takt writes a different value than before, so the
     // operation itself changes the field.
@@ -165,12 +169,12 @@ type FieldConflict struct {
 ### func ApplyFields
 
 ```go
-func ApplyFields(live, last, next []byte, taktWins func(path string) bool) ([]byte, []FieldConflict, error)
+func ApplyFields(live, last, next []byte, taktWins TaktWins) ([]byte, []FieldConflict, error)
 ```
 
 ApplyFields writes next, the fields Takt writes now, onto live, the JSON object on disk, against last, the fields Takt wrote before \(empty when Takt adopts the file\). Only paths in last or next are read or written, so content Takt never wrote is never compared or touched.
 
-A leaf \(a scalar, an array, or an empty object\) Takt never wrote, or still holding Takt's value, takes next; one Takt stopped writing is removed while it still holds Takt's value. A leaf the user changed is a conflict: it takes next only where taktWins reports so \(nil keeps every user change\). Arrays under arrayUnionKeys are registries the user extends, so Takt adds and removes only its own entries there.
+A leaf \(a scalar, an array, or an empty object\) Takt never wrote, or still holding Takt's value, takes next; one Takt stopped writing is removed while it still holds Takt's value. A leaf the user changed is a conflict, a removal included: Takt's side wins only where taktWins reports so \(nil keeps every user change\). Arrays under arrayUnionKeys are registries the user extends, so Takt adds and removes only its own entries there.
 
 Conflicts are sorted by path. When nothing changes, live is returned byte\-for\-byte, so comments and formatting survive a no\-op.
 
@@ -199,6 +203,15 @@ func (e *InvalidJSONError) Error() string
 
 Error reports the position and reason of the failure.
 
+<a name="TaktWins"></a>
+## type TaktWins
+
+TaktWins decides a field conflict: true writes Takt's value \(or removes the field Takt stopped writing\), false keeps the user's.
+
+```go
+type TaktWins func(FieldConflict) bool
+```
+
 <a name="WriteResult"></a>
 ## type WriteResult
 
@@ -218,15 +231,6 @@ func EditFileAtomic(path string, content []byte) (WriteResult, error)
 ```
 
 EditFileAtomic replaces a user\-owned file's content atomically, keeping the permission bits it already has: a file the user made owner\-only, which may hold credentials, never becomes readable to others. A new file gets DefaultFileMode.
-
-<a name="MergeJSONFile"></a>
-### func MergeJSONFile
-
-```go
-func MergeJSONFile(path string, overlay []byte) (WriteResult, error)
-```
-
-MergeJSONFile merges overlay into the JSON file at path atomically, treating a missing file as an empty base, so a failed write never leaves a half\-merged config.
 
 <a name="WriteFileAtomic"></a>
 ### func WriteFileAtomic

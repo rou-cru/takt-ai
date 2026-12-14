@@ -21,7 +21,7 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
 - [func IsCurrentVersion\(installed string\) bool](<#IsCurrentVersion>)
 - [func IsInstalled\(rootDir string\) bool](<#IsInstalled>)
 - [func LoadDeployedModels\(rootDir string\) \(map\[string\]model.ModelAssignment, error\)](<#LoadDeployedModels>)
-- [func PlannedChanges\(rootDir string, plans \[\]TargetPlan\) \(add, modify \[\]string, err error\)](<#PlannedChanges>)
+- [func PlannedChanges\(rootDir string, plans \[\]TargetPlan, syncing bool\) \(add, modify, keptModify \[\]string, err error\)](<#PlannedChanges>)
 - [func RecordInstallation\(rootDir string, request PlanRequest\) error](<#RecordInstallation>)
 - [func RecordRiskAcceptances\(rootDir string, accepted \[\]RiskAcceptance\) error](<#RecordRiskAcceptances>)
 - [func RejectKeptIncompatible\(rootDir string, plans \[\]TargetPlan, syncing bool, preserve ...string\) error](<#RejectKeptIncompatible>)
@@ -285,10 +285,10 @@ LoadDeployedModels reads the model each agent actually runs on from the OpenCode
 ## func PlannedChanges
 
 ```go
-func PlannedChanges(rootDir string, plans []TargetPlan) (add, modify []string, err error)
+func PlannedChanges(rootDir string, plans []TargetPlan, syncing bool) (add, modify, keptModify []string, err error)
 ```
 
-PlannedChanges classifies each planned artifact against disk without writing: add lists absent paths, modify present ones a deployment would change. A JSON config counts as modified only when Takt's fields in it would change.
+PlannedChanges classifies each planned artifact against disk without writing, under the policy the deployment applies \(a sync keeps the user's changes\): add lists absent paths, modify present ones the deployment would change. keptModify lists the JSON configs that still change when the user keeps their conflicting fields, because the rest of Takt's fields apply.
 
 <a name="RecordInstallation"></a>
 ## func RecordInstallation

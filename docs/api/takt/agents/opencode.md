@@ -40,7 +40,7 @@ Package opencode renders native OpenCode configuration from catalog references.
 
 ## Variables
 
-<a name="OpenCodePluginSDKVersion"></a>OpenCodePluginSDKVersion pins plugin SDK packages to the deployed OpenCode runtime. Keep client and plugin on the same release.
+<a name="OpenCodePluginSDKVersion"></a>OpenCodePluginSDKVersion pins the plugin SDK to the deployed OpenCode runtime.
 
 ```go
 var OpenCodePluginSDKVersion = pluginDevDependency("@opencode/plugin")
@@ -213,7 +213,7 @@ type Artifact = shared.Artifact
 func OpenCodePluginPackageArtifact() Artifact
 ```
 
-OpenCodePluginPackageArtifact returns the shared plugin directory's package manifest. OpenCode resolves bare imports from this root, so SDK dependencies must be declared here.
+OpenCodePluginPackageArtifact returns the shared plugin directory's package manifest. OpenCode installs nothing for a local plugin and provides @opencode/plugin itself, so the plugins import no other package at runtime.
 
 <a name="RenderCLIConfig"></a>
 ### func RenderCLIConfig

@@ -18,7 +18,6 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 - [func ManagedMarkerKey\(\) string](<#ManagedMarkerKey>)
 - [func ManagedPrefix\(root string\) string](<#ManagedPrefix>)
 - [func ManagedPrefixKey\(\) string](<#ManagedPrefixKey>)
-- [func Remove\(homeDir string\) \(model.InjectionResult, error\)](<#Remove>)
 - [func Resolve\(root string\) \(string, bool\)](<#Resolve>)
 - [func VerifyVersion\(binary string\) \(string, error\)](<#VerifyVersion>)
 
@@ -28,7 +27,13 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 <a name="CodegraphVersion"></a>CodegraphVersion pins the oldest release Takt accepts and installs, so resolution and installation cannot drift apart.
 
 ```go
-const CodegraphVersion = "1.6.5"
+const CodegraphVersion = "1.6.7"
+```
+
+<a name="ServerKey"></a>ServerKey is the MCP server key injection writes, so codegraph is addressed by one name across configuration and checks.
+
+```go
+const ServerKey = "codegraph"
 ```
 
 <a name="Acquire"></a>
@@ -93,15 +98,6 @@ func ManagedPrefixKey() string
 ```
 
 ManagedPrefixKey exposes the managed location to callers that must record or assert the same slash path.
-
-<a name="Remove"></a>
-## func Remove
-
-```go
-func Remove(homeDir string) (model.InjectionResult, error)
-```
-
-Remove strips the codegraph MCP entry so uninstalls leave no orphan keys or files.
 
 <a name="Resolve"></a>
 ## func Resolve

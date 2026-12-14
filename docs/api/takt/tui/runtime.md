@@ -395,9 +395,12 @@ InstallPlan is the resolved install/sync plan a review screen shows before commi
 ```go
 type InstallPlan struct {
     lifecycle.InstallPreview
-    // Add lists planned paths absent on disk; Modify lists present paths whose
-    // bytes differ. Files already identical appear in neither.
+    // Add lists planned paths absent on disk; Modify lists present paths the
+    // operation changes. Files already identical appear in neither.
     Add, Modify []string
+    // KeptModify lists the JSON configs that still change when the user keeps
+    // their conflicting fields, as the rest of Takt's fields apply.
+    KeptModify []string
     // Summary states what the plan sets up in the user's terms.
     Summary InstallSummary
 }
