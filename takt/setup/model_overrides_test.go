@@ -344,6 +344,57 @@ func TestApplyModelOverrideChangeClearsAModelTheUserChanged(t *testing.T) {
 	}
 }
 
+func TestApplyModelOverrideChangeSetsAModelTheUserDeleted(t *testing.T) {
+	root, configPath, _ := installEditedConfig(t)
+	set := map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set, setup.ProviderRuntime{}); err != nil {
+		t.Fatalf("set override error = %v", err)
+	}
+	config := readConfigMap(t, configPath)
+	delete(config["agents"].(map[string]any)["analyst"].(map[string]any), "model")
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reset := map[string]model.ModelAssignment{"analyst": {Model: "custom/other-model"}}
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, reset, setup.ProviderRuntime{}); err != nil {
+		t.Fatalf("reset override error = %v", err)
+	}
+	if got := readConfigMap(t, configPath)["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; got != "custom/other-model" {
+		t.Errorf("analyst model = %v, want the requested custom/other-model", got)
+	}
+}
+
+func TestApplyModelOverrideChangeClearsAModelTheUserAddedByHand(t *testing.T) {
+	root, configPath, _ := installEditedConfig(t)
+	config := readConfigMap(t, configPath)
+	analyst := config["agents"].(map[string]any)["analyst"].(map[string]any)
+	if _, inherits := analyst["model"]; inherits {
+		t.Fatalf("analyst = %v, want it to inherit the default model", analyst)
+	}
+	analyst["model"] = "mine/by-hand"
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}, setup.ProviderRuntime{}); err != nil {
+		t.Fatalf("clear override error = %v", err)
+	}
+	cleared := readConfigMap(t, configPath)
+	if got, has := cleared["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; has {
+		t.Errorf("analyst model = %v after clearing it, want none", got)
+	}
+	if got := cleared["agents"].(map[string]any)["architect"].(map[string]any)["description"]; got != "edited by the user" {
+		t.Errorf("architect description = %v, want the user's edit kept", got)
+	}
+}
+
 func TestApplyModelOverrideChangeInAConfigInstalledBeforeFieldOwnershipTouchesOnlyTheModel(t *testing.T) {
 	root, configPath, _ := installEditedConfig(t)
 	manifest, err := setup.LoadOwnershipManifest(root)

@@ -75,18 +75,18 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 
 	// A reassignment overrides only the models asked for; every other change
 	// the user made to the config stays.
+	var manifest *OwnershipManifest
 	var wins map[string]filemerge.TaktWins
 	if config := opencode.ConfigPath(); changed[config] {
 		if err := reassignableConfig(rootDir, after, changes); err != nil {
 			return DeploymentResult{}, err
 		}
-		models := map[string]bool{}
-		for id := range changes {
-			models[filemerge.FieldPointer("agents", id, "model")] = true
+		if manifest, err = adoptRequestedModels(rootDir, after, changes); err != nil {
+			return DeploymentResult{}, err
 		}
-		wins = map[string]filemerge.TaktWins{config: func(conflict filemerge.FieldConflict) bool { return models[conflict.Path] }}
+		wins = map[string]filemerge.TaktWins{config: nil}
 	}
-	result, err := applyPipeline(ctx, rootDir, after, skipSet(preserve), nil, runtime, nil, wins)
+	result, err := applyPipeline(ctx, rootDir, after, skipSet(preserve), manifest, runtime, nil, wins)
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, err
@@ -97,6 +97,64 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 		return DeploymentResult{}, err
 	}
 	return result, nil
+}
+
+// adoptRequestedModels returns the ownership manifest with the fields Takt
+// recorded in the config taking each requested agent's model as it stands
+// on disk, present or not: the request makes that field Takt's, so the merge
+// sets or removes it whatever the user did to it, while every other user
+// change stays.
+func adoptRequestedModels(rootDir string, plans []TargetPlan, changes map[string]model.ModelAssignment) (*OwnershipManifest, error) {
+	manifest, err := loadOrCreateManifest(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	config := opencode.ConfigPath()
+	entry, managed := manifest.Entries[config]
+	live, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(config)))
+	if !managed || errors.Is(err, os.ErrNotExist) {
+		return manifest, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read existing config %q: %w", config, err)
+	}
+	var artifact Artifact
+	for _, plan := range plans {
+		if at := slices.IndexFunc(plan.Artifacts, func(candidate Artifact) bool { return candidate.Path == config }); at >= 0 {
+			artifact = plan.Artifacts[at]
+		}
+	}
+	baseline, _, err := deployBaseline(rootDir, artifact, entry, live)
+	if err != nil {
+		return nil, err
+	}
+	agents := map[string]any{}
+	for id := range changes {
+		agents[id] = map[string]any{"model": true}
+	}
+	shape, err := json.Marshal(map[string]any{"agents": agents})
+	if err != nil {
+		return nil, err
+	}
+	requested, err := filemerge.ProjectFields(live, shape)
+	if err != nil {
+		return nil, fmt.Errorf("read the requested models in %q: %w", config, err)
+	}
+	recorded, err := filemerge.ProjectFields(baseline, shape)
+	if err != nil {
+		return nil, fmt.Errorf("read the recorded models in %q: %w", config, err)
+	}
+	adopted, _, err := filemerge.ApplyFields(baseline, recorded, requested, func(filemerge.FieldConflict) bool { return true })
+	if err != nil {
+		return nil, fmt.Errorf("adopt the requested models in %q: %w", config, err)
+	}
+	entry.Applied = maps.Clone(entry.Applied)
+	if entry.Applied == nil {
+		entry.Applied = map[string]json.RawMessage{}
+	}
+	entry.Applied[DeployWriter] = adopted
+	manifest.Entries[config] = entry
+	return manifest, nil
 }
 
 // reassignableConfig refuses a reassignment the config on disk cannot take
