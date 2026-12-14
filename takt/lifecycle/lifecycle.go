@@ -542,7 +542,7 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 		return LifecycleResult{}, err
 	}
 	result, err := setup.UninstallContext(ctx, rootDir, uninstallTargets()...)
-	removed := LifecycleResult{Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied, Outcome: OutcomeCompleted}
+	removed := LifecycleResult{Changed: result.Released, Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied, Outcome: OutcomeCompleted}
 	switch archifyRelease {
 	case archifyRemoved:
 		removed.Removed = append(removed.Removed, model.ArchifySkillRelDir)
@@ -552,7 +552,7 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 	if Cancelled(ctx, err) {
 		// Targets stay recorded as installed: part of them remains. A removed
 		// Archify tree counts as applied work.
-		removed.Outcome = CancelledOutcome(len(removed.Removed) + len(removed.Restored))
+		removed.Outcome = CancelledOutcome(len(removed.Changed) + len(removed.Removed) + len(removed.Restored))
 		return removed, nil
 	}
 	if err != nil {

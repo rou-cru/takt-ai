@@ -604,11 +604,32 @@ func TestUninstallCancelledBetweenReleasesKeepsTheRestRecorded(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"a.json", "b.json"} {
-			got, _ := os.ReadFile(filepath.Join(root, name))
+			got, err := os.ReadFile(filepath.Join(root, name))
+			if err != nil {
+				t.Fatal(err)
+			}
 			_, recorded := entries[name]
-			if pending := slices.Contains(result.NotApplied, name); pending != recorded || pending != (string(got) == `{"mine":2,"takt":1}`) {
-				t.Fatalf("after %d checks %s = %s, recorded %v, not applied %v: a release must be applied, unrecorded and reported together", calls, name, got, recorded, pending)
+			pending := slices.Contains(result.NotApplied, name)
+			want := `{"mine":2}`
+			if pending {
+				want = `{"mine":2,"takt":1}`
+			}
+			if pending != recorded || !sameJSONText(t, got, want) || slices.Contains(result.Released, name) == pending {
+				t.Fatalf("after %d checks %s = %s, recorded %v, not applied %v, released %v: a release must be applied, unrecorded and reported together", calls, name, got, recorded, pending, result.Released)
 			}
 		}
 	}
+}
+
+// sameJSONText reports whether got holds the JSON value want spells.
+func sameJSONText(t *testing.T, got []byte, want string) bool {
+	t.Helper()
+	var gotValue, wantValue any
+	if err := json.Unmarshal(got, &gotValue); err != nil {
+		t.Fatalf("parse %s: %v", got, err)
+	}
+	if err := json.Unmarshal([]byte(want), &wantValue); err != nil {
+		t.Fatal(err)
+	}
+	return reflect.DeepEqual(gotValue, wantValue)
 }

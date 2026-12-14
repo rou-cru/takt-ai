@@ -278,8 +278,8 @@ func TestUninstallReportsFilesAlreadyDeletedAndPrunesEmptyDirs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "top", "user.txt")); err != nil {
 		t.Errorf("directory holding a user file was pruned: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".takt-uninstall-staging")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("staging directory left behind: %v", err)
+	if staging, _ := filepath.Glob(filepath.Join(root, ".takt-uninstall-staging*")); len(staging) > 0 {
+		t.Errorf("staging directory left behind: %v", staging)
 	}
 }
 

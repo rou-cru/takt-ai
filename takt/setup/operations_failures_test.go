@@ -163,10 +163,10 @@ func TestUninstallAndPreviewFailWhenManagedPathBecameADirectory(t *testing.T) {
 	}
 }
 
-func TestUninstallFailsWhenStagingDirectoryIsBlocked(t *testing.T) {
+func TestUninstallFailsWhenAFileCannotBeStaged(t *testing.T) {
 	root := t.TempDir()
 	mustApply(t, root, opsPlan("opencode", map[string]string{"a.txt": "a"}))
-	writeFile(t, filepath.Join(root, ".takt-uninstall-staging"), "in the way")
+	failRenameTo(t, "a.txt")
 	_, err := UninstallContext(context.Background(), root, TargetOpenCode)
 	if err == nil || !strings.Contains(err.Error(), "stage managed file") {
 		t.Fatalf("error = %v", err)
@@ -200,6 +200,9 @@ func TestPartialUninstallFailsWhenManifestCannotBeSaved(t *testing.T) {
 	if _, err := UninstallContext(context.Background(), root, TargetOpenCode); err == nil || !strings.Contains(err.Error(), "ownership manifest") {
 		t.Fatalf("error = %v", err)
 	}
+	if readString(t, filepath.Join(root, "a.txt")) != "a" {
+		t.Error("a removal the unsaved manifest still records was not rolled back")
+	}
 }
 
 func TestApplyModelOverrideChangeRejectsUnknownInstalledComponent(t *testing.T) {
@@ -212,5 +215,47 @@ func TestApplyModelOverrideChangeRejectsUnknownInstalledComponent(t *testing.T) 
 	_, err := ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"takt-dev": {Model: "provider/model"}}, ProviderRuntime{})
 	if err == nil || !strings.Contains(err.Error(), "unknown component") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestUninstallRollbackKeepsASaveThatLandedOnAReleasedConfig(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.json", "b.json"} {
+		writeFile(t, filepath.Join(root, name), `{"mine":1}`)
+	}
+	mustApply(t, root, opsPlan("opencode", map[string]string{"a.json": `{"takt":1}`, "b.json": `{"takt":1}`}))
+	for _, name := range []string{"a.json", "b.json"} {
+		writeFile(t, filepath.Join(root, name), `{"mine":2,"takt":1}`)
+	}
+	// Someone saves a.json, already released, while b.json is being staged,
+	// and staging b.json fails.
+	renameFile = func(from, to string) error {
+		if strings.HasSuffix(from, "b.json") {
+			writeFile(t, filepath.Join(root, "a.json"), `{"other":1}`)
+			return errors.New("injected rename failure")
+		}
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { renameFile = os.Rename })
+	_, err := UninstallContext(context.Background(), root, TargetOpenCode)
+	if err == nil || !strings.Contains(err.Error(), "is kept at") {
+		t.Fatalf("error = %v, want the original that could not go back named", err)
+	}
+	if got := readString(t, filepath.Join(root, "a.json")); got != `{"other":1}` {
+		t.Errorf("a.json = %s, want the save made during the uninstall", got)
+	}
+	recovery, _ := filepath.Glob(filepath.Join(root, uninstallStagingPrefix+"*", "*", "a.json"))
+	if !slices.ContainsFunc(recovery, func(path string) bool { return readString(t, path) == `{"mine":2,"takt":1}` }) {
+		t.Fatalf("recovery copies = %v, want a.json's original among them", recovery)
+	}
+
+	renameFile = os.Rename
+	if _, err := UninstallContext(context.Background(), root, TargetOpenCode); err != nil {
+		t.Fatalf("retry error = %v", err)
+	}
+	for _, path := range recovery {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("recovery copy %s lost on retry: %v", path, err)
+		}
 	}
 }

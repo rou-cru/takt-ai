@@ -398,16 +398,25 @@ func ReleasePaths(ctx context.Context, rootDir string, paths ...string) (Uninsta
 	return runUninstallPlan(ctx, manifest, root, rootReal, plan)
 }
 
-// runUninstallPlan applies plan to manifest and the files under rootReal,
-// rolling every staged removal back on failure, then persists the manifest
-// at root. A cancellation that left entries unapplied returns ctx.Err().
+// runUninstallPlan applies plan to manifest and the files under rootReal
+// and persists the manifest at root, rolling every file back when either
+// fails; the originals moved aside are purged only once the manifest is
+// saved. A cancellation that left entries unapplied returns ctx.Err().
 func runUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root, rootReal string, plan []uninstallPlanEntry) (UninstallResult, error) {
-	result, rollback, err := applyUninstallPlan(ctx, manifest, rootReal, plan)
+	dir, err := os.MkdirTemp(rootReal, uninstallStagingPrefix)
 	if err != nil {
-		return UninstallResult{}, errors.Join(err, rollback())
+		return UninstallResult{}, fmt.Errorf("stage managed files: %w", err)
 	}
-	result, err = finishUninstall(manifest, root, result)
-	if err == nil && len(result.NotApplied) > 0 {
+	staged := &uninstallStaging{dir: dir}
+	result, err := applyUninstallPlan(ctx, manifest, rootReal, plan, staged)
+	if err == nil {
+		result, err = finishUninstall(manifest, root, result)
+	}
+	if err != nil {
+		return UninstallResult{}, errors.Join(err, staged.rollback())
+	}
+	staged.commit(rootReal)
+	if len(result.NotApplied) > 0 {
 		err = ctx.Err()
 	}
 	return result, err
@@ -559,6 +568,17 @@ type uninstallPlanEntry struct {
 	remaining []OwnershipTarget
 }
 
+// uninstallStagingPrefix names each uninstall attempt's own staging
+// directory under the root.
+const uninstallStagingPrefix = ".takt-uninstall-staging-"
+
+// uninstallStaging is one uninstall attempt's directory and the files it
+// moved there or placed, so the attempt commits or rolls back only its own.
+type uninstallStaging struct {
+	dir   string
+	files []stagedFile
+}
+
 // stagedFile tracks a file moved aside for uninstall so failures can restore it.
 type stagedFile struct {
 	original string
@@ -600,7 +620,7 @@ func planUninstall(manifest *OwnershipManifest, selected map[OwnershipTarget]boo
 
 // stageRemoval classifies one managed file and stages it aside when it is
 // clean; a missing file only drops its manifest entry, an edited one is preserved.
-func stageRemoval(root string, item uninstallPlanEntry, manifest *OwnershipManifest, result *UninstallResult, staged *[]stagedFile) error {
+func stageRemoval(root string, item uninstallPlanEntry, manifest *OwnershipManifest, result *UninstallResult, staged *uninstallStaging) error {
 	outcome, err := classifyRemoval(root, item)
 	if err != nil {
 		return err
@@ -616,50 +636,25 @@ func stageRemoval(root string, item uninstallPlanEntry, manifest *OwnershipManif
 		if err != nil {
 			return err
 		}
-		stagedPath, err := stageForRemoval(root, original, item.path)
+		stagedPath, err := staged.moveAside(original)
 		if err != nil {
-			return err
+			return fmt.Errorf("stage managed file %q: %w", item.path, err)
 		}
-		*staged = append(*staged, stagedFile{original: original, staged: stagedPath})
+		staged.files = append(staged.files, stagedFile{original: original, staged: stagedPath})
 		delete(manifest.Entries, item.path)
 		result.Removed = append(result.Removed, item.path)
 	}
 	return nil
 }
 
-// applyUninstallPlan mutates the in-memory manifest and stages removals aside.
-// Restores and field releases come after the plan, each moving the original
-// aside first, so a failure rolls every file back and the manifest is never
-// saved; an entry leaves the manifest only once its file is handled, and a
-// cancellation leaves the rest recorded and reported as not applied.
-func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root string, plan []uninstallPlanEntry) (UninstallResult, func() error, error) {
+// applyUninstallPlan mutates the in-memory manifest and moves removals aside
+// into staged. Restores and field releases come after the plan, each moving
+// the original aside first, so a failure rolls every file back; an entry
+// leaves the manifest only once its file is handled, and a cancellation
+// leaves the rest recorded and reported as not applied.
+func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root string, plan []uninstallPlanEntry, staged *uninstallStaging) (UninstallResult, error) {
 	result := UninstallResult{Removed: []string{}, Preserved: []string{}}
-	staged := make([]stagedFile, 0, len(plan))
 	var restores, releases []OwnershipEntry
-	rollback := func() error {
-		var kept []string
-		for _, s := range slices.Backward(staged) {
-			if s.placed != "" {
-				if current, err := filemerge.ReadRegularFile(s.original); err == nil && hashOf(current) == s.placed {
-					_ = os.Remove(s.original)
-				}
-			}
-			if s.staged == "" {
-				continue
-			}
-			// A file that took the original's place is never replaced.
-			if err := os.Link(s.staged, s.original); err != nil {
-				kept = append(kept, fmt.Sprintf("%s is kept at %s", s.original, s.staged))
-				continue
-			}
-			_ = os.Remove(s.staged)
-		}
-		if len(kept) > 0 {
-			return fmt.Errorf("rollback found new files in place of originals: %s", strings.Join(kept, "; "))
-		}
-		removeStagingDir(root)
-		return nil
-	}
 	for index, item := range plan {
 		if ctx.Err() != nil {
 			for _, rest := range plan[index:] {
@@ -671,9 +666,9 @@ func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root s
 			releases = append(releases, item.entry)
 			continue
 		}
-		restore, err := applyUninstallItem(root, item, manifest, &result, &staged)
+		restore, err := applyUninstallItem(root, item, manifest, &result, staged)
 		if err != nil {
-			return result, rollback, err
+			return result, err
 		}
 		if restore {
 			restores = append(restores, item.entry)
@@ -690,32 +685,75 @@ func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root s
 		}
 		var err error
 		if index < len(restores) {
-			err = restoreStaged(root, entry, &staged, &result)
+			err = restoreStaged(root, entry, staged, &result)
 		} else {
-			err = releaseStaged(root, entry, &staged, &result)
+			err = releaseStaged(root, entry, staged, &result)
 		}
 		if err != nil {
-			return result, rollback, err
+			return result, err
 		}
 		delete(manifest.Entries, entry.Path)
 	}
+	return result, nil
+}
 
-	// All removals staged and purged; the manifest is persisted once, by the
-	// terminal finishUninstall call in Uninstall, so a failure there never
-	// claims a file we could not remove.
-	for _, s := range staged {
-		if s.staged != "" {
-			_ = os.Remove(s.staged)
-		}
+// commit discards the originals the attempt moved aside and prunes the
+// directories their removal emptied.
+func (staged *uninstallStaging) commit(root string) {
+	for _, s := range staged.files {
 		pruneEmptyDirs(root, filepath.Dir(s.original))
 	}
-	removeStagingDir(root)
-	return result, func() error { return nil }, nil
+	_ = os.RemoveAll(staged.dir)
+}
+
+// rollback puts every original back, newest first. What the attempt placed
+// is moved aside before its content is checked, so a save that lands in
+// between is the one put back; an original whose place someone else took
+// stays in the staging directory, named in the error.
+func (staged *uninstallStaging) rollback() error {
+	var kept []string
+	for _, s := range slices.Backward(staged.files) {
+		if s.placed != "" {
+			if aside, err := staged.moveAside(s.original); err == nil {
+				if current, err := filemerge.ReadRegularFile(aside); err != nil || hashOf(current) != s.placed {
+					if err := os.Link(aside, s.original); err != nil {
+						kept = append(kept, fmt.Sprintf("%s is kept at %s", s.original, aside))
+					}
+				}
+			}
+		}
+		if s.staged == "" {
+			continue
+		}
+		// A file that took the original's place is never replaced.
+		if err := os.Link(s.staged, s.original); err != nil {
+			kept = append(kept, fmt.Sprintf("%s is kept at %s", s.original, s.staged))
+		}
+	}
+	if len(kept) > 0 {
+		return fmt.Errorf("rollback found new files in place of originals: %s", strings.Join(kept, "; "))
+	}
+	_ = os.RemoveAll(staged.dir)
+	return nil
+}
+
+// moveAside renames original into a directory of its own under the attempt's
+// staging directory, on root's filesystem so rollback can link it back.
+func (staged *uninstallStaging) moveAside(original string) (string, error) {
+	holder, err := os.MkdirTemp(staged.dir, "")
+	if err != nil {
+		return "", err
+	}
+	moved := filepath.Join(holder, filepath.Base(original))
+	if err := renameFile(original, moved); err != nil {
+		return "", err
+	}
+	return moved, nil
 }
 
 // restoreStaged puts a pre-existing file's backup back in place, the
 // destination first moved aside for rollback.
-func restoreStaged(root string, entry OwnershipEntry, staged *[]stagedFile, result *UninstallResult) error {
+func restoreStaged(root string, entry OwnershipEntry, staged *uninstallStaging, result *UninstallResult) error {
 	plan, err := classifyRestoreEntry(root, entry)
 	if err != nil {
 		return err
@@ -724,7 +762,7 @@ func restoreStaged(root string, entry OwnershipEntry, staged *[]stagedFile, resu
 	case restoreConflicted:
 		return fmt.Errorf("restore %q: %s", plan.path, plan.reason)
 	case restoreEligible:
-		if err := stageOriginal(root, plan.path, plan.destination, plan.currentHash, staged); err != nil {
+		if err := stageOriginal(plan.path, plan.destination, plan.currentHash, staged); err != nil {
 			return err
 		}
 		if err := placeStaged(plan.path, plan.content, plan.mode, staged); err != nil {
@@ -738,7 +776,7 @@ func restoreStaged(root string, entry OwnershipEntry, staged *[]stagedFile, resu
 // releaseStaged removes Takt's fields from a managed JSON config, deleting
 // the file when it was Takt's and nothing else remains. The original is
 // moved aside first, and refused when it is no longer what the release read.
-func releaseStaged(root string, entry OwnershipEntry, staged *[]stagedFile, result *UninstallResult) error {
+func releaseStaged(root string, entry OwnershipEntry, staged *uninstallStaging, result *UninstallResult) error {
 	destination, err := SafeJoin(root, filepath.FromSlash(entry.Path))
 	if err != nil {
 		return err
@@ -759,7 +797,7 @@ func releaseStaged(root string, entry OwnershipEntry, staged *[]stagedFile, resu
 			return fmt.Errorf("inspect managed config %q: %w", entry.Path, err)
 		}
 		mode = info.Mode().Perm()
-		if err := stageOriginal(root, entry.Path, destination, hashOf(released.live), staged); err != nil {
+		if err := stageOriginal(entry.Path, destination, hashOf(released.live), staged); err != nil {
 			return err
 		}
 	}
@@ -771,6 +809,9 @@ func releaseStaged(root string, entry OwnershipEntry, staged *[]stagedFile, resu
 		result.Restored = append(result.Restored, entry.Path)
 	default:
 		result.Preserved = append(result.Preserved, entry.Path)
+		if !unchanged {
+			result.Released = append(result.Released, entry.Path)
+		}
 	}
 	if unchanged {
 		return nil
@@ -781,16 +822,16 @@ func releaseStaged(root string, entry OwnershipEntry, staged *[]stagedFile, resu
 // stageOriginal moves destination aside so rollback can put it back, and
 // refuses it unless it held the content whose SHA-256 is expected; with
 // nothing expected there, rollback removes what the caller creates.
-func stageOriginal(root, rel, destination, expected string, staged *[]stagedFile) error {
+func stageOriginal(rel, destination, expected string, staged *uninstallStaging) error {
 	if expected == "" {
-		*staged = append(*staged, stagedFile{original: destination})
+		staged.files = append(staged.files, stagedFile{original: destination})
 		return nil
 	}
-	moved, err := stageForRemoval(root, destination, rel)
+	moved, err := staged.moveAside(destination)
 	if err != nil {
-		return err
+		return fmt.Errorf("stage managed file %q: %w", rel, err)
 	}
-	*staged = append(*staged, stagedFile{original: destination, staged: moved})
+	staged.files = append(staged.files, stagedFile{original: destination, staged: moved})
 	content, err := filemerge.ReadRegularFile(moved)
 	if err != nil || hashOf(content) != expected {
 		return changedDuringUninstall(rel)
@@ -801,8 +842,8 @@ func stageOriginal(root, rel, destination, expected string, staged *[]stagedFile
 // placeStaged writes content where the last staged original was, only while
 // nothing has taken its place: a file created after the original moved aside
 // is never replaced.
-func placeStaged(rel string, content []byte, mode os.FileMode, staged *[]stagedFile) error {
-	last := &(*staged)[len(*staged)-1]
+func placeStaged(rel string, content []byte, mode os.FileMode, staged *uninstallStaging) error {
+	last := &staged.files[len(staged.files)-1]
 	directory := filepath.Dir(last.original)
 	if err := os.MkdirAll(directory, ManagedDirectoryMode); err != nil {
 		return fmt.Errorf("prepare destination for %q: %w", rel, err)
@@ -826,7 +867,7 @@ func changedDuringUninstall(rel string) error {
 	return fmt.Errorf("%q changed while it was being uninstalled; the uninstall was stopped and rolled back, run it again", rel)
 }
 
-func applyUninstallItem(root string, item uninstallPlanEntry, manifest *OwnershipManifest, result *UninstallResult, staged *[]stagedFile) (bool, error) {
+func applyUninstallItem(root string, item uninstallPlanEntry, manifest *OwnershipManifest, result *UninstallResult, staged *uninstallStaging) (bool, error) {
 	switch item.action {
 	case actionKeep:
 		entry := item.entry
@@ -879,28 +920,6 @@ func classifyRemoval(root string, item uninstallPlanEntry) (removalOutcome, erro
 	return removalEdited, nil
 }
 
-// stageForRemoval moves a managed file aside within root, staying on one filesystem for rollback.
-func stageForRemoval(root, original, rel string) (string, error) {
-	// Build the staging destination with the same symlink-escape-safe join
-	// used for managed paths, so a symlinked parent outside root is rejected.
-	dst, err := SafeJoin(root, filepath.Join(".takt-uninstall-staging", filepath.FromSlash(rel)))
-	if err != nil {
-		return "", fmt.Errorf("stage managed file %q: %w", rel, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), ManagedDirectoryMode); err != nil {
-		return "", fmt.Errorf("stage managed file %q: %w", rel, err)
-	}
-	if err := renameFile(original, dst); err != nil {
-		return "", fmt.Errorf("stage managed file %q: %w", rel, err)
-	}
-	return dst, nil
-}
-
-// removeStagingDir deletes leftover uninstall staging after success or rollback.
-func removeStagingDir(root string) {
-	_ = os.RemoveAll(filepath.Join(root, ".takt-uninstall-staging"))
-}
-
 // finishUninstall persists the pruned manifest, or removes it once its last
 // entry is gone, so an uninstall leaves no empty ownership claim behind.
 func finishUninstall(manifest *OwnershipManifest, root string, result UninstallResult) (UninstallResult, error) {
@@ -926,6 +945,8 @@ type UninstallResult struct {
 	Preserved []string `json:"preserved"`
 	// Restored lists pre-existing files put back to their pre-Takt content; see restorablePreExisting.
 	Restored []string `json:"restored,omitempty"`
+	// Released lists Preserved configs rewritten without Takt's fields.
+	Released []string `json:"released,omitempty"`
 	// NotApplied lists manifest entries a cancellation left installed.
 	NotApplied []string `json:"notApplied,omitempty"`
 	// PreservedReasons maps a Preserved path to why it stayed: "pre-existing", "takt-additions", "user-edited", or "user-content" (a JSON config left with only the user's settings).
