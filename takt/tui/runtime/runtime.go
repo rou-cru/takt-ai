@@ -421,9 +421,12 @@ type PreviewRequest struct {
 // what is on disk now.
 type InstallPlan struct {
 	lifecycle.InstallPreview
-	// Add lists planned paths absent on disk; Modify lists present paths whose
-	// bytes differ. Files already identical appear in neither.
+	// Add lists planned paths absent on disk; Modify lists present paths the
+	// operation changes. Files already identical appear in neither.
 	Add, Modify []string
+	// KeptModify lists the JSON configs that still change when the user keeps
+	// their conflicting fields, as the rest of Takt's fields apply.
+	KeptModify []string
 	// Summary states what the plan sets up in the user's terms.
 	Summary InstallSummary
 }
@@ -445,7 +448,7 @@ func (adapter Adapter) PreviewPlan(request PreviewRequest) (InstallPlan, error) 
 		return InstallPlan{}, nil
 	}
 	plan := InstallPlan{InstallPreview: installPreview}
-	if plan.Add, plan.Modify, err = setup.PlannedChanges(request.RootDir, installPreview.Plans); err != nil {
+	if plan.Add, plan.Modify, plan.KeptModify, err = setup.PlannedChanges(request.RootDir, installPreview.Plans, request.Action == ActionSync); err != nil {
 		return InstallPlan{}, err
 	}
 	plan.Summary, err = summarize(request.RootDir, planRequest, plan)

@@ -17,29 +17,42 @@ package filemerge
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
 // InjectMCPServer registers a local stdio MCP server under name in the OpenCode
 // config at path, with command as an array because OpenCode rejects the separate
-// "args" shape. ReplaceSentinel converges a server from an older shape instead
-// of accumulating both, and other user keys stay untouched.
+// "args" shape. Only Takt's fields of the entry are written: keys the user
+// added to it, and the rest of the file, stay untouched.
 func InjectMCPServer(path, name string, command []string) (model.InjectionResult, error) {
-	server := map[string]any{
+	fields, err := json.Marshal(map[string]any{model.MCPKeyOpenCode: map[string]any{model.MCPServersKeyOpenCode: map[string]any{name: map[string]any{
 		"command":  command,
 		"type":     "local",
 		"disabled": false,
+	}}}})
+	if err != nil {
+		return model.InjectionResult{}, err
 	}
-	wrap := func(value any) map[string]any {
-		return map[string]any{model.MCPKeyOpenCode: map[string]any{model.MCPServersKeyOpenCode: map[string]any{name: value}}}
+	live, err := ReadRegularFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return model.InjectionResult{}, fmt.Errorf("read opencode config %q: %w", path, err)
 	}
-	fields, _ := json.Marshal(wrap(server))
-	encoded, _ := json.MarshalIndent(wrap(map[string]any{ReplaceSentinel: server}), "", "  ")
-	write, err := MergeJSONFile(path, append(encoded, '\n'))
+	applied, _, err := ApplyFields(live, nil, fields, nil)
 	if err != nil {
 		return model.InjectionResult{}, fmt.Errorf("merge opencode %s mcp config: %w", name, err)
+	}
+	write, err := EditFileAtomic(path, applied)
+	if err != nil {
+		return model.InjectionResult{}, fmt.Errorf("merge opencode %s mcp config: %w", name, err)
+	}
+	// An older Takt wrote the arguments apart, which OpenCode V2 rejects.
+	droppedArgs, err := RemoveJSONKey(path, "args", model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, name)
+	if err != nil {
+		return model.InjectionResult{}, fmt.Errorf("drop the obsolete opencode %s mcp args: %w", name, err)
 	}
 	// An install carried over from OpenCode V1 still holds the flat mcp.<name>
 	// entry. Left behind it would register the server twice, since V2
@@ -48,7 +61,7 @@ func InjectMCPServer(path, name string, command []string) (model.InjectionResult
 	if err != nil {
 		return model.InjectionResult{}, fmt.Errorf("drop the V1 opencode %s mcp entry: %w", name, err)
 	}
-	return model.InjectionResult{Changed: write.Changed || dropped, Files: []string{path}, Fields: fields}, nil
+	return model.InjectionResult{Changed: write.Changed || droppedArgs || dropped, Files: []string{path}, Fields: fields}, nil
 }
 
 // RemoveMCPServer strips the name entry so uninstalls leave no orphan keys and

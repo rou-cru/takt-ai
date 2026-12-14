@@ -2,6 +2,7 @@ package lifecycle_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
+	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
 )
@@ -251,5 +253,95 @@ func TestRunUninstallRestoresPreExistingMergedConfig(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(configPath); string(got) != string(original) {
 		t.Fatalf("opencode.json = %s, want the pre-install content", got)
+	}
+}
+
+// editServers installs, then lets edit change the MCP servers in the
+// OpenCode config the way a user would.
+func editServers(t *testing.T, root string, edit func(servers map[string]any)) string {
+	t.Helper()
+	if _, err := installRuntime(t).Run(context.Background(), "install", root, setuputil.TestPlanRequest()); err != nil {
+		t.Fatalf("install error = %v", err)
+	}
+	configPath := filepath.Join(root, ".config", "opencode", "opencode.json")
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatal(err)
+	}
+	edit(config["mcp"].(map[string]any)["servers"].(map[string]any))
+	if raw, err = json.Marshal(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return configPath
+}
+
+func uninstalledServers(t *testing.T, root, configPath string) map[string]any {
+	t.Helper()
+	if _, err := (lifecycle.Runtime{}).Run(context.Background(), "uninstall", root, setuputil.TestPlanRequest()); err != nil {
+		t.Fatalf("uninstall error = %v", err)
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		MCP struct {
+			Servers map[string]any `json:"servers"`
+		} `json:"mcp"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatalf("config is not JSON: %v", err)
+	}
+	return config.MCP.Servers
+}
+
+func TestRunUninstallRemovesAnInjectedServerWithTheUserKeysInIt(t *testing.T) {
+	root := t.TempDir()
+	configPath := editServers(t, root, func(servers map[string]any) {
+		servers[memory.ServerKey].(map[string]any)["timeout"] = 5
+		servers["mine"] = map[string]any{"type": "local", "command": []any{"mine"}}
+	})
+	servers := uninstalledServers(t, root, configPath)
+	if _, kept := servers[memory.ServerKey]; kept || servers["mine"] == nil {
+		t.Fatalf("servers = %v, want only the user's own server left", servers)
+	}
+}
+
+func TestRunUninstallKeepsAnInjectedServerTheUserRepointed(t *testing.T) {
+	root := t.TempDir()
+	configPath := editServers(t, root, func(servers map[string]any) {
+		servers[memory.ServerKey].(map[string]any)["command"] = []any{"my-memory"}
+	})
+	servers := uninstalledServers(t, root, configPath)
+	if server, kept := servers[memory.ServerKey].(map[string]any); !kept || !reflect.DeepEqual(server["command"], []any{"my-memory"}) {
+		t.Fatalf("servers = %v, want the user's memory server kept", servers)
+	}
+}
+
+func TestRunUninstallRestoresTheUsersOwnCodegraphServer(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, ".config", "opencode", "opencode.json")
+	original := []byte(`{"mcp":{"servers":{"codegraph":{"type":"local","command":["my-codegraph"]}}}}`)
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installRuntime(t).Run(context.Background(), "install", root, setuputil.TestPlanRequest()); err != nil {
+		t.Fatalf("install error = %v", err)
+	}
+	if _, err := (lifecycle.Runtime{}).Run(context.Background(), "uninstall", root, setuputil.TestPlanRequest()); err != nil {
+		t.Fatalf("uninstall error = %v", err)
+	}
+	if got, _ := os.ReadFile(configPath); string(got) != string(original) {
+		t.Fatalf("opencode.json = %s, want the user's own codegraph server back", got)
 	}
 }

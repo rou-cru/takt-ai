@@ -16,7 +16,6 @@
 package filemerge
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 )
@@ -25,15 +24,15 @@ import (
 // user content. Objects left empty are pruned up the path, so an untouched
 // config never keeps a bare "mcp": {}.
 func RemoveJSONKey(path string, key string, parents ...string) (bool, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := ReadRegularFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
 		return false, err
 	}
-	var root map[string]any
-	if json.Unmarshal(raw, &root) != nil {
+	root, err := ParseJSONObject(raw)
+	if err != nil {
 		return false, nil
 	}
 	chain, ok := findJSONPath(root, parents)
@@ -46,11 +45,10 @@ func RemoveJSONKey(path string, key string, parents ...string) (bool, error) {
 	}
 	delete(leaf, key)
 	pruneJSONPath(chain, parents)
-	encoded, err := json.MarshalIndent(root, "", "  ")
+	encoded, err := encodeObject(root)
 	if err != nil {
 		return false, err
 	}
-	encoded = append(encoded, '\n')
 	if _, err := EditFileAtomic(path, encoded); err != nil {
 		return false, err
 	}

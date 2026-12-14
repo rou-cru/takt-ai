@@ -150,8 +150,9 @@ func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult
 	return WriteResult{Changed: true}, nil
 }
 
-// ReadRegularFile reads path without following a symlink at path itself,
-// bounded to the atomic-write size; ancestors are the caller's to confine.
+// ReadRegularFile reads path only when it is a regular file, never through a
+// symlink at path itself, bounded to the atomic-write size; ancestors are the
+// caller's to confine.
 func ReadRegularFile(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -159,6 +160,10 @@ func ReadRegularFile(path string) ([]byte, error) {
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("refusing to read symlink %q", path)
+	}
+	// Opening a FIFO or a device can block or read without end.
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("refusing to read %q: not a regular file", path)
 	}
 	if info.Size() > maxAtomicFileSize {
 		return nil, fmt.Errorf("file %q exceeds max atomic compare size %d bytes", path, maxAtomicFileSize)

@@ -57,20 +57,26 @@ type TargetPlan struct {
 // ApplyContext applies plans with cooperative cancellation; see
 // DeployContextProgress. Provider actions run only after a complete deployment.
 func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, preserve ...string) (DeploymentResult, error) {
-	return applyPipeline(ctx, rootDir, plans, skipSet(preserve), nil, runtime, nil, nil)
+	return deployPipeline(ctx, rootDir, plans, runtime, nil, false, preserve)
 }
 
 // ApplyContextProgress applies plans and reports staging and commit progress;
 // applied events are provisional until it returns nil, because a later commit
 // failure rolls the transaction back.
 func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
-	return applyPipeline(ctx, rootDir, plans, skipSet(preserve), nil, runtime, progress, nil)
+	return deployPipeline(ctx, rootDir, plans, runtime, progress, false, preserve)
 }
 
 // SyncContextProgress syncs plans while preserving locally edited managed
 // files, so a sync never overwrites a user change; it reports staging and
 // commit progress.
 func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
+	return deployPipeline(ctx, rootDir, plans, runtime, progress, true, preserve)
+}
+
+// deployPipeline deploys plans under deployPolicy, keeping what the user
+// keeps, and every user change when syncing.
+func deployPipeline(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), syncing bool, preserve []string) (DeploymentResult, error) {
 	if strings.TrimSpace(rootDir) == "" {
 		return DeploymentResult{}, fmt.Errorf("deployment root is required")
 	}
@@ -82,56 +88,26 @@ func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan
 	if err != nil {
 		return DeploymentResult{}, err
 	}
-	skip, err := expandSkipWithLocalEdits(rootDir, manifest, artifacts, preserve)
+	skip, wins, err := deployPolicy(rootDir, manifest, artifacts, syncing, preserve)
 	if err != nil {
 		return DeploymentResult{}, err
 	}
-	return applyPipeline(ctx, rootDir, plans, skip, manifest, runtime, progress, nil)
+	return applyPipeline(ctx, rootDir, plans, skip, manifest, runtime, progress, wins)
 }
 
-// applyPipeline runs the shared preflight→apply→provider-actions spine so
-// ApplyContext and SyncContextProgress differ only in how they build the skip
-// set. taktWins names, per JSON config, the user-changed fields Takt's value
-// overrides; see prepareApply for the default.
-func applyPipeline(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, runtime ProviderRuntime, progress func(DeploymentProgress), taktWins map[string]func(string) bool) (DeploymentResult, error) {
+// applyPipeline runs the shared preflight→apply→provider-actions spine.
+// skip holds the files left untouched; wins names, per JSON config, how a
+// user change is decided (see plannedConfig for the default).
+func applyPipeline(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, runtime ProviderRuntime, progress func(DeploymentProgress), wins map[string]filemerge.TaktWins) (DeploymentResult, error) {
 	actions, err := preflightProviderActions(plans, runtime)
 	if err != nil {
 		return DeploymentResult{}, err
 	}
-	result, err := applyPlans(ctx, rootDir, plans, skip, manifest, progress, taktWins)
+	result, err := applyPlans(ctx, rootDir, plans, skip, manifest, progress, wins)
 	if err != nil {
 		return notAppliedActions(result, actions), err
 	}
 	return executeProviderActions(result, actions, runtime, progress)
-}
-
-// expandSkipWithLocalEdits adds locally edited managed files to the preserve
-// set so sync never overwrites user changes; deleted files stay deployable.
-func expandSkipWithLocalEdits(rootDir string, manifest *OwnershipManifest, artifacts []Artifact, preserve []string) (map[string]bool, error) {
-	skip := make(map[string]bool, len(preserve))
-	for _, path := range preserve {
-		skip[path] = true
-	}
-	for _, artifact := range artifacts {
-		entry, managed := manifest.Entries[artifact.Path]
-		if !managed {
-			continue
-		}
-		if isMergeableConfig(artifact.Path) {
-			// A JSON config is applied around the user's changes.
-			skip[artifact.Path] = true
-			continue
-		}
-		state, _, err := managedRegularState(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)), entry)
-		if err != nil {
-			return nil, err
-		}
-		// A locally deleted file stays deployable.
-		if state == managedChanged {
-			skip[artifact.Path] = true
-		}
-	}
-	return skip, nil
 }
 
 // notAppliedActions adds the provider actions a cancelled deployment never
@@ -237,8 +213,14 @@ func RejectKeptIncompatible(rootDir string, plans []TargetPlan, syncing bool, pr
 
 func detectArtifactConflict(rootDir string, artifact Artifact, manifest *OwnershipManifest, accepted map[string]RiskAcceptance) (ConflictEntry, bool, error) {
 	entry, managed := manifest.Entries[artifact.Path]
-	if managed && isMergeableConfig(artifact.Path) && liveJSONObject(rootDir, artifact.Path) {
-		return detectFieldConflict(rootDir, artifact, entry, accepted)
+	if managed && isMergeableConfig(artifact.Path) {
+		applied, err := fieldAppliedConfig(rootDir, artifact, entry, nil)
+		if err != nil {
+			return ConflictEntry{}, false, err
+		}
+		if applied.merged && !applied.unknown {
+			return fieldConflict(artifact, entry, applied.conflicts, accepted)
+		}
 	}
 	conflict, current, include, err := readConflict(rootDir, artifact, entry, managed)
 	if err != nil || !include {
@@ -252,27 +234,32 @@ func detectArtifactConflict(rootDir string, artifact Artifact, manifest *Ownersh
 	return conflict, true, nil
 }
 
-// detectFieldConflict reports the fields of a managed JSON config the user
+// fieldConflict reports the fields of a managed JSON config the user
 // changed. Only those need a decision: content Takt never wrote is not
-// compared (PR-INS-3), and a change the operation leaves alone is unrelated
-// (PR-INS-21). Its digest covers each field's value on disk and Takt's, so an
-// acceptance holds until either side changes it again.
-func detectFieldConflict(rootDir string, artifact Artifact, entry OwnershipEntry, accepted map[string]RiskAcceptance) (ConflictEntry, bool, error) {
-	_, fields, err := fieldAppliedConfig(rootDir, artifact, entry, nil)
-	if err != nil || len(fields) == 0 {
-		return ConflictEntry{}, false, err
+// compared (PR-INS-3). When the operation changes some of them, the decision
+// covers those alone, since a change the operation leaves alone is unrelated
+// and stays either way (PR-INS-21). Its digest covers each field's value on
+// disk and Takt's, so an acceptance holds until either side changes it again.
+func fieldConflict(artifact Artifact, entry OwnershipEntry, fields []filemerge.FieldConflict, accepted map[string]RiskAcceptance) (ConflictEntry, bool, error) {
+	if len(fields) == 0 {
+		return ConflictEntry{}, false, nil
 	}
 	digest, err := json.Marshal(fields)
 	if err != nil {
 		return ConflictEntry{}, false, err
 	}
 	conflict := ConflictEntry{Path: artifact.Path, Reason: "user-edited", SHA256: hashOf(digest)}
-	changed := false
+	var changed []string
 	for _, field := range fields {
 		conflict.Fields = append(conflict.Fields, field.Path)
-		changed = changed || field.Changed
+		if field.Changed {
+			changed = append(changed, field.Path)
+		}
 	}
-	classifyConflict(&conflict, artifact, entry, true, nil, changed)
+	if len(changed) > 0 {
+		conflict.Fields = changed
+	}
+	classifyConflict(&conflict, artifact, entry, true, nil, len(changed) > 0)
 	conflict.Accepted = conflictAccepted(conflict, accepted)
 	return conflict, true, nil
 }
@@ -476,12 +463,14 @@ func previewUninstallItem(root string, item uninstallPlanEntry, result *Uninstal
 		if err != nil {
 			return err
 		}
-		live, _, emptied, err := releasedConfig(destination, item.entry)
+		released, err := releaseConfigFields(root, destination, item.entry)
 		switch {
 		case err != nil:
 			return err
-		case live == nil || emptied:
+		case released.emptied:
 			result.Removed = append(result.Removed, item.path)
+		case released.restored:
+			result.Restored = append(result.Restored, item.path)
 		default:
 			result.Preserved = append(result.Preserved, item.path)
 			result.PreservedReasons[item.path] = preservedConfigReason(item.entry)
@@ -573,7 +562,9 @@ type uninstallPlanEntry struct {
 // stagedFile tracks a file moved aside for uninstall so failures can restore it.
 type stagedFile struct {
 	original string
-	staged   string
+	// staged is where the original waits, empty when there was none and
+	// rollback removes what took its place.
+	staged string
 }
 
 // planUninstall classifies every manifest entry against the selected targets, purely in memory.
@@ -635,14 +626,21 @@ func stageRemoval(root string, item uninstallPlanEntry, manifest *OwnershipManif
 }
 
 // applyUninstallPlan mutates the in-memory manifest and stages removals aside.
-// Nothing persists until staging succeeds, so failures leave manifest and files untouched.
+// Restores and field releases come after the plan, each moving the original
+// aside first, so a failure rolls every file back and the manifest is never
+// saved; an entry leaves the manifest only once its file is handled, and a
+// cancellation leaves the rest recorded and reported as not applied.
 func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root string, plan []uninstallPlanEntry) (UninstallResult, func(), error) {
 	result := UninstallResult{Removed: []string{}, Preserved: []string{}}
 	staged := make([]stagedFile, 0, len(plan))
 	var restores, releases []OwnershipEntry
 	rollback := func() {
-		for _, s := range staged {
-			_ = renameFile(s.staged, s.original)
+		for _, s := range slices.Backward(staged) {
+			if s.staged == "" {
+				_ = os.Remove(s.original)
+			} else {
+				_ = renameFile(s.staged, s.original)
+			}
 		}
 		removeStagingDir(root)
 	}
@@ -654,7 +652,6 @@ func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root s
 			break
 		}
 		if releasesFields(root, item) {
-			delete(manifest.Entries, item.path)
 			releases = append(releases, item.entry)
 			continue
 		}
@@ -667,33 +664,125 @@ func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root s
 		}
 	}
 
-	for _, entry := range restores {
-		if err := restoreEntry(root, entry); err != nil {
-			return result, rollback, err
+	deferred := slices.Concat(restores, releases)
+	for index, entry := range deferred {
+		if ctx.Err() != nil {
+			for _, rest := range deferred[index:] {
+				result.NotApplied = append(result.NotApplied, rest.Path)
+			}
+			break
 		}
-		result.Restored = append(result.Restored, entry.Path)
-	}
-	for _, entry := range releases {
-		removed, err := releaseConfig(root, entry)
+		var err error
+		if index < len(restores) {
+			err = restoreStaged(root, entry, &staged, &result)
+		} else {
+			err = releaseStaged(root, entry, &staged, &result)
+		}
 		if err != nil {
 			return result, rollback, err
 		}
-		if removed {
-			result.Removed = append(result.Removed, entry.Path)
-		} else {
-			result.Preserved = append(result.Preserved, entry.Path)
-		}
+		delete(manifest.Entries, entry.Path)
 	}
 
 	// All removals staged and purged; the manifest is persisted once, by the
 	// terminal finishUninstall call in Uninstall, so a failure there never
 	// claims a file we could not remove.
 	for _, s := range staged {
-		_ = os.Remove(s.staged)
+		if s.staged != "" {
+			_ = os.Remove(s.staged)
+		}
 		pruneEmptyDirs(root, filepath.Dir(s.original))
 	}
 	removeStagingDir(root)
 	return result, func() {}, nil
+}
+
+// restoreStaged puts a pre-existing file's backup back in place, the
+// destination first moved aside for rollback.
+func restoreStaged(root string, entry OwnershipEntry, staged *[]stagedFile, result *UninstallResult) error {
+	plan, err := classifyRestoreEntry(root, entry)
+	if err != nil {
+		return err
+	}
+	switch plan.disposition {
+	case restoreConflicted:
+		return fmt.Errorf("restore %q: %s", plan.path, plan.reason)
+	case restoreEligible:
+		if err := stageOriginal(root, plan.path, plan.destination, plan.currentHash, staged); err != nil {
+			return err
+		}
+		if err := applyRestorePlan(plan); err != nil {
+			return err
+		}
+	}
+	result.Restored = append(result.Restored, plan.path)
+	return nil
+}
+
+// releaseStaged removes Takt's fields from a managed JSON config, deleting
+// the file when it was Takt's and nothing else remains. The original is
+// moved aside first, and refused when it is no longer what the release read.
+func releaseStaged(root string, entry OwnershipEntry, staged *[]stagedFile, result *UninstallResult) error {
+	destination, err := SafeJoin(root, filepath.FromSlash(entry.Path))
+	if err != nil {
+		return err
+	}
+	released, err := releaseConfigFields(root, destination, entry)
+	if err != nil {
+		return err
+	}
+	var mode os.FileMode
+	if released.live == nil {
+		result.Removed = append(result.Removed, entry.Path)
+		return nil
+	}
+	unchanged := !released.emptied && bytes.Equal(released.live, released.content)
+	if !unchanged {
+		info, err := os.Lstat(destination)
+		if err != nil {
+			return fmt.Errorf("inspect managed config %q: %w", entry.Path, err)
+		}
+		mode = info.Mode().Perm()
+		if err := stageOriginal(root, entry.Path, destination, hashOf(released.live), staged); err != nil {
+			return err
+		}
+	}
+	switch {
+	case released.emptied:
+		result.Removed = append(result.Removed, entry.Path)
+		return nil
+	case released.restored:
+		result.Restored = append(result.Restored, entry.Path)
+	default:
+		result.Preserved = append(result.Preserved, entry.Path)
+	}
+	if unchanged {
+		return nil
+	}
+	if _, err := filemerge.WriteFileAtomic(destination, released.content, mode); err != nil {
+		return fmt.Errorf("write managed config %q: %w", entry.Path, err)
+	}
+	return nil
+}
+
+// stageOriginal moves destination aside so rollback can put it back, and
+// refuses it unless it held the content whose SHA-256 is expected; with
+// nothing expected there, rollback removes what the caller creates.
+func stageOriginal(root, rel, destination, expected string, staged *[]stagedFile) error {
+	if expected == "" {
+		*staged = append(*staged, stagedFile{original: destination})
+		return nil
+	}
+	moved, err := stageForRemoval(root, destination, rel)
+	if err != nil {
+		return err
+	}
+	*staged = append(*staged, stagedFile{original: destination, staged: moved})
+	content, err := filemerge.ReadRegularFile(moved)
+	if err != nil || hashOf(content) != expected {
+		return fmt.Errorf("%q changed while it was being uninstalled; the uninstall was stopped and rolled back, run it again", rel)
+	}
+	return nil
 }
 
 func applyUninstallItem(root string, item uninstallPlanEntry, manifest *OwnershipManifest, result *UninstallResult, staged *[]stagedFile) (bool, error) {
@@ -703,11 +792,12 @@ func applyUninstallItem(root string, item uninstallPlanEntry, manifest *Ownershi
 		entry.Targets = item.remaining
 		manifest.Entries[item.path] = entry
 	case actionPreserve:
+		// A restored entry leaves the manifest once its file is back.
 		shouldRestore := restorablePreExisting(root, item.entry)
 		if !shouldRestore {
 			result.Preserved = append(result.Preserved, item.path)
+			delete(manifest.Entries, item.path)
 		}
-		delete(manifest.Entries, item.path)
 		return shouldRestore, nil
 	case actionRemove:
 		if err := stageRemoval(root, item, manifest, result, staged); err != nil {
@@ -815,8 +905,8 @@ func pruneEmptyDirs(root, directory string) {
 // applyPlans deploys the plans, records ownership of what it wrote and saves
 // the manifest; skipped paths are reported unchanged. A failure after the
 // deployment commit still returns the committed result beside the error.
-func applyPlans(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, progress func(DeploymentProgress), taktWins map[string]func(string) bool) (DeploymentResult, error) {
-	prepared, err := prepareApply(rootDir, plans, skip, manifest, taktWins)
+func applyPlans(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, progress func(DeploymentProgress), wins map[string]filemerge.TaktWins) (DeploymentResult, error) {
+	prepared, err := prepareApply(rootDir, plans, skip, manifest, wins)
 	if err != nil {
 		return DeploymentResult{}, err
 	}
@@ -824,6 +914,13 @@ func applyPlans(ctx context.Context, rootDir string, plans []TargetPlan, skip ma
 	priors, err := collectPriorStates(rootDir, prepared.artifacts, manifest)
 	if err != nil {
 		return DeploymentResult{}, err
+	}
+	// A merged config deploys only over the bytes its merge read; the
+	// deployment's own checks then hold the file to them until the commit.
+	for path, read := range prepared.read {
+		if priors[path].observedSHA256 != read {
+			return DeploymentResult{}, changedDuringApply(path)
+		}
 	}
 	// Validate every ownership entry (target mapping + metadata) before
 	// Deploy so an unsupported target fails fast and leaves no artifacts or
@@ -875,18 +972,18 @@ type preparedApply struct {
 	// fields maps each JSON config to the fields this deployment writes, the
 	// DeployWriter fields its ownership entry records.
 	fields map[string][]byte
+	// read maps each JSON config merged onto the file on disk to the SHA-256
+	// of the bytes the merge read.
+	read map[string]string
 	// retained lists JSON configs where conflicting fields kept the user's values.
 	retained []string
 }
 
 // prepareApply flattens and validates the plans, loads the manifest when the
 // caller has none, and applies each JSON config's fields onto the file on
-// disk. In a preserved JSON config every user change stays and the rest of
-// Takt's fields still apply, so preserving an edit never withholds the rest of
-// an upgrade; any other preserved file, or a preserved JSON config Takt cannot
-// read, is skipped. Elsewhere Takt's value overrides a user change only where
-// taktWins says so for that file, or everywhere when it names none.
-func prepareApply(rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, taktWins map[string]func(string) bool) (preparedApply, error) {
+// disk under its policy in wins (see plannedConfig). Skipped files are left
+// untouched.
+func prepareApply(rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, wins map[string]filemerge.TaktWins) (preparedApply, error) {
 	managedPaths, artifacts, targetByPath, err := flattenPlans(plans)
 	if err != nil {
 		return preparedApply{}, err
@@ -897,35 +994,24 @@ func prepareApply(rootDir string, plans []TargetPlan, skip map[string]bool, mani
 			return preparedApply{}, err
 		}
 	}
-	prepared := preparedApply{targetByPath: targetByPath, manifest: manifest, skip: map[string]bool{}, fields: map[string][]byte{}}
-	keep := map[string]bool{}
-	for path := range skip {
-		if isMergeableConfig(path) && targetByPath[path] != "" && liveJSONObject(rootDir, path) {
-			keep[path] = true
-		} else {
-			prepared.skip[path] = true
-		}
-	}
+	prepared := preparedApply{targetByPath: targetByPath, manifest: manifest, skip: map[string]bool{}, fields: map[string][]byte{}, read: map[string]string{}}
+	maps.Copy(prepared.skip, skip)
 	prepared.paths, prepared.artifacts = activeWithoutSkipped(managedPaths, artifacts, prepared.skip)
 	for index, artifact := range prepared.artifacts {
-		wins, named := taktWins[artifact.Path]
-		switch {
-		case keep[artifact.Path]:
-			wins = nil
-		case !named:
-			wins = taktWinsAll
-		}
-		applied, conflicts, err := fieldAppliedConfig(rootDir, artifact, manifest.Entries[artifact.Path], wins)
+		applied, err := plannedConfig(rootDir, artifact, manifest.Entries[artifact.Path], wins)
 		if err != nil {
 			return preparedApply{}, err
 		}
 		if isMergeableConfig(artifact.Path) {
 			prepared.fields[artifact.Path] = artifact.Content
 		}
-		if keep[artifact.Path] && len(conflicts) > 0 {
+		if applied.merged {
+			prepared.read[artifact.Path] = applied.read
+		}
+		if policy, named := wins[artifact.Path]; named && policy == nil && len(applied.conflicts) > 0 {
 			prepared.retained = append(prepared.retained, artifact.Path)
 		}
-		prepared.artifacts[index] = applied
+		prepared.artifacts[index] = applied.artifact
 	}
 	return prepared, nil
 }

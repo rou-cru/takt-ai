@@ -26,14 +26,14 @@ import (
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 )
 
-func all(string) bool { return true }
+func all(filemerge.FieldConflict) bool { return true }
 
 func TestApplyFields(t *testing.T) {
 	cases := []struct {
 		name          string
 		live, last    string
 		next          string
-		wins          func(string) bool
+		wins          filemerge.TaktWins
 		want          string
 		wantConflicts []string
 		wantChanged   []bool
@@ -75,7 +75,7 @@ func TestApplyFields(t *testing.T) {
 			live:          `{"agents":{"qa":{"model":"mine","mode":"mine"}}}`,
 			last:          `{"agents":{"qa":{"model":"old","mode":"a"}}}`,
 			next:          `{"agents":{"qa":{"model":"new","mode":"b"}}}`,
-			wins:          func(path string) bool { return path == "/agents/qa/model" },
+			wins:          func(conflict filemerge.FieldConflict) bool { return conflict.Path == "/agents/qa/model" },
 			want:          `{"agents":{"qa":{"model":"new","mode":"mine"}}}`,
 			wantConflicts: []string{"/agents/qa/mode", "/agents/qa/model"},
 			wantChanged:   []bool{true, true},
@@ -88,11 +88,23 @@ func TestApplyFields(t *testing.T) {
 			want: `{"keep":1}`,
 		},
 		{
-			name: "a dropped field the user changed stays",
-			live: `{"agents":{"gone":{"mode":"mine"}}}`,
-			last: `{"agents":{"gone":{"mode":"a"}}}`,
-			next: `{}`,
-			want: `{"agents":{"gone":{"mode":"mine"}}}`,
+			name:          "a dropped field the user changed is a conflict the user keeps",
+			live:          `{"agents":{"gone":{"mode":"mine"}}}`,
+			last:          `{"agents":{"gone":{"mode":"a"}}}`,
+			next:          `{}`,
+			want:          `{"agents":{"gone":{"mode":"mine"}}}`,
+			wantConflicts: []string{"/agents/gone/mode"},
+			wantChanged:   []bool{true},
+		},
+		{
+			name:          "a dropped field the user changed goes where Takt's side wins",
+			live:          `{"agents":{"gone":{"mode":"mine"}}}`,
+			last:          `{"agents":{"gone":{"mode":"a"}}}`,
+			next:          `{}`,
+			wins:          all,
+			want:          `{}`,
+			wantConflicts: []string{"/agents/gone/mode"},
+			wantChanged:   []bool{true},
 		},
 		{
 			name: "registries keep user entries and track Takt's own",
@@ -167,6 +179,77 @@ func TestApplyFieldsRejectsInvalidLiveJSON(t *testing.T) {
 	var invalid *filemerge.InvalidJSONError
 	if !errors.As(err, &invalid) {
 		t.Fatalf("error = %v, want *InvalidJSONError", err)
+	}
+}
+
+func TestApplyFieldsKeepsForeignNumbersExact(t *testing.T) {
+	out, _, err := filemerge.ApplyFields([]byte(`{"user":{"id":9007199254740993,"ratio":1.50}}`), nil, []byte(`{"model":"takt"}`), nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() error = %v", err)
+	}
+	if !strings.Contains(string(out), "9007199254740993") || !strings.Contains(string(out), "1.50") {
+		t.Fatalf("foreign numbers rewritten: %s", out)
+	}
+}
+
+func TestParseJSONObjectRejectsDataAfterTheObject(t *testing.T) {
+	_, err := filemerge.ParseJSONObject([]byte("{\"a\":1}\n{\"b\":2}"))
+	var invalid *filemerge.InvalidJSONError
+	if !errors.As(err, &invalid) || invalid.Line != 2 {
+		t.Fatalf("error = %v, want *InvalidJSONError on line 2", err)
+	}
+}
+
+func TestProjectFields(t *testing.T) {
+	source := `{"model":"old","theme":"dark","agents":{"qa":{"mode":"a","color":"red"}},"instructions":["mine","takt"],"mcp":{"servers":{}}}`
+	out, err := filemerge.ProjectFields([]byte(source), []byte(`{"model":"x","agents":{"qa":{"mode":"b"}}}`), []byte(`{"instructions":["takt"],"absent":1}`))
+	if err != nil {
+		t.Fatalf("ProjectFields() error = %v", err)
+	}
+	assertSameJSON(t, out, `{"model":"old","agents":{"qa":{"mode":"a"}},"instructions":["takt"]}`)
+}
+
+func TestReleaseEntry(t *testing.T) {
+	last := `{"mcp":{"servers":{"memory":{"command":["takt"],"type":"local"}}}}`
+	cases := []struct {
+		name, live, prior, want string
+	}{
+		{
+			name: "an intact entry goes whole, the user's keys in it included, and emptied parents with it",
+			live: `{"theme":"x","mcp":{"servers":{"memory":{"command":["takt"],"type":"local","timeout":5}}}}`,
+			want: `{"theme":"x"}`,
+		},
+		{
+			name:  "the entry from before the takeover comes back",
+			live:  `{"mcp":{"servers":{"memory":{"command":["takt"],"type":"local"}}}}`,
+			prior: `{"mcp":{"servers":{"memory":{"command":["mine"],"type":"local"}}}}`,
+			want:  `{"mcp":{"servers":{"memory":{"command":["mine"],"type":"local"}}}}`,
+		},
+		{
+			name:  "parents the prior file held stay",
+			live:  `{"mcp":{"servers":{"memory":{"command":["takt"],"type":"local"}}}}`,
+			prior: `{"mcp":{"servers":{}}}`,
+			want:  `{"mcp":{"servers":{}}}`,
+		},
+		{
+			name: "an entry whose Takt field the user changed stays",
+			live: `{"mcp":{"servers":{"memory":{"command":["mine"],"type":"local"}}}}`,
+			want: `{"mcp":{"servers":{"memory":{"command":["mine"],"type":"local"}}}}`,
+		},
+		{
+			name: "an entry already gone leaves the file",
+			live: `{"theme":"x"}`,
+			want: `{"theme":"x"}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := filemerge.ReleaseEntry([]byte(tc.live), []byte(last), []byte(tc.prior), "mcp", "servers", "memory")
+			if err != nil {
+				t.Fatalf("ReleaseEntry() error = %v", err)
+			}
+			assertSameJSON(t, out, tc.want)
+		})
 	}
 }
 

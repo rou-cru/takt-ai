@@ -103,7 +103,7 @@ func summarize(rootDir string, request setup.PlanRequest, plan InstallPlan) (Ins
 		summary.Integrations = append(summary.Integrations, "Archify")
 	}
 	manifest, _ := setup.LoadOwnershipManifest(rootDir)
-	for _, changed := range plan.Modify {
+	for _, changed := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(plan.Modify, plan.KeptModify)))) {
 		if !strings.HasSuffix(changed, ".json") {
 			continue
 		}

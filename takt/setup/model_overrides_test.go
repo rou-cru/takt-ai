@@ -69,17 +69,10 @@ func TestApplyModelOverrideChangeKeepsInjectedMCPServers(t *testing.T) {
 		t.Fatalf("SaveInstalledConfig() error = %v", err)
 	}
 	configPath := filepath.Join(root, filepath.FromSlash(opencode.ConfigPath()))
-	injected := []byte(`{"mcp":{"servers":{"` + memory.ServerKey + `":{"type":"local","command":["takt-ai","memory","mcp","--crew"]},"codegraph":{"type":"local","command":["codegraph","serve"]}}}}`)
-	current, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatalf("read config: %v", err)
-	}
-	withServers, err := filemerge.MergeJSONObjects(current, injected)
-	if err != nil {
-		t.Fatalf("merge injected servers: %v", err)
-	}
-	if err := os.WriteFile(configPath, withServers, 0o644); err != nil {
-		t.Fatalf("write config: %v", err)
+	for name, command := range map[string][]string{memory.ServerKey: {"takt-ai", "memory", "mcp", "--crew"}, "codegraph": {"codegraph", "serve"}} {
+		if _, err := filemerge.InjectMCPServer(configPath, name, command); err != nil {
+			t.Fatalf("inject %s: %v", name, err)
+		}
 	}
 
 	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err != nil {
@@ -322,5 +315,52 @@ func TestApplyModelOverrideChangeRestoresAMissingConfig(t *testing.T) {
 	}
 	if got := readConfigMap(t, configPath)["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; got != "custom/override-model" {
 		t.Errorf("analyst model = %v, want the redeployed override", got)
+	}
+}
+
+func TestApplyModelOverrideChangeClearsAModelTheUserChanged(t *testing.T) {
+	root, configPath, _ := installEditedConfig(t)
+	set := map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set, setup.ProviderRuntime{}); err != nil {
+		t.Fatalf("set override error = %v", err)
+	}
+	config := readConfigMap(t, configPath)
+	config["agents"].(map[string]any)["analyst"].(map[string]any)["model"] = "mine/edited"
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}, setup.ProviderRuntime{}); err != nil {
+		t.Fatalf("clear override error = %v", err)
+	}
+	if got, has := readConfigMap(t, configPath)["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; has {
+		t.Errorf("analyst model = %v after clearing its override, want none", got)
+	}
+}
+
+func TestApplyModelOverrideChangeInAConfigInstalledBeforeFieldOwnershipTouchesOnlyTheModel(t *testing.T) {
+	root, configPath, _ := installEditedConfig(t)
+	manifest, err := setup.LoadOwnershipManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.Entries[opencode.ConfigPath()]
+	entry.Applied = nil
+	manifest.Entries[opencode.ConfigPath()] = entry
+	if err := manifest.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err != nil {
+		t.Fatalf("ApplyModelOverrideChanges() error = %v", err)
+	}
+	agents := readConfigMap(t, configPath)["agents"].(map[string]any)
+	if got := agents["analyst"].(map[string]any)["model"]; got != "custom/override-model" {
+		t.Errorf("analyst model = %v, want custom/override-model", got)
+	}
+	if got := agents["architect"].(map[string]any)["description"]; got != "edited by the user" {
+		t.Errorf("an unrelated user edit was reset: description = %v", got)
 	}
 }

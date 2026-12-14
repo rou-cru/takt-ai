@@ -535,6 +535,12 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 			return LifecycleResult{}, err
 		}
 	}
+	// A server whose fields the manifest records is released with its config;
+	// read before the uninstall drops the record.
+	released, err := releasedServers(rootDir)
+	if err != nil {
+		return LifecycleResult{}, err
+	}
 	result, err := setup.UninstallContext(ctx, rootDir, uninstallTargets()...)
 	removed := LifecycleResult{Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied, Outcome: OutcomeCompleted}
 	switch archifyRelease {
@@ -552,10 +558,18 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 	if err != nil {
 		return removed, err
 	}
-	if err := removeMemoryServer(rootDir); err != nil {
-		return removed, err
+	// A config put back from its backup holds the user's own servers only.
+	if !slices.Contains(result.Restored, released.config) {
+		for _, server := range []string{memory.ServerKey, codegraph.ServerKey} {
+			if released.writers[server] {
+				continue
+			}
+			if err := removeServer(server, rootDir); err != nil {
+				return removed, err
+			}
+		}
 	}
-	if err := removeCodegraph(rootDir); err != nil {
+	if err := removeCodegraphTree(rootDir); err != nil {
 		return removed, err
 	}
 	if !runtime.removeMemory(ctx, rootDir, &removed) {
@@ -720,11 +734,34 @@ func refreshManagedOwnership(rootDir, writer string, injected model.InjectionRes
 	return manifest.Save(rootDir)
 }
 
-// removeMemoryServer unregisters the crew's memory MCP server, so new OpenCode starts spawn no adapter.
-func removeMemoryServer(rootDir string) error {
-	return removeServer(memory.ServerKey, rootDir, func(root string) (model.InjectionResult, error) {
-		return filemerge.RemoveMCPServer(model.OpenCodeConfigPath(root), memory.ServerKey)
-	})
+// serverRelease is what the manifest records of the MCP servers Takt
+// injected into the OpenCode config at config, root-relative.
+type serverRelease struct {
+	config string
+	// writers names each server whose fields the manifest records; uninstall
+	// releases those with the config.
+	writers map[string]bool
+}
+
+// releasedServers reads which injected servers the ownership manifest
+// records in the OpenCode config.
+func releasedServers(rootDir string) (serverRelease, error) {
+	config, err := filepath.Rel(rootDir, model.OpenCodeConfigPath(rootDir))
+	if err != nil {
+		return serverRelease{}, err
+	}
+	release := serverRelease{config: filepath.ToSlash(config), writers: map[string]bool{}}
+	manifest, err := setup.LoadOwnershipManifest(rootDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return release, nil
+	}
+	if err != nil {
+		return serverRelease{}, fmt.Errorf("load ownership manifest: %w", err)
+	}
+	for writer := range manifest.Entries[release.config].Applied {
+		release.writers[writer] = true
+	}
+	return release, nil
 }
 
 // removeMemory deletes the memory and its model. A failure of either is reported as incomplete work,
@@ -878,8 +915,10 @@ func backupMemory(ctx context.Context, rootDir, setAside string, now time.Time, 
 }
 
 // removeServer strips one MCP server's footprint.
-func removeServer(name, rootDir string, remove func(string) (model.InjectionResult, error)) error {
-	if _, err := remove(rootDir); err != nil {
+// removeServer unregisters the MCP server name from the OpenCode config, so
+// new OpenCode starts spawn none.
+func removeServer(name, rootDir string) error {
+	if _, err := filemerge.RemoveMCPServer(model.OpenCodeConfigPath(rootDir), name); err != nil {
 		return fmt.Errorf("remove %s: %w", name, err)
 	}
 	return nil
@@ -888,16 +927,12 @@ func removeServer(name, rootDir string, remove func(string) (model.InjectionResu
 // InjectCodegraph wires the codegraph MCP server into OpenCode, using
 // codegraphCommand (from codegraph.Acquire) verbatim.
 func InjectCodegraph(rootDir, codegraphCommand string) error {
-	return injectServer("codegraph", rootDir, codegraphCommand, codegraph.Inject, registerManagedCodegraph)
+	return injectServer(codegraph.ServerKey, rootDir, codegraphCommand, codegraph.Inject, registerManagedCodegraph)
 }
 
-// removeCodegraph strips the codegraph MCP entry from the uninstalled harness
-// and, once the manifest-driven uninstall dropped the managed install's marker
-// file, clears the rest of that tree.
-func removeCodegraph(rootDir string) error {
-	if err := removeServer("codegraph", rootDir, codegraph.Remove); err != nil {
-		return err
-	}
+// removeCodegraphTree clears the managed CodeGraph install once the
+// manifest-driven uninstall dropped its marker file.
+func removeCodegraphTree(rootDir string) error {
 	marker := filepath.Join(rootDir, filepath.FromSlash(codegraph.ManagedMarkerKey()))
 	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
 		return nil

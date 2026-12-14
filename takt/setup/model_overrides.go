@@ -75,7 +75,7 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 
 	// A reassignment overrides only the models asked for; every other change
 	// the user made to the config stays.
-	var taktWins map[string]func(string) bool
+	var wins map[string]filemerge.TaktWins
 	if config := opencode.ConfigPath(); changed[config] {
 		if err := reassignableConfig(rootDir, after, changes); err != nil {
 			return DeploymentResult{}, err
@@ -84,9 +84,9 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 		for id := range changes {
 			models[filemerge.FieldPointer("agents", id, "model")] = true
 		}
-		taktWins = map[string]func(string) bool{config: func(path string) bool { return models[path] }}
+		wins = map[string]filemerge.TaktWins{config: func(conflict filemerge.FieldConflict) bool { return models[conflict.Path] }}
 	}
-	result, err := applyPipeline(ctx, rootDir, after, skipSet(preserve), nil, runtime, nil, taktWins)
+	result, err := applyPipeline(ctx, rootDir, after, skipSet(preserve), nil, runtime, nil, wins)
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, err

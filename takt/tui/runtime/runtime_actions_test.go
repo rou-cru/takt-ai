@@ -236,15 +236,15 @@ func TestCommandReportsProgressToTheObserverAndVerifiesInstalls(t *testing.T) {
 
 func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
 	root, adapter := installedAdapterRoot(t)
-	const edited, removed = ".config/opencode/opencode.json", ".config/opencode/takt/README.md"
-	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(edited)), []byte("{}"), 0o644); err != nil {
+	const edited, removed = ".config/opencode/takt/README.md", ".config/opencode/opencode.json"
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(edited)), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(root, filepath.FromSlash(removed))); err != nil {
 		t.Fatal(err)
 	}
 
-	plan, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
+	plan, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root})
 	if err != nil {
 		t.Fatalf("PreviewPlan() error = %v", err)
 	}
@@ -253,6 +253,15 @@ func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
 	}
 	if !slices.Contains(plan.Add, removed) || slices.Contains(plan.Modify, removed) {
 		t.Errorf("Add = %v Modify = %v, want %s classified as added", plan.Add, plan.Modify, removed)
+	}
+
+	// A sync keeps the user's edit, so its preview changes nothing there.
+	plan, err = adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
+	if err != nil {
+		t.Fatalf("PreviewPlan() error = %v", err)
+	}
+	if slices.Contains(plan.Modify, edited) || !slices.Contains(plan.Add, removed) {
+		t.Errorf("sync Modify = %v Add = %v, want %s kept and %s added", plan.Modify, plan.Add, edited, removed)
 	}
 }
 

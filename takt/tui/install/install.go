@@ -685,7 +685,8 @@ func (m Model) reviewBody() string {
 		b.WriteString(ui.Status(ui.StateWarning, m.notice) + "\n\n")
 	}
 	added := len(slices.DeleteFunc(slices.Clone(m.plan.Add), m.kept))
-	updated := len(slices.DeleteFunc(slices.Clone(m.plan.Modify), m.kept))
+	// A kept JSON config still changes when the rest of Takt's fields apply.
+	updated := len(slices.DeleteFunc(slices.Clone(m.plan.Modify), m.kept)) + len(slices.DeleteFunc(slices.Clone(m.plan.KeptModify), func(path string) bool { return !m.kept(path) }))
 	if added+updated == 0 {
 		b.WriteString(theme.Label.Render(ui.TextNothingToChange) + "\n\n")
 	}
@@ -818,15 +819,19 @@ type configChange struct {
 }
 
 // configChanges lists the user's configuration files the install changes,
-// skipping the ones kept as they are.
+// skipping the ones kept as they are; a kept JSON config still changes when
+// the rest of Takt's fields apply around the user's.
 func (m Model) configChanges() []configChange {
 	var changes []configChange
 	for _, config := range m.plan.Summary.Configs {
-		if m.kept(config.Path) {
+		kept := m.kept(config.Path)
+		if kept && !slices.Contains(m.plan.KeptModify, config.Path) {
 			continue
 		}
 		note := ui.TextConfigUpdated
 		switch {
+		case kept:
+			note = ui.TextConfigMerged
 		case slices.Contains(m.restorePaths, config.Path):
 			note = strings.TrimSpace(strings.Trim(ui.TextReplacesYours, " ()"))
 		case config.Merged:

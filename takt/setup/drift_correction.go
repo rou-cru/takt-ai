@@ -15,7 +15,11 @@
 
 package setup
 
-import "context"
+import (
+	"context"
+
+	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+)
 
 // DriftCorrectionResult reports what drift correction applied and which
 // requested paths no plan renders, such as a sub-agent the catalog no longer
@@ -49,14 +53,20 @@ func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan
 		}
 	}
 
-	preserve := make([]string, 0, len(managedPaths))
+	// Unselected paths stay untouched; a selected JSON config gets back every
+	// field Takt owns.
+	skip := map[string]bool{}
+	wins := map[string]filemerge.TaktWins{}
 	for _, path := range managedPaths {
-		if !resolved[path] {
-			preserve = append(preserve, path)
+		switch {
+		case !resolved[path]:
+			skip[path] = true
+		case isMergeableConfig(path):
+			wins[path] = restoreAll
 		}
 	}
 
-	result, err := ApplyContext(ctx, rootDir, plans, runtime, preserve...)
+	result, err := applyPipeline(ctx, rootDir, plans, skip, nil, runtime, nil, wins)
 	if err != nil {
 		if ctx.Err() != nil {
 			return DriftCorrectionResult{DeploymentResult: result, Unresolved: unresolved}, err

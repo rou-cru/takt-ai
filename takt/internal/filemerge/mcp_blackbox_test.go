@@ -1,9 +1,12 @@
 package filemerge_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
@@ -100,39 +103,6 @@ func TestRemoveMCPServerMissingFileIsNoop(t *testing.T) {
 	}
 }
 
-func TestMergeJSONFileFreshFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	result, err := filemerge.MergeJSONFile(path, []byte(`{"a":1}`))
-	if err != nil {
-		t.Fatalf("MergeJSONFile() error = %v", err)
-	}
-	if !result.Changed {
-		t.Error("MergeJSONFile() on a fresh file Changed = false, want true")
-	}
-	content, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(content), `"a"`) {
-		t.Errorf("config = %s, %v, want the merged content written", content, err)
-	}
-}
-
-func TestMergeJSONFileMergesOverExisting(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"a":1,"b":2}`), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	if _, err := filemerge.MergeJSONFile(path, []byte(`{"b":3}`)); err != nil {
-		t.Fatalf("MergeJSONFile() error = %v", err)
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	got := string(content)
-	if !strings.Contains(got, `"a"`) || !strings.Contains(got, "3") {
-		t.Errorf("config = %s, want a preserved and b updated to 3", got)
-	}
-}
-
 func TestRemoveJSONKeyDeletesAndPrunes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte(`{"outer":{"inner":{"target":1}}}`), 0o644); err != nil {
@@ -189,5 +159,43 @@ func TestRemoveJSONKeyUnparseableFileIsNoop(t *testing.T) {
 	}
 	if changed {
 		t.Error("RemoveJSONKey() on an unparseable file Changed = true, want false")
+	}
+}
+
+func TestInjectMCPServerKeepsUserKeysAndDropsObsoleteArgs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	seed := `{"mcp":{"servers":{"example":{"command":"old-example","args":["mcp"],"type":"local","timeout":9007199254740993}}}}`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example", "mcp"}); err != nil {
+		t.Fatalf("InjectMCPServer() error = %v", err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	var config struct {
+		MCP struct {
+			Servers map[string]map[string]json.RawMessage `json:"servers"`
+		} `json:"mcp"`
+	}
+	if err := json.Unmarshal(content, &config); err != nil {
+		t.Fatalf("config is not JSON: %v", err)
+	}
+	server := config.MCP.Servers["example"]
+	var command []string
+	if err := json.Unmarshal(server["command"], &command); err != nil || string(server["timeout"]) != "9007199254740993" || !slices.Equal(command, []string{"example", "mcp"}) || server["args"] != nil {
+		t.Fatalf("server = %s, want the user's timeout kept, Takt's command written and args dropped", content)
+	}
+}
+
+func TestReadRegularFileRefusesAFIFOWithoutBlocking(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("Mkfifo() error = %v", err)
+	}
+	if _, err := filemerge.ReadRegularFile(path); err == nil {
+		t.Fatal("ReadRegularFile() on a FIFO succeeded, want a refusal")
 	}
 }
