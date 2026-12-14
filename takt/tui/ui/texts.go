@@ -281,6 +281,17 @@ const (
 	TextPickerReleaseLabel = "Released"
 	TextScrollPosFmt       = "%d–%d / %d"
 
+	// Each limit OpenCode knows, joined by TextListSeparator; OpenCode reports
+	// an unknown one as 0.
+	TextPickerContextLimitFmt = "%s context"
+	TextPickerOutputLimitFmt  = "%s output"
+	TextPickerInputLimitFmt   = "%s input"
+	// The promotion notes follow the price table; the last %s is the first
+	// day back at the regular price.
+	TextPickerPromoCurrentFmt = "Promotional price; regular price from %s"
+	TextPickerPromoShareFmt   = "Promotion: input at %.0f%% of this price; regular price from %s"
+	TextPickerPromoFreeFmt    = "Promotion: input free; regular price from %s"
+
 	// Diagnostics.
 	TextDiagCheckingTitle = "Diagnostics · Checking"
 	TextDiagReportTitle   = "Diagnostics · Capabilities"

@@ -388,6 +388,38 @@ func TestDetailShowsOnlyStatedFacts(t *testing.T) {
 	}
 }
 
+// A promotion note claims only what OpenCode states: the input share of a
+// regular price table, or that the table is already the promotional price.
+// A limit OpenCode does not know (0) is left out, not shown as 0.
+func TestDetailStatesPromotionsAndOmitsUnknownLimits(t *testing.T) {
+	until := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
+	cost := []opencodeapi.CostTier{{Input: 2, Output: 8}}
+	p := modelpicker.New()
+	p.Width = 160
+	p.Available = []string{"go/half", "go/free", "go/fast", "go/bare"}
+	p.Info = map[string]opencodeapi.Model{
+		"go/half": {ContextLimit: 1000, OutputLimit: 1000, Cost: cost, Promotion: &opencodeapi.Promotion{Until: until, Listed: true, InputShare: 0.5}},
+		"go/free": {ContextLimit: 1000, OutputLimit: 1000, Cost: cost, Promotion: &opencodeapi.Promotion{Until: until, Listed: true}},
+		"go/fast": {ContextLimit: 1000, OutputLimit: 1000, Cost: cost, Promotion: &opencodeapi.Promotion{Until: until}},
+		"go/bare": {ContextLimit: 200_000, Cost: cost},
+	}
+	p.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	for _, want := range []string{
+		"Promotion: input at 50% of this price; regular price from 2027-03-01",
+		"Promotion: input free; regular price from 2027-03-01",
+		"Promotional price; regular price from 2027-03-01",
+	} {
+		if view := body(p); !strings.Contains(view, want) {
+			t.Fatalf("detail lacks %q:\n%s", want, view)
+		}
+		p.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	view := body(p)
+	if strings.Contains(view, "regular price") || !strings.Contains(view, "200k context") || strings.Contains(view, "output") {
+		t.Fatalf("model without promotion or output limit shown wrong:\n%s", view)
+	}
+}
+
 // A rule separates each catalog group, never leads or trails the table, and
 // the cursor walks past it from the last agent of one group to the first of the next.
 func TestGroupsAreSeparatedByRulesTheCursorSkips(t *testing.T) {

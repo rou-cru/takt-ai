@@ -91,6 +91,10 @@ func RenderConfig(request ConfigRequest) (Artifact, error) {
 		// OpenCode resolves a relative entry from the workspace, so the
 		// installed guidelines are named from the home directory.
 		"instructions": []string{"~/" + DeployPath(catalog.GuidelinesPath)},
+		// Releases leave this flag off, and the API then states a base
+		// model's regular price with no word of a running promotion, so
+		// Takt's model picker would show a price above the one charged.
+		"experimental": map[string]any{"model_promotions": true},
 	}
 	addConfigOptions(config, request)
 	content, err := json.MarshalIndent(config, "", "  ")

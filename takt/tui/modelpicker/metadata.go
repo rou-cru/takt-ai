@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
@@ -228,6 +229,23 @@ func tierLabel(tiers []opencodeapi.CostTier, row int, tier opencodeapi.CostTier)
 	return ""
 }
 
+// promotionNote says what a running promotion charges against the price
+// table, claiming no more than OpenCode states: the input share when the
+// table keeps the regular price, else that the table is the promotional one.
+func promotionNote(promotion *opencodeapi.Promotion) string {
+	if promotion == nil {
+		return ""
+	}
+	from := promotion.Until.Format(time.DateOnly)
+	switch {
+	case !promotion.Listed:
+		return fmt.Sprintf(ui.TextPickerPromoCurrentFmt, from)
+	case promotion.InputShare == 0:
+		return fmt.Sprintf(ui.TextPickerPromoFreeFmt, from)
+	}
+	return fmt.Sprintf(ui.TextPickerPromoShareFmt, promotion.InputShare*100, from)
+}
+
 // detailView describes one model with the facts OpenCode states; a fact the
 // API leaves out gets no line.
 func (p Model) detailView(ref string, width int) string {
@@ -243,18 +261,30 @@ func (p Model) detailView(ref string, width int) string {
 	}
 	b.WriteString("\n")
 	if len(info.Cost) > 0 {
-		b.WriteString(strings.Join(priceTable(info.Cost), "\n") + "\n\n")
+		b.WriteString(strings.Join(priceTable(info.Cost), "\n") + "\n")
+		if promotion := promotionNote(info.Promotion); promotion != "" {
+			b.WriteString(theme.Caption.Render(promotion) + "\n")
+		}
+		b.WriteString("\n")
 	}
 	line := func(label, value string) {
 		// Long values wrap under their own column, not under the label.
 		wrapped := lipgloss.NewStyle().Width(max(1, width-detailLabelWidth)).Render(theme.Label.Render(value))
 		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, theme.Secondary.Render(fmt.Sprintf("%-*s", detailLabelWidth, label)), wrapped) + "\n")
 	}
-	limits := formatTokens(info.ContextLimit) + " context · " + formatTokens(info.OutputLimit) + " output"
-	if info.InputLimit > 0 {
-		limits += " · " + formatTokens(info.InputLimit) + " input"
+	var limits []string
+	if info.ContextLimit > 0 {
+		limits = append(limits, fmt.Sprintf(ui.TextPickerContextLimitFmt, formatTokens(info.ContextLimit)))
 	}
-	line(ui.TextPickerLimitsLabel, limits)
+	if info.OutputLimit > 0 {
+		limits = append(limits, fmt.Sprintf(ui.TextPickerOutputLimitFmt, formatTokens(info.OutputLimit)))
+	}
+	if info.InputLimit > 0 {
+		limits = append(limits, fmt.Sprintf(ui.TextPickerInputLimitFmt, formatTokens(info.InputLimit)))
+	}
+	if len(limits) > 0 {
+		line(ui.TextPickerLimitsLabel, strings.Join(limits, ui.TextListSeparator))
+	}
 	if len(info.Input) > 0 {
 		line(ui.TextPickerInputLabel, strings.Join(info.Input, "  "))
 	}
