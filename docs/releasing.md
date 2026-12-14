@@ -8,6 +8,7 @@ Every pull request and every push to `main` runs the jobs below. `ci-required` i
 |---|---|
 | `quality` | gofmt, build and vet, golangci-lint, plugin typecheck and lint, shellcheck, actionlint |
 | `test-go-host`, `test-go-container`, `test-js`, `coverage` | Go and JS tests and the combined coverage gate |
+| `test-go-darwin` | VFS confined-shell tests on macOS, against the real Seatbelt profile |
 | `e2e-container` | Setup CLI end-to-end contract; Grype report on the e2e image (informational) |
 | `sast` | Semgrep (`.github/workflows/sast.yml`, filtered by `.semgrepignore`); also runs weekly |
 | `secrets` | TruffleHog, verified credentials only, over the commits the run adds |
