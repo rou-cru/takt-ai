@@ -13,7 +13,7 @@
 # copied into later stages, so it must match the target architecture.
 # Release CI builds each architecture on a native runner.
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 FROM golang:${GO_VERSION}-trixie AS builder
 # Keep GO_VERSION in sync with the `go` directive in go.mod (CI builds with
 # go-version-file: go.mod). Dev tool pins live in development/quality/go.mod.
