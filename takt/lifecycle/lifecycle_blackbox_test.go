@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/codegraph"
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/setup"
@@ -322,6 +323,32 @@ func TestRunUninstallKeepsAnInjectedServerTheUserRepointed(t *testing.T) {
 	servers := uninstalledServers(t, root, configPath)
 	if server, kept := servers[memory.ServerKey].(map[string]any); !kept || !reflect.DeepEqual(server["command"], []any{"my-memory"}) {
 		t.Fatalf("servers = %v, want the user's memory server kept", servers)
+	}
+}
+
+func TestRunSyncKeepsTheUsersEditsOfAnInjectedServer(t *testing.T) {
+	root := t.TempDir()
+	configPath := editServers(t, root, func(servers map[string]any) {
+		servers[memory.ServerKey].(map[string]any)["disabled"] = true
+		servers[codegraph.ServerKey].(map[string]any)["command"] = []any{"my-codegraph"}
+	})
+	if _, err := installRuntime(t).Run(context.Background(), "sync", root, setuputil.TestPlanRequest()); err != nil {
+		t.Fatalf("sync error = %v", err)
+	}
+	raw, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config struct {
+		MCP struct {
+			Servers map[string]map[string]any `json:"servers"`
+		} `json:"mcp"`
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		t.Fatalf("config is not JSON: %v", err)
+	}
+	if config.MCP.Servers[memory.ServerKey]["disabled"] != true || !reflect.DeepEqual(config.MCP.Servers[codegraph.ServerKey]["command"], []any{"my-codegraph"}) {
+		t.Fatalf("servers = %v, want the disabled memory server and the user's codegraph command kept", config.MCP.Servers)
 	}
 }
 

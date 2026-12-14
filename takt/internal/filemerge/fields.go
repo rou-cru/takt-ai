@@ -16,8 +16,6 @@
 package filemerge
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -48,16 +46,17 @@ type TaktWins func(FieldConflict) bool
 // Takt adopts the file). Only paths in last or next are read or written, so
 // content Takt never wrote is never compared or touched.
 //
-// A leaf (a scalar, an array, or an empty object) Takt never wrote, or still
+// A leaf (a scalar, an array, or an empty object) absent from live, or still
 // holding Takt's value, takes next; one Takt stopped writing is removed while
 // it still holds Takt's value. A leaf the user changed is a conflict, a
-// removal included: Takt's side wins only where taktWins reports so (nil
-// keeps every user change). Arrays
-// under arrayUnionKeys are registries the user extends, so Takt adds and
-// removes only its own entries there.
+// removal included, and so is one Takt starts writing that live already holds
+// with another value: Takt's side wins only where taktWins reports so (nil
+// keeps every user value). Arrays under arrayUnionKeys are registries the
+// user extends, so Takt adds and removes only its own entries there.
 //
-// Conflicts are sorted by path. When nothing changes, live is returned
-// byte-for-byte, so comments and formatting survive a no-op.
+// Conflicts are sorted by path. Only the members Takt writes change: comments
+// and layout elsewhere stay, and when nothing changes live is returned
+// byte-for-byte.
 func ApplyFields(live, last, next []byte, taktWins TaktWins) ([]byte, []FieldConflict, error) {
 	liveObject, err := ParseJSONObject(live)
 	if err != nil {
@@ -72,36 +71,34 @@ func ApplyFields(live, last, next []byte, taktWins TaktWins) ([]byte, []FieldCon
 		return nil, nil, fmt.Errorf("read fields to apply: %w", err)
 	}
 	apply := fieldApply{taktWins: taktWins}
-	apply.object(liveObject, lastObject, nextObject, "")
+	apply.object(liveObject, lastObject, nextObject, nil)
 	slices.SortFunc(apply.conflicts, func(a, b FieldConflict) int { return strings.Compare(a.Path, b.Path) })
-	if !apply.changed {
+	if len(apply.edits) == 0 {
 		return live, apply.conflicts, nil
 	}
-	out, err := encodeObject(liveObject)
+	out, err := editJSON(live, liveObject, apply.edits)
 	if err != nil {
-		return nil, nil, fmt.Errorf("marshal applied fields: %w", err)
+		return nil, nil, fmt.Errorf("write applied fields: %w", err)
 	}
 	return out, apply.conflicts, nil
 }
 
-// encodeObject writes a config object back as indented JSON. User strings
-// stay byte-faithful: no HTML escaping.
-func encodeObject(object map[string]any) ([]byte, error) {
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(object); err != nil {
-		return nil, err
-	}
-	return out.Bytes(), nil
-}
-
-// fieldApply accumulates one ApplyFields walk.
+// fieldApply accumulates one ApplyFields walk: the conflicts met and the
+// edits that write the result.
 type fieldApply struct {
 	taktWins  TaktWins
-	changed   bool
 	conflicts []FieldConflict
+	edits     []jsonEdit
+}
+
+// set records that the member at keys now holds value.
+func (a *fieldApply) set(keys []string, value any) {
+	a.edits = append(a.edits, jsonEdit{keys: keys, value: value})
+}
+
+// remove records that the member at keys is gone.
+func (a *fieldApply) remove(keys []string) {
+	a.edits = append(a.edits, jsonEdit{keys: keys, remove: true})
 }
 
 var pointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
@@ -122,30 +119,30 @@ func (a *fieldApply) conflict(conflict FieldConflict) bool {
 	return a.taktWins != nil && a.taktWins(conflict)
 }
 
-func (a *fieldApply) object(live, last, next map[string]any, at string) {
-	keys := slices.Sorted(maps.Keys(last))
-	for key := range next {
-		if _, seen := last[key]; !seen {
-			keys = append(keys, key)
+func (a *fieldApply) object(live, last, next map[string]any, at []string) {
+	names := slices.Sorted(maps.Keys(last))
+	for name := range next {
+		if _, seen := last[name]; !seen {
+			names = append(names, name)
 		}
 	}
-	for _, key := range keys {
-		path := at + FieldPointer(key)
-		lastValue, inLast := last[key]
-		nextValue, inNext := next[key]
-		liveValue, inLive := live[key]
+	for _, name := range names {
+		keys := append(slices.Clone(at), name)
+		lastValue, inLast := last[name]
+		nextValue, inNext := next[name]
+		liveValue, inLive := live[name]
 		switch {
-		case arrayUnionKeys[key] && a.registry(live, key, path, lastValue, nextValue, liveValue, inLast, inNext, inLive):
-		case a.nested(live, key, path, lastValue, nextValue, liveValue, inLast, inNext, inLive):
+		case arrayUnionKeys[name] && a.registry(live, keys, lastValue, nextValue, liveValue, inLast, inNext, inLive):
+		case a.nested(live, keys, lastValue, nextValue, liveValue, inLast, inNext, inLive):
 		default:
-			a.leaf(live, key, path, lastValue, nextValue, liveValue, inLast, inNext, inLive)
+			a.leaf(live, keys, lastValue, nextValue, liveValue, inLast, inNext, inLive)
 		}
 	}
 }
 
 // nested recurses when every present side is an object and Takt writes or
 // wrote fields inside it; it reports false when the key is a leaf instead.
-func (a *fieldApply) nested(live map[string]any, key, path string, lastValue, nextValue, liveValue any, inLast, inNext, inLive bool) bool {
+func (a *fieldApply) nested(live map[string]any, keys []string, lastValue, nextValue, liveValue any, inLast, inNext, inLive bool) bool {
 	lastObject, lastIsObject := lastValue.(map[string]any)
 	nextObject, nextIsObject := nextValue.(map[string]any)
 	liveObject, liveIsObject := liveValue.(map[string]any)
@@ -155,22 +152,30 @@ func (a *fieldApply) nested(live map[string]any, key, path string, lastValue, ne
 	if len(lastObject) == 0 && len(nextObject) == 0 {
 		return false
 	}
+	key := keys[len(keys)-1]
+	edits := len(a.edits)
 	if !inLive {
 		liveObject = map[string]any{}
 	}
-	a.object(liveObject, lastObject, nextObject, path)
+	a.object(liveObject, lastObject, nextObject, keys)
 	switch {
-	case !inLive && len(liveObject) > 0:
-		live[key] = liveObject
-	case inLive && !inNext && len(liveObject) == 0:
+	case !inLive:
+		// The file holds no object here yet: it is written whole.
+		a.edits = a.edits[:edits]
+		if len(liveObject) > 0 {
+			live[key] = liveObject
+			a.set(keys, liveObject)
+		}
+	case !inNext && len(liveObject) == 0:
 		// Takt no longer writes here and nothing else is left.
 		delete(live, key)
-		a.changed = true
+		a.remove(keys)
 	}
 	return true
 }
 
-func (a *fieldApply) leaf(live map[string]any, key, path string, lastValue, nextValue, liveValue any, inLast, inNext, inLive bool) {
+func (a *fieldApply) leaf(live map[string]any, keys []string, lastValue, nextValue, liveValue any, inLast, inNext, inLive bool) {
+	key, path := keys[len(keys)-1], FieldPointer(keys...)
 	liveIsLast := inLast && inLive && reflect.DeepEqual(liveValue, lastValue)
 	write := false
 	switch {
@@ -180,17 +185,19 @@ func (a *fieldApply) leaf(live map[string]any, key, path string, lastValue, next
 		// where Takt's side wins.
 		if liveIsLast || a.conflict(FieldConflict{Path: path, Live: liveValue, Changed: true}) {
 			delete(live, key)
-			a.changed = true
+			a.remove(keys)
 		}
 	case inLive && reflect.DeepEqual(liveValue, nextValue):
-	case !inLast || liveIsLast:
+	case liveIsLast || !inLast && !inLive:
 		write = true
 	default:
-		write = a.conflict(FieldConflict{Path: path, Live: liveValue, Next: nextValue, Changed: !reflect.DeepEqual(nextValue, lastValue)})
+		// The user changed or removed Takt's value, or already holds another
+		// one where Takt starts writing.
+		write = a.conflict(FieldConflict{Path: path, Live: liveValue, Next: nextValue, Changed: !inLast || !reflect.DeepEqual(nextValue, lastValue)})
 	}
 	if write {
 		live[key] = nextValue
-		a.changed = true
+		a.set(keys, nextValue)
 	}
 }
 
@@ -198,7 +205,10 @@ func (a *fieldApply) leaf(live map[string]any, key, path string, lastValue, next
 // Takt dropped are removed and new ones appended. An entry the user removed
 // while Takt still writes it is a conflict on the array. It reports false
 // when a present side is not an array, so the key is applied as a leaf.
-func (a *fieldApply) registry(live map[string]any, key, path string, lastValue, nextValue, liveValue any, inLast, inNext, inLive bool) bool {
+//
+// ponytail: a changed registry is written whole, so a comment inside that one
+// array goes; edit its entries in place if users comment their registries.
+func (a *fieldApply) registry(live map[string]any, keys []string, lastValue, nextValue, liveValue any, inLast, inNext, inLive bool) bool {
 	lastEntries, lastIsArray := lastValue.([]any)
 	nextEntries, nextIsArray := nextValue.([]any)
 	liveEntries, liveIsArray := liveValue.([]any)
@@ -220,17 +230,18 @@ func (a *fieldApply) registry(live map[string]any, key, path string, lastValue, 
 			entries = append(entries, entry)
 		}
 	}
-	if len(removed) > 0 && a.conflict(FieldConflict{Path: path, Live: liveValue, Next: nextValue}) {
+	if len(removed) > 0 && a.conflict(FieldConflict{Path: FieldPointer(keys...), Live: liveValue, Next: nextValue}) {
 		entries = append(entries, removed...)
 	}
+	key := keys[len(keys)-1]
 	switch {
 	case inLive && len(entries) == 0 && !inNext:
 		delete(live, key)
-		a.changed = true
+		a.remove(keys)
 	case !inLive && len(entries) == 0:
 	case !inLive || !reflect.DeepEqual(entries, liveEntries):
 		live[key] = entries
-		a.changed = true
+		a.set(keys, entries)
 	}
 	return true
 }
@@ -319,15 +330,10 @@ func ReleaseEntry(live, last, prior []byte, keys ...string) ([]byte, error) {
 		}
 	}
 	if priorChain, held := findJSONPath(priorObject, keys); held {
-		chain[len(chain)-1][name] = priorChain[len(priorChain)-1]
-	} else {
-		delete(chain[len(chain)-1], name)
-		for depth := len(chain) - 1; depth > 0 && len(chain[depth]) == 0; depth-- {
-			if _, kept := findJSONPath(priorObject, parents[:depth]); kept {
-				break
-			}
-			delete(chain[depth-1], parents[depth-1])
-		}
+		return editJSON(live, liveObject, []jsonEdit{{keys: keys, value: priorChain[len(priorChain)-1]}})
 	}
-	return encodeObject(liveObject)
+	return editJSON(live, liveObject, removeMember(liveObject, keys, func(parents []string) bool {
+		_, kept := findJSONPath(priorObject, parents)
+		return kept
+	}))
 }

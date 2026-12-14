@@ -173,7 +173,7 @@ func TestInjectOpenCodeKeepsUserKeysAndReplacesPlainEntry(t *testing.T) {
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := codegraph.Inject(home, "/abs/codegraph"); err != nil {
+	if _, err := codegraph.Inject(home, "/abs/codegraph", nil); err != nil {
 		t.Fatal(err)
 	}
 	got := read(t, path)

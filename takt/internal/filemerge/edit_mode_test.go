@@ -30,7 +30,7 @@ func TestInjectMCPServerKeepsOwnerOnlyMode(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"mcp":{"x":{"environment":{"TOKEN":"s"}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example"}); err != nil {
+	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)

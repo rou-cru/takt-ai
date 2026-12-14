@@ -46,10 +46,22 @@ func TestApplyFields(t *testing.T) {
 			want: `{"mcp":{"servers":{"mine":{"type":"local"},"context7":{"url":"a"}}},"rules":[1,2]}`,
 		},
 		{
-			name: "adoption writes Takt's fields and keeps the rest",
-			live: `{"theme":"dark","model":"mine"}`,
-			next: `{"model":"takt","snapshots":true}`,
-			want: `{"theme":"dark","model":"takt","snapshots":true}`,
+			name:          "adoption writes Takt's fields and keeps the rest",
+			live:          `{"theme":"dark","model":"mine"}`,
+			next:          `{"model":"takt","snapshots":true}`,
+			wins:          all,
+			want:          `{"theme":"dark","model":"takt","snapshots":true}`,
+			wantConflicts: []string{"/model"},
+			wantChanged:   []bool{true},
+		},
+		{
+			name:          "a value the user holds where Takt starts writing is a conflict the user keeps",
+			live:          `{"model":"takt","mcp":{"servers":{"context7":{"url":"mine"}}}}`,
+			last:          `{"model":"takt"}`,
+			next:          `{"model":"takt","mcp":{"servers":{"context7":{"url":"takt"}}}}`,
+			want:          `{"model":"takt","mcp":{"servers":{"context7":{"url":"mine"}}}}`,
+			wantConflicts: []string{"/mcp/servers/context7/url"},
+			wantChanged:   []bool{true},
 		},
 		{
 			name:          "a user edit Takt does not change is a conflict the user keeps",
@@ -150,6 +162,29 @@ func TestApplyFields(t *testing.T) {
 				t.Fatalf("reapplying next changed the result: %s, %v", again, err)
 			}
 		})
+	}
+}
+
+func TestApplyFieldsKeepsCommentsAndLayout(t *testing.T) {
+	live := []byte("{\n  // the user's note\n  \"model\": \"old\", // why\n  \"agents\": {}\n}\n")
+	out, _, err := filemerge.ApplyFields(live, []byte(`{"model":"old"}`), []byte(`{"model":"new","agents":{"qa":{"mode":"subagent"}}}`), nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() error = %v", err)
+	}
+	want := "{\n  // the user's note\n  \"model\": \"new\", // why\n  \"agents\": {\n    \"qa\": {\n      \"mode\": \"subagent\"\n    }\n  }\n}\n"
+	if string(out) != want {
+		t.Fatalf("out =\n%s\nwant comments kept and the new member indented:\n%s", out, want)
+	}
+}
+
+func TestReleaseEntryKeepsComments(t *testing.T) {
+	live := []byte("{\n  // keep me\n  \"theme\": \"x\",\n  \"mcp\": {\"servers\": {\"takt\": {\"type\": \"local\"}}}\n}\n")
+	out, err := filemerge.ReleaseEntry(live, []byte(`{"mcp":{"servers":{"takt":{"type":"local"}}}}`), nil, "mcp", "servers", "takt")
+	if err != nil {
+		t.Fatalf("ReleaseEntry() error = %v", err)
+	}
+	if want := "{\n  // keep me\n  \"theme\": \"x\"\n}\n"; string(out) != want {
+		t.Fatalf("out = %q, want %q", out, want)
 	}
 }
 

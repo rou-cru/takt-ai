@@ -24,6 +24,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 	"github.com/rou-cru/takt-ai/takt/setup"
 )
 
@@ -129,11 +130,12 @@ func TestSetupMergesValidUnmanagedJSON(t *testing.T) {
 	if _, err := setup.ApplyContext(context.Background(), root, jsonFixturePlan(), setup.ProviderRuntime{}); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
-	var got map[string]any
-	if err := json.Unmarshal(jsonFixtureRead(t, root, jsonFixtureConfigPath), &got); err != nil {
+	merged := jsonFixtureRead(t, root, jsonFixtureConfigPath)
+	got, err := filemerge.ParseJSONObject(merged)
+	if err != nil {
 		t.Fatalf("merged config is not JSON: %v", err)
 	}
-	if got["user"] != float64(1) || got["takt"] != true {
-		t.Errorf("merged config = %v; want the user key kept and the Takt key added", got)
+	if got["user"] != json.Number("1") || got["takt"] != true || !bytes.Contains(merged, []byte("// mine")) {
+		t.Errorf("merged config = %s; want the user key and comment kept and the Takt key added", merged)
 	}
 }

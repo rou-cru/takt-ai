@@ -52,7 +52,12 @@ func SyncDir(dir string) error {
 
 // StageTempFile writes content to a temp file in dir with the given mode and
 // returns its path. The caller owns the rename; on error nothing is left behind.
+// Content larger than ReadRegularFile reads is refused, so no write leaves a
+// file the next read rejects.
 func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ string, err error) {
+	if len(content) > maxAtomicFileSize {
+		return "", fmt.Errorf("content of %d bytes exceeds the %d bytes a managed file may hold", len(content), maxAtomicFileSize)
+	}
 	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
 		return "", err

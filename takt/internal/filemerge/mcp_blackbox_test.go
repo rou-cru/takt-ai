@@ -14,7 +14,7 @@ import (
 
 func TestInjectMCPServerOnFreshFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opencode.json")
-	result, err := filemerge.InjectMCPServer(path, "example", []string{"example", "mcp"})
+	result, err := filemerge.InjectMCPServer(path, "example", []string{"example", "mcp"}, nil)
 	if err != nil {
 		t.Fatalf("InjectMCPServer() error = %v", err)
 	}
@@ -37,7 +37,7 @@ func TestInjectMCPServerDropsLegacyV1Entry(t *testing.T) {
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example", "mcp"}); err != nil {
+	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example", "mcp"}, nil); err != nil {
 		t.Fatalf("InjectMCPServer() error = %v", err)
 	}
 	content, err := os.ReadFile(path)
@@ -103,62 +103,49 @@ func TestRemoveMCPServerMissingFileIsNoop(t *testing.T) {
 	}
 }
 
-func TestRemoveJSONKeyDeletesAndPrunes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"outer":{"inner":{"target":1}}}`), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	changed, err := filemerge.RemoveJSONKey(path, "target", "outer", "inner")
-	if err != nil {
-		t.Fatalf("RemoveJSONKey() error = %v", err)
-	}
-	if !changed {
-		t.Error("RemoveJSONKey() Changed = false, want true")
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	if strings.Contains(string(content), "outer") {
-		t.Errorf("config = %s, want the now-empty outer/inner objects pruned", content)
-	}
-}
-
-func TestRemoveJSONKeyMissingKeyIsNoop(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"outer":{"inner":{"kept":1}}}`), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	changed, err := filemerge.RemoveJSONKey(path, "not-there", "outer", "inner")
-	if err != nil {
-		t.Fatalf("RemoveJSONKey() error = %v", err)
-	}
-	if changed {
-		t.Error("RemoveJSONKey() for a missing key Changed = true, want false")
-	}
-}
-
-func TestRemoveJSONKeyMissingFileIsNoop(t *testing.T) {
-	changed, err := filemerge.RemoveJSONKey(filepath.Join(t.TempDir(), "missing.json"), "target", "outer")
-	if err != nil {
-		t.Fatalf("RemoveJSONKey() on a missing file error = %v, want nil", err)
-	}
-	if changed {
-		t.Error("RemoveJSONKey() on a missing file Changed = true, want false")
-	}
-}
-
-func TestRemoveJSONKeyUnparseableFileIsNoop(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
+func TestRemoveMCPServerUnparseableFileIsNoop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
 	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	changed, err := filemerge.RemoveJSONKey(path, "target", "outer")
-	if err != nil {
-		t.Fatalf("RemoveJSONKey() on an unparseable file error = %v, want nil", err)
+	result, err := filemerge.RemoveMCPServer(path, "example")
+	if err != nil || result.Changed {
+		t.Fatalf("RemoveMCPServer() on an unparseable file = %+v, %v; want no change and no error", result, err)
 	}
-	if changed {
-		t.Error("RemoveJSONKey() on an unparseable file Changed = true, want false")
+}
+
+func TestInjectMCPServerKeepsUserEditsOfARecordedEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	recorded := `{"mcp":{"servers":{"example":{"command":["old"],"type":"local","disabled":false}}}}`
+	// The user disabled the server and removed its type; Takt's command moved.
+	seed := "{\n  // mine\n  \"mcp\": {\n    \"servers\": {\n      \"example\": {\n        \"command\": [\"old\"],\n        \"disabled\": true\n      }\n    }\n  }\n}\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := filemerge.InjectMCPServer(path, "example", []string{"new"}, []byte(recorded)); err != nil {
+		t.Fatalf("InjectMCPServer() error = %v", err)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  // mine\n  \"mcp\": {\n    \"servers\": {\n      \"example\": {\n        \"command\": [\n          \"new\"\n        ],\n        \"disabled\": true,\n        \"type\": \"local\"\n      }\n    }\n  }\n}\n"
+	if string(content) != want {
+		t.Fatalf("config =\n%s\nwant the user's disabled and comment kept, Takt's command updated and the removed type back:\n%s", content, want)
+	}
+}
+
+func TestInjectMCPServerRefusesAConfigTooLargeToReadBack(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	seed := []byte(`{"note":"` + strings.Repeat("x", 16<<20-32) + `"}`)
+	if err := os.WriteFile(path, seed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example"}, nil); err == nil {
+		t.Fatal("InjectMCPServer() wrote a config larger than Takt reads, want a refusal")
+	}
+	if content, err := os.ReadFile(path); err != nil || !slices.Equal(content, seed) {
+		t.Fatalf("config changed after a refused injection: %v", err)
 	}
 }
 
@@ -168,7 +155,7 @@ func TestInjectMCPServerKeepsUserKeysAndDropsObsoleteArgs(t *testing.T) {
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example", "mcp"}); err != nil {
+	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example", "mcp"}, nil); err != nil {
 		t.Fatalf("InjectMCPServer() error = %v", err)
 	}
 	content, err := os.ReadFile(path)

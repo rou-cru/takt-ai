@@ -25,7 +25,8 @@ import (
 const ServerKey = "codegraph"
 
 // Inject registers codegraph as a local stdio server at the resolved absolute
-// binary, so the MCP entry does not depend on the agent's PATH.
-func Inject(homeDir, command string) (model.InjectionResult, error) {
-	return filemerge.InjectMCPServer(model.OpenCodeConfigPath(homeDir), ServerKey, []string{command, "serve", "--mcp"})
+// binary, so the MCP entry does not depend on the agent's PATH; last holds
+// the fields Takt recorded for the entry, nil when none.
+func Inject(homeDir, command string, last []byte) (model.InjectionResult, error) {
+	return filemerge.InjectMCPServer(model.OpenCodeConfigPath(homeDir), ServerKey, []string{command, "serve", "--mcp"}, last)
 }

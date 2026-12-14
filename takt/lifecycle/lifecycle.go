@@ -615,7 +615,11 @@ func InjectMemory(rootDir string) error {
 	if err != nil {
 		return fmt.Errorf("resolve takt-ai executable: %w", err)
 	}
-	injected, err := filemerge.InjectMCPServer(model.OpenCodeConfigPath(rootDir), memory.ServerKey, append([]string{binary}, memoryCrewArgs...))
+	last, err := serverFields(rootDir, memory.ServerKey)
+	if err != nil {
+		return err
+	}
+	injected, err := filemerge.InjectMCPServer(model.OpenCodeConfigPath(rootDir), memory.ServerKey, append([]string{binary}, memoryCrewArgs...), last)
 	if err != nil {
 		return fmt.Errorf("inject %s: %w", memory.ServerKey, err)
 	}
@@ -624,9 +628,13 @@ func InjectMemory(rootDir string) error {
 
 // injectServer runs one MCP server's injection plus its ownership bookkeeping.
 func injectServer(name, rootDir, command string,
-	inject func(string, string) (model.InjectionResult, error),
+	inject func(string, string, []byte) (model.InjectionResult, error),
 	register func(string, string) error) error {
-	injected, err := inject(rootDir, command)
+	last, err := serverFields(rootDir, name)
+	if err != nil {
+		return err
+	}
+	injected, err := inject(rootDir, command, last)
 	if err != nil {
 		return fmt.Errorf("inject %s: %w", name, err)
 	}
@@ -746,22 +754,41 @@ type serverRelease struct {
 // releasedServers reads which injected servers the ownership manifest
 // records in the OpenCode config.
 func releasedServers(rootDir string) (serverRelease, error) {
-	config, err := filepath.Rel(rootDir, model.OpenCodeConfigPath(rootDir))
+	config, entry, _, err := configEntry(rootDir)
 	if err != nil {
 		return serverRelease{}, err
 	}
-	release := serverRelease{config: filepath.ToSlash(config), writers: map[string]bool{}}
-	manifest, err := setup.LoadOwnershipManifest(rootDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return release, nil
-	}
-	if err != nil {
-		return serverRelease{}, fmt.Errorf("load ownership manifest: %w", err)
-	}
-	for writer := range manifest.Entries[release.config].Applied {
+	release := serverRelease{config: config, writers: map[string]bool{}}
+	for writer := range entry.Applied {
 		release.writers[writer] = true
 	}
 	return release, nil
+}
+
+// serverFields returns the fields the ownership manifest records for the
+// server name in the OpenCode config, nil when it records none.
+func serverFields(rootDir, name string) ([]byte, error) {
+	_, entry, _, err := configEntry(rootDir)
+	return entry.Applied[name], err
+}
+
+// configEntry reads the ownership manifest's entry for the OpenCode config,
+// root-relative at config, and whether the manifest manages that config.
+func configEntry(rootDir string) (string, setup.OwnershipEntry, bool, error) {
+	config, err := filepath.Rel(rootDir, model.OpenCodeConfigPath(rootDir))
+	if err != nil {
+		return "", setup.OwnershipEntry{}, false, err
+	}
+	config = filepath.ToSlash(config)
+	manifest, err := setup.LoadOwnershipManifest(rootDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return config, setup.OwnershipEntry{}, false, nil
+	}
+	if err != nil {
+		return "", setup.OwnershipEntry{}, false, fmt.Errorf("load ownership manifest: %w", err)
+	}
+	entry, managed := manifest.Entries[config]
+	return config, entry, managed, nil
 }
 
 // removeMemory deletes the memory and its model. A failure of either is reported as incomplete work,

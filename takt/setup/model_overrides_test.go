@@ -70,7 +70,7 @@ func TestApplyModelOverrideChangeKeepsInjectedMCPServers(t *testing.T) {
 	}
 	configPath := filepath.Join(root, filepath.FromSlash(opencode.ConfigPath()))
 	for name, command := range map[string][]string{memory.ServerKey: {"takt-ai", "memory", "mcp", "--crew"}, "codegraph": {"codegraph", "serve"}} {
-		if _, err := filemerge.InjectMCPServer(configPath, name, command); err != nil {
+		if _, err := filemerge.InjectMCPServer(configPath, name, command, nil); err != nil {
 			t.Fatalf("inject %s: %v", name, err)
 		}
 	}
@@ -155,8 +155,8 @@ func readConfigMap(t *testing.T, path string) map[string]any {
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	var config map[string]any
-	if err := json.Unmarshal(raw, &config); err != nil {
+	config, err := filemerge.ParseJSONObject(raw)
+	if err != nil {
 		t.Fatalf("parse config: %v", err)
 	}
 	return config
@@ -276,6 +276,9 @@ func TestApplyModelOverrideChangeReadsAnEditedConfigWithComments(t *testing.T) {
 	config := readConfigMap(t, configPath)
 	if _, ok := config["provider"]; !ok {
 		t.Fatal("user-added provider dropped from a commented config")
+	}
+	if after, _ := os.ReadFile(configPath); !bytes.HasPrefix(after, []byte("// my notes\n/* kept by hand */\n")) {
+		t.Errorf("config = %s, want the user's comments kept", after)
 	}
 	if got := config["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; got != "custom/override-model" {
 		t.Errorf("analyst model = %v, want custom/override-model", got)
