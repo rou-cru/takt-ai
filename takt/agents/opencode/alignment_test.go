@@ -302,6 +302,7 @@ func TestEveryHarnessPromptHasAConsumer(t *testing.T) {
 		"opencode/layout":    "layout.go",
 		"cli/dispatch":       filepath.Join("..", "..", "cli", "dispatch.go"),
 		"memory/mcp":         filepath.Join("..", "..", "memory", "tools.go"),
+		"vfs/sandbox":        filepath.Join("..", "..", "vfs", "sandbox.go"),
 		"plugin/takt-vfs":    filepath.Join("assets", "takt-vfs.ts"),
 		"plugin/takt-memory": filepath.Join("assets", "takt-memory.ts"),
 		"plugin/takt-dag":    filepath.Join("assets", "takt-dag.tsx"),

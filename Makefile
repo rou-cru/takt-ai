@@ -1,4 +1,4 @@
-.PHONY: test-host test-containerized test-packages test-shell lint docs release-check release-snapshot dev bench
+.PHONY: test-host test-containerized test-packages lint docs release-check release-snapshot dev bench
 .DEFAULT_GOAL := test-host
 
 # Build (if needed) and drop into the disposable dev container.
@@ -14,10 +14,6 @@ dev:
 # Fail on unclassified, stale, or overlapping package entries before host tests.
 test-packages:
 	./development/testing/test-packages.sh check
-
-# Offline shell regressions: fake Docker/downloads, isolated install directory.
-test-shell:
-	./development/testing/test-shell.sh
 
 # Tests that do not mutate real user state or execute external binaries.
 test-host: test-packages

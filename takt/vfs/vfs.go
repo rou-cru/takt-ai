@@ -551,30 +551,13 @@ func (f *FS) verdictRequiredLocked(agent AgentID) bool {
 
 // ─── Git boundary guard ───────────────────────────────────────────────────────
 
-// GuardGitMutation returns ErrGitMutationDenied if role is not permitted to
+// GuardGitMutation enforces PR-VFS-GIT-1: non-orchestrator roles cannot
 // execute mutating git commands; only model.RoleOrchestrator is (PR-CRW-5).
 func GuardGitMutation(role model.RoleClass) error {
 	if role != model.RoleOrchestrator {
 		return fmt.Errorf("%w: role %q cannot issue mutating git commands; %s", ErrGitMutationDenied, role, readOnlyGitHint())
 	}
 	return nil
-}
-
-// GitShellDecision is the disposition of the Git a command runs for role in the
-// VFS shell plan, which serves bound identities; it runs nothing. A command
-// executing no Git mutation is ShellAllow, so read-only inspection stays
-// available (PR-VFS-GIT-2); any other Git command is ShellDeny for every role
-// but the orchestrator (PR-VFS-GIT-1), whose native shell follows
-// GitPermissionRules.
-func GitShellDecision(role model.RoleClass, command string) (decision, reason string) {
-	git := gitMutation(command)
-	if git == "" {
-		return ShellAllow, ""
-	}
-	if err := GuardGitMutation(role); err != nil {
-		return ShellDeny, git + " in " + command + ": " + err.Error()
-	}
-	return ShellAsk, "mutating git command: " + command
 }
 
 // GitPermissionRule aliases model.GitPermissionRule for VFS callers.

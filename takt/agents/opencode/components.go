@@ -39,14 +39,11 @@ func permissionsConfig() []permissionRule {
 	rules := []permissionRule{
 		{"shell", allResources, "allow"},
 		// Redirection, tee, sed -i, cp and mv carry no static "ask" rule: the VFS
-		// plugin's permission.hook("evaluate") resolves every non-denied shell
-		// action through takt/vfs/shell.go's classify() and overwrites event.effect
-		// with that verdict regardless of this static table. classify() captures
-		// the mutation (allow), denies it when its paths are not bound in scope, or
-		// asks only when the target is genuinely outside the workspace (git
-		// mutations, privilege escalation, absolute paths elsewhere). PR-HAR-15's
-		// "deny rather than execute unstaged" runs per command instead of by
-		// blanket static glob.
+		// plugin wraps non-orchestrator shells with kernel confinement per role
+		// profile and staged-view capture (`PR-HAR-11`), while permission.hook("evaluate")
+		// retains explicit role denials and planning/interlocutor native "ask" rules.
+		// PR-HAR-15's staged capture operates at the view/kernel boundary rather than by
+		// blanket static command-verb globs.
 		// A plain local commit needs no confirmation (PR-VFS-GIT-5); amending
 		// one rewrites history.
 		{"shell", "git commit *--amend*", "ask"},

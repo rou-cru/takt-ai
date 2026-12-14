@@ -3,10 +3,8 @@
 # and the two CI-only test images. CI (release.yml, ci.yml,
 # test-containerized.sh) builds through these same targets instead of
 # reimplementing the Dockerfile references, so there is exactly one
-# definition of each image.
-variable "OPENCODE_VERSION" {
-  default = "2.4.3"
-}
+# definition of each image. The OpenCode release every image installs is
+# pinned in deploy/images/install-opencode.sh.
 variable "GO_VERSION" {
   default = "1.27.1"
 }
@@ -46,7 +44,6 @@ target "workspace" {
   platforms  = ["linux/amd64", "linux/arm64"]
   tags       = ["${WORKSPACE_TAG}"]
   args = {
-    OPENCODE_VERSION = "${OPENCODE_VERSION}"
     GO_VERSION       = "${GO_VERSION}"
     VERSION          = "${VERSION}"
   }
@@ -61,7 +58,6 @@ target "dev" {
   platforms  = ["linux/amd64", "linux/arm64"]
   tags       = ["${DEV_TAG}"]
   args = {
-    OPENCODE_VERSION = "${OPENCODE_VERSION}"
     GO_VERSION       = "${GO_VERSION}"
     VERSION          = "${VERSION}"
     DEV_UID          = "${DEV_UID}"
@@ -83,7 +79,4 @@ target "e2e-test" {
   context    = "."
   dockerfile = "development/testing/e2e/Dockerfile"
   tags       = ["${E2E_TAG}"]
-  args = {
-    OPENCODE_VERSION = "${OPENCODE_VERSION}"
-  }
 }

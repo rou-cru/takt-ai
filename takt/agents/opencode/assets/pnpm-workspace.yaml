@@ -1,11 +1,11 @@
 minimumReleaseAgeExclude:
-  - '@opencode/ai@2.4.3'
-  - '@opencode/client@2.4.3'
-  - '@opencode/plugin@2.4.3'
-  - '@opencode/protocol@2.4.3'
-  - '@opencode/schema@2.4.3'
-  - '@opencode/theme@2.4.3'
-  - '@opencode/util@2.4.3'
+  - '@opencode/ai@2.4.5'
+  - '@opencode/client@2.4.5'
+  - '@opencode/plugin@2.4.5'
+  - '@opencode/protocol@2.4.5'
+  - '@opencode/schema@2.4.5'
+  - '@opencode/theme@2.4.5'
+  - '@opencode/util@2.4.5'
   - glob@14.0.7
 overrides:
   "glob@10.5.0 || 13.0.5": 14.0.7
@@ -14,5 +14,5 @@ overrides:
   "tar@7.5.24": 8.1.0
   "ws@8.22.1": 8.23.1
   # These consumers require their own peer versions, not the workspace tools.
-  "@opencode/client@2.4.3>effect": npm:effect@4.1.0
+  "@opencode/client@2.4.5>effect": npm:effect@4.1.0
   "bun-ffi-structs@0.3.1>typescript": npm:typescript@5.9.3

@@ -40,7 +40,7 @@ import (
 
 // everyCheck is the report of a healthy machine, in the order doctor runs them.
 var everyCheck = []string{
-	"tool:takt-ai", "tool:opencode", "control-plane:health",
+	"tool:takt-ai", "tool:opencode", "control-plane:health", "sandbox:confinement",
 	"deployment:manifest", "deployment:opencode",
 	"memory:service",
 	"codegraph:binary", "codegraph:version",
@@ -61,7 +61,7 @@ func TestRunHealthyMachinePassesEveryCheck(t *testing.T) {
 		expect(t, checks, name, passMark, "", "")
 	}
 	expect(t, checks, "deployment:manifest", passMark, "3 managed files deployed (opencode)", "")
-	for _, want := range []string{"Summary: 13 passed, 0 failed, 0 warnings", "Status:  healthy"} {
+	for _, want := range []string{"Summary: 14 passed, 0 failed, 0 warnings", "Status:  healthy"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report missing %q:\n%s", want, out)
 		}

@@ -94,6 +94,9 @@ const workspaceStateHashLen = 16
 // reads, so none invents a private location.
 const StateDirName = ".takt-ai"
 
+// CodegraphDirName names the workspace-relative CodeGraph index directory.
+const CodegraphDirName = ".codegraph"
+
 // OutboxDirName is the single workspace-relative directory where specialists
 // may place generated assets the VFS cannot carry (such as incompatible
 // multimedia binaries) awaiting orchestrator review and promotion.

@@ -7,28 +7,17 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /usr/local/bin/takt-ai ./takt/cli
 
 # Node stays in the runtime: `takt-ai setup install` provisions CodeGraph via npm.
-FROM node:26.13.1-trixie-slim
-# Takt requires the OpenCode v2 API (`opencode api`), which is not published to
-# npm; install the same pinned release, through the same checksum-verified
-# installer, as deploy/images/Dockerfile. Keep both pins in sync.
-ARG OPENCODE_VERSION=2.4.3
-ARG OPENCODE_INSTALL_SHA256=b60226508704fc97d7b9d12ae6d4a6f819dfe02b22c190a0425c14ef632b056b
+FROM node:26.15.0-trixie-slim
+# Takt requires the OpenCode v2 API (`opencode api`); install the release
+# pinned in deploy/images/install-opencode.sh, as deploy/images/Dockerfile does.
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl jq && \
     rm -rf /var/lib/apt/lists/* && \
     useradd -m -s /bin/bash runner
 COPY --from=builder /usr/local/bin/takt-ai /usr/local/bin/takt-ai
 COPY development/testing/e2e/setup_test.sh /usr/local/bin/setup-test
+COPY --chmod=0755 deploy/images/install-opencode.sh /usr/local/bin/install-opencode
 USER runner
 WORKDIR /home/runner
 ENV PATH="/home/runner/.opencode/bin:${PATH}"
-RUN set -eux; \
-    case "${OPENCODE_VERSION}" in \
-      2.[0-9]*.[0-9]*) ;; \
-      *) echo "OPENCODE_VERSION must be 2.x.y, got '${OPENCODE_VERSION}'" >&2; exit 1 ;; \
-    esac; \
-    curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/opencode-install.sh https://opencode.ai/v2/install; \
-    echo "${OPENCODE_INSTALL_SHA256}  /tmp/opencode-install.sh" | sha256sum -c -; \
-    bash /tmp/opencode-install.sh --no-modify-path --version "${OPENCODE_VERSION}"; \
-    rm -f /tmp/opencode-install.sh; \
-    opencode --version
+RUN install-opencode
 ENTRYPOINT ["/bin/bash", "/usr/local/bin/setup-test"]

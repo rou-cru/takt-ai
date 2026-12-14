@@ -27,7 +27,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.23.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
           cache: pnpm
@@ -49,7 +49,7 @@ jobs:
           pnpm --dir takt/agents/opencode/assets run lint
       - name: Validate shell and workflows
         run: |
-          shellcheck -x development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh
+          shellcheck -x development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh deploy/images/*.sh
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
 
   test-go-host:
@@ -64,14 +64,29 @@ jobs:
           cache: true
       - name: Host unit tests and coverage
         run: make test-host
-      - name: Shell runner regression tests
-        run: make test-shell
       - name: Upload host coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-go-host
           path: coverage.out
           if-no-files-found: error
+
+  # Seatbelt confinement only exists on macOS. The confined-shell tests carry
+  # no build tags, so they run here against the real Seatbelt profile. The
+  # hosted runner is a disposable VM, the same isolation the container gives
+  # these filesystem-mutating tests on Linux.
+  test-go-darwin:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Seatbelt-confined VFS tests
+        run: go test -race ./takt/vfs/
 
   test-go-container:
     runs-on: ubuntu-latest
@@ -97,7 +112,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.23.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.13.1'
           cache: pnpm
@@ -599,7 +614,7 @@ jobs:
 
   ci-required:
     if: ${{ always() }}
-    needs: [quality, test-go-host, test-go-container, test-js, e2e-container, sast, secrets, sca, iac, release-check, coverage, sonarqube]
+    needs: [quality, test-go-host, test-go-darwin, test-go-container, test-js, e2e-container, sast, secrets, sca, iac, release-check, coverage, sonarqube]
     runs-on: ubuntu-latest
     steps:
       - name: Check all mandatory jobs

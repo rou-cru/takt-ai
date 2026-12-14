@@ -2,6 +2,7 @@ package vfs_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -147,7 +148,7 @@ func TestResumedChildRejectsPriorInvocationIdentity(t *testing.T) {
 	write(t, f, fresh, "current", "file.txt", "current")
 }
 
-func TestUnboundShellCompletionIsOwnerDecidedAndImportsNothing(t *testing.T) {
+func TestUnboundShellCompletionJournalsCommandWithoutStaging(t *testing.T) {
 	f, _, _ := newStore(t)
 	c := vfs.Caller{SessionID: testSession, HostSession: "inspector", Agent: "analyst"}
 	plan, err := f.PrepareShell(c, "inspect", "ls")
@@ -162,12 +163,13 @@ func TestUnboundShellCompletionIsOwnerDecidedAndImportsNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	before := lastEntry(t, f)
+	shellRun(t, plan, "0", nil)
 	if _, err = f.CompleteShell(c, "inspect"); err != nil {
 		t.Fatal(err)
 	}
-	if after := lastEntry(t, f); after.Seq != before.Seq {
-		t.Fatalf("inspection staged an import: %+v", after)
+	entry := lastEntry(t, f)
+	if entry.Operation != vfs.OpShell || entry.Agent != "analyst" || entry.CallID != "inspect" || entry.SessionID != testSession || !strings.HasPrefix(entry.Outcome, "status 0") {
+		t.Fatalf("settled unbound command journaled as %+v; want one OpShell entry naming the caller", entry)
 	}
 	if len(f.OwnershipClaims(testSession)) != 0 {
 		t.Fatal("inspection acquired ownership")

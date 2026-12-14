@@ -16,8 +16,6 @@
 package vfs_test
 
 import (
-	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -26,10 +24,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// gitMutations hold one mutating command per classification branch: a
-// mutating subcommand, one behind a global option, a program-running
-// override, a writing option on a read-only subcommand, a wrapper prefix and
-// an unknown subcommand.
+// gitMutations hold representative mutating git invocations across role policy rules.
 var gitMutations = []string{
 	"git commit -m wip",
 	"git -C sub commit -m x",
@@ -47,46 +42,6 @@ var gitReadOnly = []string{"git status", "git diff --stat HEAD"}
 var gitSpecialists = []model.RoleClass{
 	"", model.RoleDirectInterlocutor, model.RolePlanningAuthor, model.RoleExecution,
 	model.RoleVerification, model.RoleQualityAssurance, model.RoleMaintenance,
-}
-
-// Every orchestrator Git mutation is held for confirmation of that exact
-// command before it runs.
-func TestOrchestratorMutationIsConfirmedBeforeEffects(t *testing.T) {
-	for _, command := range gitMutations {
-		decision, reason := vfs.GitShellDecision(model.RoleOrchestrator, command)
-		if decision != vfs.ShellAsk || !strings.Contains(reason, command) {
-			t.Errorf("%q: decision = %q (%s); want an ask naming the exact command", command, decision, reason)
-		}
-	}
-}
-
-// Specialists stay denied every Git mutation and keep read-only inspection.
-func TestSpecialistsDeniedReadOnlyKept(t *testing.T) {
-	for _, role := range gitSpecialists {
-		for _, command := range gitMutations {
-			if decision, reason := vfs.GitShellDecision(role, command); decision != vfs.ShellDeny || !strings.Contains(reason, command) {
-				t.Errorf("role %q, %q: decision = %q (%s); want a denial naming the command", role, command, decision, reason)
-			}
-		}
-	}
-	for _, command := range gitMutations {
-		if err := vfs.GuardShellGit(command); !errors.Is(err, vfs.ErrGitMutationDenied) {
-			t.Errorf("GuardShellGit(%q) = %v; want ErrGitMutationDenied", command, err)
-		}
-	}
-	// A global option before a read-only subcommand, and a writing option's
-	// name after "--", keep it read-only.
-	readOnly := append([]string{"git -C sub status", "git diff -- --output"}, gitReadOnly...)
-	for _, command := range readOnly {
-		for _, role := range append([]model.RoleClass{model.RoleOrchestrator}, gitSpecialists...) {
-			if decision, reason := vfs.GitShellDecision(role, command); decision != vfs.ShellAllow || reason != "" {
-				t.Errorf("role %q, %q: decision = %q (%s); want read-only inspection allowed", role, command, decision, reason)
-			}
-		}
-		if err := vfs.GuardShellGit(command); err != nil {
-			t.Errorf("GuardShellGit(%q) = %v; want read-only inspection allowed", command, err)
-		}
-	}
 }
 
 // gitEffect evaluates rules with last-match-wins wildcard matching, as the
@@ -147,38 +102,5 @@ func TestOrchestratorNativeRulesGateOnlyPublishRewriteDiscard(t *testing.T) {
 	}
 }
 
-// A writing option git accepts clustered with other short flags or by an
-// unambiguous abbreviation is a mutation, whichever read-only subcommand
-// carries it.
-func TestWritingOptionFormsAreMutations(t *testing.T) {
-	for _, command := range []string{"git grep -nOsh pat", "git grep -nO./script pat", "git grep --open=sh pat"} {
-		for _, role := range append([]model.RoleClass{model.RoleOrchestrator}, gitSpecialists...) {
-			if decision, _ := vfs.GitShellDecision(role, command); decision == vfs.ShellAllow {
-				t.Errorf("role %q, %q: decision = %q; want a mutation", role, command, decision)
-			}
-		}
-	}
-	for _, command := range []string{"git grep -n pat", "git grep --count pat"} {
-		if decision, reason := vfs.GitShellDecision(model.RoleExecution, command); decision != vfs.ShellAllow {
-			t.Errorf("%q: decision = %q (%s); want allow", command, decision, reason)
-		}
-	}
-}
-
-// A specialist's shell plan for a Git mutation is denied before any shell
-// layout exists, and a repeated call is decided afresh.
-func TestRefusalLeavesRepositoryUnchanged(t *testing.T) {
-	f, _, _ := newStore(t)
-	specialist := vfs.Caller{SessionID: "s", HostSession: "host/fix/elsewhere", Agent: "fix", WorkUnitID: "elsewhere"}
-	for i, command := range gitMutations {
-		for attempt := range 2 {
-			plan, err := f.PrepareShell(specialist, fmt.Sprintf("rq20-%d-%d", i, attempt), command)
-			if err != nil {
-				t.Fatalf("%q: %v", command, err)
-			}
-			if plan.Decision != vfs.ShellDeny || plan.Cwd != "" || plan.Scratch != "" {
-				t.Fatalf("%q: plan = %+v; want a denial with no shell layout", command, plan)
-			}
-		}
-	}
-}
+// Kernel confinement keeps .git read-only for every non-orchestrator role
+// regardless of command flags or wrapper indirection (verified end-to-end in shell_test.go).
