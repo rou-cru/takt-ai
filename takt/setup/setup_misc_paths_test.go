@@ -119,29 +119,6 @@ func TestApplyModelOverrideChangeSurfacesApplyFailure(t *testing.T) {
 	}
 }
 
-func TestMergePreexistingConfigReadFailure(t *testing.T) {
-	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, "cfg.json"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	_, err := mergePreexistingConfig(root, Artifact{Path: "cfg.json", Content: []byte("{}")}, NewOwnershipManifest())
-	if err == nil || !strings.Contains(err.Error(), "read existing config") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestMergePreexistingConfigMergesUserKeys(t *testing.T) {
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "cfg.json"), `{"user":1}`)
-	merged, err := mergePreexistingConfig(root, Artifact{Path: "cfg.json", Content: []byte(`{"takt":2}`)}, NewOwnershipManifest())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(merged.Content), `"user"`) || !strings.Contains(string(merged.Content), `"takt"`) {
-		t.Errorf("merged = %s, want both keys", merged.Content)
-	}
-}
-
 func TestForgetInstallationAndVersionHelpers(t *testing.T) {
 	root := t.TempDir()
 	if got := InstalledVersion(root); got != "" {

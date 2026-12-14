@@ -43,4 +43,7 @@ type InjectionResult struct {
 	Files []string
 	// Preserved lists paths left for the user, so kept content is never reported as managed.
 	Preserved []string
+	// Fields is the JSON object an inject wrote into Files, so ownership
+	// records exactly the fields Takt owns there; empty for a remove.
+	Fields []byte
 }

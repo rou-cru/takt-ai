@@ -8,7 +8,7 @@
 | --- | --- |
 | PR-INS-1 | Every install, reinstall, update, restore, and removal action applies strictly to the explicitly selected platform and target. Discovery or detection never expands scope. |
 | PR-INS-2 | Applicability of managed assets to the selected scope is resolved during planning before presentation, never inferred during execution. |
-| PR-INS-3 | Reinstallation or update preserves user-managed configuration and affects only managed assets in the declared scope. |
+| PR-INS-3 | Reinstallation or update preserves user-managed configuration and affects only managed assets in the declared scope. In a JSON configuration shared with the user, the managed asset is each field Takt wrote, not the file: content Takt never wrote is neither compared nor changed, and only a field both the user and Takt changed requires a decision. |
 
 ### 1.2 Plan and Authorization
 

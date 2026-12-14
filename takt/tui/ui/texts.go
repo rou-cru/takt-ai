@@ -183,6 +183,7 @@ const (
 	TextFilesFmt               = "%d files"
 	TextReasonPreexisting      = "existed before Takt AI was installed"
 	TextReasonAdditions        = "existed before Takt AI was installed, still contains settings Takt AI added"
+	TextReasonUserContent      = "holds only your settings; Takt AI's were removed"
 	TextModifiedSuffix         = " - your modified version"
 	TextReasonSep              = " - "
 

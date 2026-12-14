@@ -83,7 +83,16 @@ type OwnershipEntry struct {
 	BackupPath string `json:"backupPath,omitempty"`
 	// Targets are the owning targets in sorted order.
 	Targets []OwnershipTarget `json:"targets"`
+	// Applied holds, per writer (DeployWriter or an injected MCP server's
+	// name), the JSON fields Takt last wrote into this file. For a JSON config
+	// Takt owns these fields, not the file: changes are decided per field
+	// against them (filemerge.ApplyFields) and anything else is the user's.
+	// Empty for a file Takt owns whole, or one recorded before field ownership.
+	Applied map[string]json.RawMessage `json:"applied,omitempty"`
 }
+
+// DeployWriter keys the fields a deployment writes in OwnershipEntry.Applied.
+const DeployWriter = "deploy"
 
 // OwnershipManifest is the single source of truth for which files Takt owns beneath a deployment root.
 // Sync and uninstall consume it to decide what to preserve, restore, or remove.

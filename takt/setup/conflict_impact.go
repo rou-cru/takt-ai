@@ -1,12 +1,10 @@
 package setup
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"path"
-	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
@@ -32,9 +30,13 @@ var injectedConfigPaths = map[string]bool{
 // classifyConflict rates what keeping a conflict means: incompatible when
 // setup would recreate or cannot merge it, unrelated when the operation would
 // not change it, and uncertain otherwise, so the user decides with the
-// consequence stated.
-func classifyConflict(conflict *ConflictEntry, artifact Artifact, entry OwnershipEntry, managed bool, current []byte) {
+// consequence stated. taktChanges reports, for conflicting JSON fields,
+// whether the operation changes any of them.
+func classifyConflict(conflict *ConflictEntry, artifact Artifact, entry OwnershipEntry, managed bool, current []byte, taktChanges bool) {
 	conflict.Affects = capabilityFor(artifact.Path)
+	if len(conflict.Fields) > 0 {
+		conflict.Affects = fieldsCapability(conflict.Fields)
+	}
 	switch {
 	case conflict.Reason == "missing" && injectedConfigPaths[artifact.Path]:
 		conflict.Impact = ImpactIncompatible
@@ -44,7 +46,7 @@ func classifyConflict(conflict *ConflictEntry, artifact Artifact, entry Ownershi
 		conflict.Impact = ImpactIncompatible
 		conflict.Consequence = "Your version is not valid JSON, so Takt memory setup would replace its content instead of merging into it."
 		conflict.Alternative = "Restore Takt version, or fix the JSON in " + artifact.Path + " and run this operation again."
-	case managed && hashOf(artifact.Content) == entry.SHA256:
+	case managed && (hashOf(artifact.Content) == entry.SHA256 || len(conflict.Fields) > 0 && !taktChanges):
 		conflict.Impact = ImpactUnrelated
 		conflict.Consequence = "This operation does not change Takt's version of this file."
 	default:
@@ -57,56 +59,28 @@ func classifyConflict(conflict *ConflictEntry, artifact Artifact, entry Ownershi
 	}
 }
 
-// injectedMCPServers names the MCP server keys InjectMemory and InjectCodegraph
-// (takt/lifecycle) merge into opencode.json after deployment writes the
-// rendered artifact. They are never part of that artifact's own content, so a
-// plain byte comparison against it would read every fresh install as drift.
-var injectedMCPServers = []string{model.MemoryServerKey, "codegraph"}
-
-// ContentMatches reports whether current already holds want the way deploy
-// would leave it: for opencode.json, MCP servers a later injection owns are
-// excluded first (want never has them either); any other path is byte-equal.
-func ContentMatches(artifactPath string, current, want []byte) bool {
-	if artifactPath != opencode.ConfigPath() {
-		return bytes.Equal(current, want)
+// fieldsCapability names what conflicting JSON fields configure, in user
+// terms, so a conflict says exactly which agent, server or setting is at stake.
+func fieldsCapability(fields []string) string {
+	unescape := strings.NewReplacer("~1", "/", "~0", "~")
+	var names []string
+	for _, field := range fields {
+		parts := strings.Split(strings.TrimPrefix(field, "/"), "/")
+		for i := range parts {
+			parts[i] = unescape.Replace(parts[i])
+		}
+		name := "OpenCode " + parts[0] + " setting"
+		switch {
+		case parts[0] == "agents" && len(parts) > 1:
+			name = "OpenCode " + parts[1] + " agent"
+		case parts[0] == model.MCPKeyOpenCode && len(parts) > 2 && parts[1] == model.MCPServersKeyOpenCode:
+			name = parts[2] + " MCP server"
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
 	}
-	pruned, ok := withoutInjectedMCPServers(current)
-	if !ok {
-		return bytes.Equal(current, want)
-	}
-	var wantObject map[string]any
-	if json.Unmarshal(want, &wantObject) != nil {
-		return bytes.Equal(current, want)
-	}
-	return reflect.DeepEqual(pruned, wantObject)
-}
-
-// withoutInjectedMCPServers parses raw and drops injectedMCPServers from
-// mcp.servers, pruning now-empty parents so an install that selected no MCP
-// config of its own compares equal to one that never had the key at all.
-func withoutInjectedMCPServers(raw []byte) (map[string]any, bool) {
-	var object map[string]any
-	if json.Unmarshal(raw, &object) != nil {
-		return nil, false
-	}
-	mcp, ok := object["mcp"].(map[string]any)
-	if !ok {
-		return object, true
-	}
-	servers, ok := mcp["servers"].(map[string]any)
-	if !ok {
-		return object, true
-	}
-	for _, name := range injectedMCPServers {
-		delete(servers, name)
-	}
-	if len(servers) == 0 {
-		delete(mcp, "servers")
-	}
-	if len(mcp) == 0 {
-		delete(object, "mcp")
-	}
-	return object, true
+	return strings.Join(names, ", ")
 }
 
 // hashOf returns the hex SHA-256 of content for manifest and conflict comparison.

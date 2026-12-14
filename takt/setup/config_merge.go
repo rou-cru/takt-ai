@@ -17,236 +17,174 @@ package setup
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
-	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 )
 
-// Config preservation: when Takt deploys a config artifact onto a file the
-// user already had before any Takt install (no ownership-manifest entry), the
-// deployed content is merged over the existing bytes instead of replacing
-// them. Files Takt owns keep replace semantics.
+// Field ownership: in a JSON config Takt owns the fields it writes, recorded
+// per writer in OwnershipEntry.Applied, not the file. Each write is a
+// three-way merge against those fields (filemerge.ApplyFields), so content
+// Takt never wrote is never compared, replaced or removed.
 
-// isMergeableConfig reports whether a pre-existing unmanaged file is merged
-// instead of replaced. OpenCode only deploys JSON configs, so JSON objects are
-// the only merge format.
+// isMergeableConfig reports whether a deployed file is a JSON config Takt
+// owns by field instead of whole. OpenCode only deploys JSON configs.
 func isMergeableConfig(path string) bool {
 	return strings.HasSuffix(path, ".json")
 }
 
-// carryInjectedMCPServers copies the MCP servers already injected on disk into
-// a rendered opencode.json artifact. The rendered content never holds them, so
-// without this a partial redeploy (e.g. a model reassignment) would silently
-// drop memory and codegraph until the next full install.
-func carryInjectedMCPServers(rootDir string, artifact Artifact) (Artifact, error) {
-	if artifact.Path != opencode.ConfigPath() {
-		return artifact, nil
+// taktWinsAll restores every field Takt owns, overriding any user change.
+func taktWinsAll(string) bool { return true }
+
+// fieldAppliedConfig returns artifact with its fields applied onto the JSON
+// config on disk, and the fields the user changed; Takt's value wins those
+// only where taktWins reports so. A missing or empty file, or one that is not
+// a JSON object, gets the rendered content whole: the takeover backup keeps
+// unreadable bytes.
+func fieldAppliedConfig(rootDir string, artifact Artifact, entry OwnershipEntry, taktWins func(string) bool) (Artifact, []filemerge.FieldConflict, error) {
+	if !isMergeableConfig(artifact.Path) {
+		return artifact, nil, nil
 	}
-	existing, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)))
+	live, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)))
+	if errors.Is(err, os.ErrNotExist) {
+		return artifact, nil, nil
+	}
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return artifact, nil
-		}
-		return Artifact{}, fmt.Errorf("read existing config %q: %w", artifact.Path, err)
+		return Artifact{}, nil, fmt.Errorf("read existing config %q: %w", artifact.Path, err)
 	}
-	var current struct {
-		MCP struct {
-			Servers map[string]json.RawMessage `json:"servers"`
-		} `json:"mcp"`
+	if !isJSONObject(live) {
+		return artifact, nil, nil
 	}
-	if json.Unmarshal(existing, &current) != nil {
-		return artifact, nil
-	}
-	carried := map[string]any{}
-	for _, name := range injectedMCPServers {
-		if server, ok := current.MCP.Servers[name]; ok {
-			carried[name] = server
-		}
-	}
-	if len(carried) == 0 {
-		return artifact, nil
-	}
-	overlay, err := json.Marshal(map[string]any{"mcp": map[string]any{"servers": carried}})
+	applied, conflicts, err := filemerge.ApplyFields(live, entry.Applied[DeployWriter], artifact.Content, taktWins)
 	if err != nil {
-		return Artifact{}, err
+		return Artifact{}, nil, fmt.Errorf("apply Takt's fields to %q: %w", artifact.Path, err)
 	}
-	merged, err := filemerge.MergeJSONObjects(artifact.Content, overlay)
-	if err != nil {
-		return Artifact{}, fmt.Errorf("carry injected MCP servers into %q: %w", artifact.Path, err)
-	}
-	artifact.Content = merged
-	return artifact, nil
+	artifact.Content = applied
+	return artifact, conflicts, nil
 }
 
-// patchAgentModels replaces only the model of each listed agent in existing,
-// or drops it when rendered names none, so a reassignment never discards what
-// the user added elsewhere. Re-encoding loses comments and key order, which is
-// why the caller backs the edited bytes up first. Either side not being a JSON
-// object, or a listed agent missing or null, fails the patch and leaves the
-// file as it is.
-func patchAgentModels(existing, rendered []byte, ids []string) ([]byte, error) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(filemerge.NormalizeJSON(existing), &top); err != nil {
-		return nil, fmt.Errorf("parse existing config: %w", err)
-	}
-	disk, err := agentEntries(top)
-	if err != nil {
-		return nil, fmt.Errorf("existing config: %w", err)
-	}
-	var renderedTop map[string]json.RawMessage
-	if err := json.Unmarshal(rendered, &renderedTop); err != nil {
-		return nil, fmt.Errorf("parse rendered config: %w", err)
-	}
-	fresh, err := agentEntries(renderedTop)
-	if err != nil {
-		return nil, fmt.Errorf("rendered config: %w", err)
-	}
-	for _, id := range ids {
-		agent, ok := disk[id]
-		if !ok || agent == nil {
-			return nil, fmt.Errorf("agent %q is not an object in the existing config", id)
-		}
-		if value, ok := fresh[id]["model"]; ok {
-			agent["model"] = value
-		} else {
-			delete(agent, "model")
-		}
-	}
-	agents, err := json.Marshal(disk)
-	if err != nil {
-		return nil, fmt.Errorf("encode agents: %w", err)
-	}
-	top["agents"] = agents
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false) // keep user strings byte-faithful
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(top); err != nil {
-		return nil, fmt.Errorf("encode config: %w", err)
-	}
-	return out.Bytes(), nil
+// isJSONObject reports whether content holds a non-empty JSON object Takt
+// can apply fields to.
+func isJSONObject(content []byte) bool {
+	return len(bytes.TrimSpace(content)) > 0 && unmergeableJSON(content) == nil
 }
 
-// agentEntries decodes the agents object of a config into per-agent raw
-// fields, so a model reassignment can replace one field per agent and leave
-// every other value as the user wrote it.
-func agentEntries(top map[string]json.RawMessage) (map[string]map[string]json.RawMessage, error) {
-	raw, ok := top["agents"]
-	if !ok {
-		return nil, errors.New(`no "agents" object`)
-	}
-	var agents map[string]map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &agents); err != nil {
-		return nil, fmt.Errorf(`parse "agents": %w`, err)
-	}
-	return agents, nil
+// liveJSONObject reports whether the file at rel beneath rootDir is a JSON
+// object Takt can apply fields to.
+func liveJSONObject(rootDir, rel string) bool {
+	live, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(rel)))
+	return err == nil && isJSONObject(live)
 }
 
-// configPatch is a reassignment applied surgically to a config the user edited.
-type configPatch struct {
-	path    string
-	mode    os.FileMode
-	current []byte
-	content []byte
-}
-
-// planEditedConfigPatch returns the surgical patch for the managed OpenCode
-// config when it no longer matches what Takt last deployed (the user edited
-// it), or nil when the normal redeploy is safe: the file is untouched, missing
-// or unmanaged. It reads only, so a failure aborts before anything is applied.
-func planEditedConfigPatch(rootDir string, after []TargetPlan, changed map[string]bool, ids []string) (*configPatch, error) {
-	path := opencode.ConfigPath()
-	if !changed[path] {
-		return nil, nil
+// PlannedChanges classifies each planned artifact against disk without
+// writing: add lists absent paths, modify present ones a deployment would
+// change. A JSON config counts as modified only when Takt's fields in it
+// would change.
+func PlannedChanges(rootDir string, plans []TargetPlan) (add, modify []string, err error) {
+	_, artifacts, _, err := flattenPlans(plans)
+	if err != nil {
+		return nil, nil, err
 	}
 	manifest, err := loadOrCreateManifest(rootDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	entry, managed := manifest.Entries[path]
-	if !managed {
-		return nil, nil
+	for _, artifact := range artifacts {
+		current, err := os.ReadFile(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			add = append(add, artifact.Path)
+			continue
+		case err != nil:
+			return nil, nil, fmt.Errorf("inspect %q: %w", artifact.Path, err)
+		}
+		planned, _, err := fieldAppliedConfig(rootDir, artifact, manifest.Entries[artifact.Path], taktWinsAll)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !bytes.Equal(current, planned.Content) {
+			modify = append(modify, artifact.Path)
+		}
 	}
-	full := filepath.Join(rootDir, filepath.FromSlash(path))
-	current, err := filemerge.ReadRegularFile(full)
+	return add, modify, nil
+}
+
+// releasesFields reports whether uninstalling item removes Takt's fields
+// from a JSON config instead of handling the file whole. A pre-existing file
+// untouched since Takt's last write is restored from its backup instead, and
+// a missing or unreadable one is left to the whole-file rules.
+func releasesFields(root string, item uninstallPlanEntry) bool {
+	if item.action == actionKeep || len(item.entry.Applied) == 0 {
+		return false
+	}
+	if item.action == actionPreserve && restorablePreExisting(root, item.entry) {
+		return false
+	}
+	return liveJSONObject(root, item.path)
+}
+
+// releasedConfig computes the file left once every writer's fields are
+// removed from the config at destination; emptied reports that nothing but
+// an empty object would remain of a file Takt created. A file gone since
+// planning reads as nil.
+func releasedConfig(destination string, entry OwnershipEntry) (live, released []byte, emptied bool, err error) {
+	live, err = filemerge.ReadRegularFile(destination)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, true, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read existing config %q: %w", path, err)
+		return nil, nil, false, fmt.Errorf("read managed config %q: %w", entry.Path, err)
 	}
-	if hashOf(current) == entry.SHA256 {
-		return nil, nil
-	}
-	var rendered []byte
-	for _, plan := range after {
-		for _, artifact := range plan.Artifacts {
-			if artifact.Path == path {
-				rendered = artifact.Content
-			}
+	released = live
+	for _, writer := range slices.Sorted(maps.Keys(entry.Applied)) {
+		if released, _, err = filemerge.ApplyFields(released, entry.Applied[writer], nil, nil); err != nil {
+			return nil, nil, false, fmt.Errorf("release Takt's fields from %q: %w", entry.Path, err)
 		}
 	}
-	if rendered == nil {
-		return nil, fmt.Errorf("reassign models in edited %q: the deployment renders no such file", path)
-	}
-	content, err := patchAgentModels(current, rendered, ids)
+	remaining, err := filemerge.ParseJSONObject(released)
 	if err != nil {
-		return nil, fmt.Errorf("reassign models in edited %q (file left untouched): %w", path, err)
+		return nil, nil, false, err
 	}
-	info, err := os.Stat(full)
-	if err != nil {
-		return nil, fmt.Errorf("inspect existing config %q: %w", path, err)
-	}
-	return &configPatch{path: path, mode: info.Mode().Perm(), current: current, content: content}, nil
+	return live, released, len(remaining) == 0 && !entry.PreExisting, nil
 }
 
-// apply backs up the edited bytes and writes the patch atomically. The
-// ownership entry is left alone so the file stays flagged as user-edited for
-// install, sync and any other flow that must ask before replacing it.
-func (p *configPatch) apply(rootDir string) error {
-	if _, err := backupContent(rootDir, p.path, p.current, p.mode); err != nil {
-		return err
+// preservedConfigReason says why a released config stays: it held the
+// user's content before Takt, or the user added content Takt does not own.
+func preservedConfigReason(entry OwnershipEntry) string {
+	if entry.PreExisting {
+		return "pre-existing"
 	}
-	_, err := filemerge.WriteFileAtomic(filepath.Join(rootDir, filepath.FromSlash(p.path)), p.content, p.mode)
-	return err
+	return "user-content"
 }
 
-// mergePreexistingConfig returns artifact with its content merged over an
-// existing unmanaged file beneath rootDir, or unchanged when there is nothing
-// to merge.
-func mergePreexistingConfig(rootDir string, artifact Artifact, manifest *OwnershipManifest) (Artifact, error) {
-	if !isMergeableConfig(artifact.Path) {
-		return artifact, nil
-	}
-	if _, managed := manifest.Entries[artifact.Path]; managed {
-		return artifact, nil
-	}
-	existing, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)))
+// releaseConfig removes Takt's fields from a managed JSON config, deleting
+// the file when it was Takt's and nothing else remains; removed reports that.
+func releaseConfig(root string, entry OwnershipEntry) (removed bool, err error) {
+	destination, err := SafeJoin(root, filepath.FromSlash(entry.Path))
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return artifact, nil
+		return false, err
+	}
+	live, released, emptied, err := releasedConfig(destination, entry)
+	switch {
+	case err != nil:
+		return false, err
+	case live == nil:
+		return true, nil
+	case emptied:
+		if err := os.Remove(destination); err != nil {
+			return false, fmt.Errorf("remove managed config %q: %w", entry.Path, err)
 		}
-		return Artifact{}, fmt.Errorf("read existing config %q: %w", artifact.Path, err)
+		return true, nil
+	case !bytes.Equal(live, released):
+		if _, err := filemerge.EditFileAtomic(destination, released); err != nil {
+			return false, fmt.Errorf("write managed config %q: %w", entry.Path, err)
+		}
 	}
-	if bytes.Equal(bytes.TrimSpace(existing), bytes.TrimSpace(artifact.Content)) || len(bytes.TrimSpace(existing)) == 0 {
-		return artifact, nil
-	}
-	merged, err := filemerge.MergeJSONObjects(existing, artifact.Content)
-	var invalid *filemerge.InvalidJSONError
-	if errors.As(err, &invalid) {
-		// The user chose to replace a file Takt cannot merge into; the
-		// takeover backup keeps its original bytes.
-		return artifact, nil
-	}
-	if err != nil {
-		return Artifact{}, fmt.Errorf("merge config %q: %w", artifact.Path, err)
-	}
-	artifact.Content = merged
-	return artifact, nil
+	return false, nil
 }

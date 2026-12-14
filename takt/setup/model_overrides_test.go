@@ -171,10 +171,6 @@ func readConfigMap(t *testing.T, path string) map[string]any {
 
 func TestApplyModelOverrideChangeKeepsUserEditsInManagedConfig(t *testing.T) {
 	root, configPath, request := installEditedConfig(t)
-	manifestBefore, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatalf("LoadOwnershipManifest() error = %v", err)
-	}
 
 	assignment := model.ModelAssignment{Model: "custom/override-model", Effort: "high"}
 	result, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": assignment}, setup.ProviderRuntime{})
@@ -208,14 +204,7 @@ func TestApplyModelOverrideChangeKeepsUserEditsInManagedConfig(t *testing.T) {
 		t.Errorf("result misreports the patched config: changed=%v unchanged=%v", result.Changed, result.Unchanged)
 	}
 
-	manifestAfter, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatalf("LoadOwnershipManifest() after error = %v", err)
-	}
 	path := opencode.ConfigPath()
-	if manifestAfter.Entries[path].SHA256 != manifestBefore.Entries[path].SHA256 {
-		t.Error("ownership hash changed: the file would stop being reported as user-edited")
-	}
 	plans, _, err := setup.BuildTargetPlans(request)
 	if err != nil {
 		t.Fatalf("BuildTargetPlans() error = %v", err)

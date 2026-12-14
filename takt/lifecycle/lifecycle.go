@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -604,7 +605,7 @@ func InjectMemory(rootDir string) error {
 	if err != nil {
 		return fmt.Errorf("inject %s: %w", memory.ServerKey, err)
 	}
-	return refreshManagedOwnership(rootDir, injected.Files)
+	return refreshManagedOwnership(rootDir, memory.ServerKey, injected)
 }
 
 // injectServer runs one MCP server's injection plus its ownership bookkeeping.
@@ -615,7 +616,7 @@ func injectServer(name, rootDir, command string,
 	if err != nil {
 		return fmt.Errorf("inject %s: %w", name, err)
 	}
-	if err := refreshManagedOwnership(rootDir, injected.Files); err != nil {
+	if err := refreshManagedOwnership(rootDir, name, injected); err != nil {
 		return err
 	}
 	return register(rootDir, command)
@@ -676,11 +677,13 @@ func registerOwnedFile(rootDir, file string, mode os.FileMode) error {
 }
 
 // refreshManagedOwnership keeps the ownership manifest's SHA-256 baseline in
-// step with the post-injection bytes. Servers inject after the deploy records
-// ownership, so without this refresh a later uninstall would see the modified
-// managed file as user-edited content and preserve it instead of removing it.
+// step with the post-injection bytes and records the fields the injection
+// wrote under writer. Servers inject after the deploy records ownership, so
+// without this refresh a later uninstall would see the modified managed file
+// as user-edited content, and would leave the injected fields behind.
 // Files without a manifest entry (server-only files) are not Takt-owned and are skipped.
-func refreshManagedOwnership(rootDir string, files []string) error {
+func refreshManagedOwnership(rootDir, writer string, injected model.InjectionResult) error {
+	files := injected.Files
 	manifest, err := setup.LoadOwnershipManifest(rootDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -704,6 +707,10 @@ func refreshManagedOwnership(rootDir string, files []string) error {
 		}
 		digest := sha256.Sum256(current)
 		entry.SHA256 = hex.EncodeToString(digest[:])
+		if len(injected.Fields) > 0 && len(entry.Applied) > 0 {
+			entry.Applied = maps.Clone(entry.Applied)
+			entry.Applied[writer] = injected.Fields
+		}
 		manifest.Entries[relative] = entry
 		changed = true
 	}

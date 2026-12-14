@@ -27,20 +27,16 @@ import (
 // "args" shape. ReplaceSentinel converges a server from an older shape instead
 // of accumulating both, and other user keys stay untouched.
 func InjectMCPServer(path, name string, command []string) (model.InjectionResult, error) {
-	overlay := map[string]any{
-		model.MCPKeyOpenCode: map[string]any{
-			model.MCPServersKeyOpenCode: map[string]any{
-				name: map[string]any{
-					ReplaceSentinel: map[string]any{
-						"command":  command,
-						"type":     "local",
-						"disabled": false,
-					},
-				},
-			},
-		},
+	server := map[string]any{
+		"command":  command,
+		"type":     "local",
+		"disabled": false,
 	}
-	encoded, _ := json.MarshalIndent(overlay, "", "  ")
+	wrap := func(value any) map[string]any {
+		return map[string]any{model.MCPKeyOpenCode: map[string]any{model.MCPServersKeyOpenCode: map[string]any{name: value}}}
+	}
+	fields, _ := json.Marshal(wrap(server))
+	encoded, _ := json.MarshalIndent(wrap(map[string]any{ReplaceSentinel: server}), "", "  ")
 	write, err := MergeJSONFile(path, append(encoded, '\n'))
 	if err != nil {
 		return model.InjectionResult{}, fmt.Errorf("merge opencode %s mcp config: %w", name, err)
@@ -52,7 +48,7 @@ func InjectMCPServer(path, name string, command []string) (model.InjectionResult
 	if err != nil {
 		return model.InjectionResult{}, fmt.Errorf("drop the V1 opencode %s mcp entry: %w", name, err)
 	}
-	return model.InjectionResult{Changed: write.Changed || dropped, Files: []string{path}}, nil
+	return model.InjectionResult{Changed: write.Changed || dropped, Files: []string{path}, Fields: fields}, nil
 }
 
 // RemoveMCPServer strips the name entry so uninstalls leave no orphan keys and

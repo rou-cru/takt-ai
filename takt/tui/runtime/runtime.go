@@ -5,9 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -448,18 +445,8 @@ func (adapter Adapter) PreviewPlan(request PreviewRequest) (InstallPlan, error) 
 		return InstallPlan{}, nil
 	}
 	plan := InstallPlan{InstallPreview: installPreview}
-	for _, target := range installPreview.Plans {
-		for _, artifact := range target.Artifacts {
-			current, err := os.ReadFile(filepath.Join(request.RootDir, filepath.FromSlash(artifact.Path)))
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
-				plan.Add = append(plan.Add, artifact.Path)
-			case err != nil:
-				return InstallPlan{}, fmt.Errorf("inspect %q: %w", artifact.Path, err)
-			case !setup.ContentMatches(artifact.Path, current, artifact.Content):
-				plan.Modify = append(plan.Modify, artifact.Path)
-			}
-		}
+	if plan.Add, plan.Modify, err = setup.PlannedChanges(request.RootDir, installPreview.Plans); err != nil {
+		return InstallPlan{}, err
 	}
 	plan.Summary, err = summarize(request.RootDir, planRequest, plan)
 	if err != nil {

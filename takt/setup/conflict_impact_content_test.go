@@ -7,40 +7,9 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
-	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 )
-
-func TestContentMatches(t *testing.T) {
-	config := opencode.ConfigPath()
-	tests := []struct {
-		name    string
-		path    string
-		current string
-		want    string
-		match   bool
-	}{
-		{"plain equal", "a.md", "x", "x", true},
-		{"plain differ", "a.md", "x", "y", false},
-		{"config injected servers ignored", config, `{"a":1,"mcp":{"servers":{"` + memory.ServerKey + `":{},"codegraph":{}}}}`, `{"a":1}`, true},
-		{"config user server kept as drift", config, `{"a":1,"mcp":{"servers":{"` + memory.ServerKey + `":{},"mine":{}}}}`, `{"a":1}`, false},
-		{"config user server under the memory key is not hidden by another", config, `{"a":1,"mcp":{"servers":{"memory":{}}}}`, `{"a":1}`, false},
-		{"config mcp without servers", config, `{"mcp":{"x":1}}`, `{"mcp":{"x":1}}`, true},
-		{"config mcp not an object", config, `{"mcp":1}`, `{"mcp":1}`, true},
-		{"config servers not an object", config, `{"mcp":{"servers":1}}`, `{"mcp":{"servers":1}}`, true},
-		{"config current invalid falls back to bytes", config, `nope`, `{}`, false},
-		{"config current invalid equal bytes", config, `nope`, `nope`, true},
-		{"config want invalid falls back to bytes", config, `{}`, `nope`, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := setup.ContentMatches(tt.path, []byte(tt.current), []byte(tt.want)); got != tt.match {
-				t.Errorf("ContentMatches() = %v, want %v", got, tt.match)
-			}
-		})
-	}
-}
 
 // conflictsOf reports the conflicts DetectConflicts finds for one artifact
 // planned at artifactPath whose file already sits unmanaged at the root.

@@ -641,6 +641,8 @@ func preserveReasonLabel(reason string) string {
 		return ui.TextReasonPreexisting
 	case "takt-additions":
 		return ui.TextReasonAdditions
+	case "user-content":
+		return ui.TextReasonUserContent
 	}
 	return reason
 }
