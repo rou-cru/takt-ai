@@ -37,7 +37,7 @@ const (
 	// ArchiveSHA256 is the expected SHA-256 digest of ArchiveURL.
 	ArchiveSHA256 = "9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
 	// ArchiveSize is the exact byte length of ArchiveURL.
-	ArchiveSize int64 = 5493974
+	ArchiveSize int64 = 5844944
 
 	downloadTimeout  = 2 * time.Minute
 	doctorWaitDelay  = 2 * time.Second
