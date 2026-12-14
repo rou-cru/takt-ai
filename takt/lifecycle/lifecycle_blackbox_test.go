@@ -326,6 +326,29 @@ func TestRunUninstallKeepsAnInjectedServerTheUserRepointed(t *testing.T) {
 	}
 }
 
+func TestRunUninstallRemovesTheServersOfAnInstallationWithoutTheirRecord(t *testing.T) {
+	root := t.TempDir()
+	configPath := editServers(t, root, func(servers map[string]any) {
+		servers["mine"] = map[string]any{"type": "local", "command": []any{"mine"}}
+	})
+	manifest, err := setup.LoadOwnershipManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := ".config/opencode/opencode.json"
+	entry := manifest.Entries[config]
+	delete(entry.Applied, memory.ServerKey)
+	delete(entry.Applied, codegraph.ServerKey)
+	manifest.Entries[config] = entry
+	if err := manifest.Save(root); err != nil {
+		t.Fatal(err)
+	}
+	servers := uninstalledServers(t, root, configPath)
+	if servers[memory.ServerKey] != nil || servers[codegraph.ServerKey] != nil || servers["mine"] == nil {
+		t.Fatalf("servers = %v, want only the user's own server left", servers)
+	}
+}
+
 func TestRunSyncKeepsTheUsersEditsOfAnInjectedServer(t *testing.T) {
 	root := t.TempDir()
 	configPath := editServers(t, root, func(servers map[string]any) {

@@ -560,10 +560,7 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 	}
 	// A config put back from its backup holds the user's own servers only.
 	if !slices.Contains(result.Restored, released.config) {
-		for _, server := range []string{memory.ServerKey, codegraph.ServerKey} {
-			if released.writers[server] {
-				continue
-			}
+		for _, server := range released.byName {
 			if err := removeServer(server, rootDir); err != nil {
 				return removed, err
 			}
@@ -746,21 +743,25 @@ func refreshManagedOwnership(rootDir, writer string, injected model.InjectionRes
 // injected into the OpenCode config at config, root-relative.
 type serverRelease struct {
 	config string
-	// writers names each server whose fields the manifest records; uninstall
-	// releases those with the config.
-	writers map[string]bool
+	// byName lists the injected servers the managed config holds without a
+	// record of their fields, from an installation older than that record:
+	// uninstall removes those by name. A retry finds the config no longer
+	// managed, so a server the user put back stays.
+	byName []string
 }
 
-// releasedServers reads which injected servers the ownership manifest
-// records in the OpenCode config.
+// releasedServers reads which injected servers the uninstall removes by
+// name rather than releasing them with the OpenCode config.
 func releasedServers(rootDir string) (serverRelease, error) {
-	config, entry, _, err := configEntry(rootDir)
+	config, entry, managed, err := configEntry(rootDir)
 	if err != nil {
 		return serverRelease{}, err
 	}
-	release := serverRelease{config: config, writers: map[string]bool{}}
-	for writer := range entry.Applied {
-		release.writers[writer] = true
+	release := serverRelease{config: config}
+	for _, server := range []string{memory.ServerKey, codegraph.ServerKey} {
+		if _, recorded := entry.Applied[server]; managed && !recorded {
+			release.byName = append(release.byName, server)
+		}
 	}
 	return release, nil
 }
