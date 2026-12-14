@@ -7,7 +7,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /usr/local/bin/takt-ai ./takt/cli
 
 # Node stays in the runtime: `takt-ai setup install` provisions CodeGraph via npm.
-FROM node:26.13.1-trixie-slim
+FROM node:26.15.0-trixie-slim
 # Takt requires the OpenCode v2 API (`opencode api`); install the release
 # pinned in deploy/images/install-opencode.sh, as deploy/images/Dockerfile does.
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl jq && \
