@@ -85,7 +85,7 @@ await plugin.setup({
     interrupt: async () => {},
   },
   permission: { hook: async () => () => {} },
-  agent: { get: async ({ agentID }) => ({ data: { permissions: agentID === "verify" ? verifierGrants : [] } }) },
+  agent: { transform:async()=>({dispose(){}}), get: async ({ agentID }) => ({ data: { permissions: agentID === "verify" ? verifierGrants : [] } }) },
   shell: { hook: async () => () => {} },
   tool: {
     hook: async (name, callback) => { hooks[name] ??= []; hooks[name].push(callback); return { dispose() {} } },

@@ -33,6 +33,7 @@ const register = (bag) => async (name, callback) => {
 }
 await plugin.setup({
   location: { directory: "/workspace" },
+  agent: { transform:async()=>({dispose(){}}), },
   storage: { async get() {}, async set() {} },
   session: {
     context: async () => [],

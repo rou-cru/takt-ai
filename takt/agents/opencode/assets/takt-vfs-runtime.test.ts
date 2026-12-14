@@ -218,7 +218,7 @@ async function startVfs(options: Options = {}) {
         async synthetic(request: { sessionID: string; text: string }) { log.synthetics.push(request) },
         async wait({ sessionID }: { sessionID: string }) { log.waits.push(sessionID); if(options.missing?.includes(sessionID)) throw {_tag:"SessionNotFoundError"}; await options.wait?.(sessionID) },
       },
-      agent: { async get({ agentID }: { agentID: string }) {
+      agent: { async transform() { return { dispose() {} } }, async get({ agentID }: { agentID: string }) {
         if (agentID === BROKEN_AGENT) throw new Error("agent lookup failed")
         return { data: { id: agentID, permissions: options.permissions?.[agentID] ?? [], ...(options.models?.[agentID] ? { model: options.models[agentID] } : {}) } }
       } },
@@ -262,6 +262,8 @@ async function startVfs(options: Options = {}) {
     tool: toolHooks, permission: permissionHooks, shell: shellHooks, session: sessionHooks,
     publish(event: OpenCodeEvent) { events.push(event); wake?.() },
     endStream(error?: Error) { ended = { error }; wake?.() },
+    // dispose unloads the plugin, as the host does on a reload.
+    dispose() { if (typeof cleanup === "function") cleanup() },
     async stop() {
       // Telemetry is deferred to a timer; let it drain before the stub goes.
       await sleep(SETTLE_STEP_MS * 2)
@@ -1188,6 +1190,23 @@ describe("interlocutor switch", () => {
       const leaf: Ctx = { sessionID: "leaf", agent: ORCHESTRATOR }
       await expect(vfs.run("dispatch_switch", request, leaf)).rejects.toThrow("dispatch_switch belongs to the root orchestrator")
       await expect(Promise.resolve().then(() => vfs.run("dispatch_abort_switch", { reason: "r" }, orchestrator))).rejects.toThrow("dispatch_abort_switch")
+    } finally { await vfs.stop() }
+  })
+
+  test("an approval that arrives after the plugin stopped switches nothing", async () => {
+    let approve = () => {}
+    const pending = new Promise<void>((asking) => {
+      assertPermission = () => { asking(); return new Promise<void>((approved) => { approve = approved }) }
+    })
+    const vfs = await startVfs({ respond: core() })
+    try {
+      const switched = vfs.run("dispatch_switch", request, orchestrator)
+      await pending
+      vfs.dispose()
+      approve()
+      await expect(switched).rejects.toMatchObject({ name: "AbortError" })
+      expect(vfs.requests("dispatch", "switch")).toEqual([])
+      expect(vfs.log.created).toEqual([])
     } finally { await vfs.stop() }
   })
 

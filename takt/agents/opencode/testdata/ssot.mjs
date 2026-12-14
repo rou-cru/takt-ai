@@ -53,7 +53,7 @@ async function start(){
  }
  await plugin.setup({location:{directory:workspace},storage:{get(){throw new Error('plugin authority read')},set(){throw new Error('plugin authority write')}},
  session:{get:async({sessionID})=>sessions.get(sessionID)??{id:sessionID},context:async({sessionID})=>hostMessages.get(sessionID)??[],hook:async(name,cb)=>{if(name==='context'){contexts.push(cb)}return {dispose(){}}},wait:waitForIdle,interrupt:async()=>{},prompt:async()=>{},synthetic:async()=>{}},
- agent:{get:async()=>({data:{permissions}})},tool:{hook:async(name,cb)=>{hooks[name]??=[];hooks[name].push(cb);return {dispose(){}}},transform:async(cb)=>{cb({list:()=>[],get:()=>undefined,update(){},add(d){tools[d.name]=d},namespace(){},remove(){}});return {dispose(){}}}},
+ agent:{transform:async()=>({dispose(){}}),get:async()=>({data:{permissions}})},tool:{hook:async(name,cb)=>{hooks[name]??=[];hooks[name].push(cb);return {dispose(){}}},transform:async(cb)=>{cb({list:()=>[],get:()=>undefined,update(){},add(d){tools[d.name]=d},namespace(){},remove(){}});return {dispose(){}}}},
  permission:{hook:async()=>({dispose(){}}),assert:r=>globalThis.assertPermission?globalThis.assertPermission(r):Promise.reject(new Error('no user to ask'))},shell:{hook:async()=>({dispose(){}})},event:{subscribe:()=>({[Symbol.asyncIterator]:stream})}})
  return {tools,idle(child){markIdle(child);events.push({id:`idle-${child}`,type:"session.idle",data:{sessionID:child}});wake?.()},async fire(name,e){for(const cb of hooks[name]??[])await cb(e)},async context(sessionID,agent){const e={sessionID,agent,system:[]};for(const cb of contexts){await cb(e)}return e}}
 }

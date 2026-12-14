@@ -184,11 +184,6 @@ var claimToolNames = []string{"claim_list", "claim_assign", "claim_release"}
 // claim and moves nothing.
 const vfsInspectTool = "vfs_inspect"
 
-// confirmationPrefix starts the permission action of every consent a Takt
-// plugin asks the user for. Each agent's last rule asks for it, so no broader
-// allow rule grants a consent the user never gave.
-const confirmationPrefix = "takt_confirm_"
-
 // vfsConsolidateTool moves verified staged work into the workspace; only the
 // orchestrator holds it.
 const vfsConsolidateTool = "vfs_consolidate"
@@ -299,8 +294,7 @@ func agentPermissionRules(spec AgentSpec, maintenance []string, archifyEnabled b
 		deliverResultEffect = "allow"
 	}
 	rules = append(rules, permissionRule{"deliver_result", allResources, deliverResultEffect})
-	rules = append(rules, interlocutorRules(spec.Role)...)
-	return append(rules, permissionRule{confirmationPrefix + allResources, allResources, "ask"})
+	return append(rules, interlocutorRules(spec.Role)...)
 }
 
 // modelRef renders the agent's model in V2's compact "provider/model#variant"

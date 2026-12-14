@@ -110,10 +110,11 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 			if got := effectOf(rules, "interrupt", "*"); got != interrupt {
 				t.Errorf("interrupt = %q, want %q", got, interrupt)
 			}
-			// Every consent a plugin asks for reaches the user, whatever the
-			// agent's broader rules allow.
-			if want := (rule{Action: confirmation + "*", Resource: "*", Effect: "ask"}); rules[len(rules)-1] != want {
-				t.Errorf("last rule = %+v, want %+v", rules[len(rules)-1], want)
+			// The plugins own the consent rule, so no config edit can drop it.
+			for _, r := range rules {
+				if strings.HasPrefix(r.Action, confirmation) {
+					t.Errorf("config renders the plugins' consent rule %+v", r)
+				}
 			}
 			for _, tool := range []string{"dispatch_switch"} {
 				want := "deny"
