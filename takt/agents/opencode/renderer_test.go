@@ -77,6 +77,15 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 			if spec.Role != model.RoleOrchestrator && effectOf(rules, "subagent", "*") != "deny" {
 				t.Error("specialist may delegate")
 			}
+			// OpenCode's native interrupt stops sibling sessions without asking;
+			// only the orchestrator keeps it.
+			interrupt := "deny"
+			if spec.Role == model.RoleOrchestrator {
+				interrupt = ""
+			}
+			if got := effectOf(rules, "interrupt", "*"); got != interrupt {
+				t.Errorf("interrupt = %q, want %q", got, interrupt)
+			}
 			for _, tool := range []string{"dispatch_switch"} {
 				want := "deny"
 				if spec.Role == model.RoleOrchestrator {

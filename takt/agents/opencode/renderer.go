@@ -246,6 +246,10 @@ func agentPermissionRules(spec AgentSpec, maintenance []string, archifyEnabled b
 		// shell that runs natively (a result agent, or enforcement off) does not.
 		rules = append(rules, permissionRule{"read", eventStoreResource, "deny"})
 		rules = append(rules, permissionRule{"subagent", allResources, "deny"})
+		// OpenCode's native interrupt stops any session but the caller's own
+		// ancestors, background commands and subagents included, without asking:
+		// a specialist could halt a sibling lane.
+		rules = append(rules, permissionRule{"interrupt", allResources, "deny"})
 		for _, name := range orchestratorToolNames {
 			rules = append(rules, permissionRule{name, allResources, "deny"})
 		}
