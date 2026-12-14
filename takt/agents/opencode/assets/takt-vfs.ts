@@ -332,9 +332,8 @@ const VFS_SHELL_ENFORCED: boolean = "__TAKT_VFS_SHELL_ENFORCED__" as unknown as 
 const RESULT_AGENTS: string[] = "__TAKT_RESULT_AGENTS__" as unknown as string[]
 
 // CONFIRMATION_PREFIX starts the permission action of every consent this plugin
-// asks; setup makes every agent ask the user for it.
+// asks; every agent's rules ask the user for it.
 const CONFIRMATION_PREFIX = "__TAKT_CONFIRMATION_PREFIX__"
-const CONSENT_RULE: { action: string; resource: string; effect: "ask" } = { action: `${CONFIRMATION_PREFIX}*`, resource: "*", effect: "ask" }
 // VFS_AUTHORS are the catalog instances granted VFS writes; only their native
 // inspections reserve a read scope, so no other agent's read needs the core.
 const VFS_AUTHORS: string[] = "__TAKT_VFS_AUTHORS__" as unknown as string[]
@@ -374,14 +373,6 @@ const MEMORY_TOOLS: { record: string; read: string } = "__TAKT_MEMORY_TOOLS__" a
 export default Plugin.define({
   id: "takt.vfs",
   async setup(ctx) {
-    // The consent rule comes last, so no allow in the agent's own rules answers for the user; an
-    // approval the user saved still does.
-    await ctx.agent.transform((agents) => {
-      for (const agent of agents.list()) {
-        if (!agent.permissions.some((rule) => rule.action === CONSENT_RULE.action && rule.resource === CONSENT_RULE.resource && rule.effect === CONSENT_RULE.effect))
-          agents.update(agent.id, (edited) => { edited.permissions.push({ ...CONSENT_RULE }) })
-      }
-    })
     const workspace = ctx.location.directory
     const abort = new AbortController()
     let hostWaits = new AbortController()

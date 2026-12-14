@@ -96,7 +96,7 @@ describe("plugin setup", () => {
           async hook(name: string, callback: unknown) { hooks.set(name, [...(hooks.get(name) ?? []), callback]); return { dispose() {} } },
           async wait() { return new Promise(() => {}) }, async create() { return { id: "child" } }, async prompt() {}, async interrupt() {}, async synthetic() {},
         },
-        agent: { async transform() { return { dispose() {} } }, async get({ agentID }: { agentID: string }) { return { data: { id: agentID, permissions: [] } } } },
+        agent: { async get({ agentID }: { agentID: string }) { return { data: { id: agentID, permissions: [] } } } },
         // The user accepts every confirmation this flow raises (switch, abort).
         permission: { async hook(name: string, callback: unknown) { permissionHooks.set(name, [...(permissionHooks.get(name) ?? []), callback]); return { dispose() {} } }, async assert() {} },
         shell: { async hook(name: string, callback: unknown) { shellHooks.set(name, [...(shellHooks.get(name) ?? []), callback]); return { dispose() {} } } },

@@ -107,6 +107,23 @@ func RenderConfig(request ConfigRequest) (Artifact, error) {
 	}, nil
 }
 
+// RenderAutonomousConfig returns a config layer that grants every consent the
+// Takt agents in specs would ask the user for. OpenCode appends a later
+// layer's agent rules after opencode.json's, so loading it, for instance as
+// OPENCODE_CONFIG, runs the crew without asking and leaves opencode.json as
+// it is.
+func RenderAutonomousConfig(specs []AgentSpec) (Artifact, error) {
+	agents := make(map[string]any, len(specs))
+	for _, spec := range specs {
+		agents[spec.ID] = map[string]any{"permissions": []permissionRule{consentRule("allow")}}
+	}
+	content, err := json.MarshalIndent(map[string]any{"$schema": "https://opencode.ai/config.json", "agents": agents}, "", "  ")
+	if err != nil {
+		return Artifact{}, fmt.Errorf("marshal OpenCode autonomous config: %w", err)
+	}
+	return Artifact{Path: AutonomousConfigPath(), Content: append(content, '\n')}, nil
+}
+
 // RenderCLIConfig returns the terminal client's cli.json artifact. OpenCode V2
 // reads attention (system notifications and sounds) from this file, not from
 // opencode.json.
@@ -183,6 +200,16 @@ var claimToolNames = []string{"claim_list", "claim_assign", "claim_release"}
 // vfsInspectTool reads the recorded journal and execution history; it holds no
 // claim and moves nothing.
 const vfsInspectTool = "vfs_inspect"
+
+// confirmationPrefix starts the permission action of every consent a Takt
+// plugin asks the user for. Each agent's last rule asks for it, so no broader
+// allow rule grants a consent the user never gave.
+const confirmationPrefix = "takt_confirm_"
+
+// consentRule answers every consent a Takt plugin asks for with effect.
+func consentRule(effect string) permissionRule {
+	return permissionRule{confirmationPrefix + allResources, allResources, effect}
+}
 
 // vfsConsolidateTool moves verified staged work into the workspace; only the
 // orchestrator holds it.
@@ -294,7 +321,8 @@ func agentPermissionRules(spec AgentSpec, maintenance []string, archifyEnabled b
 		deliverResultEffect = "allow"
 	}
 	rules = append(rules, permissionRule{"deliver_result", allResources, deliverResultEffect})
-	return append(rules, interlocutorRules(spec.Role)...)
+	rules = append(rules, interlocutorRules(spec.Role)...)
+	return append(rules, consentRule("ask"))
 }
 
 // modelRef renders the agent's model in V2's compact "provider/model#variant"

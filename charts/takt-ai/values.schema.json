@@ -229,6 +229,13 @@
         }
       }
     },
+    "approvals": {
+      "type": "string",
+      "enum": [
+        "autonomous",
+        "guided"
+      ]
+    },
     "runtime": {
       "type": "object",
       "additionalProperties": false,

@@ -95,9 +95,22 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 	}
 	config := decodeConfig(t, artifact.Content)
 	confirmation := pluginConfirmationPrefix(t)
+	autonomous, err := opencode.RenderAutonomousConfig(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	granted := decodeConfig(t, autonomous.Content)
+	if len(granted.Agents) != len(specs) {
+		t.Errorf("autonomous layer covers %d agents, want the %d Takt agents", len(granted.Agents), len(specs))
+	}
 	for _, spec := range specs {
 		t.Run(spec.ID, func(t *testing.T) {
 			rules := config.Agents[spec.ID].Permissions
+			// Loaded after opencode.json, the autonomous layer's rule is the
+			// last match for every consent.
+			if want := []rule{{Action: confirmation + "*", Resource: "*", Effect: "allow"}}; !slices.Equal(granted.Agents[spec.ID].Permissions, want) {
+				t.Errorf("autonomous rules = %+v, want %+v", granted.Agents[spec.ID].Permissions, want)
+			}
 			if spec.Role != model.RoleOrchestrator && effectOf(rules, "subagent", "*") != "deny" {
 				t.Error("specialist may delegate")
 			}
@@ -110,11 +123,10 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 			if got := effectOf(rules, "interrupt", "*"); got != interrupt {
 				t.Errorf("interrupt = %q, want %q", got, interrupt)
 			}
-			// The plugins own the consent rule, so no config edit can drop it.
-			for _, r := range rules {
-				if strings.HasPrefix(r.Action, confirmation) {
-					t.Errorf("config renders the plugins' consent rule %+v", r)
-				}
+			// Every consent a plugin asks for reaches the user, whatever the
+			// agent's broader rules allow.
+			if want := (rule{Action: confirmation + "*", Resource: "*", Effect: "ask"}); rules[len(rules)-1] != want {
+				t.Errorf("last rule = %+v, want %+v", rules[len(rules)-1], want)
 			}
 			for _, tool := range []string{"dispatch_switch"} {
 				want := "deny"

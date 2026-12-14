@@ -125,7 +125,7 @@ for (const reverse of [false, true]) {
         return parents[sessionID] ? { parentID: parents[sessionID], title: sessionID } : { parentID: parents[sessionID] }
       },
     },
-    agent: { transform:async()=>({dispose(){}}), get: async () => ({ data: { permissions: [{ action: "vfs_read", resource: "*", effect: "allow" }, { action: "vfs_verify", resource: "*", effect: "allow" }] } }) },
+    agent: { get: async () => ({ data: { permissions: [{ action: "vfs_read", resource: "*", effect: "allow" }, { action: "vfs_verify", resource: "*", effect: "allow" }] } }) },
     permission: { hook: async () => () => {} },
     shell: { hook: async () => () => {} },
     tool: {

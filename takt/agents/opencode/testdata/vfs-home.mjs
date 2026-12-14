@@ -13,7 +13,6 @@ const register = async () => ({ dispose() {} })
 
 await plugin.setup({
   location: { directory: process.env.HOME },
-  agent: { transform: register },
   storage: { async get() {}, async set() {} },
   session: { hook: register, async get() { return {} } },
   permission: { hook: register },

@@ -48,11 +48,7 @@ type Options = {
   // Whether the service is already running when the plugin starts; otherwise `start` brings it up on the nth run.
   running?: boolean
   startsService?: boolean
-  // The agents the host defines; the plugin may add rules to them at setup.
-  agents?: AgentDouble[]
 }
-
-type AgentDouble = { id: string; permissions: Array<{ action: string; resource: string; effect: string }> }
 
 async function startMemory(options: Options = {}) {
   const runtime = globalThis as unknown as { Bun: { spawn: (...args: never[]) => unknown } }
@@ -71,13 +67,8 @@ async function startMemory(options: Options = {}) {
   let hook: (event: HookEvent) => Promise<void> = async () => {}
   let after: (event: AfterEvent) => Promise<void> = async () => {}
   const hookNames: string[] = []
-  const agents = options.agents ?? []
   const cleanup = await memoryPlugin.setup({
     location: { directory: WORKSPACE },
-    agent: { async transform(callback: (editor: { list(): AgentDouble[]; update(id: string, change: (agent: AgentDouble) => void): void }) => void) {
-      callback({ list: () => agents, update: (id, change) => { const agent = agents.find((candidate) => candidate.id === id); if (agent) change(agent) } })
-      return { dispose() {} }
-    } },
     session: { async get({ sessionID }: { sessionID: string }) { return { id: sessionID, ...options.sessions?.[sessionID] } } },
     tool: { async hook(name: string, callback: typeof hook) { hookNames.push(name); if (name === "execute.after") after = callback as never; else hook = callback; return { dispose() {} } } },
     permission: { async assert(request: { action: string; resources: string[]; metadata: Record<string, unknown> }) {
@@ -86,7 +77,7 @@ async function startMemory(options: Options = {}) {
     } },
   } as never)
   return {
-    spawns, cwds, created, hookNames, agents, hook: (event: HookEvent) => hook(event),
+    spawns, cwds, created, hookNames, hook: (event: HookEvent) => hook(event),
     after: async (event: AfterEvent) => { await after(event); return event },
     calls: () => admin?.calls ?? [],
     run: (tool: string, input: unknown, agent = "dev", sessionID = "root") =>
@@ -151,17 +142,6 @@ describe("recovery through start", () => {
     try {
       await expect(memory.run("search", { query: "x", scope: "workspace" })).rejects.toThrow("The Takt memory service is unavailable")
       expect(memory.spawns).toHaveLength(2)
-    } finally { memory.stop() }
-  })
-})
-
-describe("consent rule", () => {
-  test("every agent asks the user for each confirmation last, and only once", async () => {
-    const consent = { action: `${CONFIRM}*`, resource: "*", effect: "ask" }
-    const allowAll = { action: "*", resource: "*", effect: "allow" }
-    const memory = await startMemory({ agents: [{ id: "dev", permissions: [allowAll] }, { id: "qa", permissions: [allowAll, consent] }] })
-    try {
-      expect(memory.agents).toEqual([{ id: "dev", permissions: [allowAll, consent] }, { id: "qa", permissions: [allowAll, consent] }])
     } finally { memory.stop() }
   })
 })

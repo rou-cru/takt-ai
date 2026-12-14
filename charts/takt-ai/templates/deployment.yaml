@@ -153,6 +153,8 @@ spec:
               value: {{ .Values.workspace.mountPath | quote }}
             - name: TAKT_OPENCODE_PORT
               value: {{ .Values.port | quote }}
+            - name: TAKT_APPROVALS
+              value: {{ .Values.approvals | quote }}
             {{- if $passwordSecret }}
             - name: OPENCODE_PASSWORD
               valueFrom:

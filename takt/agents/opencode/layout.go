@@ -26,6 +26,10 @@ func ConfigDir() string { return configDir }
 // ConfigPath returns the OpenCode config file path relative to the install root.
 func ConfigPath() string { return model.OpenCodeConfigRelativePath }
 
+// AutonomousConfigPath returns the path of the config layer that grants the
+// crew's consents, relative to the install root.
+func AutonomousConfigPath() string { return DeployPath("autonomous.json") }
+
 // CLIConfigPath returns the terminal client configuration's home-relative path.
 func CLIConfigPath() string { return model.OpenCodeCLIConfigRelativePath }
 

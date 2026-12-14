@@ -240,11 +240,6 @@ func pluginDevDependency(name string) string {
 // runtime.
 var OpenCodePluginSDKVersion = pluginDevDependency("@opencode/plugin")
 
-// confirmationPrefix starts the permission action of every consent a Takt
-// plugin asks the user for. Each plugin makes every agent ask for it last, so
-// no broader allow rule grants a consent the user never gave.
-const confirmationPrefix = "takt_confirm_"
-
 func taktPluginArtifact(source, file, taktAIBinary string) Artifact {
 	quoted, _ := json.Marshal(taktAIBinary) // a string always marshals
 	orchestrator, _ := json.Marshal(shared.OrchestratorID)

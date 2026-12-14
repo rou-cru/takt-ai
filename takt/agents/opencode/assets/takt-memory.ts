@@ -30,9 +30,8 @@ const ADMIN_URL = `http://memory${WIRE.admin_path}`
 const BIND = WIRE.bind
 const DESCRIBE = WIRE.describe
 
-// Confirmation actions the user is asked about; setup makes every agent ask for the prefix.
+// Confirmation actions the user is asked about; every agent's rules ask for the prefix.
 const CONFIRMATION_PREFIX = "__TAKT_CONFIRMATION_PREFIX__"
-const CONSENT_RULE: { action: string; resource: string; effect: "ask" } = { action: `${CONFIRMATION_PREFIX}*`, resource: "*", effect: "ask" }
 const GLOBAL_ACTION = `${CONFIRMATION_PREFIX}memory_global`
 const USER_ORDER_ACTION = `${CONFIRMATION_PREFIX}memory_user_order`
 
@@ -77,14 +76,6 @@ const isMatrixTitle = (title: string) => title.startsWith(MATRIX_NAME)
 export default Plugin.define({
   id: "takt.memory",
   async setup(ctx) {
-    // The consent rule comes last, so no allow in the agent's own rules answers for the user; an
-    // approval the user saved still does.
-    await ctx.agent.transform((agents) => {
-      for (const agent of agents.list()) {
-        if (!agent.permissions.some((rule) => rule.action === CONSENT_RULE.action && rule.resource === CONSENT_RULE.resource && rule.effect === CONSENT_RULE.effect))
-          agents.update(agent.id, (edited) => { edited.permissions.push({ ...CONSENT_RULE }) })
-      }
-    })
     const workspaceDirectory = ctx.location.directory
     let workspace: string | undefined
     let socket: string | undefined

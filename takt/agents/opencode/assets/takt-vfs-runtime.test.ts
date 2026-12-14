@@ -218,7 +218,7 @@ async function startVfs(options: Options = {}) {
         async synthetic(request: { sessionID: string; text: string }) { log.synthetics.push(request) },
         async wait({ sessionID }: { sessionID: string }) { log.waits.push(sessionID); if(options.missing?.includes(sessionID)) throw {_tag:"SessionNotFoundError"}; await options.wait?.(sessionID) },
       },
-      agent: { async transform() { return { dispose() {} } }, async get({ agentID }: { agentID: string }) {
+      agent: { async get({ agentID }: { agentID: string }) {
         if (agentID === BROKEN_AGENT) throw new Error("agent lookup failed")
         return { data: { id: agentID, permissions: options.permissions?.[agentID] ?? [], ...(options.models?.[agentID] ? { model: options.models[agentID] } : {}) } }
       } },

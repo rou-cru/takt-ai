@@ -41,7 +41,7 @@ globalThis.Bun={spawn(argv,opts){
 }}
 const cleanup=await plugin.setup({location:{directory:workspace},
  session:{get:async({sessionID})=>{if(!sessions.has(sessionID)){throw sessionNotFound()}return sessions.get(sessionID)},context:async({sessionID})=>{if(!sessions.has(sessionID)){throw sessionNotFound()}return messages.get(sessionID)??[]},hook:async(name,cb)=>{if(name==='context'){contexts.push(cb)}return {dispose(){}}},interrupt:async({sessionID})=>{markIdle(sessionID)},wait:waitForIdle,prompt:async()=>{},synthetic:async()=>{},create:async()=>{sessions.set('lent',{});return {id:'lent'}}},
- agent:{transform:async()=>({dispose(){}}),get:async()=>({data:{permissions:[{action:'*',resource:'*',effect:'allow'}]}})},
+ agent:{get:async()=>({data:{permissions:[{action:'*',resource:'*',effect:'allow'}]}})},
  tool:{hook:async(name,cb)=>{hooks[name]??=[];hooks[name].push(cb);return {dispose(){}}},transform:async cb=>{await cb({list:()=>[],get:()=>undefined,update(){},add:d=>tools[d.name]=d,namespace(){},remove(){}});return {dispose(){}}}},permission:{hook:async()=>({dispose(){}}),assert:r=>globalThis.assertPermission?globalThis.assertPermission(r):Promise.reject(new Error('no user to ask'))},shell:{hook:async()=>({dispose(){}})},event:{subscribe:()=>({[Symbol.asyncIterator]:stream})}})
 const root={sessionID:'root',agent:'takt',id:'root-tool',messageID:'root-message'},other={...root,sessionID:'other-root'}
 const fire=async(name,e)=>{for(const cb of hooks[name]??[])await cb(e)}

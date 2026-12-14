@@ -92,6 +92,10 @@ The `helm` commands are not bound to a directory; run them from anywhere. The `k
 
 Uninstall deletes the PVC unless `persistence.retain=true`; the backing volume then follows the StorageClass reclaim policy (`Delete` or `Retain`), so verify it before hosting user data. The workspace image and its Kubernetes prerequisites are documented in [deploy/workspace/](../../deploy/workspace/README.md).
 
+## Approvals
+
+`approvals` sets how the crew takes the consents its plugins ask for, such as a global memory write or a consolidation over a failed verification. `autonomous`, the default, grants them up front: the workspace loads the config layer Takt renders at `~/.config/opencode/takt/autonomous.json` as `OPENCODE_CONFIG`, so the crew runs without asking. `guided` asks the user for each one in OpenCode's permission prompt. Either way an approval the user saves in OpenCode still applies.
+
 ## Repository checkout
 
 When `workspace.repository.url` is omitted, the clone init container is omitted and OpenCode starts against the PVC. At startup, the image registers that directory as a project and creates one visible `Workspace` session if no unarchived session exists there; Pod restarts reuse the existing session. To clone a repository, configure URL and optional branch, tag, or commit revision:

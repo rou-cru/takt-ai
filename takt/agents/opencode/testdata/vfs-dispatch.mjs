@@ -81,7 +81,7 @@ await plugin.setup({
     },
   },
   permission: { hook: async (name, callback) => { permissionHooks[name] ??= []; permissionHooks[name].push(callback); return { dispose() {} } }, assert:r=>globalThis.assertPermission?globalThis.assertPermission(r):Promise.reject(new Error('no user to ask')) },
-  agent: { transform:async()=>({dispose(){}}), get: async () => ({ data: { permissions: [] } }) },
+  agent: { get: async () => ({ data: { permissions: [] } }) },
   shell: { hook: async () => () => {} },
   tool: {
     hook: async (name, callback) => { hooks[name] ??= []; hooks[name].push(callback); return { dispose() {} } },
