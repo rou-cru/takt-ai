@@ -13,7 +13,7 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 - [Constants](<#constants>)
 - [func Acquire\(ctx context.Context, root string\) \(string, error\)](<#Acquire>)
 - [func EnsureIndexed\(ctx context.Context, binary, workspace string\) error](<#EnsureIndexed>)
-- [func Inject\(homeDir, command string\) \(model.InjectionResult, error\)](<#Inject>)
+- [func Inject\(homeDir, command string, last \[\]byte\) \(model.InjectionResult, error\)](<#Inject>)
 - [func ManagedBinaryPath\(root string\) string](<#ManagedBinaryPath>)
 - [func ManagedMarkerKey\(\) string](<#ManagedMarkerKey>)
 - [func ManagedPrefix\(root string\) string](<#ManagedPrefix>)
@@ -58,10 +58,10 @@ EnsureIndexed initializes CodeGraph once for a workspace before its MCP server i
 ## func Inject
 
 ```go
-func Inject(homeDir, command string) (model.InjectionResult, error)
+func Inject(homeDir, command string, last []byte) (model.InjectionResult, error)
 ```
 
-Inject registers codegraph as a local stdio server at the resolved absolute binary, so the MCP entry does not depend on the agent's PATH.
+Inject registers codegraph as a local stdio server at the resolved absolute binary, so the MCP entry does not depend on the agent's PATH; last holds the fields Takt recorded for the entry, nil when none.
 
 <a name="ManagedBinaryPath"></a>
 ## func ManagedBinaryPath

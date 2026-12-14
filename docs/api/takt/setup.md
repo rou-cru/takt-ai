@@ -977,6 +977,8 @@ type UninstallResult struct {
     Preserved []string `json:"preserved"`
     // Restored lists pre-existing files put back to their pre-Takt content; see restorablePreExisting.
     Restored []string `json:"restored,omitempty"`
+    // Released lists Preserved configs rewritten without Takt's fields.
+    Released []string `json:"released,omitempty"`
     // NotApplied lists manifest entries a cancellation left installed.
     NotApplied []string `json:"notApplied,omitempty"`
     // PreservedReasons maps a Preserved path to why it stayed: "pre-existing", "takt-additions", "user-edited", or "user-content" (a JSON config left with only the user's settings).

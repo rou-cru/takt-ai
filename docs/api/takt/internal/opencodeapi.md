@@ -54,10 +54,10 @@ Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never m
 const DefaultTimeout = 10 * time.Second
 ```
 
-<a name="MinimumVersion"></a>MinimumVersion is the oldest OpenCode release Takt supports: v2.0.4 is the first to send \`\_meta\["ai.opencode/sessionID"\]\` on MCP tool calls, which the memory crew identity relies on.
+<a name="MinimumVersion"></a>MinimumVersion is the oldest OpenCode release Takt supports: v2.0.29 is the first whose plugin context has permission.assert and agent.transform, which the plugins ask the user's consent through.
 
 ```go
-const MinimumVersion = "2.0.4"
+const MinimumVersion = "2.0.29"
 ```
 
 ## Variables

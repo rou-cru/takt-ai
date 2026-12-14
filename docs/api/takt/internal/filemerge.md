@@ -12,13 +12,12 @@ Package filemerge merges Takt\-managed content into user\-owned JSON, TOML, and 
 
 - [Constants](<#constants>)
 - [func FieldPointer\(keys ...string\) string](<#FieldPointer>)
-- [func InjectMCPServer\(path, name string, command \[\]string\) \(model.InjectionResult, error\)](<#InjectMCPServer>)
+- [func InjectMCPServer\(path, name string, command \[\]string, last \[\]byte\) \(model.InjectionResult, error\)](<#InjectMCPServer>)
 - [func NormalizeJSON\(raw \[\]byte\) \[\]byte](<#NormalizeJSON>)
 - [func ParseJSONObject\(raw \[\]byte\) \(map\[string\]any, error\)](<#ParseJSONObject>)
 - [func ProjectFields\(source \[\]byte, shapes ...\[\]byte\) \(\[\]byte, error\)](<#ProjectFields>)
 - [func ReadRegularFile\(path string\) \(\[\]byte, error\)](<#ReadRegularFile>)
 - [func ReleaseEntry\(live, last, prior \[\]byte, keys ...string\) \(\[\]byte, error\)](<#ReleaseEntry>)
-- [func RemoveJSONKey\(path string, key string, parents ...string\) \(bool, error\)](<#RemoveJSONKey>)
 - [func RemoveMCPServer\(path, name string\) \(model.InjectionResult, error\)](<#RemoveMCPServer>)
 - [func StageTempFile\(dir, pattern string, content \[\]byte, perm fs.FileMode\) \(\_ string, err error\)](<#StageTempFile>)
 - [func SyncDir\(dir string\) error](<#SyncDir>)
@@ -60,10 +59,10 @@ FieldPointer returns the JSON Pointer of the field at keys, the form FieldConfli
 ## func InjectMCPServer
 
 ```go
-func InjectMCPServer(path, name string, command []string) (model.InjectionResult, error)
+func InjectMCPServer(path, name string, command []string, last []byte) (model.InjectionResult, error)
 ```
 
-InjectMCPServer registers a local stdio MCP server under name in the OpenCode config at path, with command as an array because OpenCode rejects the separate "args" shape. Only Takt's fields of the entry are written: keys the user added to it, and the rest of the file, stay untouched.
+InjectMCPServer registers a local stdio MCP server under name in the OpenCode config at path, with command as an array because OpenCode rejects the separate "args" shape. last holds the fields Takt recorded for the entry, nil when it recorded none. Only Takt's fields of the entry are written: keys the user added to it, and the rest of the file, stay untouched. A value the user changed stays too, while a field the user removed comes back, since a server lacking one is no valid entry; with nothing recorded, Takt adopts the entry it always registered under name.
 
 <a name="NormalizeJSON"></a>
 ## func NormalizeJSON
@@ -109,15 +108,6 @@ func ReleaseEntry(live, last, prior []byte, keys ...string) ([]byte, error)
 ```
 
 ReleaseEntry removes the object at keys that Takt registered in live and the user may extend, as one unit: a fragment of it is no valid entry \(an MCP server needs its type\). While every field last holds there still has Takt's value, the object goes, or becomes prior's object at keys when prior holds one; parents left empty go too unless prior holds them. A field the user changed keeps the object as it is. Nothing to release returns live byte\-for\-byte.
-
-<a name="RemoveJSONKey"></a>
-## func RemoveJSONKey
-
-```go
-func RemoveJSONKey(path string, key string, parents ...string) (bool, error)
-```
-
-RemoveJSONKey deletes key from the object at parents, keeping all other user content. Objects left empty are pruned up the path, so an untouched config never keeps a bare "mcp": \{\}.
 
 <a name="RemoveMCPServer"></a>
 ## func RemoveMCPServer
@@ -174,9 +164,9 @@ func ApplyFields(live, last, next []byte, taktWins TaktWins) ([]byte, []FieldCon
 
 ApplyFields writes next, the fields Takt writes now, onto live, the JSON object on disk, against last, the fields Takt wrote before \(empty when Takt adopts the file\). Only paths in last or next are read or written, so content Takt never wrote is never compared or touched.
 
-A leaf \(a scalar, an array, or an empty object\) Takt never wrote, or still holding Takt's value, takes next; one Takt stopped writing is removed while it still holds Takt's value. A leaf the user changed is a conflict, a removal included: Takt's side wins only where taktWins reports so \(nil keeps every user change\). Arrays under arrayUnionKeys are registries the user extends, so Takt adds and removes only its own entries there.
+A leaf \(a scalar, an array, or an empty object\) absent from live, or still holding Takt's value, takes next; one Takt stopped writing is removed while it still holds Takt's value. A leaf the user changed is a conflict, a removal included, and so is one Takt starts writing that live already holds with another value: Takt's side wins only where taktWins reports so \(nil keeps every user value\). Arrays under arrayUnionKeys are registries the user extends, so Takt adds and removes only its own entries there.
 
-Conflicts are sorted by path. When nothing changes, live is returned byte\-for\-byte, so comments and formatting survive a no\-op.
+Conflicts are sorted by path. Only the members Takt writes change: comments and layout elsewhere stay, and when nothing changes live is returned byte\-for\-byte.
 
 <a name="InvalidJSONError"></a>
 ## type InvalidJSONError
