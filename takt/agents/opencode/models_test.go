@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
+	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 )
 
 const modelResponse = `{"location":{},"data":[
@@ -20,7 +21,7 @@ func fakeCommand(t *testing.T, modelBody string) {
 	t.Helper()
 	dir := t.TempDir()
 	escape := func(value string) string { return strings.ReplaceAll(value, "'", "'\"'\"'") }
-	script := "#!/bin/sh\ncase \"$*\" in\n  *'GET /api/info') printf '%s' '" + escape(`{"version":"2.0.16"}`) + "' ;;\n  *'GET /api/model') printf '%s' '" + escape(modelBody) + "' ;;\n  *) exit 1 ;;\nesac\n"
+	script := "#!/bin/sh\ncase \"$*\" in\n  *'GET /api/info') printf '%s' '" + escape(`{"version":"`+opencodeapi.MinimumVersion+`"}`) + "' ;;\n  *'GET /api/model') printf '%s' '" + escape(modelBody) + "' ;;\n  *) exit 1 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +89,7 @@ func TestHandshakeRequiresV2Routes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handshake() error = %v", err)
 	}
-	if result.Version != "2.0.16" || result.Major != 2 {
+	if result.Version != opencodeapi.MinimumVersion || result.Major != 2 {
 		t.Fatalf("Handshake() = %+v, want functional v2 result", result)
 	}
 }
