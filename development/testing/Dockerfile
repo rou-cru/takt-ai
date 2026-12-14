@@ -3,7 +3,7 @@ FROM node:26.14.0-trixie-slim AS node
 # Real codegraph for the E2E-C tests (dead-code findings over fixture workspaces).
 # 1.6.5 is the release the gc adapter's JSON surface was verified against; the
 # product itself resolves any release at or above takt/codegraph.CodegraphVersion.
-ARG CODEGRAPH_VERSION=1.6.5
+ARG CODEGRAPH_VERSION=1.6.7
 RUN npm install -g --prefix /opt/codegraph --no-fund --no-audit --loglevel=error --ignore-scripts \
       "@colbymchenry/codegraph@${CODEGRAPH_VERSION}"
 
