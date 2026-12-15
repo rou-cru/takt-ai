@@ -97,7 +97,7 @@ const UnprovenModelCause = "seat/unproven-model"
 ```
 
 <a name="Abort"></a>
-## func [Abort](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L117>)
+## func Abort
 
 ```go
 func Abort(h *history.History, journalRef, root, childSession, reason, origin string) error
@@ -106,7 +106,7 @@ func Abort(h *history.History, journalRef, root, childSession, reason, origin st
 Abort ends the temporary holder's turn for childSession without negotiation. origin must be exactly "user" or "harness" \(IR\-24: never the convening agent nor the temporary holder itself\). An empty childSession aborts whoever currently holds root, resolved here under the caller's lock.
 
 <a name="Account"></a>
-## func [Account](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/recovery.go#L159>)
+## func Account
 
 ```go
 func Account(h *history.History, entries []vfs.JournalEntry) error
@@ -115,7 +115,7 @@ func Account(h *history.History, entries []vfs.JournalEntry) error
 Account attributes recorded bus actions to the recovery scope that declared them and forces backtracking at exhaustion of either budget \(PR\-OBS\-PRG\-2, PR\-HAR\-6\).
 
 <a name="Admit"></a>
-## func [Admit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L67>)
+## func Admit
 
 ```go
 func Admit(h *history.History, p AdmissionPolicy, journalRef string, req AdmissionRequest) error
@@ -124,7 +124,7 @@ func Admit(h *history.History, p AdmissionPolicy, journalRef string, req Admissi
 Admit is called before the host task tool. It reserves one concurrency slot indivisibly against the projection \(PR\-HAR\-16\); a refusal is recorded and stays visible.
 
 <a name="CloseRecovery"></a>
-## func [CloseRecovery](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/recovery.go#L128>)
+## func CloseRecovery
 
 ```go
 func CloseRecovery(h *history.History, journalRef, event, session, objective, evidence string, demonstrated bool) error
@@ -133,7 +133,7 @@ func CloseRecovery(h *history.History, journalRef, event, session, objective, ev
 CloseRecovery closes a declared recovery, recording whether its result was demonstrated and linking the evidence. Only a demonstrated recovery breaks the objective's streak, and a claimed result without evidence is not one.
 
 <a name="Commit"></a>
-## func [Commit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/plan.go#L39>)
+## func Commit
 
 ```go
 func Commit(h *history.History, journalRef, session, version string, units []PlanUnit, qaRound ...*history.QARound) error
@@ -142,7 +142,7 @@ func Commit(h *history.History, journalRef, session, version string, units []Pla
 Commit records a plan commitment: the units it covers become planned, so a later admission of one of them is covered delegation \(PR\-DAG\-MUT\-1, PR\-HAR\-19\). An invalid one is rejected with its reason recorded and covers nothing \(PR\-DAG\-MUT\-6\).
 
 <a name="Contest"></a>
-## func [Contest](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/contest.go#L36>)
+## func Contest
 
 ```go
 func Contest(h *history.History, p AdmissionPolicy, journalRef, event, session, attempt string) error
@@ -151,7 +151,7 @@ func Contest(h *history.History, p AdmissionPolicy, journalRef, event, session, 
 Contest records the contest of an attempt that ended without a result, admitting at most the policy's distinct contests per session, upheld ones included; judging the work belongs to the orchestrator's Verify delegation. A transport duplicate returns its recorded disposition without consuming again \(PR\-HAR\-17, PR\-HAR\-20\).
 
 <a name="CurrentAgent"></a>
-## func [CurrentAgent](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L146>)
+## func CurrentAgent
 
 ```go
 func CurrentAgent(h *history.History, root string) string
@@ -160,7 +160,7 @@ func CurrentAgent(h *history.History, root string) string
 CurrentAgent returns the specialist holding root's interlocutor role, read from its owner; empty when no switch is active, so the answer can never come from a cached holder.
 
 <a name="CurrentAttempt"></a>
-## func [CurrentAttempt](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L47>)
+## func CurrentAttempt
 
 ```go
 func CurrentAttempt(p history.Projection, session, event string) string
@@ -169,7 +169,7 @@ func CurrentAttempt(p history.Projection, session, event string) string
 CurrentAttempt is the attempt a lifecycle fact belongs to: the one session's unit's latest admission opened.
 
 <a name="CurrentHolder"></a>
-## func [CurrentHolder](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L153>)
+## func CurrentHolder
 
 ```go
 func CurrentHolder(h *history.History, root string) string
@@ -178,7 +178,7 @@ func CurrentHolder(h *history.History, root string) string
 CurrentHolder returns the session holding root's interlocutor role, read from its owner; empty when no switch is active, so the answer can never come from a cached holder.
 
 <a name="Declare"></a>
-## func [Declare](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/plan.go#L63>)
+## func Declare
 
 ```go
 func Declare(h *history.History, journalRef, session, version, baseVersion string, units []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error
@@ -187,7 +187,7 @@ func Declare(h *history.History, journalRef, session, version, baseVersion strin
 Declare is the orchestrator's one plan declaration: the first one commits the baseline; once a plan stands, a declaration revises it and must name the version it revises, so a stale or silent rewrite of the plan is refused instead of recorded as a fresh commitment \(PR\-DAG\-MUT\-6\).
 
 <a name="DeclareRecovery"></a>
-## func [DeclareRecovery](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/recovery.go#L66>)
+## func DeclareRecovery
 
 ```go
 func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, session string, d RecoveryDeclaration) error
@@ -196,7 +196,7 @@ func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, s
 DeclareRecovery admits bounded recovery of an objective. Consecutive failed recoveries close autonomous recovery for it until an enabling user decision is recorded; the objective identity carries that history \(PR\-HAR\-21, PR\-HAR\-22\).
 
 <a name="DeliveryRefusal"></a>
-## func [DeliveryRefusal](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L210>)
+## func DeliveryRefusal
 
 ```go
 func DeliveryRefusal(cause error, retry string) error
@@ -205,7 +205,7 @@ func DeliveryRefusal(cause error, retry string) error
 DeliveryRefusal words a refused delivery: the cause and the continuation that makes a delivery valid \(PR\-HAR\-24\). Naming the call keeps the refusal actionable, so a refused delivery is corrected rather than abandoned.
 
 <a name="Except"></a>
-## func [Except](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L248>)
+## func Except
 
 ```go
 func Except(h *history.History, journalRef, event, session, bound, objective string, allowance int) error
@@ -214,7 +214,7 @@ func Except(h *history.History, journalRef, event, session, bound, objective str
 Except records a scoped user exception before it enables further work: the bound, the scope and a finite allowance, since consumption already recorded stands \(PR\-HAR\-22\). An exception that could enable nothing is refused with the one that would; event only labels the record, defaulting to the objective or the bound.
 
 <a name="Finish"></a>
-## func [Finish](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L143>)
+## func Finish
 
 ```go
 func Finish(h *history.History, journalRef, event, session string) error
@@ -223,7 +223,7 @@ func Finish(h *history.History, journalRef, event, session string) error
 Finish records the observed effective termination of a dispatched unit and releases its slot. Execution that was cancellation\-pending or uncertain ends interrupted \(PR\-DAG\-TMP\-1\), and a completed finish with no evaluated result is recorded as unverified delivery, never accepted work \(PR\-DAG\-TMP\-9\).
 
 <a name="FinishActivity"></a>
-## func [FinishActivity](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/activity.go#L55>)
+## func FinishActivity
 
 ```go
 func FinishActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, outcome history.Outcome) error
@@ -232,7 +232,7 @@ func FinishActivity(h *history.History, session, activityID string, nodeKind his
 FinishActivity settles a prior non\-work\-unit activity without creating a work\-unit identity or affecting delegated admission accounting.
 
 <a name="Handoff"></a>
-## func [Handoff](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L99>)
+## func Handoff
 
 ```go
 func Handoff(h *history.History, journalRef, root, callerSession, result string) error
@@ -241,7 +241,7 @@ func Handoff(h *history.History, journalRef, root, callerSession, result string)
 Handoff ends the current temporary holder's turn and returns the interface to root. Only the session that is currently the holder may call this \(IR\-24: the convening agent never emits it\). result is one of "Standard", "EarlyHandoff", "TechFault", "Outraged" \(IR\-23\).
 
 <a name="Launch"></a>
-## func [Launch](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L193>)
+## func Launch
 
 ```go
 func Launch(h *history.History, journalRef, event, session string) error
@@ -250,7 +250,7 @@ func Launch(h *history.History, journalRef, event, session string) error
 Launch records execution observed running. A repeat of an observed launch yields its recorded disposition, and a launch left uncertain by a communication failure must be reconciled before any repeat that could duplicate execution \(PR\-HAR\-17\).
 
 <a name="MarkActivityUnmonitored"></a>
-## func [MarkActivityUnmonitored](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/activity.go#L83>)
+## func MarkActivityUnmonitored
 
 ```go
 func MarkActivityUnmonitored(h *history.History, session, activityID string) error
@@ -259,7 +259,7 @@ func MarkActivityUnmonitored(h *history.History, session, activityID string) err
 MarkActivityUnmonitored records that capture of an in\-flight orchestrator activity was lost. The activity stays in flight: it is neither finished nor failed, and no agent is blamed \(PR\-OBS\-BUS\-5\). A repeat, or a loss reported after the activity settled, changes nothing.
 
 <a name="Reconcile"></a>
-## func [Reconcile](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L216>)
+## func Reconcile
 
 ```go
 func Reconcile(h *history.History, journalRef, event, session string, running bool) error
@@ -268,7 +268,7 @@ func Reconcile(h *history.History, journalRef, event, session string, running bo
 Reconcile establishes what an uncertain launch did: execution observed running, or non\-start, which is the effective termination that finally releases the reservation. Uncertainty alone never releases it \(PR\-HAR\-18\).
 
 <a name="Record"></a>
-## func [Record](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L182>)
+## func Record
 
 ```go
 func Record(h *history.History, journalRef, event, session string, kind history.Kind) error
@@ -277,7 +277,7 @@ func Record(h *history.History, journalRef, event, session string, kind history.
 Record appends an observed lifecycle fact or an orchestrator declaration that consumes no budget and needs no disposition: launch, uncertainty, suspension, a cancellation request, a withdrawal, a stop declaration, an escalation. It is the one path for facts that only need recording.
 
 <a name="ResolvePolicyPlaceholders"></a>
-## func [ResolvePolicyPlaceholders](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/placeholders.go#L22>)
+## func ResolvePolicyPlaceholders
 
 ```go
 func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
@@ -286,7 +286,7 @@ func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
 ResolvePolicyPlaceholders delegates to catalog.ResolvePolicyPlaceholders, so the marker contract has one owner and dispatch adds no second parser.
 
 <a name="Restore"></a>
-## func [Restore](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/recovery.go#L286>)
+## func Restore
 
 ```go
 func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective string) error
@@ -295,7 +295,7 @@ func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective stri
 Restore confirms restoration of an abandoned recovery scope's virtual state: it releases every author claim, rolling back staged work, and records the restoration only once all operations succeed, leaving unrelated progress untouched \(PR\-VFS\-STG\-6, PR\-HAR\-18\). A failed rollback leaves the scope unresolved and a repeat call retries what remains.
 
 <a name="Revise"></a>
-## func [Revise](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/plan.go#L208>)
+## func Revise
 
 ```go
 func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error
@@ -304,7 +304,7 @@ func Revise(h *history.History, journalRef, session, baseVersion, newVersion str
 Revise records a plan revision against its expected prior valid version \(PR\-DAG\-MUT\-6\). A valid one is classified strategic or tactical by comparing the old and new plans \(PR\-DAG\-MUT\-4\) and applies whole; an invalid one records its reason and touches no per\-unit state.
 
 <a name="SeatEntry"></a>
-## func [SeatEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/seat.go#L125>)
+## func SeatEntry
 
 ```go
 func SeatEntry(root, unit, attempt string, s Seat) history.Entry
@@ -313,7 +313,7 @@ func SeatEntry(root, unit, attempt string, s Seat) history.Entry
 SeatEntry is the execution\-history record of an admitted restoration; building it in one place keeps every restoration carrying the facts the projection reads.
 
 <a name="StartActivity"></a>
-## func [StartActivity](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/activity.go#L29>)
+## func StartActivity
 
 ```go
 func StartActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, owner string) error
@@ -322,7 +322,7 @@ func StartActivity(h *history.History, session, activityID string, nodeKind hist
 StartActivity records non\-work\-unit orchestrator activity. Its identity lives in ActivityID, never WorkUnitID, because delegated work keeps the ordinary unit lifecycle. owner names the capturing harness instance so a takeover is visible; empty when none captures.
 
 <a name="SubstituteIdentity"></a>
-## func [SubstituteIdentity](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/seat.go#L136>)
+## func SubstituteIdentity
 
 ```go
 func SubstituteIdentity(agent string) ([]string, error)
@@ -331,7 +331,7 @@ func SubstituteIdentity(agent string) ([]string, error)
 SubstituteIdentity returns the installed PERSONA and SOUL texts of agent's instance, so a substitute's composed prompt can omit the specialist identity it stands in for.
 
 <a name="Switch"></a>
-## func [Switch](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L74>)
+## func Switch
 
 ```go
 func Switch(h *history.History, journalRef, root, childSession, targetAgent string, bind func() error) error
@@ -340,7 +340,7 @@ func Switch(h *history.History, journalRef, root, childSession, targetAgent stri
 Switch registers a new temporary interlocutor\-stack holder for root. Only a targetAgent resolving to model.RoleDirectInterlocutor is eligible \(IR\-1\), and a root with an active holder refuses a second one \(IR\-19: no chaining\). A refusal is recorded and never calls bind; once the checks pass, a failing bind fails the switch and records nothing.
 
 <a name="UncertainFlight"></a>
-## func [UncertainFlight](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L209>)
+## func UncertainFlight
 
 ```go
 func UncertainFlight(f history.Flight) bool
@@ -349,7 +349,7 @@ func UncertainFlight(f history.Flight) bool
 UncertainFlight says whether execution is unestablished: its launch or liveness is uncertain, or its capture was lost. Both are reconciled the same way and hold their reservation until then \(PR\-HAR\-18, PR\-OBS\-BUS\-7\).
 
 <a name="ValidateDelivery"></a>
-## func [ValidateDelivery](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L216>)
+## func ValidateDelivery
 
 ```go
 func ValidateDelivery(ctx context.Context, check MemoryCheck, session string, ids []int64) error
@@ -358,7 +358,7 @@ func ValidateDelivery(ctx context.Context, check MemoryCheck, session string, id
 ValidateDelivery checks the entry IDs a session delivers: written by that exact session and current. A completed delivery without IDs is refused.
 
 <a name="ValidateHandoff"></a>
-## func [ValidateHandoff](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L233>)
+## func ValidateHandoff
 
 ```go
 func ValidateHandoff(ctx context.Context, h *history.History, check MemoryCheck, root, callerSession string, outcome HandoffOutcome) error
@@ -367,7 +367,7 @@ func ValidateHandoff(ctx context.Context, h *history.History, check MemoryCheck,
 ValidateHandoff runs the checks a handoff must pass before it is recorded and the user asked \(PR\-HAR\-23\): only the holder hands off; a result lies within its enumeration and every extra artifact resolves \(PR\-HAR\-25\); a completed result carries valid IDs, while an early close needs none but still has its declared IDs checked \(PR\-HAR\-24\).
 
 <a name="ValidateSeat"></a>
-## func [ValidateSeat](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/seat.go#L57>)
+## func ValidateSeat
 
 ```go
 func ValidateSeat(h *history.History, root string, s Seat) error
@@ -376,7 +376,7 @@ func ValidateSeat(h *history.History, root string, s Seat) error
 ValidateSeat refuses a restoration PR\-CRW\-13 does not admit, before any admission is spent: the orchestrator seat, a restoration without a reason or model, a substitute before any reassignment of that seat, and, without the user's approval, a model this session has not seen complete work.
 
 <a name="ValidateSwitch"></a>
-## func [ValidateSwitch](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L64>)
+## func ValidateSwitch
 
 ```go
 func ValidateSwitch(h *history.History, root, targetAgent string) error
@@ -385,7 +385,7 @@ func ValidateSwitch(h *history.History, root, targetAgent string) error
 ValidateSwitch runs, read\-only, the checks Switch runs before it binds and records: the role of targetAgent and the active holder of root \(PR\-HAR\-23\).
 
 <a name="Withdraw"></a>
-## func [Withdraw](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L236>)
+## func Withdraw
 
 ```go
 func Withdraw(h *history.History, journalRef, event, session string) error
@@ -394,7 +394,7 @@ func Withdraw(h *history.History, journalRef, event, session string) error
 Withdraw revokes still\-planned work. Admitted work's contract and prerequisites are frozen, so it can no longer be withdrawn \(PR\-DAG\-TMP\-3\).
 
 <a name="AdmissionPolicy"></a>
-## type [AdmissionPolicy](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/policy.go#L26>)
+## type AdmissionPolicy
 
 AdmissionPolicy aliases catalog.AdmissionPolicy, which owns the policy data and its rationale.
 
@@ -403,7 +403,7 @@ type AdmissionPolicy = catalog.AdmissionPolicy
 ```
 
 <a name="LoadAdmissionPolicy"></a>
-### func [LoadAdmissionPolicy](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/policy.go#L29>)
+### func LoadAdmissionPolicy
 
 ```go
 func LoadAdmissionPolicy() (AdmissionPolicy, error)
@@ -412,7 +412,7 @@ func LoadAdmissionPolicy() (AdmissionPolicy, error)
 LoadAdmissionPolicy returns the shared embedded policy; callers must not mutate the result.
 
 <a name="AdmissionRequest"></a>
-## type [AdmissionRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/dispatch.go#L57-L62>)
+## type AdmissionRequest
 
 AdmissionRequest identifies the unit an admission decision is made for: the work unit and session identities, the agent it would delegate to, and the dispatch identity to record against it.
 
@@ -426,7 +426,7 @@ type AdmissionRequest struct {
 ```
 
 <a name="Envelope"></a>
-## type [Envelope](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L195-L200>)
+## type Envelope
 
 Envelope is the IR\-22 output envelope: exactly these four fields. Memory is the delivered, validated entry IDs; a synthesized abort leaves it empty.
 
@@ -440,7 +440,7 @@ type Envelope struct {
 ```
 
 <a name="BuildAbortEnvelope"></a>
-### func [BuildAbortEnvelope](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L285>)
+### func BuildAbortEnvelope
 
 ```go
 func BuildAbortEnvelope(h *history.History, journalRef, root, childSession, reason, origin string) (Envelope, string, error)
@@ -449,7 +449,7 @@ func BuildAbortEnvelope(h *history.History, journalRef, root, childSession, reas
 BuildAbortEnvelope ends the temporary holder's turn \(IR\-24\) and synthesizes its envelope: no negotiated result, the abort's evidence as additional context, and no memory entries. Synthesizing it here keeps an abort's wire shape identical to a negotiated handoff's. It also returns the aborted session.
 
 <a name="BuildHandoffEnvelope"></a>
-### func [BuildHandoffEnvelope](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L258>)
+### func BuildHandoffEnvelope
 
 ```go
 func BuildHandoffEnvelope(ctx context.Context, h *history.History, journalRef string, check MemoryCheck, root, callerSession string, outcome HandoffOutcome) (Envelope, error)
@@ -458,7 +458,7 @@ func BuildHandoffEnvelope(ctx context.Context, h *history.History, journalRef st
 BuildHandoffEnvelope requires memory IDs the holder itself recorded in this lent session for delivered results; extra filesystem artifacts are optional and do not establish a handoff.
 
 <a name="HandoffOutcome"></a>
-## type [HandoffOutcome](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L186-L191>)
+## type HandoffOutcome
 
 HandoffOutcome is the negotiated result a handoff envelope carries: the IR\-23 result, any additional context, extra filesystem artifacts, and the memory entry IDs the holder recorded for delivered results.
 
@@ -472,7 +472,7 @@ type HandoffOutcome struct {
 ```
 
 <a name="MemoryCheck"></a>
-## type [MemoryCheck](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L205>)
+## type MemoryCheck
 
 MemoryCheck validates entry IDs against a rule through the memory service's one validator; the function shape is the seam that keeps delivery validation on that single validator.
 
@@ -481,7 +481,7 @@ type MemoryCheck func(ctx context.Context, ids []int64, rule memory.Rule) (memor
 ```
 
 <a name="PlanUnit"></a>
-## type [PlanUnit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/plan.go#L29-L33>)
+## type PlanUnit
 
 PlanUnit is one unit of a plan commitment: its identity, its contract and its explicit prerequisite identities.
 
@@ -494,7 +494,7 @@ type PlanUnit struct {
 ```
 
 <a name="RecoveryDeclaration"></a>
-## type [RecoveryDeclaration](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/recovery.go#L44-L51>)
+## type RecoveryDeclaration
 
 RecoveryDeclaration is what PR\-ORQ\-13 requires recorded before uncertain work begins: the binary expected result, both budgets, the objective identity and the explicit scope. The prior recoverable point is the harness's own: the journal position the declaration is recorded at.
 
@@ -510,7 +510,7 @@ type RecoveryDeclaration struct {
 ```
 
 <a name="Seat"></a>
-## type [Seat](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/seat.go#L38-L45>)
+## type Seat
 
 Seat is what a delegation declares about the seat it fills \(PR\-CRW\-13\): the model it runs, its effective model before any override, and, when it restores an unavailable seat, the reason and whether a substitute fills it.
 
@@ -526,7 +526,7 @@ type Seat struct {
 ```
 
 <a name="Seat.Restores"></a>
-### func \(Seat\) [Restores](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/seat.go#L49>)
+### func \(Seat\) Restores
 
 ```go
 func (s Seat) Restores() bool

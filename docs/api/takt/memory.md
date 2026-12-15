@@ -308,7 +308,7 @@ var Tools = loadMemoryTools()
 ```
 
 <a name="Assess"></a>
-## func [Assess](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/ensure.go#L96>)
+## func Assess
 
 ```go
 func Assess(ctx context.Context, dir string) (StatusOutput, Health, error)
@@ -317,7 +317,7 @@ func Assess(ctx context.Context, dir string) (StatusOutput, Health, error)
 Assess probes the owner of dir without starting it \(PR\-MSV\-33\) and classifies the answer. The status is valid unless the health is HealthUnreachable or HealthMalformed; for HealthMalformed, err says why.
 
 <a name="FormatSessions"></a>
-## func [FormatSessions](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L354>)
+## func FormatSessions
 
 ```go
 func FormatSessions(list []SessionInfo) string
@@ -326,7 +326,7 @@ func FormatSessions(list []SessionInfo) string
 FormatSessions renders a listing as the text the sessions tool returns, including the count of omitted entries, so a caller knows the chronology is partial.
 
 <a name="Init"></a>
-## func [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/store.go#L206>)
+## func Init
 
 ```go
 func Init(dir string) error
@@ -335,7 +335,7 @@ func Init(dir string) error
 Init creates the store in the existing memory directory dir. It returns ErrStoreExists when a store file is already there and never replaces it.
 
 <a name="PrefixedToolName"></a>
-## func [PrefixedToolName](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/tools.go#L14>)
+## func PrefixedToolName
 
 ```go
 func PrefixedToolName(tool string) string
@@ -344,7 +344,7 @@ func PrefixedToolName(tool string) string
 PrefixedToolName names a memory tool as OpenCode presents it, delegating to model so the prefix has one owner.
 
 <a name="ResolveDir"></a>
-## func [ResolveDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/serve.go#L48>)
+## func ResolveDir
 
 ```go
 func ResolveDir() (string, error)
@@ -353,7 +353,7 @@ func ResolveDir() (string, error)
 ResolveDir is the single definition of the memory directory: TAKT\_MEMORY\_DIR when set, else \~/.takt\-ai/memory.
 
 <a name="RunAdapter"></a>
-## func [RunAdapter](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/adapter.go#L36>)
+## func RunAdapter
 
 ```go
 func RunAdapter(ctx context.Context, dir string, opts AdapterOptions, in io.Reader, out io.Writer) error
@@ -362,7 +362,7 @@ func RunAdapter(ctx context.Context, dir string, opts AdapterOptions, in io.Read
 RunAdapter is the stdio MCP adapter: it ensures the owner, then relays each JSON\-RPC line as one POST, writing one response line per reply and nothing for a notification. It returns when in ends.
 
 <a name="Serve"></a>
-## func [Serve](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/serve.go#L80>)
+## func Serve
 
 ```go
 func Serve(ctx context.Context, dir, version string) (err error)
@@ -371,7 +371,7 @@ func Serve(ctx context.Context, dir, version string) (err error)
 Serve runs the memory service on the existing directory dir until ctx ends. It returns the reason when it cannot start. It never creates the directory or the store: without a store the service is not ready and answers only \`status\` and \`init\`. version is the release version \`status\` reports.
 
 <a name="SocketPath"></a>
-## func [SocketPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/serve.go#L60>)
+## func SocketPath
 
 ```go
 func SocketPath(dir string) (string, error)
@@ -380,7 +380,7 @@ func SocketPath(dir string) (string, error)
 SocketPath is the owner's socket inside dir. A path the platform cannot bind is refused, naming the limit.
 
 <a name="StopOwner"></a>
-## func [StopOwner](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/ensure.go#L119>)
+## func StopOwner
 
 ```go
 func StopOwner(ctx context.Context, dir string) (err error)
@@ -389,7 +389,7 @@ func StopOwner(ctx context.Context, dir string) (err error)
 StopOwner asks the owner of dir to stop through its own socket and waits, bounded, for the lock to be released; an owner already gone is not a failure. No PID is ever signaled, because only the lock holder binds the socket, so the request never reaches a process that reused a stale PID. A lock that cannot be checked, or an owner that never answers, is reported and left alone.
 
 <a name="WorkspaceKey"></a>
-## func [WorkspaceKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/workspace.go#L19>)
+## func WorkspaceKey
 
 ```go
 func WorkspaceKey(ctx context.Context, dir string) string
@@ -398,7 +398,7 @@ func WorkspaceKey(ctx context.Context, dir string) string
 WorkspaceKey is the single definition of the workspace key of dir: the git origin's owner/repository path \(so identically named repositories across organizations stay distinct\), else the repository top level's name, else the directory's name, normalized.
 
 <a name="AdapterOptions"></a>
-## type [AdapterOptions](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/adapter.go#L26-L31>)
+## type AdapterOptions
 
 AdapterOptions is what \`takt\-ai memory mcp\` was asked to be: a crew relay that passes messages unchanged, or an external adapter that adds an identity of its own.
 
@@ -412,7 +412,7 @@ type AdapterOptions struct {
 ```
 
 <a name="Admin"></a>
-## type [Admin](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L41>)
+## type Admin
 
 Admin is a connection to /admin for Takt's own callers \(PR\-MSV\-41\).
 
@@ -423,7 +423,7 @@ type Admin struct {
 ```
 
 <a name="DialAdmin"></a>
-### func [DialAdmin](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L44>)
+### func DialAdmin
 
 ```go
 func DialAdmin(ctx context.Context, dir string) (*Admin, error)
@@ -432,7 +432,7 @@ func DialAdmin(ctx context.Context, dir string) (*Admin, error)
 DialAdmin connects to the owner of dir. It never starts the owner; see Ensure.
 
 <a name="Admin.Backup"></a>
-### func \(\*Admin\) [Backup](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L123>)
+### func \(\*Admin\) Backup
 
 ```go
 func (a *Admin) Backup(ctx context.Context, in BackupInput) (BackupOutput, error)
@@ -441,7 +441,7 @@ func (a *Admin) Backup(ctx context.Context, in BackupInput) (BackupOutput, error
 Backup writes a consistent copy of the store to a path that does not exist yet.
 
 <a name="Admin.Bind"></a>
-### func \(\*Admin\) [Bind](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L98>)
+### func \(\*Admin\) Bind
 
 ```go
 func (a *Admin) Bind(ctx context.Context, in BindArgs) error
@@ -450,7 +450,7 @@ func (a *Admin) Bind(ctx context.Context, in BindArgs) error
 Bind records a crew binding; the service upserts it and appends the approved grants, so a call can never use a grant the user did not approve.
 
 <a name="Admin.Close"></a>
-### func \(\*Admin\) [Close](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L64>)
+### func \(\*Admin\) Close
 
 ```go
 func (a *Admin) Close() error
@@ -459,7 +459,7 @@ func (a *Admin) Close() error
 Close releases the client session, so a caller that dialed the admin endpoint does not leak it.
 
 <a name="Admin.Continuations"></a>
-### func \(\*Admin\) [Continuations](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L111>)
+### func \(\*Admin\) Continuations
 
 ```go
 func (a *Admin) Continuations(ctx context.Context, session string) ([]string, error)
@@ -468,7 +468,7 @@ func (a *Admin) Continuations(ctx context.Context, session string) ([]string, er
 Continuations lists the crew root sessions the named session continued, oldest first, so a caller can report the lineage.
 
 <a name="Admin.Describe"></a>
-### func \(\*Admin\) [Describe](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L105>)
+### func \(\*Admin\) Describe
 
 ```go
 func (a *Admin) Describe(ctx context.Context, in DescribeInput) (DescribeResult, error)
@@ -477,7 +477,7 @@ func (a *Admin) Describe(ctx context.Context, in DescribeInput) (DescribeResult,
 Describe reports the named entries in one call, which is what Current and Validate need to check a path's IDs.
 
 <a name="Admin.Init"></a>
-### func \(\*Admin\) [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L118>)
+### func \(\*Admin\) Init
 
 ```go
 func (a *Admin) Init(ctx context.Context) (StatusOutput, error)
@@ -486,7 +486,7 @@ func (a *Admin) Init(ctx context.Context) (StatusOutput, error)
 Init creates the store only when there is none; an existing store is refused rather than replaced.
 
 <a name="Admin.Shutdown"></a>
-### func \(\*Admin\) [Shutdown](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L128>)
+### func \(\*Admin\) Shutdown
 
 ```go
 func (a *Admin) Shutdown(ctx context.Context) error
@@ -495,7 +495,7 @@ func (a *Admin) Shutdown(ctx context.Context) error
 Shutdown asks the owner to stop. It returns once the owner accepted; the caller waits for the lock.
 
 <a name="Admin.Status"></a>
-### func \(\*Admin\) [Status](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L92>)
+### func \(\*Admin\) Status
 
 ```go
 func (a *Admin) Status(ctx context.Context) (StatusOutput, error)
@@ -504,7 +504,7 @@ func (a *Admin) Status(ctx context.Context) (StatusOutput, error)
 Status reports the owner's readiness and semantic coverage, which is what a caller needs before it records.
 
 <a name="BackupInput"></a>
-## type [BackupInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L80-L82>)
+## type BackupInput
 
 BackupInput is the destination of \`backup\`, an absolute path that must not exist yet, so a backup never overwrites an earlier one.
 
@@ -515,7 +515,7 @@ type BackupInput struct {
 ```
 
 <a name="BackupOutput"></a>
-## type [BackupOutput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L86-L89>)
+## type BackupOutput
 
 BackupOutput reports the path and size of the written copy, which is what the caller has to report to the user.
 
@@ -527,7 +527,7 @@ type BackupOutput struct {
 ```
 
 <a name="BindArgs"></a>
-## type [BindArgs](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/bind.go#L15-L26>)
+## type BindArgs
 
 BindArgs is one crew bind. The hook sends it before every memory call.
 
@@ -547,7 +547,7 @@ type BindArgs struct {
 ```
 
 <a name="CloseInput"></a>
-## type [CloseInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L108-L111>)
+## type CloseInput
 
 
 
@@ -559,7 +559,7 @@ type CloseInput struct {
 ```
 
 <a name="ContinuationsInput"></a>
-## type [ContinuationsInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L67-L69>)
+## type ContinuationsInput
 
 ContinuationsInput names the root session whose continued sessions \`continuations\` walks, so a caller can report where that session came from.
 
@@ -570,7 +570,7 @@ type ContinuationsInput struct {
 ```
 
 <a name="ContinuationsOutput"></a>
-## type [ContinuationsOutput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L74-L76>)
+## type ContinuationsOutput
 
 ContinuationsOutput lists the crew root sessions the named session continued, oldest first, so the caller can read the chain in the order it happened.
 
@@ -581,7 +581,7 @@ type ContinuationsOutput struct {
 ```
 
 <a name="ContinueInput"></a>
-## type [ContinueInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L104-L106>)
+## type ContinueInput
 
 
 
@@ -592,7 +592,7 @@ type ContinueInput struct {
 ```
 
 <a name="DescribeInput"></a>
-## type [DescribeInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L61-L63>)
+## type DescribeInput
 
 DescribeInput names the entries \`describe\` reports on; an unknown ID is answered as not existing, so a caller can refuse it by name.
 
@@ -603,7 +603,7 @@ type DescribeInput struct {
 ```
 
 <a name="DescribeResult"></a>
-## type [DescribeResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/describe.go#L29-L31>)
+## type DescribeResult
 
 DescribeResult holds one Described per requested ID in request order, so a caller can pair each answer with the ID it asked about.
 
@@ -614,7 +614,7 @@ type DescribeResult struct {
 ```
 
 <a name="Current"></a>
-### func [Current](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/validate.go#L25>)
+### func Current
 
 ```go
 func Current(ctx context.Context, a *Admin, ids []int64) (heads []int64, described DescribeResult, err error)
@@ -623,7 +623,7 @@ func Current(ctx context.Context, a *Admin, ids []int64) (heads []int64, describ
 Current carries each entry ID forward to the current version of its chain. heads is aligned with ids; described holds each distinct head once, in first\-seen order. Only an ID that does not exist is refused.
 
 <a name="Validate"></a>
-### func [Validate](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/validate.go#L62>)
+### func Validate
 
 ```go
 func Validate(ctx context.Context, a *Admin, ids []int64, rule Rule) (DescribeResult, error)
@@ -632,7 +632,7 @@ func Validate(ctx context.Context, a *Admin, ids []int64, rule Rule) (DescribeRe
 Validate is the single validator of the harness: one describe call checks every ID against rule and refuses with one message that names each failing entry and its correction. It returns the describe result even when it refuses.
 
 <a name="Described"></a>
-## type [Described](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/describe.go#L18-L25>)
+## type Described
 
 Described is what Describe reports for one ID. CurrentVersion is the head of the entry's corrects/supersedes chain, the entry itself when it was never revised.
 
@@ -648,7 +648,7 @@ type Described struct {
 ```
 
 <a name="DescribedRelation"></a>
-## type [DescribedRelation](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/describe.go#L11-L14>)
+## type DescribedRelation
 
 DescribedRelation names the entry at the other end of a relation and its kind, so a caller can follow a chain without reading either entry.
 
@@ -660,7 +660,7 @@ type DescribedRelation struct {
 ```
 
 <a name="Health"></a>
-## type [Health](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/ensure.go#L77>)
+## type Health
 
 Health is the outcome of probing the service of a directory, the one mapping from a probe to a state that doctor and verification report from.
 
@@ -688,7 +688,7 @@ const (
 ```
 
 <a name="Hit"></a>
-## type [Hit](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/search.go#L49-L60>)
+## type Hit
 
 Hit is one search result, carrying the metadata a caller needs to choose an entry without reading it; SupersededBy points a retired entry at its current version.
 
@@ -708,7 +708,7 @@ type Hit struct {
 ```
 
 <a name="Identity"></a>
-## type [Identity](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/record.go#L60-L64>)
+## type Identity
 
 Identity is what the service resolved for a call: the server fills it from MCP \_meta, never the model \(MEM\-AUT\-7\). For the crew, HostSession is the host session and Workspace comes from its binding; an external principal uses the adapter's session key and the \-\-workspace flag, empty without it.
 
@@ -721,7 +721,7 @@ type Identity struct {
 ```
 
 <a name="OutlineEntry"></a>
-## type [OutlineEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/read.go#L77-L80>)
+## type OutlineEntry
 
 OutlineEntry is one section of an outline with its size in bytes, so a caller can choose the section that fits its budget.
 
@@ -733,7 +733,7 @@ type OutlineEntry struct {
 ```
 
 <a name="ReadInput"></a>
-## type [ReadInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L93-L96>)
+## type ReadInput
 
 ReadInput, SessionsInput, ContinueInput, and CloseInput are the arguments of the tools whose arguments the store has no struct for.
 
@@ -745,7 +745,7 @@ type ReadInput struct {
 ```
 
 <a name="ReadResult"></a>
-## type [ReadResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/read.go#L106-L124>)
+## type ReadResult
 
 ReadResult is one entry as read \(MEM\-RET\-8\). In an outline read, Outline lists every section and Body holds only Section; otherwise Outline is nil and Body is the complete body.
 
@@ -772,7 +772,7 @@ type ReadResult struct {
 ```
 
 <a name="ReadResult.Text"></a>
-### func \(ReadResult\) [Text](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/read.go#L304>)
+### func \(ReadResult\) Text
 
 ```go
 func (r ReadResult) Text() string
@@ -781,7 +781,7 @@ func (r ReadResult) Text() string
 Text renders a read as the text the read tool returns, so a caller never sees a raw struct and a superseded entry always points at its head.
 
 <a name="RecordArgs"></a>
-## type [RecordArgs](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/record.go#L74-L82>)
+## type RecordArgs
 
 RecordArgs are the arguments of a record. Content is the complete body, also for a revision. Grants carry these same arguments.
 
@@ -798,7 +798,7 @@ type RecordArgs struct {
 ```
 
 <a name="RecordResult"></a>
-## type [RecordResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/record.go#L86-L88>)
+## type RecordResult
 
 RecordResult is the outcome of a record; its ID is what a later entry or a caller cites, so it is returned at once.
 
@@ -809,7 +809,7 @@ type RecordResult struct {
 ```
 
 <a name="RecordedClose"></a>
-## type [RecordedClose](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L29-L35>)
+## type RecordedClose
 
 RecordedClose is a recorded close and the sequence range it covers, so a caller can see which entries its objective and state describe.
 
@@ -824,7 +824,7 @@ type RecordedClose struct {
 ```
 
 <a name="RefusalError"></a>
-## type [RefusalError](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/record.go#L93>)
+## type RefusalError
 
 RefusalError is a refused call. Its message names the correction, and classify returns it as a tool error so the model reads the correction instead of an internal failure.
 
@@ -833,7 +833,7 @@ type RefusalError struct{ Message string }
 ```
 
 <a name="RefusalError.Error"></a>
-### func \(\*RefusalError\) [Error](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/record.go#L95>)
+### func \(\*RefusalError\) Error
 
 ```go
 func (e *RefusalError) Error() string
@@ -842,7 +842,7 @@ func (e *RefusalError) Error() string
 
 
 <a name="RelatesTo"></a>
-## type [RelatesTo](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/record.go#L67-L70>)
+## type RelatesTo
 
 RelatesTo names the entry a record relates to and how.
 
@@ -854,7 +854,7 @@ type RelatesTo struct {
 ```
 
 <a name="RelationView"></a>
-## type [RelationView](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/read.go#L85-L93>)
+## type RelationView
 
 RelationView is one relation seen from the entry read; Outgoing tells whether this entry is the source or the target, so a reader can tell what it asserts from what others assert about it.
 
@@ -871,7 +871,7 @@ type RelationView struct {
 ```
 
 <a name="Rule"></a>
-## type [Rule](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/validate.go#L13-L16>)
+## type Rule
 
 Rule is what one harness path demands of the entries an argument names: existing and current everywhere, and WrittenBy only when set.
 
@@ -883,7 +883,7 @@ type Rule struct {
 ```
 
 <a name="SearchArgs"></a>
-## type [SearchArgs](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/search.go#L37-L44>)
+## type SearchArgs
 
 SearchArgs are the arguments of a search. Scope is required; Mode defaults to lexical and Limit to defaultSearchLimit.
 
@@ -899,7 +899,7 @@ type SearchArgs struct {
 ```
 
 <a name="SearchResult"></a>
-## type [SearchResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/search.go#L64-L68>)
+## type SearchResult
 
 SearchResult is the outcome of a search. Uncovered is meaningful in semantic mode only: the entries in scope with no semantic representation, which lexical mode still finds by their terms \(MEM\-RET\-9\).
 
@@ -912,7 +912,7 @@ type SearchResult struct {
 ```
 
 <a name="SearchResult.Text"></a>
-### func \(SearchResult\) [Text](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/search.go#L300>)
+### func \(SearchResult\) Text
 
 ```go
 func (r SearchResult) Text() string
@@ -921,7 +921,7 @@ func (r SearchResult) Text() string
 Text formats the result as the text the search tool returns: one line per hit and, in semantic mode, the count of entries in scope without a semantic representation.
 
 <a name="SessionClose"></a>
-## type [SessionClose](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L201-L204>)
+## type SessionClose
 
 SessionClose is one close of a listed session: the objective and state recorded then, which the listing shows before the chronology.
 
@@ -933,7 +933,7 @@ type SessionClose struct {
 ```
 
 <a name="SessionInfo"></a>
-## type [SessionInfo](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L218-L225>)
+## type SessionInfo
 
 SessionInfo is one session of a listing. ID is the value ContinueSession accepts, and Chronology is bounded to the most recent entries with Omitted counting the rest, so a long session never floods the listing.
 
@@ -949,7 +949,7 @@ type SessionInfo struct {
 ```
 
 <a name="SessionLine"></a>
-## type [SessionLine](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L207-L213>)
+## type SessionLine
 
 SessionLine is one entry of a session chronology; it never carries a body \(MEM\-AUT\-5\).
 
@@ -964,7 +964,7 @@ type SessionLine struct {
 ```
 
 <a name="SessionsInput"></a>
-## type [SessionsInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L98-L102>)
+## type SessionsInput
 
 
 
@@ -977,7 +977,7 @@ type SessionsInput struct {
 ```
 
 <a name="StatusOutput"></a>
-## type [StatusOutput](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/server.go#L51-L57>)
+## type StatusOutput
 
 StatusOutput is what \`status\` reports in every state, so doctor and verification can tell readiness and coverage apart without opening the store \(PR\-MSV\-32\). Covered and Total count the entries with a chunk of the current model; Covered below Total is the coverage gap.
 
@@ -992,7 +992,7 @@ type StatusOutput struct {
 ```
 
 <a name="Ensure"></a>
-### func [Ensure](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/ensure.go#L52>)
+### func Ensure
 
 ```go
 func Ensure(ctx context.Context, dir string) (StatusOutput, error)
@@ -1001,7 +1001,7 @@ func Ensure(ctx context.Context, dir string) (StatusOutput, error)
 Ensure makes the owner of dir available and returns its status \(PR\-MSV\-35\): a running owner is reused, never replaced. It never creates the directory or the store: a service that is up without a store is returned with its state and reason, for the caller to report. Every failure is an \*UnavailableError.
 
 <a name="Probe"></a>
-### func [Probe](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/client.go#L135>)
+### func Probe
 
 ```go
 func Probe(ctx context.Context, dir string) (_ StatusOutput, err error)
@@ -1010,7 +1010,7 @@ func Probe(ctx context.Context, dir string) (_ StatusOutput, err error)
 Probe reads the service's status and never starts it, for doctor and verification \(PR\-MSV\-33\). The error wraps ErrUnreachable when nothing listens and ErrMalformed when the answer is not a memory service.
 
 <a name="Start"></a>
-### func [Start](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/ensure.go#L229>)
+### func Start
 
 ```go
 func Start(ctx context.Context, dir string, create bool) (_ StatusOutput, err error)
@@ -1019,7 +1019,7 @@ func Start(ctx context.Context, dir string, create bool) (_ StatusOutput, err er
 Start is \`takt\-ai memory start\`: it ensures the owner and returns its status once it is ready. With create it first creates the directory \(mode 0700\), and creates the store through /admin init when there is none. Without create, a missing directory or store is reported, never created.
 
 <a name="Store"></a>
-## type [Store](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/store.go#L53-L56>)
+## type Store
 
 Store is an open memory store: one writer connection serializes every write transaction, and a reader pool answers queries, so reads never wait on the write lock and writes never interleave.
 
@@ -1030,7 +1030,7 @@ type Store struct {
 ```
 
 <a name="Open"></a>
-### func [Open](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/store.go#L182>)
+### func Open
 
 ```go
 func Open(dir string) (*Store, error)
@@ -1039,7 +1039,7 @@ func Open(dir string) (*Store, error)
 Open opens the existing store in the existing memory directory dir. It never creates the directory or the store: it returns ErrNoStore when there is no store file, ErrNewerStore for a newer schema, and ErrCorrupt when the integrity check fails, leaving the file unchanged.
 
 <a name="Store.Backup"></a>
-### func \(\*Store\) [Backup](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/store.go#L244>)
+### func \(\*Store\) Backup
 
 ```go
 func (s *Store) Backup(ctx context.Context, path string) (string, int64, error)
@@ -1048,7 +1048,7 @@ func (s *Store) Backup(ctx context.Context, path string) (string, int64, error)
 Backup writes a consistent copy of the store to path, which must be absolute and not yet exist, and returns its size. The copy stays as private as the store: the file is created exclusively with storeFileMode.
 
 <a name="Store.Bind"></a>
-### func \(\*Store\) [Bind](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/bind.go#L31>)
+### func \(\*Store\) Bind
 
 ```go
 func (s *Store) Bind(ctx context.Context, a BindArgs) error
@@ -1057,7 +1057,7 @@ func (s *Store) Bind(ctx context.Context, a BindArgs) error
 Bind upserts the crew binding of a host session and appends the approved grants to its pending grants. An existing binding keeps its root; for a new one, a claimed root that is itself bound resolves to that binding's root.
 
 <a name="Store.Close"></a>
-### func \(\*Store\) [Close](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/store.go#L264>)
+### func \(\*Store\) Close
 
 ```go
 func (s *Store) Close() error
@@ -1066,7 +1066,7 @@ func (s *Store) Close() error
 Close releases the writer and reader connections, reporting both failures together so one close never hides the other.
 
 <a name="Store.CloseSession"></a>
-### func \(\*Store\) [CloseSession](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L45>)
+### func \(\*Store\) CloseSession
 
 ```go
 func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state string) (RecordedClose, error)
@@ -1075,7 +1075,7 @@ func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state 
 CloseSession records the objective, state and sequence range of entries committed since the previous close, and clears its bindings' unconsumed grants. A crew caller must be its own binding's root; an external caller closes its own session. Nothing new to close is refused.
 
 <a name="Store.Continuations"></a>
-### func \(\*Store\) [Continuations](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L140>)
+### func \(\*Store\) Continuations
 
 ```go
 func (s *Store) Continuations(ctx context.Context, root string) ([]string, error)
@@ -1084,7 +1084,7 @@ func (s *Store) Continuations(ctx context.Context, root string) ([]string, error
 Continuations lists the crew root sessions that root continued, oldest first \(MEM\-OPS\-5\), following each session's continuity: the declaration fixed by its first entry, or, before it has one, the pending declaration. A target that is not a crew session ends the chain, since it has no execution history.
 
 <a name="Store.ContinueSession"></a>
-### func \(\*Store\) [ContinueSession](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L103>)
+### func \(\*Store\) ContinueSession
 
 ```go
 func (s *Store) ContinueSession(ctx context.Context, id Identity, previousID string) (string, error)
@@ -1093,7 +1093,7 @@ func (s *Store) ContinueSession(ctx context.Context, id Identity, previousID str
 ContinueSession declares, replaces, or \(with an empty previousID\) withdraws the pending continuity of the caller's session and returns the pending declaration \(MEM\-OPS\-5\). The target must be a closed session, of any workspace, and an external principal cannot name a crew session. Once the caller's session has its first entry the declaration is fixed; an external caller keeps it in a bindings row keyed by its own session.
 
 <a name="Store.Coverage"></a>
-### func \(\*Store\) [Coverage](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embedding.go#L102>)
+### func \(\*Store\) Coverage
 
 ```go
 func (s *Store) Coverage(ctx context.Context) (covered, total int64, err error)
@@ -1102,7 +1102,7 @@ func (s *Store) Coverage(ctx context.Context) (covered, total int64, err error)
 Coverage returns how many entries have a chunk of the model identity search uses, and how many entries exist, for status \(MEM\-RET\-9\). Before any model is recorded no entry is covered.
 
 <a name="Store.Describe"></a>
-### func \(\*Store\) [Describe](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/describe.go#L37>)
+### func \(\*Store\) Describe
 
 ```go
 func (s *Store) Describe(ctx context.Context, ids []int64) (DescribeResult, error)
@@ -1111,7 +1111,7 @@ func (s *Store) Describe(ctx context.Context, ids []int64) (DescribeResult, erro
 Describe answers each entry's metadata, outgoing relations and current version in one round trip, so Current and Validate check many IDs without reading bodies; an unknown ID is reported as not existing rather than refused.
 
 <a name="Store.EmbedPending"></a>
-### func \(\*Store\) [EmbedPending](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embedding.go#L43>)
+### func \(\*Store\) EmbedPending
 
 ```go
 func (s *Store) EmbedPending(ctx context.Context, model *embed.Model) error
@@ -1120,7 +1120,7 @@ func (s *Store) EmbedPending(ctx context.Context, model *embed.Model) error
 EmbedPending embeds every body without a chunk of the loaded model's identity, and stores one chunk per body section tagged with that identity. Embedding runs outside any write transaction. With a nil model nothing is embedded and writes and lexical search are unaffected.
 
 <a name="Store.Read"></a>
-### func \(\*Store\) [Read](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/read.go#L131>)
+### func \(\*Store\) Read
 
 ```go
 func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (ReadResult, error)
@@ -1129,7 +1129,7 @@ func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (Read
 Read returns an entry's metadata, relations, body and each supplement's head version, with a pointer to the current version when it is superseded. Past the read budget it returns the outline, the named section and the supplement titles instead. An unknown ID or section is refused, never substituted \(MEM\-RET\-8\).
 
 <a name="Store.Record"></a>
-### func \(\*Store\) [Record](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/record.go#L139>)
+### func \(\*Store\) Record
 
 ```go
 func (s *Store) Record(ctx context.Context, id Identity, a RecordArgs) (RecordResult, error)
@@ -1138,7 +1138,7 @@ func (s *Store) Record(ctx context.Context, id Identity, a RecordArgs) (RecordRe
 Record writes one entry as the identity in a single write transaction. Every refusal is a \*RefusalError naming the correction, and a busy store fails as ErrBusy.
 
 <a name="Store.Search"></a>
-### func \(\*Store\) [Search](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/search.go#L114>)
+### func \(\*Store\) Search
 
 ```go
 func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *embed.Model) (SearchResult, error)
@@ -1147,7 +1147,7 @@ func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *em
 Search ranks the entries visible to the identity, with scope and applicability selecting the candidate set before any ranking or body read \(MEM\-RET\-6\) and ties broken by higher sequence \(MEM\-AUT\-5\). Semantic mode requires the loaded model; without it the refusal names lexical mode. Every refusal is a \*RefusalError.
 
 <a name="Store.Sessions"></a>
-### func \(\*Store\) [Sessions](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/session.go#L231>)
+### func \(\*Store\) Sessions
 
 ```go
 func (s *Store) Sessions(ctx context.Context, id Identity, query string, allWorkspaces bool, limit int) ([]SessionInfo, error)
@@ -1156,7 +1156,7 @@ func (s *Store) Sessions(ctx context.Context, id Identity, query string, allWork
 Sessions lists the sessions with records in the caller's workspace, or in every workspace, most recent first. A query keeps the session it names by ID and those whose close objectives, states or entry titles match, close matches first. Bindings, pending continuity and grants are never listed.
 
 <a name="SupplementView"></a>
-## type [SupplementView](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/read.go#L98-L102>)
+## type SupplementView
 
 SupplementView is the head version of an entry that supplements the one read, so a reader sees the added artifact without a second call; Body is empty in an outline read, which lists titles only.
 
@@ -1169,7 +1169,7 @@ type SupplementView struct {
 ```
 
 <a name="Tool"></a>
-## type [Tool](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/tools.go#L44-L47>)
+## type Tool
 
 Tool is one tool's name and its caller\-facing description, which the service loads from the prompt catalog so the tool and the catalog cannot disagree; argument descriptions are the jsonschema tags of its argument type.
 
@@ -1181,7 +1181,7 @@ type Tool struct {
 ```
 
 <a name="UnavailableError"></a>
-## type [UnavailableError](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/ensure.go#L36-L38>)
+## type UnavailableError
 
 UnavailableError reports that no usable memory service could be reached or started \(PR\-MSV\-2\). It is never an empty or newly created store.
 
@@ -1192,7 +1192,7 @@ type UnavailableError struct {
 ```
 
 <a name="UnavailableError.Error"></a>
-### func \(\*UnavailableError\) [Error](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/ensure.go#L40>)
+### func \(\*UnavailableError\) Error
 
 ```go
 func (e *UnavailableError) Error() string

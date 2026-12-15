@@ -24,7 +24,7 @@ Package drift shows which managed files differ from their installed definition a
 
 
 <a name="Model"></a>
-## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L68-L85>)
+## type Model
 
 Model displays one asynchronous drift inspection.
 
@@ -35,7 +35,7 @@ type Model struct {
 ```
 
 <a name="New"></a>
-### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L88>)
+### func New
 
 ```go
 func New(root string) Model
@@ -44,7 +44,7 @@ func New(root string) Model
 New creates a drift inspection screen rooted at the installation directory.
 
 <a name="Model.Dirty"></a>
-### func \(Model\) [Dirty](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L348>)
+### func \(Model\) Dirty
 
 ```go
 func (m Model) Dirty() bool
@@ -53,7 +53,7 @@ func (m Model) Dirty() bool
 Dirty reports a file selection that has not been applied yet.
 
 <a name="Model.Init"></a>
-### func \(Model\) [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L101>)
+### func \(Model\) Init
 
 ```go
 func (m Model) Init() tea.Cmd
@@ -62,7 +62,7 @@ func (m Model) Init() tea.Cmd
 Init scans for drift without modifying anything on disk; with nothing installed there is nothing to compare, so the scan is skipped.
 
 <a name="Model.Run"></a>
-### func \(Model\) [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L112>)
+### func \(Model\) Run
 
 ```go
 func (m Model) Run() runtime.Run
@@ -71,7 +71,7 @@ func (m Model) Run() runtime.Run
 Run exposes the flow's action state so the shell gates quit and cancel.
 
 <a name="Model.State"></a>
-### func \(Model\) [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L97>)
+### func \(Model\) State
 
 ```go
 func (m Model) State() State
@@ -80,7 +80,7 @@ func (m Model) State() State
 State reports the visible step.
 
 <a name="Model.Title"></a>
-### func \(Model\) [Title](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L353>)
+### func \(Model\) Title
 
 ```go
 func (m Model) Title() string
@@ -89,7 +89,7 @@ func (m Model) Title() string
 Title identifies the flow and current step for the stable header region.
 
 <a name="Model.Update"></a>
-### func \(Model\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L116>)
+### func \(Model\) Update
 
 ```go
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd)
@@ -98,7 +98,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd)
 Update receives the scan result, drives selection/review, and requests navigation back.
 
 <a name="Model.View"></a>
-### func \(Model\) [View](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L369>)
+### func \(Model\) View
 
 ```go
 func (m Model) View() tea.View
@@ -107,7 +107,7 @@ func (m Model) View() tea.View
 View renders the active drift step.
 
 <a name="OpenUpgradeMsg"></a>
-## type [OpenUpgradeMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L58>)
+## type OpenUpgradeMsg
 
 OpenUpgradeMsg asks the controller to open the upgrade flow, the operation that resolves version drift; drift correction never crosses versions.
 
@@ -116,7 +116,7 @@ type OpenUpgradeMsg struct{}
 ```
 
 <a name="State"></a>
-## type [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/drift/drift.go#L21>)
+## type State
 
 State identifies the visible drift step.
 

@@ -46,7 +46,7 @@ var ValidOwners = []string{
 ```
 
 <a name="AssetFS"></a>
-## func [AssetFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L37>)
+## func AssetFS
 
 ```go
 func AssetFS() fs.FS
@@ -55,7 +55,7 @@ func AssetFS() fs.FS
 AssetFS exposes the embedded harness prompt YAML files without the assets/ prefix.
 
 <a name="ToolDescriptionKey"></a>
-## func [ToolDescriptionKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L371>)
+## func ToolDescriptionKey
 
 ```go
 func ToolDescriptionKey(tool string) string
@@ -64,7 +64,7 @@ func ToolDescriptionKey(tool string) string
 ToolDescriptionKey returns the flat bundle key for a tool's description.
 
 <a name="ToolParamKey"></a>
-## func [ToolParamKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L376>)
+## func ToolParamKey
 
 ```go
 func ToolParamKey(tool, param string) string
@@ -73,7 +73,7 @@ func ToolParamKey(tool, param string) string
 ToolParamKey returns the flat bundle key for a tool parameter's description.
 
 <a name="Entry"></a>
-## type [Entry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L78-L86>)
+## type Entry
 
 Entry is one runtime prompt with the metadata validation checks: surface, owner, audience, correlates\_with and declared variables.
 
@@ -90,7 +90,7 @@ type Entry struct {
 ```
 
 <a name="Registry"></a>
-## type [Registry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L102-L108>)
+## type Registry
 
 Registry is the validated prompt and tool set; LoadFS rejects duplicates and undeclared placeholders before any render.
 
@@ -103,7 +103,7 @@ type Registry struct {
 ```
 
 <a name="Default"></a>
-### func [Default](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L130>)
+### func Default
 
 ```go
 func Default() Registry
@@ -112,7 +112,7 @@ func Default() Registry
 Default returns the embedded registry, panicking if it fails validation, because a build with broken prompts must not run.
 
 <a name="Load"></a>
-### func [Load](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L142>)
+### func Load
 
 ```go
 func Load() (Registry, error)
@@ -121,7 +121,7 @@ func Load() (Registry, error)
 Load validates the embedded YAML through LoadFS, so the shipped prompts are checked at first use.
 
 <a name="LoadFS"></a>
-### func [LoadFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L148>)
+### func LoadFS
 
 ```go
 func LoadFS(fsys fs.FS) (Registry, error)
@@ -130,7 +130,7 @@ func LoadFS(fsys fs.FS) (Registry, error)
 LoadFS reads every \*.yaml in fsys and rejects duplicates, unknown fields and undeclared placeholders, so an invalid template never reaches a render.
 
 <a name="Registry.BundleForOwner"></a>
-### func \(Registry\) [BundleForOwner](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L382>)
+### func \(Registry\) BundleForOwner
 
 ```go
 func (r Registry) BundleForOwner(owner string) map[string]string
@@ -139,7 +139,7 @@ func (r Registry) BundleForOwner(owner string) map[string]string
 BundleForOwner exports every prompt template owned by owner as a flat map suitable for JSON injection into an OpenCode plugin.
 
 <a name="Registry.Entry"></a>
-### func \(Registry\) [Entry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L297>)
+### func \(Registry\) Entry
 
 ```go
 func (r Registry) Entry(id string) (Entry, bool)
@@ -148,7 +148,7 @@ func (r Registry) Entry(id string) (Entry, bool)
 Entry returns the template and whether it exists; an unknown id is not an error here, so callers must handle absence.
 
 <a name="Registry.MustRender"></a>
-### func \(Registry\) [MustRender](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L321>)
+### func \(Registry\) MustRender
 
 ```go
 func (r Registry) MustRender(id string, vars map[string]string) string
@@ -157,7 +157,7 @@ func (r Registry) MustRender(id string, vars map[string]string) string
 MustRender is like Render but panics on error. Use only with compile\-time known IDs.
 
 <a name="Registry.Render"></a>
-### func \(Registry\) [Render](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L312>)
+### func \(Registry\) Render
 
 ```go
 func (r Registry) Render(id string, vars map[string]string) (string, error)
@@ -166,7 +166,7 @@ func (r Registry) Render(id string, vars map[string]string) (string, error)
 Render fills only the entry's declared variables and rejects unknown or missing ones, so a typo or unfilled placeholder never ships. Inserted values are never rescanned.
 
 <a name="Registry.RenderToolDescription"></a>
-### func \(Registry\) [RenderToolDescription](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L331>)
+### func \(Registry\) RenderToolDescription
 
 ```go
 func (r Registry) RenderToolDescription(name string, vars map[string]string) (string, error)
@@ -175,7 +175,7 @@ func (r Registry) RenderToolDescription(name string, vars map[string]string) (st
 RenderToolDescription renders a tool's description with the variables it uses, refusing a missing description.
 
 <a name="Registry.Tool"></a>
-### func \(Registry\) [Tool](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L304>)
+### func \(Registry\) Tool
 
 ```go
 func (r Registry) Tool(name string) (ToolSpec, bool)
@@ -184,7 +184,7 @@ func (r Registry) Tool(name string) (ToolSpec, bool)
 Tool returns the spec and whether it exists, for the same absence handling as Entry.
 
 <a name="Surface"></a>
-## type [Surface](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L45>)
+## type Surface
 
 Surface names the mechanism a prompt reaches the model through; validateEntry admits only the declared set, so a template cannot claim a channel the harness does not render.
 
@@ -206,7 +206,7 @@ const (
 ```
 
 <a name="ToolSpec"></a>
-## type [ToolSpec](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L90-L98>)
+## type ToolSpec
 
 ToolSpec keeps a tool's description and parameter descriptions together, so one registry validates and renders both.
 

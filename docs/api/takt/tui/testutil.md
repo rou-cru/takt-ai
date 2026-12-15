@@ -34,7 +34,7 @@ const ArchifyTemplateAsset = "assets/template.html"
 ```
 
 <a name="ActionRequest"></a>
-## func [ActionRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L14>)
+## func ActionRequest
 
 ```go
 func ActionRequest(t *testing.T, cmd tea.Cmd) runtime.ActionRequest
@@ -43,7 +43,7 @@ func ActionRequest(t *testing.T, cmd tea.Cmd) runtime.ActionRequest
 ActionRequest extracts a runtime request from a command so tests share one unwrapping rule.
 
 <a name="FakeArchify"></a>
-## func [FakeArchify](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L186>)
+## func FakeArchify
 
 ```go
 func FakeArchify(t *testing.T) *archify.Manifest
@@ -52,7 +52,7 @@ func FakeArchify(t *testing.T) *archify.Manifest
 FakeArchify serves a minimal valid Archify zip over HTTP and returns its manifest, so install acquires Archify without the network.
 
 <a name="FakeCodegraphScript"></a>
-## func [FakeCodegraphScript](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L36>)
+## func FakeCodegraphScript
 
 ```go
 func FakeCodegraphScript(version string) []byte
@@ -61,7 +61,7 @@ func FakeCodegraphScript(version string) []byte
 FakeCodegraphScript is the single fake \`codegraph \-\-version\` stub, so a CodegraphVersion bump cannot leave a stale fixture below the minimum.
 
 <a name="FakeModel"></a>
-## func [FakeModel](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L166>)
+## func FakeModel
 
 ```go
 func FakeModel(t *testing.T) *embed.Manifest
@@ -70,7 +70,7 @@ func FakeModel(t *testing.T) *embed.Manifest
 FakeModel serves a one\-file model over HTTP and returns the manifest that names it, so install acquires a model without the network. The server closes when the test ends.
 
 <a name="FakeOpenCodeScript"></a>
-## func [FakeOpenCodeScript](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L42>)
+## func FakeOpenCodeScript
 
 ```go
 func FakeOpenCodeScript() []byte
@@ -79,7 +79,7 @@ func FakeOpenCodeScript() []byte
 FakeOpenCodeScript provides the V2 read/reload surface used by lifecycle verification tests without invoking a developer's real OpenCode process.
 
 <a name="MemoryDir"></a>
-## func [MemoryDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L130>)
+## func MemoryDir
 
 ```go
 func MemoryDir(t *testing.T) string
@@ -88,7 +88,7 @@ func MemoryDir(t *testing.T) string
 MemoryDir creates a short memory directory, points TAKT\_MEMORY\_DIR at it for the test, and stops whatever owner serves it when the test ends.
 
 <a name="RequireFixtures"></a>
-## func [RequireFixtures](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/fixtures.go#L31>)
+## func RequireFixtures
 
 ```go
 func RequireFixtures(t *testing.T, render func(width, height int) string)
@@ -97,7 +97,7 @@ func RequireFixtures(t *testing.T, render func(width, height int) string)
 RequireFixtures compares render's output with the committed golden file for every size and color mode: testdata/\<Test\>/\<mode\>/\<W\>x\<H\>.golden. render must build its screen inside the call, after the mode is set, so styles resolve for that mode. Regenerate with \`go test ./takt/tui/... \-update\` and review before committing.
 
 <a name="RunWithFakeTools"></a>
-## func [RunWithFakeTools](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L64>)
+## func RunWithFakeTools
 
 ```go
 func RunWithFakeTools(m *testing.M) int
@@ -106,7 +106,7 @@ func RunWithFakeTools(m *testing.M) int
 RunWithFakeTools runs m with compatible fake opencode, codegraph and npm first on PATH, so tests never use host binaries or the network, and lets the binary act as the memory owner. Call it from TestMain.
 
 <a name="ServeMemoryIfRequested"></a>
-## func [ServeMemoryIfRequested](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L112>)
+## func ServeMemoryIfRequested
 
 ```go
 func ServeMemoryIfRequested()
@@ -115,7 +115,7 @@ func ServeMemoryIfRequested()
 ServeMemoryIfRequested makes the test binary act as the memory owner when the service launches it as \`memory serve\`, because Ensure and Start launch os.Executable\(\). Call it first in TestMain.
 
 <a name="Shows"></a>
-## func [Shows](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L35>)
+## func Shows
 
 ```go
 func Shows(view, want string) bool
@@ -124,7 +124,7 @@ func Shows(view, want string) bool
 Shows reports whether a rendered view shows want: verbatim, or across the line breaks a panel's stable width wraps it into.
 
 <a name="StopMemoryOwner"></a>
-## func [StopMemoryOwner](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L146>)
+## func StopMemoryOwner
 
 ```go
 func StopMemoryOwner(dir string)
@@ -133,7 +133,7 @@ func StopMemoryOwner(dir string)
 StopMemoryOwner stops the owner process recorded in dir's lock file and waits for it to release the lock. A service running inside the test process is stopped by cancelling its context instead.
 
 <a name="WriteTinyModel"></a>
-## func [WriteTinyModel](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L225>)
+## func WriteTinyModel
 
 ```go
 func WriteTinyModel(t *testing.T, dir string)

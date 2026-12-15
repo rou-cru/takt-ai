@@ -32,7 +32,7 @@ var ErrTimeout = errors.New("lock wait ended")
 ```
 
 <a name="Exclusive"></a>
-## func [Exclusive](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/flock/flock.go#L39>)
+## func Exclusive
 
 ```go
 func Exclusive(ctx context.Context, f *os.File, wait time.Duration) error

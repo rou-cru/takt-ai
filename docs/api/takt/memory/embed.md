@@ -56,7 +56,7 @@ const (
 ```
 
 <a name="ModelDir"></a>
-## func [ModelDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/manifest.go#L83>)
+## func ModelDir
 
 ```go
 func ModelDir(home string) string
@@ -65,7 +65,7 @@ func ModelDir(home string) string
 ModelDir is the single definition of where the model lives under home.
 
 <a name="File"></a>
-## type [File](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/manifest.go#L56-L60>)
+## type File
 
 File is one manifest entry: a name with the digest and size that pin its content, so only a file matching the shipped model is accepted.
 
@@ -78,7 +78,7 @@ type File struct {
 ```
 
 <a name="Manifest"></a>
-## type [Manifest](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/manifest.go#L65-L68>)
+## type Manifest
 
 Manifest is what Acquire installs: the files of one model and the base URL they resolve from, so the pinned revision and the download base come from one place.
 
@@ -90,7 +90,7 @@ type Manifest struct {
 ```
 
 <a name="Pinned"></a>
-### func [Pinned](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/manifest.go#L72>)
+### func Pinned
 
 ```go
 func Pinned() Manifest
@@ -99,7 +99,7 @@ func Pinned() Manifest
 Pinned returns the manifest of the model Takt ships; the digests pin the exact files, so an install never trusts a moving ref.
 
 <a name="Manifest.Acquire"></a>
-### func \(Manifest\) [Acquire](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/manifest.go#L90>)
+### func \(Manifest\) Acquire
 
 ```go
 func (m Manifest) Acquire(ctx context.Context, client *http.Client, dir string) error
@@ -108,7 +108,7 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, dir string) 
 Acquire installs every manifest file into dir. A file already there that matches its manifest size and SHA\-256 is kept, so an install with the model present needs no network. Each download is capped at its manifest size, verified against its SHA\-256, and written atomically.
 
 <a name="Model"></a>
-## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/model.go#L45-L49>)
+## type Model
 
 Model is a loaded static embedding model. It is read\-only and safe for concurrent use.
 
@@ -119,7 +119,7 @@ type Model struct {
 ```
 
 <a name="Load"></a>
-### func [Load](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/model.go#L62>)
+### func Load
 
 ```go
 func Load(dir string) (*Model, error)
@@ -128,7 +128,7 @@ func Load(dir string) (*Model, error)
 Load reads and cross\-checks the model files from dir, so a partial or mismatched install leaves semantic search off rather than producing vectors that mean nothing.
 
 <a name="Model.Embed"></a>
-### func \(\*Model\) [Embed](<https://github.com/rou-cru/takt-ai/blob/main/takt/memory/embed/model.go#L108>)
+### func \(\*Model\) Embed
 
 ```go
 func (m *Model) Embed(text string) []float32

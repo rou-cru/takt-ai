@@ -42,7 +42,7 @@ const (
 ```
 
 <a name="Acquire"></a>
-## func [Acquire](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L280>)
+## func Acquire
 
 ```go
 func Acquire(ctx context.Context, root string) (binPath string, installed bool, err error)
@@ -51,7 +51,7 @@ func Acquire(ctx context.Context, root string) (binPath string, installed bool, 
 Acquire returns an existing compatible Archify installation under root, or downloads, verifies, and extracts the pinned archive into \<root\>/.opencode/skills/archify. installed is true only when Acquire wrote the directory itself.
 
 <a name="InstalledVersion"></a>
-## func [InstalledVersion](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L82>)
+## func InstalledVersion
 
 ```go
 func InstalledVersion(root string) (string, error)
@@ -60,7 +60,7 @@ func InstalledVersion(root string) (string, error)
 InstalledVersion reports an existing install's version, letting callers compare it with a minimum without parsing package.json themselves.
 
 <a name="Intact"></a>
-## func [Intact](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L127>)
+## func Intact
 
 ```go
 func Intact(root string) bool
@@ -69,7 +69,7 @@ func Intact(root string) bool
 Intact reports whether the Archify tree under root is exactly the tree Takt extracted: its receipt is a regular file whose recorded listing matches every file and directory now in the tree. A copy installed without Takt carries no receipt.
 
 <a name="Removable"></a>
-## func [Removable](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L146>)
+## func Removable
 
 ```go
 func Removable(root, receiptDigest string) (bool, error)
@@ -78,7 +78,7 @@ func Removable(root, receiptDigest string) (bool, error)
 Removable reports whether the Archify tree under root still holds only what Takt extracted under receiptDigest: a receipt with that digest, and every remaining file and directory matching its line. Entries may be missing, as after a partial removal, but none may be added or changed. An error means the tree could not be inspected, which is no evidence either way.
 
 <a name="RemoveExtracted"></a>
-## func [RemoveExtracted](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L155>)
+## func RemoveExtracted
 
 ```go
 func RemoveExtracted(root, receiptDigest string) error
@@ -87,7 +87,7 @@ func RemoveExtracted(root, receiptDigest string) error
 RemoveExtracted removes the tree under root while Removable holds, deepest entry first and through an os.Root, so nothing beyond the tree or outside the receipt is touched. The receipt goes last, so a failure leaves a removal a later call can resume.
 
 <a name="Resolve"></a>
-## func [Resolve](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L106>)
+## func Resolve
 
 ```go
 func Resolve(root string) (string, bool)
@@ -96,7 +96,7 @@ func Resolve(root string) (string, bool)
 Resolve checks the install against the pinned minimum and returns its CLI path, so a caller does not download over a usable tree.
 
 <a name="Verify"></a>
-## func [Verify](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L313>)
+## func Verify
 
 ```go
 func Verify(ctx context.Context, root string) (string, error)
@@ -105,7 +105,7 @@ func Verify(ctx context.Context, root string) (string, error)
 Verify returns the version only after the install meets the pinned minimum and its own doctor passes, so callers can treat the tree as proven.
 
 <a name="Manifest"></a>
-## type [Manifest](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L62-L67>)
+## type Manifest
 
 Manifest pins the URL, digest, size and version acquisition verifies together, so a download is accepted only at the shipped release and byte length.
 
@@ -119,7 +119,7 @@ type Manifest struct {
 ```
 
 <a name="Pinned"></a>
-### func [Pinned](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L71>)
+### func Pinned
 
 ```go
 func Pinned() Manifest
@@ -128,7 +128,7 @@ func Pinned() Manifest
 Pinned is the single manifest Takt ships, so acquisition, resolution and verification agree on one release.
 
 <a name="Manifest.Acquire"></a>
-### func \(Manifest\) [Acquire](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L286>)
+### func \(Manifest\) Acquire
 
 ```go
 func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string) (binPath string, installed bool, err error)
@@ -137,7 +137,7 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string)
 Acquire installs m only when Resolve finds no compatible copy, so repeated runs never replace a usable tree.
 
 <a name="Manifest.Resolve"></a>
-### func \(Manifest\) [Resolve](<https://github.com/rou-cru/takt-ai/blob/main/takt/archify/acquire.go#L112>)
+### func \(Manifest\) Resolve
 
 ```go
 func (m Manifest) Resolve(root string) (string, bool)
