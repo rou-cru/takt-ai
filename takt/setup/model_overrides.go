@@ -43,6 +43,10 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 	if err != nil {
 		return DeploymentResult{}, err
 	}
+	manifest, err := loadOrCreateManifest(rootDir)
+	if err != nil {
+		return DeploymentResult{}, err
+	}
 
 	request.OpenCodeModelOverrides = mergedOverrides(request.OpenCodeModelOverrides, changes)
 
@@ -75,18 +79,30 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 
 	// A reassignment overrides only the models asked for; every other change
 	// the user made to the config stays.
-	var manifest *OwnershipManifest
 	var wins map[string]filemerge.TaktWins
+	var snapshots map[string][]byte
 	if config := opencode.ConfigPath(); changed[config] {
-		if err := reassignableConfig(rootDir, after, changes); err != nil {
-			return DeploymentResult{}, err
+		entry, managed := manifest.Entries[config]
+		if !managed {
+			return DeploymentResult{}, fmt.Errorf("reassign models in %q: config is not managed by Takt", config)
 		}
-		if manifest, err = adoptRequestedModels(rootDir, after, changes); err != nil {
-			return DeploymentResult{}, err
+		live, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(config)))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			return DeploymentResult{}, fmt.Errorf("read existing config %q: %w", config, err)
+		default:
+			if err := reassignableConfigFromBytes(config, after, changes, live); err != nil {
+				return DeploymentResult{}, err
+			}
+			if manifest, err = adoptRequestedModels(rootDir, manifest, entry, after, changes, live); err != nil {
+				return DeploymentResult{}, err
+			}
+			snapshots = map[string][]byte{config: live}
 		}
 		wins = map[string]filemerge.TaktWins{config: nil}
 	}
-	result, err := applyPipeline(ctx, rootDir, after, skipSet(preserve), manifest, runtime, nil, wins)
+	result, err := applyPipelineSnapshots(ctx, rootDir, after, skipSet(preserve), manifest, runtime, nil, wins, snapshots)
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, err
@@ -101,23 +117,11 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 
 // adoptRequestedModels returns the ownership manifest with the fields Takt
 // recorded in the config taking each requested agent's model as it stands
-// on disk, present or not: the request makes that field Takt's, so the merge
+// in live, present or not: the request makes that field Takt's, so the merge
 // sets or removes it whatever the user did to it, while every other user
 // change stays.
-func adoptRequestedModels(rootDir string, plans []TargetPlan, changes map[string]model.ModelAssignment) (*OwnershipManifest, error) {
-	manifest, err := loadOrCreateManifest(rootDir)
-	if err != nil {
-		return nil, err
-	}
+func adoptRequestedModels(rootDir string, manifest *OwnershipManifest, entry OwnershipEntry, plans []TargetPlan, changes map[string]model.ModelAssignment, live []byte) (*OwnershipManifest, error) {
 	config := opencode.ConfigPath()
-	entry, managed := manifest.Entries[config]
-	live, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(config)))
-	if !managed || errors.Is(err, os.ErrNotExist) {
-		return manifest, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read existing config %q: %w", config, err)
-	}
 	var artifact Artifact
 	for _, plan := range plans {
 		if at := slices.IndexFunc(plan.Artifacts, func(candidate Artifact) bool { return candidate.Path == config }); at >= 0 {
@@ -157,12 +161,11 @@ func adoptRequestedModels(rootDir string, plans []TargetPlan, changes map[string
 	return manifest, nil
 }
 
-// reassignableConfig refuses a reassignment the config on disk cannot take
-// without guessing: a file that is not a JSON object, or one where an agent
-// Takt renders and the reassignment names is not an object to hold its
-// model. A missing file is deployed whole.
-func reassignableConfig(rootDir string, after []TargetPlan, changes map[string]model.ModelAssignment) error {
-	path := opencode.ConfigPath()
+// reassignableConfigFromBytes refuses a reassignment the config snapshot
+// cannot take without guessing: a file that is not a JSON object, or one where
+// an agent Takt renders and the reassignment names is not an object to hold
+// its model.
+func reassignableConfigFromBytes(path string, after []TargetPlan, changes map[string]model.ModelAssignment, raw []byte) error {
 	rendered := map[string]any{}
 	for _, plan := range after {
 		for _, artifact := range plan.Artifacts {
@@ -174,13 +177,6 @@ func reassignableConfig(rootDir string, after []TargetPlan, changes map[string]m
 		}
 	}
 	renderedAgents, _ := rendered["agents"].(map[string]any)
-	raw, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(path)))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read existing config %q: %w", path, err)
-	}
 	config, err := filemerge.ParseJSONObject(raw)
 	if err != nil {
 		return fmt.Errorf("reassign models in %q (file left untouched): %w", path, err)

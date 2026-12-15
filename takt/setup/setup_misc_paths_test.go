@@ -86,7 +86,7 @@ func TestCorrectDriftContextRejectsEmptyPlansAndReportsCancellation(t *testing.T
 		t.Error("CorrectDriftContext without plans succeeded")
 	}
 	root := t.TempDir()
-	plans := opsPlan("opencode", map[string]string{"a.txt": "a"})
+	plans := miscOpsPlan("opencode", map[string]string{"a.txt": "a"})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	result, err := CorrectDriftContext(ctx, root, plans, []string{"a.txt", "ghost.txt"}, ProviderRuntime{})
@@ -101,7 +101,7 @@ func TestCorrectDriftContextRejectsEmptyPlansAndReportsCancellation(t *testing.T
 func TestCorrectDriftContextPropagatesNonCancellationFailure(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, OwnershipManifestFilename), "{")
-	_, err := CorrectDriftContext(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "a"}), []string{"a.txt"}, ProviderRuntime{})
+	_, err := CorrectDriftContext(context.Background(), root, miscOpsPlan("opencode", map[string]string{"a.txt": "a"}), []string{"a.txt"}, ProviderRuntime{})
 	if err == nil || !strings.Contains(err.Error(), "parse ownership manifest") {
 		t.Fatalf("error = %v", err)
 	}
@@ -187,4 +187,15 @@ func defaultRequestForTest(t *testing.T) PlanRequest {
 		t.Fatal(err)
 	}
 	return request
+}
+
+func miscOpsPlan(target string, files map[string]string) []TargetPlan {
+	plan := TargetPlan{Target: target}
+	for path, content := range files {
+		plan.ManagedPaths = append(plan.ManagedPaths, path)
+		plan.Artifacts = append(plan.Artifacts, Artifact{Path: path, Content: []byte(content)})
+	}
+	slices.Sort(plan.ManagedPaths)
+	slices.SortFunc(plan.Artifacts, func(a, b Artifact) int { return strings.Compare(a.Path, b.Path) })
+	return []TargetPlan{plan}
 }
