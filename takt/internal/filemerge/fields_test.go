@@ -301,3 +301,192 @@ func assertSameJSON(t *testing.T, got []byte, want string) {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
+
+func TestApplyFieldsKeepsMultilineBlockCommentIndentation(t *testing.T) {
+	live := []byte("{\n  /* note\n     tail */ \"theme\":\"x\"\n}\n")
+	out, _, err := filemerge.ApplyFields(live, nil, []byte(`{"model":"takt"}`), nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() error = %v", err)
+	}
+	want := "{\n  /* note\n     tail */ \"theme\":\"x\",\n  \"model\": \"takt\"\n}\n"
+	if string(out) != want {
+		t.Fatalf("out =\n%q\nwant:\n%q", out, want)
+	}
+	if _, err := filemerge.ParseJSONObject(out); err != nil {
+		t.Fatalf("output is not valid JSONC: %v\n%s", err, out)
+	}
+}
+
+func TestApplyFieldsKeepsBlockCommentWithoutOuterNewlineInline(t *testing.T) {
+	live := []byte("{\"theme\":\"x\", /* note\n     tail */ \"keep\":1}\n")
+	out, _, err := filemerge.ApplyFields(live, nil, []byte(`{"model":"takt"}`), nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() error = %v", err)
+	}
+	if _, err := filemerge.ParseJSONObject(out); err != nil {
+		t.Fatalf("output is not valid JSONC: %v\n%s", err, out)
+	}
+	if !filemerge.SameJSONComments(live, out) {
+		t.Fatalf("comments changed:\ngot: %s\nwant comments from: %s", out, live)
+	}
+}
+
+func TestApplyFieldsKeepsCommentInEmptyObject(t *testing.T) {
+	live := []byte("{\n  // keep my note\n}\n")
+	out, _, err := filemerge.ApplyFields(live, nil, []byte(`{"model":"takt"}`), nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() error = %v", err)
+	}
+	if !filemerge.SameJSONComments(live, out) {
+		t.Fatalf("comments lost in empty object:\ngot: %s", out)
+	}
+	obj, err := filemerge.ParseJSONObject(out)
+	if err != nil {
+		t.Fatalf("output is not valid JSONC: %v\n%s", err, out)
+	}
+	if obj["model"] != "takt" {
+		t.Fatalf("model = %v, want takt", obj["model"])
+	}
+
+	nestedLive := []byte("{\n  \"agents\": {/* inline note */  }\n}\n")
+	nestedOut, _, err := filemerge.ApplyFields(nestedLive, nil, []byte(`{"agents":{"qa":{"mode":"subagent"}}}`), nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() nested error = %v", err)
+	}
+	if !filemerge.SameJSONComments(nestedLive, nestedOut) {
+		t.Fatalf("comments lost in nested empty object:\ngot: %s", nestedOut)
+	}
+	if _, err := filemerge.ParseJSONObject(nestedOut); err != nil {
+		t.Fatalf("nested output is not valid JSONC: %v\n%s", err, nestedOut)
+	}
+}
+
+func TestReleaseEntryKeepsTrailingCommentOnPrecedingMember(t *testing.T) {
+	live := []byte("{\n  \"theme\": \"dark\", // user's theme note\n  \"mcp\": {\"servers\": {\"takt\": {\"type\": \"local\"}}}\n}\n")
+	out, err := filemerge.ReleaseEntry(live, []byte(`{"mcp":{"servers":{"takt":{"type":"local"}}}}`), nil, "mcp", "servers", "takt")
+	if err != nil {
+		t.Fatalf("ReleaseEntry() error = %v", err)
+	}
+	if !filemerge.SameJSONComments(live, out) {
+		t.Fatalf("trailing comment lost:\ngot: %s", out)
+	}
+	obj, err := filemerge.ParseJSONObject(out)
+	if err != nil {
+		t.Fatalf("output is not valid JSONC: %v\n%s", err, out)
+	}
+	if obj["theme"] != "dark" || obj["mcp"] != nil {
+		t.Fatalf("unexpected object after release: %#v", obj)
+	}
+}
+
+func TestDeleteMemberPreservesLineCommentBeforeInlineSibling(t *testing.T) {
+	live := []byte("{\n  // note\n  \"gone\": 1, \"keep\": 2\n}\n")
+	out, _, err := filemerge.ApplyFields(live, []byte(`{"gone":1}`), []byte(`{}`), nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() error = %v", err)
+	}
+	if !filemerge.SameJSONComments(live, out) {
+		t.Fatalf("comment lost:\ngot: %s", out)
+	}
+	obj, err := filemerge.ParseJSONObject(out)
+	if err != nil {
+		t.Fatalf("output is not valid JSONC: %v\n%s", err, out)
+	}
+	if obj["keep"] != json.Number("2") || obj["gone"] != nil {
+		t.Fatalf("unexpected object: %#v", obj)
+	}
+}
+
+func TestParseJSONObjectRejectsDuplicateKeys(t *testing.T) {
+	cases := []struct {
+		name         string
+		raw          string
+		line, column int
+	}{
+		{name: "top-level duplicate", raw: "{\n  \"a\": 1,\n  \"a\": 2\n}", line: 3, column: 3},
+		{name: "nested duplicate", raw: "{\"outer\": {\"k\": 1, \"k\": 2}}", line: 1, column: 20},
+		{name: "escaped duplicate", raw: "{\"a\": 1, \"\\u0061\": 2}", line: 1, column: 10},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := filemerge.ParseJSONObject([]byte(tc.raw))
+			var invalid *filemerge.InvalidJSONError
+			if !errors.As(err, &invalid) {
+				t.Fatalf("error = %v, want *InvalidJSONError", err)
+			}
+			if invalid.Line != tc.line || invalid.Column != tc.column {
+				t.Errorf("position = line %d column %d, want line %d column %d (err: %v)", invalid.Line, invalid.Column, tc.line, tc.column, err)
+			}
+		})
+	}
+}
+
+func TestProjectFieldsAndApplyFieldsPreservePreexistingEmptyContainers(t *testing.T) {
+	backup := []byte(`{"instructions":[],"agents":{},"theme":"dark"}`)
+	last := []byte(`{"instructions":["takt-rule"],"agents":{"qa":{"mode":"subagent"}}}`)
+	live := []byte(`{"instructions":["takt-rule"],"agents":{"qa":{"mode":"subagent"}},"theme":"dark"}`)
+
+	projected, err := filemerge.ProjectFields(backup, last)
+	if err != nil {
+		t.Fatalf("ProjectFields() error = %v", err)
+	}
+	assertSameJSON(t, projected, `{"instructions":[],"agents":{}}`)
+
+	released, conflicts, err := filemerge.ApplyFields(live, last, projected, nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() error = %v", err)
+	}
+	if len(conflicts) != 0 {
+		t.Fatalf("conflicts = %+v, want none", conflicts)
+	}
+	assertSameJSON(t, released, `{"instructions":[],"agents":{},"theme":"dark"}`)
+
+	// A pre-existing empty container stays a no-op even when the user adds keys inside it later.
+	userExtended := []byte(`{"instructions":[],"agents":{"custom":{"mode":"primary"}},"theme":"dark"}`)
+	reapplied, conflicts, err := filemerge.ApplyFields(userExtended, projected, projected, nil)
+	if err != nil {
+		t.Fatalf("ApplyFields() reapplied error = %v", err)
+	}
+	if len(conflicts) != 0 {
+		t.Fatalf("reapplied conflicts = %+v, want none", conflicts)
+	}
+	if string(reapplied) != string(userExtended) {
+		t.Fatalf("reapplied = %s, want unchanged %s", reapplied, userExtended)
+	}
+
+	// Containers Takt created when backup lacked them are still pruned.
+	noContainersBackup := []byte(`{"theme":"dark"}`)
+	projectedEmpty, err := filemerge.ProjectFields(noContainersBackup, last)
+	if err != nil {
+		t.Fatalf("ProjectFields(noContainersBackup) error = %v", err)
+	}
+	assertSameJSON(t, projectedEmpty, `{}`)
+	pruned, _, err := filemerge.ApplyFields(live, last, projectedEmpty, nil)
+	if err != nil {
+		t.Fatalf("ApplyFields(pruned) error = %v", err)
+	}
+	assertSameJSON(t, pruned, `{"theme":"dark"}`)
+}
+
+func TestSameJSONComments(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b []byte
+		want bool
+	}{
+		{name: "nil and empty", a: nil, b: []byte("{}"), want: true},
+		{name: "ignores comment markers inside strings", a: []byte(`{"u":"http://a /*b*/"}`), b: []byte(`{}`), want: true},
+		{name: "escaped quote before comment", a: []byte("{\"s\":\"a\\\"\"// c\n}"), b: []byte("{} // c"), want: true},
+		{name: "crlf and lf line comments match", a: []byte("// one\r\n// two\n{}"), b: []byte("// one\n// two"), want: true},
+		{name: "line vs block differs", a: []byte("// one\n{}"), b: []byte("/* one */{}"), want: false},
+		{name: "order differs", a: []byte("// a\n/* b */{}"), b: []byte("/* b */\n// a\n{}"), want: false},
+		{name: "extra comment differs", a: []byte("// a\n{}"), b: []byte("// a\n// b\n{}"), want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := filemerge.SameJSONComments(tc.a, tc.b); got != tc.want {
+				t.Errorf("SameJSONComments(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+			}
+		})
+	}
+}

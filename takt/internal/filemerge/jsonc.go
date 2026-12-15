@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/tailscale/hujson"
 )
@@ -71,8 +70,19 @@ func applyEdit(root *hujson.Value, edit jsonEdit) error {
 	at := memberIndex(object, name)
 	switch {
 	case edit.remove:
-		if at >= 0 {
-			object.Members = slices.Delete(object.Members, at, at+1)
+		if at < 0 {
+			return nil
+		}
+		removed := object.Members[at]
+		object.Members = slices.Delete(object.Members, at, at+1)
+		retained, endsWithLine := mergeRemovedComments(removed.Name.BeforeExtra, removed.Value.AfterExtra, indent)
+		if len(retained) == 0 {
+			return nil
+		}
+		if at < len(object.Members) {
+			object.Members[at].Name.BeforeExtra = prependCommentExtra(object.Members[at].Name.BeforeExtra, retained, endsWithLine, indent)
+		} else {
+			object.AfterExtra = prependCommentExtra(object.AfterExtra, retained, endsWithLine, indent)
 		}
 		return nil
 	case at >= 0:
@@ -84,10 +94,16 @@ func applyEdit(root *hujson.Value, edit jsonEdit) error {
 	// object one level deeper than its parent.
 	before, childIndent := "\n"+indent+"  ", indent+"  "
 	if len(object.Members) > 0 {
-		last := string(object.Members[len(object.Members)-1].Name.BeforeExtra)
 		before = " "
-		if newline := strings.LastIndexByte(last, '\n'); newline >= 0 {
-			before, childIndent = "\n"+last[newline+1:], last[newline+1:]
+		if lastIndent, ok := extraIndent(object.Members[len(object.Members)-1].Name.BeforeExtra); ok {
+			before, childIndent = "\n"+lastIndent, lastIndent
+		}
+	} else if len(scanJSONComments(object.AfterExtra)) > 0 {
+		trimmed := bytes.TrimRight(object.AfterExtra, " \t")
+		if bytes.HasSuffix(trimmed, []byte{'\n'}) {
+			object.AfterExtra = hujson.Extra(string(trimmed) + indent)
+		} else {
+			object.AfterExtra = hujson.Extra(string(trimmed) + "\n" + indent)
 		}
 	} else {
 		object.AfterExtra = hujson.Extra("\n" + indent)
@@ -116,11 +132,87 @@ func memberIndex(object *hujson.Object, name string) int {
 // memberIndent is the indentation a member's name line has, or one level
 // deeper than parent when the member shares its line.
 func memberIndent(member hujson.ObjectMember, parent string) string {
-	before := string(member.Name.BeforeExtra)
-	if newline := strings.LastIndexByte(before, '\n'); newline >= 0 {
-		return before[newline+1:]
+	if indent, ok := extraIndent(member.Name.BeforeExtra); ok {
+		return indent
 	}
 	return parent + "  "
+}
+
+// extraIndent returns the leading horizontal whitespace on the last line of
+// extra outside comments, and whether extra contains a newline outside
+// comments.
+func extraIndent(extra hujson.Extra) (string, bool) {
+	lastNewline := -1
+	line, block := false, false
+	for i := 0; i < len(extra); i++ {
+		ch := extra[i]
+		var next byte
+		if i+1 < len(extra) {
+			next = extra[i+1]
+		}
+		switch {
+		case line:
+			if ch == '\n' {
+				line = false
+				lastNewline = i
+			}
+		case block:
+			if ch == '*' && next == '/' {
+				block = false
+				i++
+			}
+		case ch == '/' && next == '/':
+			line = true
+			i++
+		case ch == '/' && next == '*':
+			block = true
+			i++
+		case ch == '\n':
+			lastNewline = i
+		}
+	}
+	if lastNewline < 0 {
+		return "", false
+	}
+	rest := extra[lastNewline+1:]
+	end := 0
+	for end < len(rest) && (rest[end] == ' ' || rest[end] == '\t') {
+		end++
+	}
+	return string(rest[:end]), true
+}
+
+func mergeRemovedComments(before, after hujson.Extra, indent string) ([]byte, bool) {
+	beforeComments, beforeLine := extractLeadingComments(before)
+	afterComments, afterLine := extractLeadingComments(after)
+	switch {
+	case len(beforeComments) == 0:
+		return afterComments, afterLine
+	case len(afterComments) == 0:
+		return beforeComments, beforeLine
+	default:
+		return prependCommentExtra(afterComments, beforeComments, beforeLine, indent), afterLine
+	}
+}
+
+func extractLeadingComments(extra hujson.Extra) ([]byte, bool) {
+	comments := scanJSONComments(extra)
+	if len(comments) == 0 {
+		return nil, false
+	}
+	last := comments[len(comments)-1]
+	return extra[:last.end], last.line
+}
+
+func prependCommentExtra(dest, comment []byte, endsWithLine bool, indent string) hujson.Extra {
+	out := make([]byte, 0, len(comment)+1+len(indent)+len(dest))
+	out = append(out, comment...)
+	if endsWithLine && !bytes.HasPrefix(dest, []byte{'\n'}) && !bytes.HasPrefix(dest, []byte("\r\n")) {
+		out = append(out, '\n')
+		out = append(out, indent...)
+	}
+	out = append(out, dest...)
+	return hujson.Extra(out)
 }
 
 // encodeAt encodes value as indented JSON whose continuation lines start at

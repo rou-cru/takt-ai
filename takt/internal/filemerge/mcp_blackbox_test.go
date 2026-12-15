@@ -186,3 +186,44 @@ func TestReadRegularFileRefusesAFIFOWithoutBlocking(t *testing.T) {
 		t.Fatal("ReadRegularFile() on a FIFO succeeded, want a refusal")
 	}
 }
+
+func TestRestoreMCPServerRestoresDriftedFieldsWhileKeepingUserKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	recorded := `{"mcp":{"servers":{"example":{"command":["old"],"type":"local","disabled":false}}}}`
+	seed := "{\n  // mine\n  \"mcp\": {\n    \"servers\": {\n      \"example\": {\n        \"command\": [\"drifted\"],\n        \"type\": \"remote\",\n        \"disabled\": true,\n        \"timeout\": 5000\n      }\n    }\n  }\n}\n"
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := filemerge.RestoreMCPServer(path, "example", []string{"example", "mcp"}, []byte(recorded))
+	if err != nil {
+		t.Fatalf("RestoreMCPServer() error = %v", err)
+	}
+	if !res.Changed {
+		t.Fatal("RestoreMCPServer() Changed = false, want true")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filemerge.SameJSONComments([]byte(seed), content) {
+		t.Fatalf("comment lost:\ngot: %s", content)
+	}
+	var config struct {
+		MCP struct {
+			Servers map[string]struct {
+				Command  []string `json:"command"`
+				Type     string   `json:"type"`
+				Disabled bool     `json:"disabled"`
+				Timeout  int      `json:"timeout"`
+			} `json:"servers"`
+		} `json:"mcp"`
+	}
+	standardized := strings.ReplaceAll(string(content), "  // mine\n", "")
+	if err := json.Unmarshal([]byte(standardized), &config); err != nil {
+		t.Fatalf("Unmarshal() error = %v\n%s", err, content)
+	}
+	got := config.MCP.Servers["example"]
+	if !slices.Equal(got.Command, []string{"example", "mcp"}) || got.Type != "local" || got.Disabled || got.Timeout != 5000 {
+		t.Fatalf("restored server = %+v, want command=[example mcp], type=local, disabled=false, timeout=5000", got)
+	}
+}

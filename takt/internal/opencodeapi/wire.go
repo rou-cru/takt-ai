@@ -41,8 +41,8 @@ type wireModel struct {
 		// Promotion is sent only while the server's model_promotions flag
 		// is on, which Takt's rendered config turns on.
 		Promotion *struct {
-			Factor float64 `json:"factor"`
-			Until  string  `json:"until"`
+			Factor *float64 `json:"factor"`
+			Until  string   `json:"until"`
 		} `json:"promotion"`
 	} `json:"experimental"`
 	Cost []struct {
@@ -104,14 +104,18 @@ func (w wireModel) toModel() (Model, error) {
 	}
 	if promotion := w.Experimental.Promotion; promotion != nil {
 		until, err := time.Parse(time.DateOnly, promotion.Until)
-		if err != nil || promotion.Factor < 0 || promotion.Factor > 1 {
+		if err != nil || promotion.Factor == nil || *promotion.Factor < 0 || *promotion.Factor > 1 {
+			var factor any
+			if promotion.Factor != nil {
+				factor = *promotion.Factor
+			}
 			return Model{}, fmt.Errorf("model %s/%s has an invalid promotion (factor=%v until=%q)",
-				w.ProviderID, w.ID, promotion.Factor, promotion.Until)
+				w.ProviderID, w.ID, factor, promotion.Until)
 		}
 		// A base model keeps its regular price in cost while the promotion
 		// runs; a mode or speed ("<modelID>-fast") already states today's
 		// price (basePromotion and modeCost in OpenCode's models-dev.ts).
-		model.Promotion = &Promotion{Until: until, Listed: w.ID == w.ModelID, InputShare: promotion.Factor}
+		model.Promotion = &Promotion{Until: until, Listed: w.ID == w.ModelID, InputShare: *promotion.Factor}
 	}
 	return model, nil
 }

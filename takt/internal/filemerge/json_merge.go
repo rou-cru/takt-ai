@@ -23,6 +23,8 @@ import (
 	"io"
 	"reflect"
 	"slices"
+
+	"github.com/tailscale/hujson"
 )
 
 // InvalidJSONError locates why input cannot be read as a JSON object. The
@@ -71,6 +73,28 @@ func ParseJSONObject(raw []byte) (map[string]any, error) {
 	if !isObject {
 		start := len(raw) - len(bytes.TrimLeft(normalized, " \t\r\n"))
 		return nil, invalidJSONAt(raw, int64(start), fmt.Sprintf("root is %s, not an object", jsonKind(root)))
+	}
+	huRoot, err := hujson.Parse(raw)
+	if err != nil {
+		return nil, invalidJSONAt(raw, 0, err.Error())
+	}
+	for value := range (&huRoot).All() {
+		huObject, isHUObject := value.Value.(*hujson.Object)
+		if !isHUObject {
+			continue
+		}
+		seen := make(map[string]struct{}, len(huObject.Members))
+		for _, member := range huObject.Members {
+			literal, isLiteral := member.Name.Value.(hujson.Literal)
+			if !isLiteral {
+				continue
+			}
+			name := literal.String()
+			if _, duplicate := seen[name]; duplicate {
+				return nil, invalidJSONAt(raw, int64(member.Name.StartOffset), fmt.Sprintf("duplicate object key %q", name))
+			}
+			seen[name] = struct{}{}
+		}
 	}
 	return object, nil
 }
@@ -129,6 +153,68 @@ func (s *jsonString) consume(ch byte) bool {
 		return false
 	}
 	return true
+}
+
+type jsonComment struct {
+	start int
+	end   int
+	line  bool
+}
+
+// SameJSONComments reports whether a and b carry the same comment tokens in
+// order outside JSON string literals.
+func SameJSONComments(a, b []byte) bool {
+	ca, cb := scanJSONComments(a), scanJSONComments(b)
+	if len(ca) != len(cb) {
+		return false
+	}
+	for i := range ca {
+		if !bytes.Equal(a[ca[i].start:ca[i].end], b[cb[i].start:cb[i].end]) {
+			return false
+		}
+	}
+	return true
+}
+
+func scanJSONComments(raw []byte) []jsonComment {
+	var comments []jsonComment
+	var str jsonString
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if str.consume(ch) {
+			continue
+		}
+		if i+1 >= len(raw) || ch != '/' {
+			continue
+		}
+		switch raw[i+1] {
+		case '/':
+			start := i
+			end := i + 2
+			for end < len(raw) && raw[end] != '\n' {
+				end++
+			}
+			i = end
+			for end > start+2 && raw[end-1] == '\r' {
+				end--
+			}
+			comments = append(comments, jsonComment{start: start, end: end, line: true})
+		case '*':
+			start := i
+			end := i + 2
+			for end+1 < len(raw) && (raw[end] != '*' || raw[end+1] != '/') {
+				end++
+			}
+			if end+1 < len(raw) {
+				end += 2
+			} else {
+				end = len(raw)
+			}
+			comments = append(comments, jsonComment{start: start, end: end})
+			i = end - 1
+		}
+	}
+	return comments
 }
 
 func stripJSONComments(raw []byte) []byte {

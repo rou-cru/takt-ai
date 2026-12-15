@@ -270,8 +270,27 @@ func TestModelsReadsPromotions(t *testing.T) {
 	}
 }
 
+func TestModelsAcceptsZeroPromotionFactor(t *testing.T) {
+	body := `{"location":{"directory":"/d"},"data":[{"id":"m","modelID":"m","providerID":"p","limit":{"context":1,"output":1},"experimental":{"promotion":{"factor":0,"until":"2027-03-01"}}}]}`
+	client, _ := stubClient(map[string]stubResponse{"GET /api/model": {stdout: body}})
+	models, err := client.Models(context.Background())
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	if len(models) != 1 || models[0].Promotion == nil || models[0].Promotion.InputShare != 0 ||
+		models[0].Promotion.Until != time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC) {
+		t.Fatalf("models = %+v", models)
+	}
+}
+
 func TestModelsRejectsAnInvalidPromotion(t *testing.T) {
-	for _, promotion := range []string{`{"factor":1.5,"until":"2027-03-01"}`, `{"factor":-0.1,"until":"2027-03-01"}`, `{"factor":0.5,"until":"March"}`} {
+	for _, promotion := range []string{
+		`{"until":"2027-03-01"}`,
+		`{"factor":null,"until":"2027-03-01"}`,
+		`{"factor":1.5,"until":"2027-03-01"}`,
+		`{"factor":-0.1,"until":"2027-03-01"}`,
+		`{"factor":0.5,"until":"March"}`,
+	} {
 		body := `{"location":{"directory":"/d"},"data":[{"id":"m","modelID":"m","providerID":"p","limit":{"context":1,"output":1},"experimental":{"promotion":` + promotion + `}}]}`
 		client, _ := stubClient(map[string]stubResponse{"GET /api/model": {stdout: body}})
 		if _, err := client.Models(context.Background()); !errors.Is(err, opencodeapi.ErrInvalidResponse) {

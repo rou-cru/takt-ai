@@ -33,6 +33,17 @@ import (
 // server lacking one is no valid entry; with nothing recorded, Takt adopts
 // the entry it always registered under name.
 func InjectMCPServer(path, name string, command []string, last []byte) (model.InjectionResult, error) {
+	return applyMCPServer(path, name, command, last, func(conflict FieldConflict) bool { return last == nil || conflict.Live == nil })
+}
+
+// RestoreMCPServer writes Takt's MCP server fields even where the user
+// changed them, restoring command, type, and disabled while preserving any
+// extra keys the user added to the entry.
+func RestoreMCPServer(path, name string, command []string, last []byte) (model.InjectionResult, error) {
+	return applyMCPServer(path, name, command, last, func(FieldConflict) bool { return true })
+}
+
+func applyMCPServer(path, name string, command []string, last []byte, taktWins TaktWins) (model.InjectionResult, error) {
 	fields, err := json.Marshal(map[string]any{model.MCPKeyOpenCode: map[string]any{model.MCPServersKeyOpenCode: map[string]any{name: map[string]any{
 		"command":  command,
 		"type":     "local",
@@ -45,7 +56,7 @@ func InjectMCPServer(path, name string, command []string, last []byte) (model.In
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return model.InjectionResult{}, fmt.Errorf("read opencode config %q: %w", path, err)
 	}
-	merged, _, err := ApplyFields(live, last, fields, func(conflict FieldConflict) bool { return last == nil || conflict.Live == nil })
+	merged, _, err := ApplyFields(live, last, fields, taktWins)
 	if err != nil {
 		return model.InjectionResult{}, fmt.Errorf("merge opencode %s mcp config: %w", name, err)
 	}

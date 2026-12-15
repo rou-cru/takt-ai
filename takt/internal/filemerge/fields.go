@@ -150,6 +150,9 @@ func (a *fieldApply) nested(live map[string]any, keys []string, lastValue, nextV
 		return false
 	}
 	if len(lastObject) == 0 && len(nextObject) == 0 {
+		if inLast && inNext && inLive && liveIsObject {
+			return true
+		}
 		return false
 	}
 	key := keys[len(keys)-1]
@@ -279,14 +282,12 @@ func project(source, shape map[string]any) map[string]any {
 		shapeEntries, shapeIsArray := shapeValue.([]any)
 		switch {
 		case sourceIsObject && shapeIsObject && len(shapeObject) > 0:
-			if nested := project(sourceObject, shapeObject); len(nested) > 0 {
+			if nested := project(sourceObject, shapeObject); len(nested) > 0 || len(sourceObject) == 0 {
 				out[key] = nested
 			}
 		case arrayUnionKeys[key] && sourceIsArray && shapeIsArray:
 			entries := slices.DeleteFunc(slices.Clone(sourceEntries), func(entry any) bool { return !containsArrayEntry(shapeEntries, entry) })
-			if len(entries) > 0 {
-				out[key] = entries
-			}
+			out[key] = entries
 		default:
 			out[key] = sourceValue
 		}
