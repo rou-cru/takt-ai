@@ -391,8 +391,19 @@ func releaseConfigFields(root, destination string, entry OwnershipEntry) (releas
 		priorFields = prior
 	}
 	released := live
-	if len(entry.Applied) == 0 && entry.Path == model.OpenCodeConfigRelativePath {
+	for _, writer := range slices.Sorted(maps.Keys(entry.Applied)) {
+		if writer == DeployWriter {
+			continue
+		}
+		if released, err = filemerge.ReleaseEntry(released, entry.Applied[writer], priorFields, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, writer); err != nil {
+			return releasedConfig{}, fmt.Errorf("release the %s server from %q: %w", writer, entry.Path, err)
+		}
+	}
+	if entry.Path == model.OpenCodeConfigRelativePath {
 		for _, server := range legacyMCPServers() {
+			if _, recorded := entry.Applied[server]; recorded {
+				continue
+			}
 			shape, marshalErr := json.Marshal(map[string]any{model.MCPKeyOpenCode: map[string]any{model.MCPServersKeyOpenCode: map[string]any{server: map[string]any{}}}})
 			if marshalErr != nil {
 				return releasedConfig{}, marshalErr
@@ -403,15 +414,6 @@ func releaseConfigFields(root, destination string, entry OwnershipEntry) (releas
 			}
 			if released, err = filemerge.ReleaseEntry(released, projected, priorFields, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, server); err != nil {
 				return releasedConfig{}, fmt.Errorf("release the %s server from %q: %w", server, entry.Path, err)
-			}
-		}
-	} else {
-		for _, writer := range slices.Sorted(maps.Keys(entry.Applied)) {
-			if writer == DeployWriter {
-				continue
-			}
-			if released, err = filemerge.ReleaseEntry(released, entry.Applied[writer], priorFields, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, writer); err != nil {
-				return releasedConfig{}, fmt.Errorf("release the %s server from %q: %w", writer, entry.Path, err)
 			}
 		}
 	}

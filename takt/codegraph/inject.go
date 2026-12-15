@@ -28,5 +28,16 @@ const ServerKey = "codegraph"
 // binary, so the MCP entry does not depend on the agent's PATH; last holds
 // the fields Takt recorded for the entry, nil when none.
 func Inject(homeDir, command string, last []byte) (model.InjectionResult, error) {
-	return filemerge.InjectMCPServer(model.OpenCodeConfigPath(homeDir), ServerKey, []string{command, "serve", "--mcp"}, last)
+	return filemerge.InjectMCPServer(model.OpenCodeConfigPath(homeDir), ServerKey, mcpCommand(command), last)
+}
+
+// Restore writes Takt's codegraph MCP server fields even where the user changed
+// them, preserving any extra keys the user added to the entry; last holds the
+// fields Takt recorded for the entry, nil when none.
+func Restore(homeDir, command string, last []byte) (model.InjectionResult, error) {
+	return filemerge.RestoreMCPServer(model.OpenCodeConfigPath(homeDir), ServerKey, mcpCommand(command), last)
+}
+
+func mcpCommand(command string) []string {
+	return []string{command, "serve", "--mcp"}
 }

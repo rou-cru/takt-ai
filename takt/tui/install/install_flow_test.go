@@ -145,3 +145,42 @@ func contains(items []string, want string) bool {
 	}
 	return false
 }
+
+func TestInRootSymlinkSkillAllowsKeepAndBlocksRestore(t *testing.T) {
+	conflictPath := nonJSONManagedPath(t)
+	root := t.TempDir()
+	target := filepath.Join(root, "real-skill.md")
+	if err := os.WriteFile(target, []byte("custom skill\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, filepath.FromSlash(conflictPath))
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+
+	m := install.New(root)
+	if m.Step() != install.StepConflicts {
+		t.Fatalf("Step() = %v, want StepConflicts for symlinked path %q", m.Step(), conflictPath)
+	}
+
+	// Selecting "restore Takt's version" (Down + Enter) blocks advancing and shows the symlink error.
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	next, _ = next.(install.Model).Update(enterKey)
+	blocked := next.(install.Model)
+	if blocked.Step() != install.StepConflicts {
+		t.Fatalf("Step() = %v, want StepConflicts when restoring symlinked path", blocked.Step())
+	}
+	if view := viewText(blocked); !testutil.Shows(view, "contains a symlink") {
+		t.Fatalf("conflicts view missing symlink block message:\n%s", view)
+	}
+
+	// Switching back to Keep (Up + Enter) unblocks advancing to StepReview.
+	next, _ = blocked.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	next, _ = next.(install.Model).Update(enterKey)
+	if next.(install.Model).Step() != install.StepReview {
+		t.Fatalf("Step() = %v, want StepReview when keeping symlinked path", next.(install.Model).Step())
+	}
+}

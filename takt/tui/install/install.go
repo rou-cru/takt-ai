@@ -340,11 +340,17 @@ func (m Model) keptConflicts() []setup.ConflictEntry {
 	return slices.DeleteFunc(slices.Clone(m.plan.Conflicts), func(c setup.ConflictEntry) bool { return slices.Contains(m.restorePaths, c.Path) })
 }
 
-// blocked returns the first kept file that cannot work with the operation,
-// which is never applied as valid.
+// blocked returns the first conflict whose current choice cannot proceed: a
+// kept file that cannot work with the operation, or a file selected for
+// replacement that cannot be replaced.
 func (m Model) blocked() (setup.ConflictEntry, bool) {
 	for _, conflict := range m.keptConflicts() {
 		if conflict.Impact == setup.ImpactIncompatible {
+			return conflict, true
+		}
+	}
+	for _, conflict := range m.plan.Conflicts {
+		if conflict.ReplaceErr != "" && slices.Contains(m.restorePaths, conflict.Path) {
 			return conflict, true
 		}
 	}
@@ -648,9 +654,13 @@ func (m Model) conflictsBody() string {
 		b.WriteString("\n")
 		section(&b, ui.TextNotAffectedTitle, unrelated)
 	}
-	// A kept file that cannot work holds the flow here; say why.
+	// A conflict whose current choice cannot proceed holds the flow here; say why.
 	if conflict, blocked := m.blocked(); blocked {
-		b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf(ui.TextKeepCannotWorkFmt, conflict.Path, conflict.Alternative)))
+		if conflict.ReplaceErr != "" && slices.Contains(m.restorePaths, conflict.Path) {
+			b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf("%s: %s", conflict.Path, conflict.ReplaceErr)))
+		} else {
+			b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf(ui.TextKeepCannotWorkFmt, conflict.Path, conflict.Alternative)))
+		}
 	}
 	return b.String()
 }

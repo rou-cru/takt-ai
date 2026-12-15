@@ -1109,19 +1109,21 @@ func TestLegacyUnrecordedOpenCodeConfigReleasesInjectedServersSafely(t *testing.
 		}
 	})
 
-	t.Run("recorded Applied config never deletes unrecorded server by name", func(t *testing.T) {
+	t.Run("pre-existing user server under legacy name is restored from backup", func(t *testing.T) {
 		root := t.TempDir()
-		installConfig(t, root, configV1)
-		cfgPath := filepath.Join(root, filepath.FromSlash(cfgRel))
-		if _, err := filemerge.InjectMCPServer(cfgPath, memory.ServerKey, []string{"user-owned"}, nil); err != nil {
-			t.Fatal(err)
-		}
+		installPreExisting(t, root, `{"mcp":{"servers":{"`+memory.ServerKey+`":{"type":"local","command":["user-owned"]}}}}`)
+		addForeignServer(t, root)
+		forgetFields(t, root, cfgRel)
 		if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
 			t.Fatal(err)
 		}
 		servers := readConfig(t, root)["mcp"].(map[string]any)["servers"].(map[string]any)
-		if servers[memory.ServerKey] == nil {
-			t.Fatal("unrecorded takt_memory in Applied-tracked config was deleted by name")
+		got, _ := servers[memory.ServerKey].(map[string]any)
+		if got == nil || !reflect.DeepEqual(got["command"], []any{"user-owned"}) {
+			t.Fatalf("takt_memory = %v, want pre-existing user server restored", servers[memory.ServerKey])
+		}
+		if servers["mine"] == nil {
+			t.Fatalf("servers = %v, want user's foreign server kept", servers)
 		}
 	})
 }
