@@ -118,8 +118,12 @@ func buildOpenCodePlan(options OpenCodePlanOptions, overrides map[string]model.M
 	if err != nil {
 		return TargetPlan{}, err
 	}
+	autonomous, err := opencode.RenderAutonomousConfig(specs)
+	if err != nil {
+		return TargetPlan{}, err
+	}
 
-	artifacts := make([]Artifact, 0, len(pack.Files)+len(componentArtifacts)+2)
+	artifacts := make([]Artifact, 0, len(pack.Files)+len(componentArtifacts)+3)
 	generatedPaths := make([]string, 0, len(pack.Files)+len(componentArtifacts))
 	for _, f := range pack.Files {
 		if !catalogFileActive(f.Path, pack, components) {
@@ -132,7 +136,7 @@ func buildOpenCodePlan(options OpenCodePlanOptions, overrides map[string]model.M
 		artifacts = append(artifacts, Artifact{Path: opencode.DeployPath(f.Path), Content: content})
 	}
 	artifacts = append(artifacts, componentArtifacts...)
-	artifacts = append(artifacts, Artifact{Path: cliConfig.Path, Content: cliConfig.Content})
+	artifacts = append(artifacts, Artifact{Path: cliConfig.Path, Content: cliConfig.Content}, Artifact{Path: autonomous.Path, Content: autonomous.Content})
 	for _, artifact := range artifacts {
 		generatedPaths = append(generatedPaths, artifact.Path)
 	}

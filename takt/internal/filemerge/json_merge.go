@@ -20,34 +20,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
+
+	"github.com/tailscale/hujson"
 )
-
-// MergeJSONObjects deep-merges overlayJSON into baseJSON, overlay keys winning.
-// Empty input reads as an empty object and JSONC comments and trailing commas
-// are accepted. Anything that is not a JSON object is rejected with an
-// *InvalidJSONError, never coerced to empty, so unreadable user content can
-// never pass for content safe to replace.
-func MergeJSONObjects(baseJSON, overlayJSON []byte) ([]byte, error) {
-	base, err := ParseJSONObject(baseJSON)
-	if err != nil {
-		return nil, fmt.Errorf("read base json: %w", err)
-	}
-
-	overlay, err := ParseJSONObject(overlayJSON)
-	if err != nil {
-		return nil, fmt.Errorf("unmarshal overlay json: %w", err)
-	}
-
-	merged := mergeObjects(base, overlay)
-	encoded, err := json.MarshalIndent(merged, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal merged json: %w", err)
-	}
-
-	return append(encoded, '\n'), nil
-}
 
 // InvalidJSONError locates why input cannot be read as a JSON object. The
 // position refers to the original input bytes, comments included, and the
@@ -66,8 +44,8 @@ func (e *InvalidJSONError) Error() string {
 	return fmt.Sprintf("invalid JSON at line %d, column %d: %s", e.Line, e.Column, e.Reason)
 }
 
-// ParseJSONObject reads raw as a JSON object under MergeJSONObjects' rules,
-// returning an *InvalidJSONError when it is not one; unreadable input is
+// ParseJSONObject reads raw as a JSON object: empty input reads as an empty
+// object and JSONC comments and trailing commas are accepted. It returns an *InvalidJSONError when it is not one; unreadable input is
 // refused rather than read as empty, so no caller mistakes broken content for
 // replaceable content.
 func ParseJSONObject(raw []byte) (map[string]any, error) {
@@ -76,18 +54,47 @@ func ParseJSONObject(raw []byte) (map[string]any, error) {
 	if len(bytes.TrimSpace(normalized)) == 0 {
 		return map[string]any{}, nil
 	}
+	// Numbers stay json.Number, so a value Takt never writes is re-encoded
+	// exactly as the user wrote it, beyond float64 precision included.
+	decoder := json.NewDecoder(bytes.NewReader(normalized))
+	decoder.UseNumber()
 	var root any
-	if err := json.Unmarshal(normalized, &root); err != nil {
+	if err := decoder.Decode(&root); err != nil {
 		var syntax *json.SyntaxError
 		if errors.As(err, &syntax) {
 			return nil, invalidJSONAt(raw, syntax.Offset-1, syntax.Error())
 		}
-		return nil, invalidJSONAt(raw, 0, err.Error())
+		return nil, invalidJSONAt(raw, decoder.InputOffset(), err.Error())
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, invalidJSONAt(raw, decoder.InputOffset(), "data after the top-level value")
 	}
 	object, isObject := root.(map[string]any)
 	if !isObject {
 		start := len(raw) - len(bytes.TrimLeft(normalized, " \t\r\n"))
 		return nil, invalidJSONAt(raw, int64(start), fmt.Sprintf("root is %s, not an object", jsonKind(root)))
+	}
+	huRoot, err := hujson.Parse(raw)
+	if err != nil {
+		return nil, invalidJSONAt(raw, 0, err.Error())
+	}
+	for value := range (&huRoot).All() {
+		huObject, isHUObject := value.Value.(*hujson.Object)
+		if !isHUObject {
+			continue
+		}
+		seen := make(map[string]struct{}, len(huObject.Members))
+		for _, member := range huObject.Members {
+			literal, isLiteral := member.Name.Value.(hujson.Literal)
+			if !isLiteral {
+				continue
+			}
+			name := literal.String()
+			if _, duplicate := seen[name]; duplicate {
+				return nil, invalidJSONAt(raw, int64(member.Name.StartOffset), fmt.Sprintf("duplicate object key %q", name))
+			}
+			seen[name] = struct{}{}
+		}
 	}
 	return object, nil
 }
@@ -146,6 +153,68 @@ func (s *jsonString) consume(ch byte) bool {
 		return false
 	}
 	return true
+}
+
+type jsonComment struct {
+	start int
+	end   int
+	line  bool
+}
+
+// SameJSONComments reports whether a and b carry the same comment tokens in
+// order outside JSON string literals.
+func SameJSONComments(a, b []byte) bool {
+	ca, cb := scanJSONComments(a), scanJSONComments(b)
+	if len(ca) != len(cb) {
+		return false
+	}
+	for i := range ca {
+		if !bytes.Equal(a[ca[i].start:ca[i].end], b[cb[i].start:cb[i].end]) {
+			return false
+		}
+	}
+	return true
+}
+
+func scanJSONComments(raw []byte) []jsonComment {
+	var comments []jsonComment
+	var str jsonString
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if str.consume(ch) {
+			continue
+		}
+		if i+1 >= len(raw) || ch != '/' {
+			continue
+		}
+		switch raw[i+1] {
+		case '/':
+			start := i
+			end := i + 2
+			for end < len(raw) && raw[end] != '\n' {
+				end++
+			}
+			i = end
+			for end > start+2 && raw[end-1] == '\r' {
+				end--
+			}
+			comments = append(comments, jsonComment{start: start, end: end, line: true})
+		case '*':
+			start := i
+			end := i + 2
+			for end+1 < len(raw) && (raw[end] != '*' || raw[end+1] != '/') {
+				end++
+			}
+			if end+1 < len(raw) {
+				end += 2
+			} else {
+				end = len(raw)
+			}
+			comments = append(comments, jsonComment{start: start, end: end})
+			i = end - 1
+		}
+	}
+	return comments
 }
 
 func stripJSONComments(raw []byte) []byte {
@@ -224,24 +293,6 @@ func closesContainer(rest []byte) bool {
 	return false
 }
 
-// ReplaceSentinel marks an overlay value for atomic replacement instead of
-// deep merge: the sentinel's value is used verbatim.
-const ReplaceSentinel = "__replace__"
-
-// asSentinel recognizes the replace marker, which swaps a whole value instead
-// of deep-merging it, so an update can discard an obsolete shape rather than
-// accumulate both.
-func asSentinel(v any) (any, bool) {
-	m, isMap := v.(map[string]any)
-	if !isMap {
-		return nil, false
-	}
-	if replacement, hasSentinel := m[ReplaceSentinel]; hasSentinel && len(m) == 1 {
-		return replacement, true
-	}
-	return nil, false
-}
-
 // arrayUnionKeys names the config keys whose arrays are user-extensible
 // registries rather than Takt-owned settings. The overlay adds to these instead
 // of replacing them, or a user's own plugins, skills and instructions would be
@@ -304,9 +355,6 @@ func mergeObjects(base, overlay map[string]any) map[string]any {
 }
 
 func mergeValue(baseValue, overlayValue any, union bool) any {
-	if replacement, ok := asSentinel(overlayValue); ok {
-		return replacement
-	}
 	baseMap, baseIsMap := baseValue.(map[string]any)
 	overlayMap, overlayIsMap := overlayValue.(map[string]any)
 	if overlayIsMap && !baseIsMap {

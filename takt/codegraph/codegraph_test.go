@@ -2,9 +2,11 @@ package codegraph_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -110,7 +112,7 @@ func isolate(t *testing.T) string {
 }
 
 func TestResolveAcceptsOnlyCompatibleVersions(t *testing.T) {
-	for version, want := range map[string]bool{"1.6.1": false, "1.6.2": false, "1.6.4": false, "1.6.5": true, "2.0.0": true, "1.3.1": false, "1.5.9": false, "1.0.0": false, "0.9.9": false, "dev": false, "1.6.0-beta": false, "": false} {
+	for version, want := range map[string]bool{"1.6.1": false, "1.6.2": false, "1.6.4": false, "1.6.6": false, "1.6.7": true, "2.0.0": true, "1.3.1": false, "1.5.9": false, "1.0.0": false, "0.9.9": false, "dev": false, "1.6.0-beta": false, "": false} {
 		t.Run(version, func(t *testing.T) {
 			bin := isolate(t)
 			script(t, filepath.Join(bin, "codegraph"), `echo "`+version+`"`)
@@ -173,7 +175,7 @@ func TestInjectOpenCodeKeepsUserKeysAndReplacesPlainEntry(t *testing.T) {
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := codegraph.Inject(home, "/abs/codegraph"); err != nil {
+	if _, err := codegraph.Inject(home, "/abs/codegraph", nil); err != nil {
 		t.Fatal(err)
 	}
 	got := read(t, path)
@@ -182,5 +184,64 @@ func TestInjectOpenCodeKeepsUserKeysAndReplacesPlainEntry(t *testing.T) {
 	}
 	if !strings.Contains(got, `"servers"`) {
 		t.Fatalf("codegraph must land under mcp.servers: %s", got)
+	}
+}
+
+func TestRestoreOpenCodeRestoresDriftedFieldsWhileKeepingUserKeys(t *testing.T) {
+	home := t.TempDir()
+	path := model.OpenCodeConfigPath(home)
+	initial, err := codegraph.Inject(home, "/abs/codegraph", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(read(t, path)), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg["theme"] = "x"
+	servers := cfg[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)
+	entry := servers[codegraph.ServerKey].(map[string]any)
+	entry["disabled"] = true
+	entry["command"] = []any{"/user/codegraph"}
+	entry["type"] = "remote"
+	entry["timeout"] = 5000
+	drifted, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, drifted, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	restored, err := codegraph.Restore(home, "/abs/codegraph", initial.Fields)
+	if err != nil {
+		t.Fatalf("Restore() error = %v", err)
+	}
+	if !restored.Changed {
+		t.Fatal("Restore() Changed = false, want true")
+	}
+
+	var after map[string]any
+	if err := json.Unmarshal([]byte(read(t, path)), &after); err != nil {
+		t.Fatal(err)
+	}
+	if after["theme"] != "x" {
+		t.Fatalf("theme = %v, want x", after["theme"])
+	}
+	gotEntry := after[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)[codegraph.ServerKey].(map[string]any)
+	if gotEntry["disabled"] != false || gotEntry["type"] != "local" || !reflect.DeepEqual(gotEntry["command"], []any{"/abs/codegraph", "serve", "--mcp"}) {
+		t.Fatalf("restored codegraph entry = %v, want disabled=false, type=local, command=[/abs/codegraph serve --mcp]", gotEntry)
+	}
+	if gotEntry["timeout"] != float64(5000) {
+		t.Fatalf("user-added key timeout = %v, want 5000", gotEntry["timeout"])
+	}
+
+	again, err := codegraph.Restore(home, "/abs/codegraph", restored.Fields)
+	if err != nil {
+		t.Fatalf("second Restore() error = %v", err)
+	}
+	if again.Changed {
+		t.Fatal("second Restore() Changed = true, want false")
 	}
 }

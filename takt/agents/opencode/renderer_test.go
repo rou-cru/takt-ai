@@ -14,6 +14,29 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
+// pluginConfirmationPrefix is the consent action prefix both rendered plugins
+// assert, which must agree.
+func pluginConfirmationPrefix(t *testing.T) string {
+	t.Helper()
+	declared := regexp.MustCompile(`const CONFIRMATION_PREFIX = ("[^"]+")`)
+	var prefixes []string
+	for _, artifact := range []opencode.Artifact{opencode.TaktMemoryPluginArtifact("takt-ai"), opencode.TaktVFSPluginArtifact("takt-ai", true)} {
+		match := declared.FindSubmatch(artifact.Content)
+		if match == nil {
+			t.Fatalf("%s declares no rendered confirmation prefix", artifact.Path)
+		}
+		var prefix string
+		if err := json.Unmarshal(match[1], &prefix); err != nil {
+			t.Fatal(err)
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	if prefixes[0] != prefixes[1] || prefixes[0] == "" {
+		t.Fatalf("confirmation prefixes = %q, want one shared prefix", prefixes)
+	}
+	return prefixes[0]
+}
+
 func vfsCaps(capabilities ...model.VFSCapability) []model.VFSCapability {
 	return append([]model.VFSCapability{}, capabilities...)
 }
@@ -71,11 +94,39 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := decodeConfig(t, artifact.Content)
+	confirmation := pluginConfirmationPrefix(t)
+	autonomous, err := opencode.RenderAutonomousConfig(specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	granted := decodeConfig(t, autonomous.Content)
+	if len(granted.Agents) != len(specs) {
+		t.Errorf("autonomous layer covers %d agents, want the %d Takt agents", len(granted.Agents), len(specs))
+	}
 	for _, spec := range specs {
 		t.Run(spec.ID, func(t *testing.T) {
 			rules := config.Agents[spec.ID].Permissions
+			// Loaded after opencode.json, the autonomous layer's rule is the
+			// last match for every consent.
+			if want := []rule{{Action: confirmation + "*", Resource: "*", Effect: "allow"}}; !slices.Equal(granted.Agents[spec.ID].Permissions, want) {
+				t.Errorf("autonomous rules = %+v, want %+v", granted.Agents[spec.ID].Permissions, want)
+			}
 			if spec.Role != model.RoleOrchestrator && effectOf(rules, "subagent", "*") != "deny" {
 				t.Error("specialist may delegate")
+			}
+			// OpenCode's native interrupt stops sibling sessions without asking;
+			// only the orchestrator keeps it.
+			interrupt := "deny"
+			if spec.Role == model.RoleOrchestrator {
+				interrupt = ""
+			}
+			if got := effectOf(rules, "interrupt", "*"); got != interrupt {
+				t.Errorf("interrupt = %q, want %q", got, interrupt)
+			}
+			// Every consent a plugin asks for reaches the user, whatever the
+			// agent's broader rules allow.
+			if want := (rule{Action: confirmation + "*", Resource: "*", Effect: "ask"}); rules[len(rules)-1] != want {
+				t.Errorf("last rule = %+v, want %+v", rules[len(rules)-1], want)
 			}
 			for _, tool := range []string{"dispatch_switch"} {
 				want := "deny"

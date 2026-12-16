@@ -46,7 +46,10 @@ type v2Config struct {
 		Disabled    bool   `json:"disabled"`
 		Permissions []rule `json:"permissions"`
 	} `json:"agents"`
-	Permissions []rule `json:"permissions"`
+	Permissions  []rule `json:"permissions"`
+	Experimental struct {
+		ModelPromotions bool `json:"model_promotions"`
+	} `json:"experimental"`
 }
 
 func decodeConfig(t *testing.T, content []byte) v2Config {
@@ -88,6 +91,11 @@ func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := decodeConfig(t, artifact.Content)
+	// Without the flag the API hides running promotions and Takt's model
+	// picker would show a regular price above the one charged.
+	if !config.Experimental.ModelPromotions {
+		t.Error("experimental.model_promotions not enabled")
+	}
 	if config.DefaultAgent != shared.OrchestratorID {
 		t.Errorf("default_agent = %q, want %q", config.DefaultAgent, shared.OrchestratorID)
 	}

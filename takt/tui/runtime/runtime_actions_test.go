@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
+	"github.com/rou-cru/takt-ai/takt/codegraph"
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -236,15 +239,15 @@ func TestCommandReportsProgressToTheObserverAndVerifiesInstalls(t *testing.T) {
 
 func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
 	root, adapter := installedAdapterRoot(t)
-	const edited, removed = ".config/opencode/opencode.json", ".config/opencode/takt/README.md"
-	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(edited)), []byte("{}"), 0o644); err != nil {
+	const edited, removed = ".config/opencode/takt/README.md", ".config/opencode/opencode.json"
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(edited)), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(root, filepath.FromSlash(removed))); err != nil {
 		t.Fatal(err)
 	}
 
-	plan, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
+	plan, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root})
 	if err != nil {
 		t.Fatalf("PreviewPlan() error = %v", err)
 	}
@@ -253,6 +256,15 @@ func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
 	}
 	if !slices.Contains(plan.Add, removed) || slices.Contains(plan.Modify, removed) {
 		t.Errorf("Add = %v Modify = %v, want %s classified as added", plan.Add, plan.Modify, removed)
+	}
+
+	// A sync keeps the user's edit, so its preview changes nothing there.
+	plan, err = adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
+	if err != nil {
+		t.Fatalf("PreviewPlan() error = %v", err)
+	}
+	if slices.Contains(plan.Modify, edited) || !slices.Contains(plan.Add, removed) {
+		t.Errorf("sync Modify = %v Add = %v, want %s kept and %s added", plan.Modify, plan.Add, edited, removed)
 	}
 }
 
@@ -270,5 +282,104 @@ func TestPreviewPlanReportsAnUninspectablePlannedPath(t *testing.T) {
 	_, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
 	if err == nil || !strings.Contains(err.Error(), "inspect") || !strings.Contains(err.Error(), blocked) {
 		t.Errorf("PreviewPlan() error = %v, want an inspect error naming %s", err, blocked)
+	}
+}
+
+func TestCorrectDriftRestoresMCPServersWithAndWithoutAgentDrift(t *testing.T) {
+	resolvedCodegraph, err := exec.LookPath("codegraph")
+	if err != nil {
+		t.Fatalf("LookPath(codegraph) error = %v", err)
+	}
+	wantCodegraphCmd := []any{resolvedCodegraph, "serve", "--mcp"}
+
+	for _, withAgentDrift := range []bool{false, true} {
+		name := "mcp_only_drift"
+		if withAgentDrift {
+			name = "agent_and_mcp_drift"
+		}
+		t.Run(name, func(t *testing.T) {
+			root, adapter := installedAdapterRoot(t)
+			config := filepath.Join(root, filepath.FromSlash(driftedConfig))
+			raw, err := os.ReadFile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var document map[string]any
+			if err := json.Unmarshal(raw, &document); err != nil {
+				t.Fatal(err)
+			}
+			origDefaultAgent := document["default_agent"]
+			if withAgentDrift {
+				document["default_agent"] = "drifted-agent"
+			}
+			servers := document[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)
+			for _, key := range []string{memory.ServerKey, codegraph.ServerKey} {
+				entry := servers[key].(map[string]any)
+				entry["disabled"] = true
+				entry["timeout"] = 5
+			}
+			servers[codegraph.ServerKey].(map[string]any)["command"] = []any{"custom-codegraph"}
+			servers["mine"] = map[string]any{"type": "local", "command": []any{"mine"}}
+
+			edited, err := json.Marshal(document)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(config, edited, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := adapter.Execute(runtime.ActionRequest{
+				Action:             runtime.ActionCorrectDrift,
+				RootDir:            root,
+				SelectedDriftPaths: []string{model.OpenCodeConfigRelativePath},
+			})
+			if err != nil {
+				t.Fatalf("Execute(ActionCorrectDrift) error = %v", err)
+			}
+			if result.Outcome != lifecycle.OutcomeCompleted {
+				t.Fatalf("Outcome = %v, want %v", result.Outcome, lifecycle.OutcomeCompleted)
+			}
+			if !slices.Contains(result.Changed, model.OpenCodeConfigRelativePath) {
+				t.Fatalf("Changed = %v, want it to include %s", result.Changed, model.OpenCodeConfigRelativePath)
+			}
+			if slices.Contains(result.Unchanged, model.OpenCodeConfigRelativePath) {
+				t.Fatalf("Unchanged = %v, must not include %s once MCP restore changed it", result.Unchanged, model.OpenCodeConfigRelativePath)
+			}
+			occurrences := 0
+			for _, changed := range result.Changed {
+				if changed == model.OpenCodeConfigRelativePath {
+					occurrences++
+				}
+			}
+			if occurrences != 1 {
+				t.Fatalf("Changed = %v, want %s once", result.Changed, model.OpenCodeConfigRelativePath)
+			}
+
+			afterRaw, err := os.ReadFile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var after map[string]any
+			if err := json.Unmarshal(afterRaw, &after); err != nil {
+				t.Fatal(err)
+			}
+			if after["default_agent"] != origDefaultAgent {
+				t.Errorf("default_agent = %v, want %v", after["default_agent"], origDefaultAgent)
+			}
+			afterServers := after[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)
+			memServer := afterServers[memory.ServerKey].(map[string]any)
+			if memServer["disabled"] != false || memServer["timeout"] != float64(5) {
+				t.Errorf("takt_memory = %v, want disabled=false and timeout=5", memServer)
+			}
+			cgServer := afterServers[codegraph.ServerKey].(map[string]any)
+			if cgServer["disabled"] != false || !reflect.DeepEqual(cgServer["command"], wantCodegraphCmd) || cgServer["timeout"] != float64(5) {
+				t.Errorf("codegraph = %v, want disabled=false, command=%v, timeout=5", cgServer, wantCodegraphCmd)
+			}
+			mineServer, ok := afterServers["mine"].(map[string]any)
+			if !ok || !reflect.DeepEqual(mineServer["command"], []any{"mine"}) {
+				t.Errorf("user server mine = %v, want preserved", afterServers["mine"])
+			}
+		})
 	}
 }

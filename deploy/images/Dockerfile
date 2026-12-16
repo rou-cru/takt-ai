@@ -13,7 +13,7 @@
 # copied into later stages, so it must match the target architecture.
 # Release CI builds each architecture on a native runner.
 
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 FROM golang:${GO_VERSION}-trixie AS builder
 # Keep GO_VERSION in sync with the `go` directive in go.mod (CI builds with
 # go-version-file: go.mod). Dev tool pins live in development/quality/go.mod.
@@ -34,8 +34,8 @@ FROM ubuntu:26.04 AS toolchain
 # quality/docs tools), Python (uv + ruff + pytest + pdoc), Node (pnpm +
 # vitest + eslint + prettier + typedoc). No OpenCode and no final user or
 # entrypoint here — those are stage-specific, added by `workspace`/`dev`.
-ARG PYTHON_VERSION=3.14.10
-ARG NODE_VERSION=26.13.1
+ARG PYTHON_VERSION=3.14.11
+ARG NODE_VERSION=26.15.0
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     COLORTERM=truecolor \
@@ -44,7 +44,7 @@ ENV LANG=C.UTF-8 \
     UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python \
     PATH="/usr/local/go/bin:${PATH}"
 # Pinned by digest so image builds are reproducible; bump deliberately.
-COPY --from=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /uvx /bin/
 COPY --from=builder /usr/local/go /usr/local/go
 COPY --from=builder /out/tools/ /usr/local/bin/
 RUN set -eux; \
@@ -80,7 +80,7 @@ RUN set -eux; \
     ln -sf "${py}" /usr/local/bin/python; \
     # ruff covers lint+format; pytest+pytest-cov covers UT+coverage;
     # pdoc generates docs from docstrings.
-    uv tool install --python "${py}" ruff==0.17.6 --no-build; \
+    uv tool install --python "${py}" ruff==0.17.7 --no-build; \
     uv tool install --python "${py}" pytest==9.2.0 --with pytest-cov==7.1.0 --no-build; \
     uv tool install --python "${py}" pdoc==16.0.0 --no-build; \
     # npm owns the globals so no PNPM_HOME perms to manage; pnpm stays for
@@ -88,7 +88,7 @@ RUN set -eux; \
     # first: the copy bundled with Node lags behind its own dependency fixes.
     npm install -g --no-fund --no-audit --ignore-scripts npm@12.2.3; \
     npm install -g --no-fund --no-audit --ignore-scripts \
-      pnpm@12.23.0 vitest@5.1.2 @vitest/coverage-v8@5.1.2 eslint@10.16.0 prettier@3.10.1 typedoc@0.28.20; \
+      pnpm@12.29.0 vitest@5.1.2 @vitest/coverage-v8@5.1.2 eslint@10.17.0 prettier@3.10.2 typedoc@0.28.20; \
     rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache; \
     ln -s "$(command -v fdfind)" /usr/local/bin/fd; \
     python --version; \

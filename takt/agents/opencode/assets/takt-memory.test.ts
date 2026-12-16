@@ -1,9 +1,11 @@
-import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Error as ToolError } from "@opencode/plugin/promise/tool"
 
+// CONFIRM is the unrendered prefix of every consent the plugin asserts.
+const CONFIRM = "__TAKT_CONFIRMATION_PREFIX__"
 // The plugin is rendered the way the deployment renders it (test-render.ts), so the hook runs against a
 // fake /admin on a real Unix socket of this test's own.
 const WORKSPACE = "/workspace"
@@ -54,15 +56,8 @@ async function startMemory(options: Options = {}) {
   const spawns: string[][] = []
   const cwds: Array<string | undefined> = []
   let admin = options.running === false ? undefined : fakeAdmin(options.entries ?? [])
-  const created: Array<{ id: string; action: string; resources: string[]; metadata: Record<string, unknown> }> = []
+  const created: Array<{ action: string; resources: string[]; metadata: Record<string, unknown> }> = []
   const effects = [...(options.effects ?? [])]
-  mock.module("@opencode/client/service", () => ({ Service: { discover: async () => ({ url: "http://service.invalid" }), headers: () => ({}) } }))
-  mock.module("@opencode/client", () => ({
-    OpenCode: { make: () => ({ permission: { create: async (request: { id: string; action: string; resources: string[]; metadata: Record<string, unknown> }) => {
-      created.push(request)
-      return { effect: effects.shift() ?? "allow", id: request.id }
-    } } }) },
-  }))
   runtime.Bun.spawn = ((argv: string[], spawnOptions: { cwd?: string }) => {
     spawns.push(argv)
     cwds.push(spawnOptions.cwd)
@@ -76,7 +71,10 @@ async function startMemory(options: Options = {}) {
     location: { directory: WORKSPACE },
     session: { async get({ sessionID }: { sessionID: string }) { return { id: sessionID, ...options.sessions?.[sessionID] } } },
     tool: { async hook(name: string, callback: typeof hook) { hookNames.push(name); if (name === "execute.after") after = callback as never; else hook = callback; return { dispose() {} } } },
-    event: { subscribe() { return { [Symbol.asyncIterator]() { return { next: () => new Promise<never>(() => {}) } } } } },
+    permission: { async assert(request: { action: string; resources: string[]; metadata: Record<string, unknown> }) {
+      created.push(request)
+      if (effects.shift() === "deny") throw new Error(`Permission denied: ${request.action}`)
+    } },
   } as never)
   return {
     spawns, cwds, created, hookNames, hook: (event: HookEvent) => hook(event),
@@ -164,7 +162,7 @@ describe("global tier", () => {
     const memory = await startMemory()
     try {
       await memory.run("record", globalRecord)
-      expect(memory.created).toMatchObject([{ action: "memory_global", resources: ["prefers tabs"], metadata: { title: "prefers tabs", content: "always tabs" } }])
+      expect(memory.created).toMatchObject([{ action: `${CONFIRM}memory_global`, resources: ["prefers tabs"], metadata: { title: "prefers tabs", content: "always tabs" } }])
       expect(memory.calls()).toEqual([{ tool: "bind", args: expect.objectContaining({ grants: [globalRecord] }) }])
     } finally { memory.stop() }
   })
@@ -174,23 +172,15 @@ describe("global tier", () => {
     try {
       await memory.run("record", record({ user_order: true }))
       await memory.run("record", { ...globalRecord, user_order: true })
-      expect(memory.created.map(c => c.action)).toEqual(["memory_user_order", "memory_global", "memory_user_order"])
+      expect(memory.created.map(c => c.action)).toEqual(["memory_user_order", "memory_global", "memory_user_order"].map(action => `${CONFIRM}${action}`))
       expect(memory.created[0].metadata).toMatchObject({ question: "Did you order recording this?" })
-    } finally { memory.stop() }
-  })
-
-  test("the confirmation carries the permission service's own identifier prefix", async () => {
-    const memory = await startMemory()
-    try {
-      await memory.run("record", globalRecord)
-      expect(memory.created[0].id).toMatch(/^per_/)
     } finally { memory.stop() }
   })
 
   test("a denial throws and nothing is bound", async () => {
     const memory = await startMemory({ effects: ["deny"] })
     try {
-      await expect(memory.run("record", globalRecord)).rejects.toThrow("The user declined: memory_global")
+      await expect(memory.run("record", globalRecord)).rejects.toThrow(`Permission denied: ${CONFIRM}memory_global`)
       expect(memory.calls()).toEqual([])
     } finally { memory.stop() }
   })

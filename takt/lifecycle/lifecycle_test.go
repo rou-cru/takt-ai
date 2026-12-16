@@ -595,6 +595,36 @@ func TestUninstallResumesAMemoryRetirementThatDidNotFinish(t *testing.T) {
 	}
 }
 
+func TestUninstallRetryKeepsAServerTheUserPutBack(t *testing.T) {
+	root, dir := installedWithMemory(t, 1)
+	blocker := filepath.Join(root, setup.RetainedDirName)
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retain := lifecycle.Runtime{RetainMemory: true}
+	if _, err := retain.Run(context.Background(), "uninstall", root, setuputil.TestPlanRequest()); err != nil {
+		t.Fatalf("first Run(uninstall) error = %v", err)
+	}
+	setAsideDirs(t, dir)
+	configPath := model.OpenCodeConfigPath(root)
+	mine := `{"mcp":{"servers":{"` + memory.ServerKey + `":{"type":"local","command":["my-memory"]}}}}`
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := retain.Run(context.Background(), "uninstall", root, setuputil.TestPlanRequest()); err != nil {
+		t.Fatalf("second Run(uninstall) error = %v", err)
+	}
+	if got, _ := os.ReadFile(configPath); string(got) != mine {
+		t.Fatalf("opencode.json = %s, want the user's own memory server kept", got)
+	}
+}
+
 // TestUninstallLosesNoAcknowledgedWrite writes through the service while uninstall runs: every write
 // the service acknowledged is in the backup, and once the owner is stopped the writer is refused.
 func TestUninstallLosesNoAcknowledgedWrite(t *testing.T) {

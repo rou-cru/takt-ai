@@ -9,15 +9,6 @@ entries:
     vars: [reason]
     text: "The Takt memory service is unavailable ({{reason}}). Record nothing more: holding the chat, tell the user; in a delegation, end your turn stating this failure. Use Takt memory again only once it is reported running."
 
-  - id: refusal.memory.user_declined
-    surface: refusal_guidance
-    owner: plugin/takt-memory
-    audience: [all]
-    correlates_with:
-      - skills/takt-memory-contract/SKILL.md
-    vars: [action]
-    text: "The user declined: {{action}}. Record this entry only if the user later asks for it."
-
   - id: refusal.memory.non_crew_agent
     surface: refusal_guidance
     owner: plugin/takt-memory

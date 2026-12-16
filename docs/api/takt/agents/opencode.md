@@ -15,6 +15,7 @@ Package opencode renders native OpenCode configuration from catalog references.
 - [Variables](<#variables>)
 - [func AgentMode\(role model.RoleClass\) string](<#AgentMode>)
 - [func ArchifyClause\(role model.RoleClass\) string](<#ArchifyClause>)
+- [func AutonomousConfigPath\(\) string](<#AutonomousConfigPath>)
 - [func AvailableModels\(ctx context.Context\) \(\[\]opencodeapi.Model, error\)](<#AvailableModels>)
 - [func CLIConfigPath\(\) string](<#CLIConfigPath>)
 - [func ComposePrompt\(def catalog.AgentDefinition, instanceID string, components ...model.ComponentID\) string](<#ComposePrompt>)
@@ -30,6 +31,7 @@ Package opencode renders native OpenCode configuration from catalog references.
 - [type AgentSpec](<#AgentSpec>)
 - [type Artifact](<#Artifact>)
   - [func OpenCodePluginPackageArtifact\(\) Artifact](<#OpenCodePluginPackageArtifact>)
+  - [func RenderAutonomousConfig\(specs \[\]AgentSpec\) \(Artifact, error\)](<#RenderAutonomousConfig>)
   - [func RenderCLIConfig\(\) \(Artifact, error\)](<#RenderCLIConfig>)
   - [func RenderConfig\(request ConfigRequest\) \(Artifact, error\)](<#RenderConfig>)
   - [func TaktDagPluginArtifact\(taktAIBinary string\) Artifact](<#TaktDagPluginArtifact>)
@@ -40,7 +42,7 @@ Package opencode renders native OpenCode configuration from catalog references.
 
 ## Variables
 
-<a name="OpenCodePluginSDKVersion"></a>OpenCodePluginSDKVersion pins plugin SDK packages to the deployed OpenCode runtime. Keep client and plugin on the same release.
+<a name="OpenCodePluginSDKVersion"></a>OpenCodePluginSDKVersion pins the plugin SDK to the deployed OpenCode runtime.
 
 ```go
 var OpenCodePluginSDKVersion = pluginDevDependency("@opencode/plugin")
@@ -63,6 +65,15 @@ func ArchifyClause(role model.RoleClass) string
 ```
 
 ArchifyClause names the Archify launcher and the bridge skill. Roles granted the upstream archify skill also learn when to author with it, and carry the upstream rules line that limits explainer pages to requests.
+
+<a name="AutonomousConfigPath"></a>
+## func AutonomousConfigPath
+
+```go
+func AutonomousConfigPath() string
+```
+
+AutonomousConfigPath returns the path of the config layer that grants the crew's consents, relative to the install root.
 
 <a name="AvailableModels"></a>
 ## func AvailableModels
@@ -213,7 +224,16 @@ type Artifact = shared.Artifact
 func OpenCodePluginPackageArtifact() Artifact
 ```
 
-OpenCodePluginPackageArtifact returns the shared plugin directory's package manifest. OpenCode resolves bare imports from this root, so SDK dependencies must be declared here.
+OpenCodePluginPackageArtifact returns the shared plugin directory's package manifest. OpenCode installs nothing for a local plugin and provides @opencode/plugin itself, so the plugins import no other package at runtime.
+
+<a name="RenderAutonomousConfig"></a>
+### func RenderAutonomousConfig
+
+```go
+func RenderAutonomousConfig(specs []AgentSpec) (Artifact, error)
+```
+
+RenderAutonomousConfig returns a config layer that grants every consent the Takt agents in specs would ask the user for. OpenCode appends a later layer's agent rules after opencode.json's, so loading it, for instance as OPENCODE\_CONFIG, runs the crew without asking and leaves opencode.json as it is.
 
 <a name="RenderCLIConfig"></a>
 ### func RenderCLIConfig

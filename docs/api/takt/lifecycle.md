@@ -15,6 +15,8 @@ Package lifecycle dispatches the install, sync and uninstall orchestration share
 - [func InjectMemory\(rootDir string\) error](<#InjectMemory>)
 - [func InstallCodegraph\(ctx context.Context, rootDir string\) error](<#InstallCodegraph>)
 - [func PreviewLifecycle\(action string, rootDir string, request setup.PlanRequest\) \(any, error\)](<#PreviewLifecycle>)
+- [func RestoreCodegraph\(ctx context.Context, rootDir string\) \(bool, error\)](<#RestoreCodegraph>)
+- [func RestoreMemory\(rootDir string\) \(bool, error\)](<#RestoreMemory>)
 - [func SetAsideMemoryDirs\(dir string\) \(\[\]string, error\)](<#SetAsideMemoryDirs>)
 - [type InstallPreview](<#InstallPreview>)
 - [type LifecycleResult](<#LifecycleResult>)
@@ -69,6 +71,24 @@ func PreviewLifecycle(action string, rootDir string, request setup.PlanRequest) 
 ```
 
 PreviewLifecycle computes what one lifecycle action would do without changing the environment.
+
+<a name="RestoreCodegraph"></a>
+## func RestoreCodegraph
+
+```go
+func RestoreCodegraph(ctx context.Context, rootDir string) (bool, error)
+```
+
+RestoreCodegraph acquires the pinned CodeGraph tool and restores Takt's codegraph MCP server fields in OpenCode even where the user changed them, keeping user\-added keys, and reports whether opencode.json changed.
+
+<a name="RestoreMemory"></a>
+## func RestoreMemory
+
+```go
+func RestoreMemory(rootDir string) (bool, error)
+```
+
+RestoreMemory restores Takt's memory MCP server fields in OpenCode under memory.ServerKey even where the user changed them, keeping user\-added keys, and reports whether opencode.json changed.
 
 <a name="SetAsideMemoryDirs"></a>
 ## func SetAsideMemoryDirs

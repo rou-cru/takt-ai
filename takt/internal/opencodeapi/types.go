@@ -37,8 +37,11 @@ type Model struct {
 	// Name is the human label OpenCode shows ("GPT-6 Luna Fast").
 	Name string
 	// Cost lists the price tiers per million tokens; empty when the API
-	// reports no pricing for the model.
+	// reports no pricing for the model. Promotion says whether a running
+	// promotion is already in it.
 	Cost []CostTier
+	// Promotion is the price promotion running today; nil when none runs.
+	Promotion *Promotion
 	// ContextLimit and OutputLimit are the token limits; InputLimit is zero
 	// when the API gives no separate input cap.
 	ContextLimit, InputLimit, OutputLimit int
@@ -48,6 +51,21 @@ type Model struct {
 	Variants []string
 	// Released is the model's release date; zero when the API omits it.
 	Released time.Time
+}
+
+// Promotion is a temporary price. OpenCode states only the share of the
+// input price it charges, rounded to two decimals; a promotion may price
+// output and cache differently, so no other price is derived from it.
+type Promotion struct {
+	// Until is the first UTC day back at the regular price.
+	Until time.Time
+	// Listed reports that Cost keeps the regular price, of whose first tier's
+	// input price InputShare is charged until Until. Otherwise Cost already
+	// states today's promotional price.
+	Listed bool
+	// InputShare is the charged share of the regular input price: 0.5 is
+	// half price, 0 is free.
+	InputShare float64
 }
 
 // CostTier is one price tier in dollars per million tokens. AboveContext is

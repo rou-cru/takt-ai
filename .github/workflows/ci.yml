@@ -26,10 +26,10 @@ jobs:
           cache: true
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.23.0
+          version: 12.29.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.0'
           cache: pnpm
           cache-dependency-path: takt/agents/opencode/assets/pnpm-lock.yaml
       - name: Go format
@@ -111,10 +111,10 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.23.0
+          version: 12.29.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.0'
           cache: pnpm
           cache-dependency-path: |
             takt/agents/opencode/assets/pnpm-lock.yaml
@@ -291,6 +291,7 @@ jobs:
             --set server.env[0].name=LEAK --set server.env[0].valueFrom.secretKeyRef.name=s --set server.env[0].valueFrom.secretKeyRef.key=k
           expect_fail 'runtime.envFrom references a Secret' \
             --set runtime.envFrom[0].secretRef.name=s
+          expect_fail 'approvals' --set approvals=never
           expect_fail 'gateway.config.ui is not supported' \
             --set gateway.config.ui.enabled=true
           expect_fail 'gateway.config.config.adminAddr must be "off"' \
@@ -473,6 +474,8 @@ jobs:
           helm template takt-ai charts/takt-ai --namespace takt-workspace > "$RUNNER_TEMP/default-assert.yaml"
           grep -Fq "image: \"docker.io/roucru/takt-ai:${app_version}\"" "$RUNNER_TEMP/default-assert.yaml" \
             || { echo "::error::default image does not resolve to docker.io/roucru/takt-ai:${app_version}" >&2; exit 1; }
+          grep -A1 -Fx '            - name: TAKT_APPROVALS' "$RUNNER_TEMP/default-assert.yaml" | grep -Fqx '              value: "autonomous"' \
+            || { echo "::error::the default workspace does not run autonomous" >&2; exit 1; }
           if grep -RhE '^[[:space:]]*image:' "$RUNNER_TEMP/rendered" "$RUNNER_TEMP/default-assert.yaml" | grep -Fq '0.0.0-dev'; then
             echo "::error::an image reference uses the 0.0.0-dev placeholder" >&2
             exit 1

@@ -94,7 +94,6 @@ func TestRenderedNormalFlowRepairsUseRealCLI(t *testing.T) {
 	write("takt-vfs.ts", opencode.TaktVFSPluginArtifact(bin, true).Content)
 	write("node_modules/@opencode/plugin/package.json", []byte(`{"type":"module","exports":"./index.js"}`))
 	write("node_modules/@opencode/plugin/index.js", []byte(`export const Plugin={define:d=>d}`))
-	writeOpenCodeClient(write)
 	data, err := os.ReadFile("testdata/flow-recovery.mjs")
 	if err != nil {
 		t.Fatal(err)

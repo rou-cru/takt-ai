@@ -20,12 +20,24 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-// name is the MCP server key injection writes, so codegraph is addressed by
-// one name across configuration and checks.
-const name = "codegraph"
+// ServerKey is the MCP server key injection writes, so codegraph is addressed
+// by one name across configuration and checks.
+const ServerKey = "codegraph"
 
 // Inject registers codegraph as a local stdio server at the resolved absolute
-// binary, so the MCP entry does not depend on the agent's PATH.
-func Inject(homeDir, command string) (model.InjectionResult, error) {
-	return filemerge.InjectMCPServer(model.OpenCodeConfigPath(homeDir), name, []string{command, "serve", "--mcp"})
+// binary, so the MCP entry does not depend on the agent's PATH; last holds
+// the fields Takt recorded for the entry, nil when none.
+func Inject(homeDir, command string, last []byte) (model.InjectionResult, error) {
+	return filemerge.InjectMCPServer(model.OpenCodeConfigPath(homeDir), ServerKey, mcpCommand(command), last)
+}
+
+// Restore writes Takt's codegraph MCP server fields even where the user changed
+// them, preserving any extra keys the user added to the entry; last holds the
+// fields Takt recorded for the entry, nil when none.
+func Restore(homeDir, command string, last []byte) (model.InjectionResult, error) {
+	return filemerge.RestoreMCPServer(model.OpenCodeConfigPath(homeDir), ServerKey, mcpCommand(command), last)
+}
+
+func mcpCommand(command string) []string {
+	return []string{command, "serve", "--mcp"}
 }

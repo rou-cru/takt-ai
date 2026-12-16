@@ -14,10 +14,10 @@ import (
 	"github.com/rou-cru/takt-ai/takt/internal/semver"
 )
 
-// MinimumVersion is the oldest OpenCode release Takt supports: v2.0.4 is the
-// first to send `_meta["ai.opencode/sessionID"]` on MCP tool calls, which the
-// memory crew identity relies on.
-const MinimumVersion = "2.0.4"
+// MinimumVersion is the oldest OpenCode release Takt supports: v2.0.29 is the
+// first whose plugin context has permission.assert and agent.transform, which
+// the plugins ask the user's consent through.
+const MinimumVersion = "2.0.29"
 
 // Info returns the exact version of the server the CLI resolves; it is the
 // cheapest call, so it doubles as the availability probe of the handshake.

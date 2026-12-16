@@ -193,8 +193,8 @@ func resultAgentIDs() []string {
 }
 
 // OpenCodePluginPackageArtifact returns the shared plugin directory's package
-// manifest. OpenCode resolves bare imports from this root, so SDK dependencies
-// must be declared here.
+// manifest. OpenCode installs nothing for a local plugin and provides
+// @opencode/plugin itself, so the plugins import no other package at runtime.
 func OpenCodePluginPackageArtifact() Artifact {
 	manifest := struct {
 		Private      bool              `json:"private"`
@@ -204,7 +204,6 @@ func OpenCodePluginPackageArtifact() Artifact {
 		Private: true,
 		Type:    "module",
 		Dependencies: map[string]string{
-			"@opencode/client": pluginDevDependency("@opencode/client"),
 			"@opencode/plugin": pluginDevDependency("@opencode/plugin"),
 		},
 	}
@@ -237,15 +236,17 @@ func pluginDevDependency(name string) string {
 	return version
 }
 
-// OpenCodePluginSDKVersion pins plugin SDK packages to the deployed OpenCode
-// runtime. Keep client and plugin on the same release.
+// OpenCodePluginSDKVersion pins the plugin SDK to the deployed OpenCode
+// runtime.
 var OpenCodePluginSDKVersion = pluginDevDependency("@opencode/plugin")
 
 func taktPluginArtifact(source, file, taktAIBinary string) Artifact {
 	quoted, _ := json.Marshal(taktAIBinary) // a string always marshals
 	orchestrator, _ := json.Marshal(shared.OrchestratorID)
+	prefix, _ := json.Marshal(confirmationPrefix)
 	content := strings.Replace(source, `"__TAKT_AI_BINARY__"`, string(quoted), 1)
 	content = strings.Replace(content, `"__TAKT_ORCHESTRATOR_ID__"`, string(orchestrator), 1)
+	content = strings.Replace(content, `"__TAKT_CONFIRMATION_PREFIX__"`, string(prefix), 1)
 	return Artifact{
 		Path:    ConfigDir() + "/plugins/" + file,
 		Content: []byte(content),

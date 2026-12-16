@@ -23,14 +23,14 @@ import (
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 )
 
-// TestMergeJSONFileKeepsOwnerOnlyMode checks that merging into a config the
-// user made owner-only, which may hold MCP credentials, keeps it owner-only.
-func TestMergeJSONFileKeepsOwnerOnlyMode(t *testing.T) {
+// TestInjectMCPServerKeepsOwnerOnlyMode checks that injecting into a config
+// the user made owner-only, which may hold MCP credentials, keeps it owner-only.
+func TestInjectMCPServerKeepsOwnerOnlyMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "opencode.json")
 	if err := os.WriteFile(path, []byte(`{"mcp":{"x":{"environment":{"TOKEN":"s"}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := filemerge.MergeJSONFile(path, []byte(`{"theme":"dark"}`)); err != nil {
+	if _, err := filemerge.InjectMCPServer(path, "example", []string{"example"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)

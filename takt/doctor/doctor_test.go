@@ -283,7 +283,7 @@ func openCodeAt(version string) []byte {
 }
 
 func TestRunOpenCodeVersion(t *testing.T) {
-	older := []string{"1.9.0", "2.0.3"}
+	older := []string{"1.9.0", "2.0.28"}
 	for _, version := range older {
 		t.Run("below the minimum fails: "+version, func(t *testing.T) {
 			h := newHost(t)

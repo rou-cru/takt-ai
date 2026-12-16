@@ -10,6 +10,7 @@ package opencode_test
 import (
 	"encoding/json"
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -168,13 +169,10 @@ func TestOpenCodePluginPackageArtifact(t *testing.T) {
 	if !manifest.Private || manifest.Type != "module" {
 		t.Errorf("manifest metadata = private:%v type:%q", manifest.Private, manifest.Type)
 	}
-	for _, name := range []string{"@opencode/plugin", "@opencode/client"} {
-		if got := manifest.Dependencies[name]; got != opencode.OpenCodePluginSDKVersion {
-			t.Errorf("dependency %s = %q, want %q", name, got, opencode.OpenCodePluginSDKVersion)
-		}
-	}
-	if len(manifest.Dependencies) != 2 {
-		t.Errorf("dependencies = %v; want only the OpenCode plugin SDK", manifest.Dependencies)
+	// OpenCode installs nothing for a local plugin, so the plugins import
+	// only the SDK the runtime provides.
+	if want := map[string]string{"@opencode/plugin": opencode.OpenCodePluginSDKVersion}; !maps.Equal(manifest.Dependencies, want) {
+		t.Errorf("dependencies = %v; want %v", manifest.Dependencies, want)
 	}
 }
 

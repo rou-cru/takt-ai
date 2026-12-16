@@ -30,7 +30,7 @@ import (
 
 // CodegraphVersion pins the oldest release Takt accepts and installs, so
 // resolution and installation cannot drift apart.
-const CodegraphVersion = "1.6.5"
+const CodegraphVersion = "1.6.7"
 
 const (
 	// codegraphDirectoryMode keeps the installed tool directory traversable by its owner.

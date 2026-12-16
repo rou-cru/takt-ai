@@ -8,18 +8,18 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@opencode/client": "2.4.5",
-    "@opencode/plugin": "2.4.5",
-    "@opencode/theme": "2.4.5",
+    "@opencode/client": "2.5.1",
+    "@opencode/plugin": "2.5.1",
+    "@opencode/theme": "2.5.1",
     "@opentui/core": "0.9.13",
     "@opentui/solid": "0.9.13",
     "@types/bun": "1.4.5",
     "takt-typescript-compiler": "npm:typescript@7.0.2",
-    "effect": "4.2.0",
-    "eslint": "10.16.0",
+    "effect": "4.2.1",
+    "eslint": "10.17.0",
     "solid-js": "1.9.20",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "typescript-eslint": "8.74.0"
+    "typescript-eslint": "8.75.0"
   },
-  "packageManager": "pnpm@12.23.0"
+  "packageManager": "pnpm@12.29.0"
 }

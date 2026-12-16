@@ -92,6 +92,10 @@ The `helm` commands are not bound to a directory; run them from anywhere. The `k
 
 Uninstall deletes the PVC unless `persistence.retain=true`; the backing volume then follows the StorageClass reclaim policy (`Delete` or `Retain`), so verify it before hosting user data. The workspace image and its Kubernetes prerequisites are documented in [deploy/workspace/](../../deploy/workspace/README.md).
 
+## Approvals
+
+`approvals` sets how the crew takes the consents its plugins ask for, such as a global memory write or a consolidation over a failed verification. `autonomous`, the default, grants them up front: the workspace loads the config layer Takt renders at `~/.config/opencode/takt/autonomous.json` as `OPENCODE_CONFIG`, so the crew runs without asking. `guided` asks the user for each one in OpenCode's permission prompt. Either way an approval the user saves in OpenCode still applies.
+
 ## Repository checkout
 
 When `workspace.repository.url` is omitted, the clone init container is omitted and OpenCode starts against the PVC. At startup, the image registers that directory as a project and creates one visible `Workspace` session if no unarchived session exists there; Pod restarts reuse the existing session. To clone a repository, configure URL and optional branch, tag, or commit revision:
@@ -132,7 +136,7 @@ server:
     key: password
 ```
 
-Alternatively omit chart ExternalSecret generation and reference a pre-existing Secret. Repository clone authentication and server password references are independent. Rendered Helm resources contain references and remote SecretStore keys, never remote secret payloads. OpenCode v2 always requires Basic Auth with the fixed user `opencode`. `server.passwordSecret` supplies the password as `OPENCODE_PASSWORD`; without it, the entrypoint generates one and stores it (`0600`) at `/home/takt/.local/state/takt-ai/server-password` without printing it to container logs. Either way the server and every web-terminal PTY inherit it, so `opencode --server http://localhost:4096` works from the web terminal without extra input. The HTTPRoute itself does not require a password Secret.
+With `externalSecret.enabled=true` and no `server.passwordSecret.name`, the Deployment reads the password from the ExternalSecret target under `server.passwordSecret.key`, so that Secret must hold the key; the chart generates no password in this case. Alternatively omit chart ExternalSecret generation and reference a pre-existing Secret. Repository clone authentication and server password references are independent. Rendered Helm resources contain references and remote SecretStore keys, never remote secret payloads. OpenCode v2 always requires Basic Auth with the fixed user `opencode`. `server.passwordSecret` supplies the password as `OPENCODE_PASSWORD`; without it, the entrypoint generates one and stores it (`0600`) at `/home/takt/.local/state/takt-ai/server-password` without printing it to container logs. Either way the server and every web-terminal PTY inherit it, so `opencode --server http://localhost:$TAKT_OPENCODE_PORT` works from the web terminal without extra input (`port`, 4096 by default). A paired device stays signed in until that password changes: to revoke paired devices, rotate the referenced Secret, or delete `server-password` when the password is generated, then restart the Pod. When an ExternalSecret manages the Secret, rotate the upstream value and wait for the Secret to update before the restart, since a refresh would bring the old password back. The HTTPRoute itself does not require a password Secret.
 
 ### Credentials the crew uses
 

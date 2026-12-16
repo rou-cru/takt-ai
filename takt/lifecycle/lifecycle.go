@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -535,7 +536,7 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 		}
 	}
 	result, err := setup.UninstallContext(ctx, rootDir, uninstallTargets()...)
-	removed := LifecycleResult{Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied, Outcome: OutcomeCompleted}
+	removed := LifecycleResult{Changed: result.Released, Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied, Outcome: OutcomeCompleted}
 	switch archifyRelease {
 	case archifyRemoved:
 		removed.Removed = append(removed.Removed, model.ArchifySkillRelDir)
@@ -545,16 +546,13 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 	if Cancelled(ctx, err) {
 		// Targets stay recorded as installed: part of them remains. A removed
 		// Archify tree counts as applied work.
-		removed.Outcome = CancelledOutcome(len(removed.Removed) + len(removed.Restored))
+		removed.Outcome = CancelledOutcome(len(removed.Changed) + len(removed.Removed) + len(removed.Restored))
 		return removed, nil
 	}
 	if err != nil {
 		return removed, err
 	}
-	if err := removeMemoryServer(rootDir); err != nil {
-		return removed, err
-	}
-	if err := removeCodegraph(rootDir); err != nil {
+	if err := removeCodegraphTree(rootDir); err != nil {
 		return removed, err
 	}
 	if !runtime.removeMemory(ctx, rootDir, &removed) {
@@ -596,29 +594,55 @@ var memoryCrewArgs = []string{"memory", "mcp", "--crew"}
 // InjectMemory registers the crew's memory MCP server in OpenCode under memory.ServerKey. Its command
 // is this takt-ai executable.
 func InjectMemory(rootDir string) error {
+	_, err := injectMemoryWith(rootDir, filemerge.InjectMCPServer)
+	return err
+}
+
+// RestoreMemory restores Takt's memory MCP server fields in OpenCode under
+// memory.ServerKey even where the user changed them, keeping user-added keys,
+// and reports whether opencode.json changed.
+func RestoreMemory(rootDir string) (bool, error) {
+	return injectMemoryWith(rootDir, filemerge.RestoreMCPServer)
+}
+
+func injectMemoryWith(rootDir string, apply func(string, string, []string, []byte) (model.InjectionResult, error)) (bool, error) {
 	binary, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("resolve takt-ai executable: %w", err)
+		return false, fmt.Errorf("resolve takt-ai executable: %w", err)
 	}
-	injected, err := filemerge.InjectMCPServer(model.OpenCodeConfigPath(rootDir), memory.ServerKey, append([]string{binary}, memoryCrewArgs...))
+	last, err := serverFields(rootDir, memory.ServerKey)
 	if err != nil {
-		return fmt.Errorf("inject %s: %w", memory.ServerKey, err)
+		return false, err
 	}
-	return refreshManagedOwnership(rootDir, injected.Files)
+	injected, err := apply(model.OpenCodeConfigPath(rootDir), memory.ServerKey, append([]string{binary}, memoryCrewArgs...), last)
+	if err != nil {
+		return false, fmt.Errorf("inject %s: %w", memory.ServerKey, err)
+	}
+	if err := refreshManagedOwnership(rootDir, memory.ServerKey, injected); err != nil {
+		return false, err
+	}
+	return injected.Changed, nil
 }
 
 // injectServer runs one MCP server's injection plus its ownership bookkeeping.
 func injectServer(name, rootDir, command string,
-	inject func(string, string) (model.InjectionResult, error),
-	register func(string, string) error) error {
-	injected, err := inject(rootDir, command)
+	inject func(string, string, []byte) (model.InjectionResult, error),
+	register func(string, string) error) (bool, error) {
+	last, err := serverFields(rootDir, name)
 	if err != nil {
-		return fmt.Errorf("inject %s: %w", name, err)
+		return false, err
 	}
-	if err := refreshManagedOwnership(rootDir, injected.Files); err != nil {
-		return err
+	injected, err := inject(rootDir, command, last)
+	if err != nil {
+		return false, fmt.Errorf("inject %s: %w", name, err)
 	}
-	return register(rootDir, command)
+	if err := refreshManagedOwnership(rootDir, name, injected); err != nil {
+		return false, err
+	}
+	if err := register(rootDir, command); err != nil {
+		return false, err
+	}
+	return injected.Changed, nil
 }
 
 // registerManagedCodegraph records the Takt-acquired codegraph install in the
@@ -676,11 +700,13 @@ func registerOwnedFile(rootDir, file string, mode os.FileMode) error {
 }
 
 // refreshManagedOwnership keeps the ownership manifest's SHA-256 baseline in
-// step with the post-injection bytes. Servers inject after the deploy records
-// ownership, so without this refresh a later uninstall would see the modified
-// managed file as user-edited content and preserve it instead of removing it.
+// step with the post-injection bytes and records the fields the injection
+// wrote under writer. Servers inject after the deploy records ownership, so
+// without this refresh a later uninstall would see the modified managed file
+// as user-edited content, and would leave the injected fields behind.
 // Files without a manifest entry (server-only files) are not Takt-owned and are skipped.
-func refreshManagedOwnership(rootDir string, files []string) error {
+func refreshManagedOwnership(rootDir, writer string, injected model.InjectionResult) error {
+	files := injected.Files
 	manifest, err := setup.LoadOwnershipManifest(rootDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -704,6 +730,10 @@ func refreshManagedOwnership(rootDir string, files []string) error {
 		}
 		digest := sha256.Sum256(current)
 		entry.SHA256 = hex.EncodeToString(digest[:])
+		if len(injected.Fields) > 0 && len(entry.Applied) > 0 {
+			entry.Applied = maps.Clone(entry.Applied)
+			entry.Applied[writer] = injected.Fields
+		}
 		manifest.Entries[relative] = entry
 		changed = true
 	}
@@ -713,11 +743,30 @@ func refreshManagedOwnership(rootDir string, files []string) error {
 	return manifest.Save(rootDir)
 }
 
-// removeMemoryServer unregisters the crew's memory MCP server, so new OpenCode starts spawn no adapter.
-func removeMemoryServer(rootDir string) error {
-	return removeServer(memory.ServerKey, rootDir, func(root string) (model.InjectionResult, error) {
-		return filemerge.RemoveMCPServer(model.OpenCodeConfigPath(root), memory.ServerKey)
-	})
+// serverFields returns the fields the ownership manifest records for the
+// server name in the OpenCode config, nil when it records none.
+func serverFields(rootDir, name string) ([]byte, error) {
+	_, entry, _, err := configEntry(rootDir)
+	return entry.Applied[name], err
+}
+
+// configEntry reads the ownership manifest's entry for the OpenCode config,
+// root-relative at config, and whether the manifest manages that config.
+func configEntry(rootDir string) (string, setup.OwnershipEntry, bool, error) {
+	config, err := filepath.Rel(rootDir, model.OpenCodeConfigPath(rootDir))
+	if err != nil {
+		return "", setup.OwnershipEntry{}, false, err
+	}
+	config = filepath.ToSlash(config)
+	manifest, err := setup.LoadOwnershipManifest(rootDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return config, setup.OwnershipEntry{}, false, nil
+	}
+	if err != nil {
+		return "", setup.OwnershipEntry{}, false, fmt.Errorf("load ownership manifest: %w", err)
+	}
+	entry, managed := manifest.Entries[config]
+	return config, entry, managed, nil
 }
 
 // removeMemory deletes the memory and its model. A failure of either is reported as incomplete work,
@@ -870,27 +919,27 @@ func backupMemory(ctx context.Context, rootDir, setAside string, now time.Time, 
 	return nil
 }
 
-// removeServer strips one MCP server's footprint.
-func removeServer(name, rootDir string, remove func(string) (model.InjectionResult, error)) error {
-	if _, err := remove(rootDir); err != nil {
-		return fmt.Errorf("remove %s: %w", name, err)
-	}
-	return nil
-}
-
 // InjectCodegraph wires the codegraph MCP server into OpenCode, using
 // codegraphCommand (from codegraph.Acquire) verbatim.
 func InjectCodegraph(rootDir, codegraphCommand string) error {
-	return injectServer("codegraph", rootDir, codegraphCommand, codegraph.Inject, registerManagedCodegraph)
+	_, err := injectServer(codegraph.ServerKey, rootDir, codegraphCommand, codegraph.Inject, registerManagedCodegraph)
+	return err
 }
 
-// removeCodegraph strips the codegraph MCP entry from the uninstalled harness
-// and, once the manifest-driven uninstall dropped the managed install's marker
-// file, clears the rest of that tree.
-func removeCodegraph(rootDir string) error {
-	if err := removeServer("codegraph", rootDir, codegraph.Remove); err != nil {
-		return err
+// RestoreCodegraph acquires the pinned CodeGraph tool and restores Takt's
+// codegraph MCP server fields in OpenCode even where the user changed them,
+// keeping user-added keys, and reports whether opencode.json changed.
+func RestoreCodegraph(ctx context.Context, rootDir string) (bool, error) {
+	command, err := acquireCodegraph(ctx, rootDir)
+	if err != nil {
+		return false, err
 	}
+	return injectServer(codegraph.ServerKey, rootDir, command, codegraph.Restore, registerManagedCodegraph)
+}
+
+// removeCodegraphTree clears the managed CodeGraph install once the
+// manifest-driven uninstall dropped its marker file.
+func removeCodegraphTree(rootDir string) error {
 	marker := filepath.Join(rootDir, filepath.FromSlash(codegraph.ManagedMarkerKey()))
 	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
 		return nil

@@ -174,22 +174,6 @@ func loadRestorePlan(root string, entry OwnershipEntry) (restorePlan, error) {
 	}, nil
 }
 
-// restoreEntry restores a single entry's backed-up content to its managed
-// path for uninstall; a destination that is no longer safe to overwrite is an error.
-func restoreEntry(root string, entry OwnershipEntry) error {
-	plan, err := classifyRestoreEntry(root, entry)
-	if err != nil {
-		return err
-	}
-	switch plan.disposition {
-	case restoreConflicted:
-		return fmt.Errorf("restore %q: %s", plan.path, plan.reason)
-	case restoreEligible:
-		return applyRestorePlan(plan)
-	}
-	return nil
-}
-
 // classifyRestoreEntry reads one entry's backup and destination and decides
 // its disposition before any write. Nothing is mutated here.
 func classifyRestoreEntry(root string, entry OwnershipEntry) (restorePlan, error) {
@@ -214,6 +198,18 @@ func classifyRestoreEntry(root string, entry OwnershipEntry) (restorePlan, error
 		plan.disposition, plan.reason = restoreConflicted, ConflictDestinationType
 	case current != nil && plan.currentHash == plan.replacementHash:
 		plan.disposition = restoreNoop
+	case len(entry.Applied) > 0 && isJSONObject(current):
+		// A config Takt owns by field: its digest also covers what the user
+		// kept there, so the backup comes back only when nothing but Takt's
+		// own fields would go.
+		released, err := releaseConfigFields(root, plan.destination, entry)
+		if err != nil {
+			return restorePlan{}, err
+		}
+		plan.disposition = restoreEligible
+		if !released.restored {
+			plan.disposition, plan.reason = restoreConflicted, ConflictUnverifiedSinceInstall
+		}
 	case state == managedChanged:
 		plan.disposition, plan.reason = restoreConflicted, ConflictUnverifiedSinceInstall
 	default:

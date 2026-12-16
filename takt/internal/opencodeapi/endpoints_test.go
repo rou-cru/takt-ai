@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 )
@@ -136,7 +137,7 @@ func routesFor(body string) map[string]stubResponse {
 func TestListEndpointContracts(t *testing.T) {
 	testListEndpoint(t, "/api/model", (*opencodeapi.Client).Models,
 		`{"id":"m","modelID":"m","providerID":"p","limit":{"context":1,"output":1}}`,
-		`{"id":"m","modelID":"m","providerID":"p","limit":{"context":0,"output":1}}`, "non-positive limits")
+		`{"id":"m","modelID":"m","providerID":"p","limit":{"context":-1,"output":1}}`, "negative limits")
 	testListEndpoint(t, "/api/mcp", (*opencodeapi.Client).MCPStatus,
 		`{"name":"m","status":{"status":"connected"}}`,
 		`{"name":"m","status":{"status":"half-open"}}`, "unknown state")
@@ -220,6 +221,81 @@ func TestModelsReturnsStructuredModelsInReportedOrder(t *testing.T) {
 	second := models[1]
 	if second.Ref.String() != "opencode-go/glm-5.3-flash" {
 		t.Fatalf("second String() = %q", second.Ref.String())
+	}
+}
+
+// OpenCode reports a limit models.dev leaves out as 0; such a model is still
+// listed, with the limit unknown, instead of failing the whole list.
+func TestModelsKeepsModelsWithUnknownLimits(t *testing.T) {
+	body := `{"location":{"directory":"/d"},"data":[
+	  {"id":"glm-4.6","modelID":"glm-4.6","providerID":"poe","limit":{"context":0,"output":0}},
+	  {"id":"m","modelID":"m","providerID":"p","limit":{"context":1000,"output":0}}]}`
+	client, _ := stubClient(map[string]stubResponse{"GET /api/model": {stdout: body}})
+	models, err := client.Models(context.Background())
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	if len(models) != 2 || models[0].ContextLimit != 0 || models[1].ContextLimit != 1000 || models[1].OutputLimit != 0 {
+		t.Fatalf("models = %+v", models)
+	}
+}
+
+// A promotion keeps a base model's regular price in cost, while a mode
+// ("<modelID>-fast") already states today's price; Takt records which and
+// derives no other price.
+func TestModelsReadsPromotions(t *testing.T) {
+	body := `{"location":{"directory":"/d"},"data":[
+	  {"id":"luna","modelID":"luna","providerID":"opencode","limit":{"context":1,"output":1},
+	   "cost":[{"input":2,"output":8,"cache":{"read":0.2,"write":0}}],
+	   "experimental":{"promotion":{"factor":0.5,"until":"2027-03-01"}}},
+	  {"id":"luna-fast","modelID":"luna","providerID":"opencode","limit":{"context":1,"output":1},
+	   "cost":[{"input":3,"output":12,"cache":{"read":0.3,"write":0}}],
+	   "experimental":{"speed":{"base":"luna","id":"fast","faster":true},"promotion":{"factor":0,"until":"2027-01-15"}}},
+	  {"id":"sol","modelID":"sol","providerID":"opencode","limit":{"context":1,"output":1},"cost":[{"input":1,"output":4,"cache":{"read":0,"write":0}}]}]}`
+	client, _ := stubClient(map[string]stubResponse{"GET /api/model": {stdout: body}})
+	models, err := client.Models(context.Background())
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	base, mode, plain := models[0], models[1], models[2]
+	if base.Promotion == nil || !base.Promotion.Listed || base.Promotion.InputShare != 0.5 ||
+		base.Promotion.Until != time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC) || base.Cost[0].Input != 2 {
+		t.Fatalf("base model promotion = %+v, cost = %+v", base.Promotion, base.Cost)
+	}
+	if mode.Promotion == nil || mode.Promotion.Listed || mode.Promotion.InputShare != 0 || mode.Cost[0].Input != 3 {
+		t.Fatalf("mode promotion = %+v, cost = %+v", mode.Promotion, mode.Cost)
+	}
+	if plain.Promotion != nil {
+		t.Fatalf("model without promotion got %+v", plain.Promotion)
+	}
+}
+
+func TestModelsAcceptsZeroPromotionFactor(t *testing.T) {
+	body := `{"location":{"directory":"/d"},"data":[{"id":"m","modelID":"m","providerID":"p","limit":{"context":1,"output":1},"experimental":{"promotion":{"factor":0,"until":"2027-03-01"}}}]}`
+	client, _ := stubClient(map[string]stubResponse{"GET /api/model": {stdout: body}})
+	models, err := client.Models(context.Background())
+	if err != nil {
+		t.Fatalf("Models() error = %v", err)
+	}
+	if len(models) != 1 || models[0].Promotion == nil || models[0].Promotion.InputShare != 0 ||
+		models[0].Promotion.Until != time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC) {
+		t.Fatalf("models = %+v", models)
+	}
+}
+
+func TestModelsRejectsAnInvalidPromotion(t *testing.T) {
+	for _, promotion := range []string{
+		`{"until":"2027-03-01"}`,
+		`{"factor":null,"until":"2027-03-01"}`,
+		`{"factor":1.5,"until":"2027-03-01"}`,
+		`{"factor":-0.1,"until":"2027-03-01"}`,
+		`{"factor":0.5,"until":"March"}`,
+	} {
+		body := `{"location":{"directory":"/d"},"data":[{"id":"m","modelID":"m","providerID":"p","limit":{"context":1,"output":1},"experimental":{"promotion":` + promotion + `}}]}`
+		client, _ := stubClient(map[string]stubResponse{"GET /api/model": {stdout: body}})
+		if _, err := client.Models(context.Background()); !errors.Is(err, opencodeapi.ErrInvalidResponse) {
+			t.Errorf("promotion %s: error = %v, want ErrInvalidResponse", promotion, err)
+		}
 	}
 }
 
@@ -474,7 +550,7 @@ func TestHandshakeGatesOnTheMinimumVersion(t *testing.T) {
 		accepted bool
 	}{
 		{"1.99.99", false},
-		{"2.0.3", false},
+		{"2.0.28", false},
 		{opencodeapi.MinimumVersion, true},
 	} {
 		t.Run(tc.version, func(t *testing.T) {

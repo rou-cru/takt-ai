@@ -5,9 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -282,27 +279,52 @@ func (adapter Adapter) executeCorrectDrift(ctx context.Context, request ActionRe
 		NotApplied: result.NotApplied,
 	}
 	if lifecycle.Cancelled(ctx, err) {
-		out.Outcome = lifecycle.CancelledOutcome(len(result.Changed))
-		return out, reinjectDrift(ctx, request.RootDir, result.Changed)
+		reinjectErr := reinjectDrift(ctx, request.RootDir, request.SelectedDriftPaths, &out)
+		if lifecycle.Cancelled(ctx, reinjectErr) {
+			reinjectErr = nil
+		}
+		out.Outcome = lifecycle.CancelledOutcome(len(out.Changed))
+		return out, reinjectErr
 	}
 	if err != nil {
 		return ActionResult{}, err
 	}
-	return out, reinjectDrift(ctx, request.RootDir, result.Changed)
+	return out, reinjectDrift(ctx, request.RootDir, request.SelectedDriftPaths, &out)
 }
 
-// reinjectDrift restores the installed integrations when the correction rewrote the OpenCode
-// configuration that holds their MCP entries. A correction of any other file leaves that file, and
-// the user's own settings in it, untouched. CodeGraph and the memory service are required harness
-// capabilities.
-func reinjectDrift(ctx context.Context, root string, changed []string) error {
-	if !slices.Contains(changed, model.OpenCodeConfigRelativePath) {
+// reinjectDrift restores the installed integrations whenever the OpenCode configuration was
+// explicitly selected for drift correction and processed (neither unresolved nor left in
+// NotApplied), even if DeployWriter saw no changes in its own fields. A correction of any other
+// file leaves opencode.json, and the user's own settings in it, untouched. CodeGraph and the
+// memory service are required harness capabilities.
+func reinjectDrift(ctx context.Context, root string, selected []string, out *ActionResult) error {
+	if !slices.Contains(selected, model.OpenCodeConfigRelativePath) ||
+		slices.Contains(out.NotApplied, model.OpenCodeConfigRelativePath) ||
+		slices.Contains(out.Unresolved, model.OpenCodeConfigRelativePath) {
 		return nil
 	}
-	if err := lifecycle.InjectMemory(root); err != nil {
+	memChanged, err := lifecycle.RestoreMemory(root)
+	if memChanged {
+		markOpenCodeConfigChanged(out)
+	}
+	if err != nil {
 		return err
 	}
-	return lifecycle.InstallCodegraph(ctx, root)
+	cgChanged, err := lifecycle.RestoreCodegraph(ctx, root)
+	if cgChanged {
+		markOpenCodeConfigChanged(out)
+	}
+	return err
+}
+
+func markOpenCodeConfigChanged(out *ActionResult) {
+	if !slices.Contains(out.Changed, model.OpenCodeConfigRelativePath) {
+		out.Changed = append(out.Changed, model.OpenCodeConfigRelativePath)
+		slices.Sort(out.Changed)
+	}
+	out.Unchanged = slices.DeleteFunc(out.Unchanged, func(path string) bool {
+		return path == model.OpenCodeConfigRelativePath
+	})
 }
 
 // SameInstalledVersion checks whether the installed version matches this build.
@@ -424,9 +446,12 @@ type PreviewRequest struct {
 // what is on disk now.
 type InstallPlan struct {
 	lifecycle.InstallPreview
-	// Add lists planned paths absent on disk; Modify lists present paths whose
-	// bytes differ. Files already identical appear in neither.
+	// Add lists planned paths absent on disk; Modify lists present paths the
+	// operation changes. Files already identical appear in neither.
 	Add, Modify []string
+	// KeptModify lists the JSON configs that still change when the user keeps
+	// their conflicting fields, as the rest of Takt's fields apply.
+	KeptModify []string
 	// Summary states what the plan sets up in the user's terms.
 	Summary InstallSummary
 }
@@ -448,18 +473,8 @@ func (adapter Adapter) PreviewPlan(request PreviewRequest) (InstallPlan, error) 
 		return InstallPlan{}, nil
 	}
 	plan := InstallPlan{InstallPreview: installPreview}
-	for _, target := range installPreview.Plans {
-		for _, artifact := range target.Artifacts {
-			current, err := os.ReadFile(filepath.Join(request.RootDir, filepath.FromSlash(artifact.Path)))
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
-				plan.Add = append(plan.Add, artifact.Path)
-			case err != nil:
-				return InstallPlan{}, fmt.Errorf("inspect %q: %w", artifact.Path, err)
-			case !setup.ContentMatches(artifact.Path, current, artifact.Content):
-				plan.Modify = append(plan.Modify, artifact.Path)
-			}
-		}
+	if plan.Add, plan.Modify, plan.KeptModify, err = setup.PlannedChanges(request.RootDir, installPreview.Plans, request.Action == ActionSync); err != nil {
+		return InstallPlan{}, err
 	}
 	plan.Summary, err = summarize(request.RootDir, planRequest, plan)
 	if err != nil {

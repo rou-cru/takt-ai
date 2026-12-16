@@ -261,6 +261,7 @@ const (
     TextFilesFmt               = "%d files"
     TextReasonPreexisting      = "existed before Takt AI was installed"
     TextReasonAdditions        = "existed before Takt AI was installed, still contains settings Takt AI added"
+    TextReasonUserContent      = "holds only your settings; Takt AI's were removed"
     TextModifiedSuffix         = " - your modified version"
     TextReasonSep              = " - "
 
@@ -357,6 +358,17 @@ const (
     TextPickerVariantLabel = "Variants"
     TextPickerReleaseLabel = "Released"
     TextScrollPosFmt       = "%d–%d / %d"
+
+    // Each limit OpenCode knows, joined by TextListSeparator; OpenCode reports
+    // an unknown one as 0.
+    TextPickerContextLimitFmt = "%s context"
+    TextPickerOutputLimitFmt  = "%s output"
+    TextPickerInputLimitFmt   = "%s input"
+    // The promotion notes follow the price table; the last %s is the first
+    // day back at the regular price.
+    TextPickerPromoCurrentFmt = "Promotional price; regular price from %s"
+    TextPickerPromoShareFmt   = "Promotion: input at %.0f%% of this price; regular price from %s"
+    TextPickerPromoFreeFmt    = "Promotion: input free; regular price from %s"
 
     // Diagnostics.
     TextDiagCheckingTitle = "Diagnostics · Checking"

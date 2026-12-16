@@ -13,13 +13,13 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 - [Constants](<#constants>)
 - [func Acquire\(ctx context.Context, root string\) \(string, error\)](<#Acquire>)
 - [func EnsureIndexed\(ctx context.Context, binary, workspace string\) error](<#EnsureIndexed>)
-- [func Inject\(homeDir, command string\) \(model.InjectionResult, error\)](<#Inject>)
+- [func Inject\(homeDir, command string, last \[\]byte\) \(model.InjectionResult, error\)](<#Inject>)
 - [func ManagedBinaryPath\(root string\) string](<#ManagedBinaryPath>)
 - [func ManagedMarkerKey\(\) string](<#ManagedMarkerKey>)
 - [func ManagedPrefix\(root string\) string](<#ManagedPrefix>)
 - [func ManagedPrefixKey\(\) string](<#ManagedPrefixKey>)
-- [func Remove\(homeDir string\) \(model.InjectionResult, error\)](<#Remove>)
 - [func Resolve\(root string\) \(string, bool\)](<#Resolve>)
+- [func Restore\(homeDir, command string, last \[\]byte\) \(model.InjectionResult, error\)](<#Restore>)
 - [func VerifyVersion\(binary string\) \(string, error\)](<#VerifyVersion>)
 
 
@@ -28,7 +28,13 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 <a name="CodegraphVersion"></a>CodegraphVersion pins the oldest release Takt accepts and installs, so resolution and installation cannot drift apart.
 
 ```go
-const CodegraphVersion = "1.6.5"
+const CodegraphVersion = "1.6.7"
+```
+
+<a name="ServerKey"></a>ServerKey is the MCP server key injection writes, so codegraph is addressed by one name across configuration and checks.
+
+```go
+const ServerKey = "codegraph"
 ```
 
 <a name="Acquire"></a>
@@ -53,10 +59,10 @@ EnsureIndexed initializes CodeGraph once for a workspace before its MCP server i
 ## func Inject
 
 ```go
-func Inject(homeDir, command string) (model.InjectionResult, error)
+func Inject(homeDir, command string, last []byte) (model.InjectionResult, error)
 ```
 
-Inject registers codegraph as a local stdio server at the resolved absolute binary, so the MCP entry does not depend on the agent's PATH.
+Inject registers codegraph as a local stdio server at the resolved absolute binary, so the MCP entry does not depend on the agent's PATH; last holds the fields Takt recorded for the entry, nil when none.
 
 <a name="ManagedBinaryPath"></a>
 ## func ManagedBinaryPath
@@ -94,15 +100,6 @@ func ManagedPrefixKey() string
 
 ManagedPrefixKey exposes the managed location to callers that must record or assert the same slash path.
 
-<a name="Remove"></a>
-## func Remove
-
-```go
-func Remove(homeDir string) (model.InjectionResult, error)
-```
-
-Remove strips the codegraph MCP entry so uninstalls leave no orphan keys or files.
-
 <a name="Resolve"></a>
 ## func Resolve
 
@@ -111,6 +108,15 @@ func Resolve(root string) (string, bool)
 ```
 
 Resolve is read\-only. Order: \(1\) \`codegraph\` on PATH whose \`\-\-version\` \>= CodegraphVersion, \(2\) ManagedBinaryPath\(root\) if it exists and reports \>= CodegraphVersion. Returns absolute path.
+
+<a name="Restore"></a>
+## func Restore
+
+```go
+func Restore(homeDir, command string, last []byte) (model.InjectionResult, error)
+```
+
+Restore writes Takt's codegraph MCP server fields even where the user changed them, preserving any extra keys the user added to the entry; last holds the fields Takt recorded for the entry, nil when none.
 
 <a name="VerifyVersion"></a>
 ## func VerifyVersion

@@ -340,11 +340,17 @@ func (m Model) keptConflicts() []setup.ConflictEntry {
 	return slices.DeleteFunc(slices.Clone(m.plan.Conflicts), func(c setup.ConflictEntry) bool { return slices.Contains(m.restorePaths, c.Path) })
 }
 
-// blocked returns the first kept file that cannot work with the operation,
-// which is never applied as valid.
+// blocked returns the first conflict whose current choice cannot proceed: a
+// kept file that cannot work with the operation, or a file selected for
+// replacement that cannot be replaced.
 func (m Model) blocked() (setup.ConflictEntry, bool) {
 	for _, conflict := range m.keptConflicts() {
 		if conflict.Impact == setup.ImpactIncompatible {
+			return conflict, true
+		}
+	}
+	for _, conflict := range m.plan.Conflicts {
+		if conflict.ReplaceErr != "" && slices.Contains(m.restorePaths, conflict.Path) {
 			return conflict, true
 		}
 	}
@@ -648,9 +654,13 @@ func (m Model) conflictsBody() string {
 		b.WriteString("\n")
 		section(&b, ui.TextNotAffectedTitle, unrelated)
 	}
-	// A kept file that cannot work holds the flow here; say why.
+	// A conflict whose current choice cannot proceed holds the flow here; say why.
 	if conflict, blocked := m.blocked(); blocked {
-		b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf(ui.TextKeepCannotWorkFmt, conflict.Path, conflict.Alternative)))
+		if conflict.ReplaceErr != "" && slices.Contains(m.restorePaths, conflict.Path) {
+			b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf("%s: %s", conflict.Path, conflict.ReplaceErr)))
+		} else {
+			b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf(ui.TextKeepCannotWorkFmt, conflict.Path, conflict.Alternative)))
+		}
 	}
 	return b.String()
 }
@@ -685,7 +695,8 @@ func (m Model) reviewBody() string {
 		b.WriteString(ui.Status(ui.StateWarning, m.notice) + "\n\n")
 	}
 	added := len(slices.DeleteFunc(slices.Clone(m.plan.Add), m.kept))
-	updated := len(slices.DeleteFunc(slices.Clone(m.plan.Modify), m.kept))
+	// A kept JSON config still changes when the rest of Takt's fields apply.
+	updated := len(slices.DeleteFunc(slices.Clone(m.plan.Modify), m.kept)) + len(slices.DeleteFunc(slices.Clone(m.plan.KeptModify), func(path string) bool { return !m.kept(path) }))
 	if added+updated == 0 {
 		b.WriteString(theme.Label.Render(ui.TextNothingToChange) + "\n\n")
 	}
@@ -818,15 +829,19 @@ type configChange struct {
 }
 
 // configChanges lists the user's configuration files the install changes,
-// skipping the ones kept as they are.
+// skipping the ones kept as they are; a kept JSON config still changes when
+// the rest of Takt's fields apply around the user's.
 func (m Model) configChanges() []configChange {
 	var changes []configChange
 	for _, config := range m.plan.Summary.Configs {
-		if m.kept(config.Path) {
+		kept := m.kept(config.Path)
+		if kept && !slices.Contains(m.plan.KeptModify, config.Path) {
 			continue
 		}
 		note := ui.TextConfigUpdated
 		switch {
+		case kept:
+			note = ui.TextConfigMerged
 		case slices.Contains(m.restorePaths, config.Path):
 			note = strings.TrimSpace(strings.Trim(ui.TextReplacesYours, " ()"))
 		case config.Merged:

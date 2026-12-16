@@ -15,13 +15,13 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
 - [func AllComponents\(\) \(\[\]model.ComponentID, error\)](<#AllComponents>)
 - [func BackupsSince\(rootDir string, since time.Time\) string](<#BackupsSince>)
 - [func BeginOperation\(rootDir, action string\) \(func\(\), error\)](<#BeginOperation>)
-- [func ContentMatches\(artifactPath string, current, want \[\]byte\) bool](<#ContentMatches>)
 - [func DriftLabel\(reason string\) \(label, severity, explanation string\)](<#DriftLabel>)
 - [func ForgetInstallation\(rootDir string\) error](<#ForgetInstallation>)
 - [func InstalledVersion\(rootDir string\) string](<#InstalledVersion>)
 - [func IsCurrentVersion\(installed string\) bool](<#IsCurrentVersion>)
 - [func IsInstalled\(rootDir string\) bool](<#IsInstalled>)
 - [func LoadDeployedModels\(rootDir string\) \(map\[string\]model.ModelAssignment, error\)](<#LoadDeployedModels>)
+- [func PlannedChanges\(rootDir string, plans \[\]TargetPlan, syncing bool\) \(add, modify, keptModify \[\]string, err error\)](<#PlannedChanges>)
 - [func RecordInstallation\(rootDir string, request PlanRequest\) error](<#RecordInstallation>)
 - [func RecordRiskAcceptances\(rootDir string, accepted \[\]RiskAcceptance\) error](<#RecordRiskAcceptances>)
 - [func RejectKeptIncompatible\(rootDir string, plans \[\]TargetPlan, syncing bool, preserve ...string\) error](<#RejectKeptIncompatible>)
@@ -138,6 +138,12 @@ const (
 const BackupDir = ".takt-backups"
 ```
 
+<a name="DeployWriter"></a>DeployWriter keys the fields a deployment writes in OwnershipEntry.Applied.
+
+```go
+const DeployWriter = "deploy"
+```
+
 <a name="InstalledConfigFilename"></a>InstalledConfigFilename records the PlanRequest last applied, so later operations reapply real custom choices.
 
 ```go
@@ -221,15 +227,6 @@ func BeginOperation(rootDir, action string) (func(), error)
 
 BeginOperation writes the record before the first change and returns the func that clears it, so a leftover record means the process ended mid\-operation and the caller knows to check files.
 
-<a name="ContentMatches"></a>
-## func ContentMatches
-
-```go
-func ContentMatches(artifactPath string, current, want []byte) bool
-```
-
-ContentMatches reports whether current already holds want the way deploy would leave it: for opencode.json, MCP servers a later injection owns are excluded first \(want never has them either\); any other path is byte\-equal.
-
 <a name="DriftLabel"></a>
 ## func DriftLabel
 
@@ -283,6 +280,15 @@ func LoadDeployedModels(rootDir string) (map[string]model.ModelAssignment, error
 ```
 
 LoadDeployedModels reads the model each agent actually runs on from the OpenCode config on disk, the sole owner of that fact: the installed record misses every edit made outside Takt. Agents with no model of their own inherit the harness model and are absent from the result.
+
+<a name="PlannedChanges"></a>
+## func PlannedChanges
+
+```go
+func PlannedChanges(rootDir string, plans []TargetPlan, syncing bool) (add, modify, keptModify []string, err error)
+```
+
+PlannedChanges classifies each planned artifact against disk without writing, under the policy the deployment applies \(a sync keeps the user's changes\): add lists absent paths, modify present ones the deployment would change. keptModify lists the JSON configs that still change when the user keeps their conflicting fields, because the rest of Takt's fields apply.
 
 <a name="RecordInstallation"></a>
 ## func RecordInstallation
@@ -416,6 +422,9 @@ type ConflictEntry struct {
     Consequence string
     // Alternative is the viable route when Impact is ImpactIncompatible.
     Alternative string
+    // Fields are the JSON Pointers, in a JSON config, that both the user and
+    // Takt changed: the only content keeping or restoring decides.
+    Fields []string
     // SHA256 is the hex digest of the content on disk ("" when missing), the
     // content a risk acceptance refers to.
     SHA256 string
@@ -425,6 +434,9 @@ type ConflictEntry struct {
     // cannot merge into; both are zero for any other conflict.
     Line   int
     Column int
+    // ReplaceErr explains why Takt cannot replace this unmanaged destination
+    // (such as a symlink), allowing callers to keep it while blocking replacement.
+    ReplaceErr string
 }
 ```
 
@@ -637,6 +649,12 @@ type OwnershipEntry struct {
     BackupPath string `json:"backupPath,omitempty"`
     // Targets are the owning targets in sorted order.
     Targets []OwnershipTarget `json:"targets"`
+    // Applied holds, per writer (DeployWriter or an injected MCP server's
+    // name), the JSON fields Takt last wrote into this file. For a JSON config
+    // Takt owns these fields, not the file: changes are decided per field
+    // against them (filemerge.ApplyFields) and anything else is the user's.
+    // Empty for a file Takt owns whole, or one recorded before field ownership.
+    Applied map[string]json.RawMessage `json:"applied,omitempty"`
 }
 ```
 
@@ -962,9 +980,11 @@ type UninstallResult struct {
     Preserved []string `json:"preserved"`
     // Restored lists pre-existing files put back to their pre-Takt content; see restorablePreExisting.
     Restored []string `json:"restored,omitempty"`
+    // Released lists Preserved configs rewritten without Takt's fields.
+    Released []string `json:"released,omitempty"`
     // NotApplied lists manifest entries a cancellation left installed.
     NotApplied []string `json:"notApplied,omitempty"`
-    // PreservedReasons maps a Preserved path to why it stayed: "pre-existing", "takt-additions", or "user-edited".
+    // PreservedReasons maps a Preserved path to why it stayed: "pre-existing", "takt-additions", "user-edited", or "user-content" (a JSON config left with only the user's settings).
     // Only PreviewUninstall populates this; Uninstall leaves it nil.
     PreservedReasons map[string]string `json:"preservedReasons,omitempty"`
 }

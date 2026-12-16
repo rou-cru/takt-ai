@@ -210,6 +210,8 @@ Agents use catalog display roles grouped by stage, skipping separator lines on c
   └──────────────────────────────────────────────────────┘
 ```
 
+For a shared JSON configuration, `Affects` names the agents, servers, or settings whose fields both sides changed; keeping retains only those fields and applies the rest.
+
 ```text
   Takt AI                                           Result
 

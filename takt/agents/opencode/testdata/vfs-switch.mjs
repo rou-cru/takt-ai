@@ -3,7 +3,7 @@ import plugin from "./takt-vfs.ts"
 import {historyFixture} from "./history-fixture.mjs"
 const owner=historyFixture()
 // The user accepts every transition the harness asks about.
-globalThis.createPermission = async (r) => ({ id: r.id, effect: "allow" })
+globalThis.assertPermission = async () => {}
 
 // order records the true call sequence across session lifecycle and Go IPC,
 // so identity threading can be checked by position, not just by presence.
@@ -77,7 +77,7 @@ await plugin.setup({
     interrupt: async ({ sessionID }) => { order.push(`interrupt:${sessionID}`); interrupted.push(sessionID) },
     synthetic: async (message) => { synthetic.push(message) },
   },
-  permission: { hook: async () => () => {} },
+  permission: { hook: async () => () => {}, assert:r=>globalThis.assertPermission?globalThis.assertPermission(r):Promise.reject(new Error('no user to ask')) },
   agent: { get: async () => ({ data: { permissions: [] } }) },
   shell: { hook: async () => () => {} },
   tool: {

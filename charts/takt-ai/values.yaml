@@ -34,6 +34,10 @@ server:
   env: []
   envFrom: []
 
+# How the crew takes the consents its plugins ask for: autonomous grants them
+# up front, guided asks the user each time.
+approvals: autonomous
+
 # Non-sensitive configuration for the crew's container. Every process in it,
 # specialist shells included, can read this environment, so a Secret reference
 # here fails the render: give credentials to gateway.env instead.
