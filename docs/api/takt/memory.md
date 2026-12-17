@@ -553,8 +553,8 @@ type BindArgs struct {
 
 ```go
 type CloseInput struct {
-    Objective string `json:"objective" jsonschema:"What the user asked for in this session, in one or two sentences."`
-    State     string `json:"state" jsonschema:"What is true now, in present tense: governing decisions, open disagreements, and what was delivered. Never restate, merge, or upgrade the entries, and never include next steps or future work."`
+    Objective string `json:"objective"`
+    State     string `json:"state"`
 }
 ```
 
@@ -587,7 +587,7 @@ type ContinuationsOutput struct {
 
 ```go
 type ContinueInput struct {
-    PreviousSessionID string `json:"previous_session_id" jsonschema:"ID of the closed session, as the sessions tool lists it or the user gives it; never inferred. Empty withdraws the declaration."`
+    PreviousSessionID string `json:"previous_session_id"`
 }
 ```
 
@@ -739,8 +739,8 @@ ReadInput, SessionsInput, ContinueInput, and CloseInput are the arguments of the
 
 ```go
 type ReadInput struct {
-    ID      int64  `json:"id" jsonschema:"ID of the entry to read."`
-    Section string `json:"section,omitempty" jsonschema:"Heading of the one section to read, from the outline of an earlier read."`
+    ID      int64  `json:"id"`
+    Section string `json:"section,omitempty"`
 }
 ```
 
@@ -787,13 +787,13 @@ RecordArgs are the arguments of a record. Content is the complete body, also for
 
 ```go
 type RecordArgs struct {
-    Nature    string     `json:"nature" jsonschema:"What the entry is, fixed for its life: proposal (an option raised and not adopted, with its tradeoff), decision (a choice the user approved, with the approval as evidence), observation (a result verified against evidence), or hypothesis (an interpretation not yet verified). Recording or citing never upgrades a nature: a confirmed hypothesis becomes a new observation that supersedes it."`
-    Scope     string     `json:"scope" jsonschema:"Tier of the entry. workspace: the active repository's architectural invariants, technical constraints, domain models, and verified facts. global: durable user preferences, communication habits, and environment quirks that hold across projects, never workspace content such as code, repository paths, proprietary business logic, or copies of workspace entries. When unsure, use workspace. A connection without a workspace refuses every workspace-scope call, naming how to provide one; global scope still works."`
-    Title     string     `json:"title" jsonschema:"Short, searchable name of what happened or is true."`
-    Content   string     `json:"content,omitempty" jsonschema:"The entry body: what happened or is true, why, and the files or artifacts involved. Keep routine entries concise; record an artifact or a user-ordered Takt memory entry whole, at any length."`
-    Evidence  string     `json:"evidence,omitempty" jsonschema:"What supports the entry, distinct from its writer: a file, command, test output, entry #<id>, or the user's approval. Required for observation and decision; add it, or choose the nature the support actually allows."`
-    RelatesTo *RelatesTo `json:"relates_to,omitempty" jsonschema:"The existing entry this entry relates to, and how."`
-    UserOrder bool       `json:"user_order,omitempty" jsonschema:"Set only when the user directly ordered recording this entry; the user is asked to confirm it. An assigned artifact never sets it. Such an entry may record a plan, next step, or prediction, attributed to that order."`
+    Nature    string     `json:"nature"`
+    Scope     string     `json:"scope"`
+    Title     string     `json:"title"`
+    Content   string     `json:"content,omitempty"`
+    Evidence  string     `json:"evidence,omitempty"`
+    RelatesTo *RelatesTo `json:"relates_to,omitempty"`
+    UserOrder bool       `json:"user_order,omitempty"`
 }
 ```
 
@@ -848,8 +848,8 @@ RelatesTo names the entry a record relates to and how.
 
 ```go
 type RelatesTo struct {
-    ID       int64  `json:"id" jsonschema:"ID of an existing entry in the same tier, taken from Takt memory results and never guessed; any other ID is refused. corrects and supersedes must name the head of that entry's chain; otherwise the call is refused, naming the head to relate to instead."`
-    Relation string `json:"relation" jsonschema:"corrects: the entry was wrong. supersedes: the entry was valid and no longer governs. Both make this entry its complete new version; to revise an entry you did not write, use them only with user approval, or with verified evidence when that entry is not a decision; otherwise use disputes. supplements: a distinct artifact that adds to the entry without changing it, never a revision of the same artifact. exception-to: the entry still governs except in a stated scope. disputes: an unresolved disagreement, which neither a later entry nor a different author settles."`
+    ID       int64  `json:"id"`
+    Relation string `json:"relation"`
 }
 ```
 
@@ -889,12 +889,12 @@ SearchArgs are the arguments of a search. Scope is required; Mode defaults to le
 
 ```go
 type SearchArgs struct {
-    Query          string `json:"query" jsonschema:"Terms to match in lexical mode, or the concept to find in semantic mode."`
-    Mode           string `json:"mode,omitempty" jsonschema:"lexical, the default: matches names, IDs, and exact terms. semantic: matches concepts and paraphrases, and also reports how many entries in scope have no semantic representation yet, which lexical mode still finds by their terms. semantic is refused while the semantic model is unavailable; use lexical."`
-    Scope          string `json:"scope" jsonschema:"Tier to search: workspace or global."`
-    Limit          int    `json:"limit,omitempty" jsonschema:"Maximum number of hits."`
-    IncludeHistory bool   `json:"include_history,omitempty" jsonschema:"Also return corrected and superseded entries, each marked [superseded by #<id>] with its current version. They are history, never current guidance."`
-    AllWorkspaces  bool   `json:"all_workspaces,omitempty" jsonschema:"With workspace scope, search every workspace instead of the active one."`
+    Query          string `json:"query"`
+    Mode           string `json:"mode,omitempty"`
+    Scope          string `json:"scope"`
+    Limit          int    `json:"limit,omitempty"`
+    IncludeHistory bool   `json:"include_history,omitempty"`
+    AllWorkspaces  bool   `json:"all_workspaces,omitempty"`
 }
 ```
 
@@ -970,9 +970,9 @@ type SessionLine struct {
 
 ```go
 type SessionsInput struct {
-    Query         string `json:"query,omitempty" jsonschema:"Terms matched against close objectives and states and the titles of each session's entries: a session matches only when all terms appear together in one close or in one entry title. A term that is a whole session ID, exactly as listed, matches that session."`
-    AllWorkspaces bool   `json:"all_workspaces,omitempty" jsonschema:"List the sessions of every workspace instead of the active one."`
-    Limit         int    `json:"limit,omitempty" jsonschema:"Maximum number of sessions."`
+    Query         string `json:"query,omitempty"`
+    AllWorkspaces bool   `json:"all_workspaces,omitempty"`
+    Limit         int    `json:"limit,omitempty"`
 }
 ```
 

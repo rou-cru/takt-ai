@@ -195,6 +195,8 @@ var (
     ErrInvalidPath = errors.New("vfs: non-canonical, aliased or unsupported path")
     // ErrScopeDenied is returned when a mutation falls outside declared ownership.
     ErrScopeDenied = errors.New("vfs: mutation outside declared ownership")
+    // ErrMissingClaim is returned when a delegated implementation launch has no valid pending claim.
+    ErrMissingClaim = errors.New("missing pending claim")
     // ErrInvalidVerdict is returned for invalid or stale verification verdicts.
     ErrInvalidVerdict = errors.New("vfs: invalid or stale verification verdict")
     // ErrBaseChanged is returned when the physical base diverged from the recorded one.

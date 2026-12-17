@@ -24,6 +24,7 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
 - [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
 - [func StateRoot\(\) \(string, error\)](<#StateRoot>)
+- [func VFSErrorCodes\(\) map\[string\]string](<#VFSErrorCodes>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
 - [func WorkspacePathHash\(workspace string\) string](<#WorkspacePathHash>)
 - [func WorkspaceStateRoot\(workspace string\) \(string, error\)](<#WorkspaceStateRoot>)
@@ -48,6 +49,18 @@ const (
     GitEffectAllow = "allow"
     GitEffectAsk   = "ask"
     GitEffectDeny  = "deny"
+)
+```
+
+<a name="IPCErrorFailingVerdict"></a>Canonical structured IPC error codes emitted by \`takt\-ai vfs\` and \`takt\-ai dispatch\` so OpenCode plugins branch on typed codes rather than matching refusal prose substrings \(STR\-1\).
+
+```go
+const (
+    IPCErrorFailingVerdict    = "failing_verdict"
+    IPCErrorBaseChanged       = "base_changed"
+    IPCErrorRecoveryRequired  = "recovery_required"
+    IPCErrorSeatUnprovenModel = "seat_unproven_model"
+    IPCErrorMissingClaim      = "missing_claim"
 )
 ```
 
@@ -338,6 +351,15 @@ func StateRoot() (string, error)
 ```
 
 StateRoot returns the base directory for Takt's private per\-workspace state, outside any workspace tree: EnvStateDir when set, else StateAppDirName under EnvXDGStateHome, else StateAppDirName under DefaultStateHome in the home directory.
+
+<a name="VFSErrorCodes"></a>
+## func VFSErrorCodes
+
+```go
+func VFSErrorCodes() map[string]string
+```
+
+VFSErrorCodes returns the canonical error\-code map injected into the VFS plugin at deploy time.
 
 <a name="ValidateRoleClass"></a>
 ## func ValidateRoleClass

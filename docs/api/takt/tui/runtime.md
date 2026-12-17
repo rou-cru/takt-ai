@@ -61,7 +61,7 @@ Package runtime provides Bubble Tea lifecycle action boundaries.
 <a name="ErrVersionMismatch"></a>ErrVersionMismatch blocks drift correction built from the wrong definitions.
 
 ```go
-var ErrVersionMismatch = errors.New("the installed version's definitions are not available in this build")
+var ErrVersionMismatch = errors.New(texts.DriftVersionUnavailable)
 ```
 
 <a name="BackedUpNote"></a>

@@ -206,7 +206,7 @@ var (
 ```go
 var DeclaredCoverage = Coverage{
     Language: "go", Analyzer: "deadcode", Kinds: []string{"function", "method"},
-    Blind: "production main/init roots under the current build configuration; requires a main package; reflection, plugins, external library clients and other build tags need investigation; constants, variables and types are not judged; test references are not collected",
+    Blind: prompts.Default().MustRender("gc.coverage.deadcode_blind", nil),
 }
 ```
 

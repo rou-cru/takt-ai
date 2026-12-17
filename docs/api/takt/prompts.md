@@ -22,8 +22,10 @@ Package prompts is the single canonical registry of runtime prompts, tool descri
   - [func \(r Registry\) BundleForOwner\(owner string\) map\[string\]string](<#Registry.BundleForOwner>)
   - [func \(r Registry\) Entry\(id string\) \(Entry, bool\)](<#Registry.Entry>)
   - [func \(r Registry\) MustRender\(id string, vars map\[string\]string\) string](<#Registry.MustRender>)
+  - [func \(r Registry\) MustRenderToolParam\(name, param string, vars map\[string\]string\) string](<#Registry.MustRenderToolParam>)
   - [func \(r Registry\) Render\(id string, vars map\[string\]string\) \(string, error\)](<#Registry.Render>)
   - [func \(r Registry\) RenderToolDescription\(name string, vars map\[string\]string\) \(string, error\)](<#Registry.RenderToolDescription>)
+  - [func \(r Registry\) RenderToolParam\(name, param string, vars map\[string\]string\) \(string, error\)](<#Registry.RenderToolParam>)
   - [func \(r Registry\) Tool\(name string\) \(ToolSpec, bool\)](<#Registry.Tool>)
 - [type Surface](<#Surface>)
 - [type ToolSpec](<#ToolSpec>)
@@ -36,9 +38,13 @@ Package prompts is the single canonical registry of runtime prompts, tool descri
 ```go
 var ValidOwners = []string{
     "opencode/layout",
+    "dispatch",
     "cli/dispatch",
+    "cli/vfs",
+    "cli/gc",
+    "vfs",
     "memory/mcp",
-    "vfs/sandbox",
+    "gc",
     "plugin/takt-vfs",
     "plugin/takt-memory",
     "plugin/takt-dag",
@@ -156,6 +162,15 @@ func (r Registry) MustRender(id string, vars map[string]string) string
 
 MustRender is like Render but panics on error. Use only with compile\-time known IDs.
 
+<a name="Registry.MustRenderToolParam"></a>
+### func \(Registry\) MustRenderToolParam
+
+```go
+func (r Registry) MustRenderToolParam(name, param string, vars map[string]string) string
+```
+
+MustRenderToolParam is like RenderToolParam but panics on error. Use only with compile\-time known tool and parameter names.
+
 <a name="Registry.Render"></a>
 ### func \(Registry\) Render
 
@@ -173,6 +188,15 @@ func (r Registry) RenderToolDescription(name string, vars map[string]string) (st
 ```
 
 RenderToolDescription renders a tool's description with the variables it uses, refusing a missing description.
+
+<a name="Registry.RenderToolParam"></a>
+### func \(Registry\) RenderToolParam
+
+```go
+func (r Registry) RenderToolParam(name, param string, vars map[string]string) (string, error)
+```
+
+RenderToolParam renders one parameter's description on a tool spec with the variables it uses, refusing unknown tools or parameters.
 
 <a name="Registry.Tool"></a>
 ### func \(Registry\) Tool
