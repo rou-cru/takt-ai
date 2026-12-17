@@ -79,10 +79,9 @@ func MemoryClause(authorID string) string {
 // the upstream archify skill also learn when to author with it, and carry the
 // upstream rules line that limits explainer pages to requests.
 func ArchifyClause(role model.RoleClass) string {
-	authoring := " When the user asks for a diagram or explainer, load the `archify` skill and run its `bin/archify.mjs` commands through the same launcher.\n\n" +
-		"[archify explainer: on-demand] Make Archify explainer pages only when the user asks for one."
-	if role == model.RoleVerification || role == model.RoleQualityAssurance {
-		authoring = ""
+	authoring := ""
+	if role != model.RoleVerification && role != model.RoleQualityAssurance {
+		authoring = prompts.Default().MustRender("context.archify_authoring", nil)
 	}
 	return prompts.Default().MustRender("context.archify_clause", map[string]string{
 		"launcher":  model.ArchifyLauncherRelPath,

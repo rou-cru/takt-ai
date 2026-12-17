@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/memory/embed"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // Request paths of the service. The path selects the principal: /crew and
@@ -91,23 +93,23 @@ type BackupOutput struct {
 // ReadInput, SessionsInput, ContinueInput, and CloseInput are the arguments of the tools whose
 // arguments the store has no struct for.
 type ReadInput struct {
-	ID      int64  `json:"id" jsonschema:"ID of the entry to read."`
-	Section string `json:"section,omitempty" jsonschema:"Heading of the one section to read, from the outline of an earlier read."`
+	ID      int64  `json:"id"`
+	Section string `json:"section,omitempty"`
 }
 
 type SessionsInput struct {
-	Query         string `json:"query,omitempty" jsonschema:"Terms matched against close objectives and states and the titles of each session's entries: a session matches only when all terms appear together in one close or in one entry title. A term that is a whole session ID, exactly as listed, matches that session."`
-	AllWorkspaces bool   `json:"all_workspaces,omitempty" jsonschema:"List the sessions of every workspace instead of the active one."`
-	Limit         int    `json:"limit,omitempty" jsonschema:"Maximum number of sessions."`
+	Query         string `json:"query,omitempty"`
+	AllWorkspaces bool   `json:"all_workspaces,omitempty"`
+	Limit         int    `json:"limit,omitempty"`
 }
 
 type ContinueInput struct {
-	PreviousSessionID string `json:"previous_session_id" jsonschema:"ID of the closed session, as the sessions tool lists it or the user gives it; never inferred. Empty withdraws the declaration."`
+	PreviousSessionID string `json:"previous_session_id"`
 }
 
 type CloseInput struct {
-	Objective string `json:"objective" jsonschema:"What the user asked for in this session, in one or two sentences."`
-	State     string `json:"state" jsonschema:"What is true now, in present tense: governing decisions, open disagreements, and what was delivered. Never restate, merge, or upgrade the entries, and never include next steps or future work."`
+	Objective string `json:"objective"`
+	State     string `json:"state"`
 }
 
 // service holds what the tools read: the store when there is one, the readiness it came from, and
@@ -163,7 +165,10 @@ func (s *service) ready() (*Store, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.store == nil {
-		return nil, refuse("the Takt memory service is not ready (%s): %s; record nothing more and report this failure", s.state, s.reason)
+		return nil, refusePrompt("refusal.memory.not_ready", map[string]string{
+			"state":  s.state,
+			"reason": s.reason,
+		})
 	}
 	return s.store, nil
 }
@@ -173,17 +178,23 @@ func (s *service) ready() (*Store, error) {
 // (MEM-AUT-7). A missing key is a refusal naming the integration that
 // supplies it.
 func identityFrom(principal string, meta map[string]any) (Identity, error) {
-	text := func(key string) string { v, _ := meta[key].(string); return v }
+	text := func(key string) string {
+		v, ok := meta[key].(string)
+		if !ok {
+			return ""
+		}
+		return v
+	}
 	if principal == PrincipalCrew {
 		host := text(MetaHostSession)
 		if host == "" {
-			return Identity{}, refuse("this call carried no host session; /crew is reachable only through the Takt crew integration")
+			return Identity{}, refusePrompt("refusal.memory.no_host_session", nil)
 		}
 		return Identity{Principal: principal, HostSession: host}, nil
 	}
 	session := text(MetaExternalSession)
 	if session == "" {
-		return Identity{}, refuse("this call carried no session key; connect through `takt-ai memory mcp`, which supplies it")
+		return Identity{}, refusePrompt("refusal.memory.no_session_key", nil)
 	}
 	return Identity{Principal: principal, HostSession: session, Workspace: text(MetaExternalWorkspace)}, nil
 }
@@ -274,19 +285,28 @@ func (s *service) initStore(ctx context.Context) (StatusOutput, error) {
 }
 
 func formatRecorded(r RecordResult) string {
-	return fmt.Sprintf("Recorded #%d", r.ID)
+	return prompts.Default().MustRender("directive.memory.recorded", map[string]string{
+		"id": strconv.FormatInt(r.ID, 10),
+	})
 }
 
 func formatPending(previous string) string {
 	if previous == "" {
-		return "No continuation is declared."
+		return prompts.Default().MustRender("directive.memory.continue_withdrawn", nil)
 	}
-	return fmt.Sprintf("Pending: this session continues %s; it becomes permanent with this session's first entry.", previous)
+	return prompts.Default().MustRender("directive.memory.continue_pending", map[string]string{
+		"previous": previous,
+	})
 }
 
 func formatClose(c RecordedClose) string {
-	return fmt.Sprintf("Closed session %s covering entries #%d to #%d.\nObjective: %s\nState: %s",
-		c.Session, c.FirstSequence, c.LastSequence, c.Objective, c.State)
+	return prompts.Default().MustRender("directive.memory.session_closed", map[string]string{
+		"session":   c.Session,
+		"first":     strconv.FormatInt(c.FirstSequence, 10),
+		"last":      strconv.FormatInt(c.LastSequence, 10),
+		"objective": c.Objective,
+		"state":     c.State,
+	})
 }
 
 func toolText(tools []Tool, name string) Tool {
@@ -316,12 +336,24 @@ func schemaProperty(root *jsonschema.Schema, path string) (*jsonschema.Schema, e
 	return cur, nil
 }
 
-// inputSchema infers the schema from the argument type, whose jsonschema tags carry the argument
-// descriptions, and adds the enums, which the library cannot take from a tag.
-func inputSchema[In any](enums map[string][]string) (*jsonschema.Schema, error) {
+// inputSchema infers the schema from the argument type, attaches parameter
+// descriptions from the prompt registry, and adds enums the library cannot
+// take from a tag.
+func inputSchema[In any](toolName string, enums map[string][]string) (*jsonschema.Schema, error) {
 	s, err := jsonschema.For[In](nil)
 	if err != nil {
 		return nil, err
+	}
+	spec, ok := prompts.Default().Tool(toolName)
+	if !ok {
+		panic("memory: no tool prompt spec for " + toolName)
+	}
+	for param, desc := range spec.Params {
+		p, err := schemaProperty(s, param)
+		if err != nil {
+			panic("memory: tool " + toolName + ": " + err.Error())
+		}
+		p.Description = desc
 	}
 	for path, values := range enums {
 		p, err := schemaProperty(s, path)
@@ -337,7 +369,7 @@ func inputSchema[In any](enums map[string][]string) (*jsonschema.Schema, error) 
 
 func addMemoryTool[In any](srv *mcp.Server, s *service, principal string, name string, enums map[string][]string, call memoryCall[In]) error {
 	t := toolText(Tools, name)
-	schema, err := inputSchema[In](enums)
+	schema, err := inputSchema[In](t.Name, enums)
 	if err != nil {
 		return fmt.Errorf("tool %s: %w", name, err)
 	}

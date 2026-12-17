@@ -4,6 +4,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // Dead-code statuses as reported by analyzers; only dead is actionable, so a
@@ -60,7 +62,7 @@ type Coverage struct {
 // never implies coverage it does not have.
 var DeclaredCoverage = Coverage{
 	Language: "go", Analyzer: "deadcode", Kinds: []string{"function", "method"},
-	Blind: "production main/init roots under the current build configuration; requires a main package; reflection, plugins, external library clients and other build tags need investigation; constants, variables and types are not judged; test references are not collected",
+	Blind: prompts.Default().MustRender("gc.coverage.deadcode_blind", nil),
 }
 
 // Gap is one coverage hole: a path, its language and why it was skipped;

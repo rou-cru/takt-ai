@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -160,7 +161,7 @@ func Declare(ctx context.Context, entries []vfs.JournalEntry, req Request, reach
 	default:
 		return Plan{}, fmt.Errorf("gc: unknown mandate class %q: a cycle declares exactly one", req.Mandate)
 	}
-	p := Plan{Request: req, Delta: append([]Change{}, SessionDelta(entries, req.SessionID)...), Reachability: ReachJournalOnly, Gap: "no code graph available"}
+	p := Plan{Request: req, Delta: append([]Change{}, SessionDelta(entries, req.SessionID)...), Reachability: ReachJournalOnly, Gap: prompts.Default().MustRender("gc.gap.no_codegraph", nil)}
 	var reached []string
 	if reach != nil {
 		var err error

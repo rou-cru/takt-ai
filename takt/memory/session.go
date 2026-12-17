@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // States of a listed session, so a caller can tell a closed session from one it
@@ -44,7 +46,7 @@ func isClosed(lastClose, lastEntry int64) bool { return lastClose > 0 && lastClo
 // closes its own session. Nothing new to close is refused.
 func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state string) (RecordedClose, error) {
 	if strings.TrimSpace(objective) == "" || strings.TrimSpace(state) == "" {
-		return RecordedClose{}, refuse("objective and state are both required; state what the session set out to do and where it stands")
+		return RecordedClose{}, refusePrompt("refusal.memory.close_fields_required", nil)
 	}
 	var c RecordedClose
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -52,7 +54,7 @@ func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state 
 		if err != nil {
 			return err
 		}
-		if err := requireRoot(id, w, ToolCloseSession); err != nil {
+		if err := requireRoot(id, w); err != nil {
 			return err
 		}
 		var first, last sql.NullInt64
@@ -62,7 +64,7 @@ func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state 
 			return err
 		}
 		if !first.Valid {
-			return refuse("nothing new to close: this session has recorded no entry since its last close, so no close is needed")
+			return refusePrompt("refusal.memory.close_nothing_new", nil)
 		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO closes (session, first_sequence, last_sequence, objective, state)
 			VALUES (?, ?, ?, ?, ?)`, w.session, first.Int64, last.Int64, objective, state)
@@ -87,9 +89,9 @@ func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state 
 
 // requireRoot refuses a crew caller that is not the root of its own binding; an external
 // caller always acts on its own session.
-func requireRoot(id Identity, w writer, tool string) error {
+func requireRoot(id Identity, w writer) error {
 	if id.Principal == PrincipalCrew && w.root != id.HostSession {
-		return refuse("%s is accepted only from the root session of the conversation, which makes this call; continue without it", tool)
+		return refusePrompt("tool.memory.root_only", nil)
 	}
 	return nil
 }
@@ -106,13 +108,13 @@ func (s *Store) ContinueSession(ctx context.Context, id Identity, previousID str
 		if err != nil {
 			return err
 		}
-		if err := requireRoot(id, w, ToolContinueSession); err != nil {
+		if err := requireRoot(id, w); err != nil {
 			return err
 		}
 		var exists int
 		err = tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, w.session).Scan(&exists)
 		if err == nil {
-			return refuse("this session already has an entry, so its continuity is fixed; continue without the link")
+			return refusePrompt("refusal.memory.continue_already_fixed", nil)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -179,7 +181,10 @@ func continuityOf(ctx context.Context, tx *sql.Tx, root string) (string, error) 
 
 func checkContinuationTarget(ctx context.Context, tx *sql.Tx, id Identity, target string) error {
 	if id.Principal == PrincipalExternal && strings.HasPrefix(target, sessionKey(PrincipalCrew, "")) {
-		return refuse("session %q is a crew session and cannot be continued from this connection; name a closed external session, which the %s tool lists", target, ToolSessions)
+		return refusePrompt("refusal.memory.continue_crew_from_external", map[string]string{
+			"target": strconv.Quote(target),
+			"tool":   ToolSessions,
+		})
 	}
 	var lastClose, lastEntry int64
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT MAX(last_sequence) FROM closes WHERE session = ?), 0),
@@ -188,10 +193,16 @@ func checkContinuationTarget(ctx context.Context, tx *sql.Tx, id Identity, targe
 		return err
 	}
 	if lastEntry == 0 {
-		return refuse("session %q does not exist; take the ID from the %s tool", target, ToolSessions)
+		return refusePrompt("refusal.memory.continue_target_missing", map[string]string{
+			"target": strconv.Quote(target),
+			"tool":   ToolSessions,
+		})
 	}
 	if !isClosed(lastClose, lastEntry) {
-		return refuse("session %q is not closed; continuity names a closed session, so choose one the %s tool lists as closed, or resume an open session without a continuity link", target, ToolSessions)
+		return refusePrompt("refusal.memory.continue_target_not_closed", map[string]string{
+			"target": strconv.Quote(target),
+			"tool":   ToolSessions,
+		})
 	}
 	return nil
 }
@@ -352,28 +363,46 @@ func fillSession(ctx context.Context, tx *sql.Tx, info *SessionInfo, lastEntry i
 // including the count of omitted entries, so a caller knows the chronology is
 // partial.
 func FormatSessions(list []SessionInfo) string {
+	reg := prompts.Default()
 	if len(list) == 0 {
-		return "No sessions."
+		return reg.MustRender("directive.memory.sessions_empty", nil)
 	}
 	var b strings.Builder
 	for _, info := range list {
-		fmt.Fprintf(&b, "%s [%s]", info.ID, info.State)
+		workspace := ""
 		if info.Workspace != "" {
-			fmt.Fprintf(&b, " workspace %s", info.Workspace)
+			workspace = reg.MustRender("directive.memory.session_workspace", map[string]string{
+				"workspace": info.Workspace,
+			})
 		}
-		b.WriteString("\n")
+		b.WriteString(reg.MustRender("directive.memory.session_header", map[string]string{
+			"id":        info.ID,
+			"state":     info.State,
+			"workspace": workspace,
+		}))
 		for _, c := range info.Closes {
-			fmt.Fprintf(&b, "  close: %s | %s\n", c.Objective, c.State)
+			b.WriteString(reg.MustRender("directive.memory.session_close_line", map[string]string{
+				"objective": c.Objective,
+				"state":     c.State,
+			}))
 		}
 		if info.Omitted > 0 {
-			fmt.Fprintf(&b, "  (%d earlier entries not shown)\n", info.Omitted)
+			b.WriteString(reg.MustRender("directive.memory.session_omitted", map[string]string{
+				"count": strconv.Itoa(info.Omitted),
+			}))
 		}
 		for _, l := range info.Chronology {
 			applicability := "current"
 			if !l.Current {
 				applicability = "superseded"
 			}
-			fmt.Fprintf(&b, "  #%d %s (%s, %s, %s)\n", l.ID, l.Title, l.Nature, l.Author, applicability)
+			b.WriteString(reg.MustRender("directive.memory.session_entry_line", map[string]string{
+				"id":            strconv.FormatInt(l.ID, 10),
+				"title":         l.Title,
+				"nature":        l.Nature,
+				"author":        l.Author,
+				"applicability": applicability,
+			}))
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -67,7 +68,7 @@ func checkPrior(prior []Investigation, r Investigation) error {
 		if p.Outcome == r.Outcome && p.Evidence == r.Evidence {
 			return errDuplicateInvestigation
 		}
-		return errors.New("gc: conflicting investigation; retained evidence cannot be replaced")
+		return errors.New(prompts.Default().MustRender("refusal.gc.conflicting_investigation", nil))
 	}
 	return nil
 }
