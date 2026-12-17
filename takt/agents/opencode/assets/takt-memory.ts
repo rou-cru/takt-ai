@@ -6,23 +6,54 @@ import { randomUUID } from "node:crypto"
 import { Plugin } from "@opencode/plugin"
 import { Error as ToolError } from "@opencode/plugin/promise/tool"
 
-const TAKT_AI = "__TAKT_AI_BINARY__"
-// The catalog instances, rendered from the catalog; only they may use memory.
-const CREW_ROSTER: string[] = "__TAKT_CREW_ROSTER__" as unknown as string[]
-// Prompt templates owned by this plugin, rendered from takt/prompts/assets/*.yaml.
-const PROMPTS: Record<string, string> = "__TAKT_PROMPTS__" as unknown as Record<string, string>
-function renderPrompt(id: string, vars: Record<string, string> = {}): string {
-  const template = PROMPTS[id]
-  if (template === undefined) throw new Error(`missing Takt prompt template: ${id}`)
-  const rendered = template.replace(/\{\{([a-z0-9_]+)\}\}/g, (_, key: string) => {
-    if (!(key in vars)) throw new Error(`missing variable ${key} for Takt prompt ${id}`)
-    return vars[key]
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+function stringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be a string array`)
+  return value.map((item: unknown) => {
+    if (typeof item !== "string") throw new Error(`${label} must be a string array`)
+    return item
   })
-  return rendered
+}
+function stringRecord(value: unknown, label: string): Record<string, string> {
+  if (!isObject(value)) throw new Error(`${label} must be a string map`)
+  const record: Record<string, string> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string") throw new Error(`${label} must be a string map`)
+    record[key] = item
+  }
+  return record
+}
+type WireNames = { tool_prefix: string; record: string; bind: string; describe: string; admin_path: string }
+function wireNames(value: unknown): WireNames {
+  if (!isObject(value) || typeof value.tool_prefix !== "string" || typeof value.record !== "string" ||
+      typeof value.bind !== "string" || typeof value.describe !== "string" || typeof value.admin_path !== "string") {
+    throw new Error("memory wire names must be strings")
+  }
+  return { tool_prefix: value.tool_prefix, record: value.record, bind: value.bind, describe: value.describe, admin_path: value.admin_path }
 }
 
+const TAKT_AI = "__TAKT_AI_BINARY__"
+// The catalog instances, rendered from the catalog; only they may use memory.
+const CREW_ROSTER: string[] = stringArray("__TAKT_CREW_ROSTER__", "crew roster")
+// Prompt templates owned by this plugin, rendered from takt/prompts/assets/*.yaml.
+const PROMPTS: Record<string, string> = stringRecord("__TAKT_PROMPTS__", "prompts")
+// Human-facing UI copy owned by this plugin, rendered from takt/agents/opencode/plugin_ui.yaml.
+const UI_TEXTS: Record<string, string> = stringRecord("__TAKT_UI_TEXTS__", "UI texts")
+function renderTemplate(table: Record<string, string>, label: string, id: string, vars: Record<string, string> = {}): string {
+  const template = table[id]
+  if (template === undefined) throw new Error(`missing Takt ${label} template: ${id}`)
+  return template.replace(/\{\{([a-z0-9_]+)\}\}/g, (_, key: string) => {
+    if (!(key in vars)) throw new Error(`missing variable ${key} for Takt ${label} ${id}`)
+    return vars[key]
+  })
+}
+const renderPrompt = (id: string, vars: Record<string, string> = {}) => renderTemplate(PROMPTS, "prompt", id, vars)
+const renderUIText = (id: string, vars: Record<string, string> = {}) => renderTemplate(UI_TEXTS, "UI text", id, vars)
+
 // Wire names of the memory service, rendered from the Go constants that define them.
-const WIRE: { tool_prefix: string; record: string; bind: string; describe: string; admin_path: string } = "__TAKT_MEMORY_WIRE__" as unknown as never
+const WIRE: WireNames = wireNames("__TAKT_MEMORY_WIRE__")
 const TOOL_PREFIX = WIRE.tool_prefix
 const RECORD_TOOL = `${TOOL_PREFIX}${WIRE.record}`
 // The transport dials the socket; the host is a placeholder.
@@ -55,11 +86,11 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string
 type Call = { sessionID: string; agent: string; messageID: string; id: string }
 type Described = { exists: boolean; title?: string; outgoing?: Array<{ entry: number; kind: string }> }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 const text = (value: unknown) => (typeof value === "string" ? value : "")
+function readableStream(value: unknown): BodyInit {
+  if (typeof value === "string" || value instanceof ReadableStream) return value
+  throw new Error("memory start pipe was not readable")
+}
 
 // A socket that does not answer; the only failure that `takt-ai memory start` can repair.
 class Unreachable extends Error {}
@@ -84,7 +115,7 @@ export default Plugin.define({
     // directory it runs in, and the service socket.
     async function start() {
       const proc = Bun.spawn([TAKT_AI, "memory", "start"], { cwd: workspaceDirectory, stdin: "ignore", stdout: "pipe", stderr: "pipe" })
-      const [out, err, code] = await Promise.all([new Response(proc.stdout as BodyInit).text(), new Response(proc.stderr as BodyInit).text(), proc.exited])
+      const [out, err, code] = await Promise.all([new Response(readableStream(proc.stdout)).text(), new Response(readableStream(proc.stderr)).text(), proc.exited])
       if (code !== 0 || !out.trim()) throw new Error((err || out).trim() || `exit ${code}`)
       const started: unknown = JSON.parse(out)
       if (!isObject(started) || !text(started.workspace) || !text(started.socket)) throw new Error(`memory start printed an unexpected result: ${out.trim()}`)
@@ -109,12 +140,12 @@ export default Plugin.define({
         throw new Unreachable(error instanceof Error ? error.message : String(error))
       }
       const body: unknown = await res.json().catch(() => undefined)
-      if (!isObject(body)) throw new Error(`The Takt memory service answered ${tool} with HTTP ${res.status} and no result.`)
-      if (isObject(body.error)) throw new Error(text(body.error.message) || `The Takt memory service refused ${tool}.`)
+      if (!isObject(body)) throw new Error(renderPrompt("refusal.memory.http_error", { tool, status: String(res.status) }))
+      if (isObject(body.error)) throw new Error(text(body.error.message) || renderPrompt("refusal.memory.service_refused", { tool }))
       const result = isObject(body.result) ? body.result : {}
       if (result.isError === true) {
         const first = Array.isArray(result.content) ? result.content[0] : undefined
-        throw new Error(isObject(first) && text(first.text) ? text(first.text) : `The Takt memory service refused ${tool}.`)
+        throw new Error(isObject(first) && text(first.text) ? text(first.text) : renderPrompt("refusal.memory.service_refused", { tool }))
       }
       return result.structuredContent
     }
@@ -133,10 +164,18 @@ export default Plugin.define({
     }
 
     async function describe(id: number): Promise<Described> {
+      const unexpected = () => new Error(renderPrompt("refusal.memory.unexpected_describe"))
       const result = await admin(DESCRIBE, () => ({ ids: [id] }))
       const entry = isObject(result) && Array.isArray(result.entries) ? result.entries[0] : undefined
-      if (!isObject(entry) || typeof entry.exists !== "boolean") throw new Error("The Takt memory service answered describe with an unexpected result.")
-      return entry as Described
+      if (!isObject(entry) || typeof entry.exists !== "boolean") throw unexpected()
+      if (entry.title !== undefined && typeof entry.title !== "string") throw unexpected()
+      const outgoing = entry.outgoing === undefined ? undefined : Array.isArray(entry.outgoing)
+        ? entry.outgoing.map((item: unknown): { entry: number; kind: string } => {
+            if (!isObject(item) || typeof item.entry !== "number" || typeof item.kind !== "string") throw unexpected()
+            return { entry: item.entry, kind: item.kind }
+          })
+        : (() => { throw unexpected() })()
+      return { exists: entry.exists, ...(typeof entry.title === "string" ? { title: entry.title } : {}), ...(outgoing === undefined ? {} : { outgoing }) }
     }
 
     // confirm asks the user through OpenCode's own permission flow. A refusal throws, which fails the
@@ -218,7 +257,7 @@ export default Plugin.define({
       if (isGlobal || userOrder) {
         const shown = { title, content }
         if (isGlobal) await confirm(GLOBAL_ACTION, title, shown, event)
-        if (userOrder) await confirm(USER_ORDER_ACTION, title, { ...shown, question: "Did you order recording this?" }, event)
+        if (userOrder) await confirm(USER_ORDER_ACTION, title, { ...shown, question: renderUIText("memory.confirm.user_order_question") }, event)
       }
       return isGlobal || userOrder ? [args] : []
     }

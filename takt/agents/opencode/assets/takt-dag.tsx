@@ -8,8 +8,29 @@ import type { RGBA } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js"
 
+function requireStringRecord(value: unknown, label: string): Record<string, string> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} must be a string map`)
+  const record: Record<string, string> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string") throw new Error(`${label} must be a string map`)
+    record[key] = item
+  }
+  return record
+}
+
 const TAKT_AI = "__TAKT_AI_BINARY__"
-const PROMPTS: Record<string, string> = "__TAKT_PROMPTS__" as unknown as Record<string, string>
+const PROMPTS: Record<string, string> = requireStringRecord("__TAKT_PROMPTS__", "prompts")
+const UI_TEXTS: Record<string, string> = requireStringRecord("__TAKT_UI_TEXTS__", "UI texts")
+function renderTemplate(table: Record<string, string>, label: string, id: string, vars: Record<string, string> = {}): string {
+  const template = table[id]
+  if (template === undefined) throw new Error(`missing Takt ${label} template: ${id}`)
+  return template.replace(/\{\{([a-z0-9_]+)\}\}/g, (_, key: string) => {
+    if (!(key in vars)) throw new Error(`missing variable ${key} for Takt ${label} ${id}`)
+    return vars[key]
+  })
+}
+const renderPrompt = (id: string, vars: Record<string, string> = {}) => renderTemplate(PROMPTS, "prompt", id, vars)
+const renderUIText = (id: string, vars: Record<string, string> = {}) => renderTemplate(UI_TEXTS, "UI text", id, vars)
 
 // POLL_INTERVAL_MS is a transport cadence only: it never feeds node state,
 // progress budgets, detection or enforcement (PRD_DAG_TUI.md §9).
@@ -473,7 +494,7 @@ function assignLanes(runs: readonly Run[], gutter: boolean): Lanes {
     group.lane = Math.max(-1, ...touching.map((g) => g.lane)) + 1
   })
   return {
-    lanes: new Map(groups.flatMap((g) => g.runs.map((r) => [r.link, g.lane] as const))),
+    lanes: new Map(groups.flatMap((g) => g.runs.map((r): [Link, number] => [r.link, g.lane]))),
     count: groups.length === 0 ? 0 : Math.max(...groups.map((g) => g.lane)) + 1,
   }
 }
@@ -973,10 +994,10 @@ export function edgePorts(layout: Layout): Port[] {
 
 // One glyph per state the view tells apart; the counts line and the legend
 // read the same table.
-const GLYPH = {
+const GLYPH: Record<string, string> = {
   done: "✓", failed: "✗", backtracked: "↩", interrupted: "⊘", planned: "◌",
   admitted: "○", uncertain: "!", suspended: "⏸", stopping: "↯", unmonitored: "◐", running: "●",
-} as const
+}
 
 function settledGlyph(outcome: DagOutcome | undefined): string {
   switch (outcome) {
@@ -1053,9 +1074,15 @@ export function packActivities(activities: readonly DagActivity[], width: number
 
 // The glyph legend, shown on demand in the route view (`?`): the states a drawn node can be in.
 const LEGEND_LINES = [
-  `${GLYPH.done} done   ${GLYPH.running} in flight   ${GLYPH.planned} planned   ${GLYPH.admitted} admitted   ${GLYPH.uncertain} uncertain`,
-  `${GLYPH.unmonitored} unmonitored   ${GLYPH.failed} failed   ${GLYPH.backtracked} backtracked`,
-  `${GLYPH.suspended} suspended   ${GLYPH.stopping} stopping   ${GLYPH.interrupted} interrupted`,
+  renderUIText("dag.legend.line1", {
+    done: GLYPH.done, running: GLYPH.running, planned: GLYPH.planned, admitted: GLYPH.admitted, uncertain: GLYPH.uncertain,
+  }),
+  renderUIText("dag.legend.line2", {
+    unmonitored: GLYPH.unmonitored, failed: GLYPH.failed, backtracked: GLYPH.backtracked,
+  }),
+  renderUIText("dag.legend.line3", {
+    suspended: GLYPH.suspended, stopping: GLYPH.stopping, interrupted: GLYPH.interrupted,
+  }),
 ]
 
 // ---------------------------------------------------------------------------
@@ -1179,8 +1206,12 @@ export function hasContent(snapshot: DagSnapshot): boolean {
 // fewer columns on the same counts (sidebarDetail).
 export function countsLine(counts: DagCounts): string {
   const parts: [number, string][] = [
-    [counts.completed, "done"], [counts.in_flight, "in flight"], [counts.planned, "planned"],
-    [counts.failed, "failed"], [counts.backtracked, "backtracked"], [counts.interrupted, "interrupted"],
+    [counts.completed, renderUIText("dag.count.done")],
+    [counts.in_flight, renderUIText("dag.count.in_flight")],
+    [counts.planned, renderUIText("dag.count.planned")],
+    [counts.failed, renderUIText("dag.count.failed")],
+    [counts.backtracked, renderUIText("dag.count.backtracked")],
+    [counts.interrupted, renderUIText("dag.count.interrupted")],
   ]
   return parts.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`).join(" · ")
 }
@@ -1190,9 +1221,9 @@ export function countsLine(counts: DagCounts): string {
 // revisions are internal and stay out.
 export function headerLine(snapshot: DagSnapshot | undefined, health: Health): string {
   const capture = snapshot && health === "confirmed" ? snapshot.capture : health
-  if (capture !== "current") return `Takt DAG · ${capture}`
+  if (capture !== "current") return renderUIText("dag.title_with_detail", { detail: capture })
   const line = snapshot ? countsLine(snapshot.counts) : ""
-  return line === "" ? "Takt DAG" : `Takt DAG · ${line}`
+  return line === "" ? renderUIText("dag.title") : renderUIText("dag.title_with_detail", { detail: line })
 }
 
 // The OpenCode v2 sidebar is 42 columns wide (SESSION_SIDEBAR_WIDTH) less its
@@ -1260,7 +1291,7 @@ interface FrontierItem {
 }
 
 // A failure anywhere in an item shows.
-const toneOf = (glyphs: readonly string[]) => (glyphs.includes(GLYPH.failed) ? { tone: "error" as const } : {})
+const toneOf = (glyphs: readonly string[]): { tone?: SidebarTone } => (glyphs.includes(GLYPH.failed) ? { tone: "error" } : {})
 
 // layerItems is one item per unit of a layer, or one grouped item when the
 // layer is wider than the lane budget.
@@ -1269,7 +1300,13 @@ function layerItems(layer: readonly DrawnNode[]): FrontierItem[] {
   if (layer.length <= MAX_SIDEBAR_LANES) {
     return layer.map((node, i) => ({ members: [node], glyph: glyphs[i], label: node.id, ...toneOf([glyphs[i]]), children: [] }))
   }
-  return [{ members: layer, glyph: GROUP_GLYPH, label: `${glyphs.join("")} ${layer.length} parallel`, ...toneOf(glyphs), children: [] }]
+  return [{
+    members: layer,
+    glyph: GROUP_GLYPH,
+    label: renderUIText("dag.sidebar.parallel", { glyphs: glyphs.join(""), count: String(layer.length) }),
+    ...toneOf(glyphs),
+    children: [],
+  }]
 }
 
 // sidebarGraph is the frontier: every unit still in flight or planned, and
@@ -1395,7 +1432,7 @@ export function sidebarRows(snapshot: DagSnapshot): SidebarRow[] {
   const rows = [...graph, ...activities]
   if (rows.length <= MAX_SIDEBAR_ROWS) return rows
   const hidden = rows.length - (MAX_SIDEBAR_ROWS - 1)
-  return [{ text: `… ${hidden} more`, tone: "muted" }, ...rows.slice(hidden)]
+  return [{ text: renderUIText("dag.sidebar.more", { count: String(hidden) }), tone: "muted" }, ...rows.slice(hidden)]
 }
 
 /**
@@ -1459,13 +1496,13 @@ export default Plugin.define({
       // Takt answering that it cannot project is not a failed query: the last
       // graph stays on screen, but the capture is unavailable, not stale (§11).
       if (next.capture === "unavailable") {
-        setProblem("takt cannot provide a projection")
+        setProblem(renderUIText("dag.status.unavailable"))
         setHealth("unavailable")
         return
       }
       const invalid = topologyError(next)
       if (invalid) {
-        setProblem(`projection rejected: ${invalid}`)
+        setProblem(renderUIText("dag.status.rejected", { reason: invalid }))
         setHealth("invalid")
         return
       }
@@ -1493,11 +1530,11 @@ export default Plugin.define({
           proc.exited,
         ])
         if (running !== proc) return // disposed while in flight
-        if (code !== 0) return fail(err.trim() || `dag status exited ${code}`)
+        if (code !== 0) return fail(err.trim() || renderUIText("dag.status.exited", { code: String(code) }))
         const parsed: unknown = JSON.parse(out)
         accept(decodeSnapshot(parsed))
       } catch (error) {
-        if (running === proc) fail(error instanceof Error ? error.message : "Unknown DAG status error")
+        if (running === proc) fail(error instanceof Error ? error.message : renderUIText("dag.status.unknown_error"))
       } finally {
         if (running === proc) running = undefined
       }
@@ -1549,13 +1586,13 @@ export default Plugin.define({
         commands: [
           {
             id: "takt.dag.legend",
-            title: "Show or hide the DAG legend",
+            title: renderUIText("dag.command.legend"),
             bind: "?",
             run: () => setLegend((shown) => !shown),
           },
           {
             id: "takt.dag.close",
-            title: "Back to session",
+            title: renderUIText("dag.command.close"),
             bind: "escape",
             run: () =>
               context.ui.router.navigate(
@@ -1573,10 +1610,10 @@ export default Plugin.define({
           <text flexShrink={0}> </text>
           <Show
             when={snapshot()}
-            fallback={<text flexShrink={0}>{health() === "waiting" ? "waiting for confirmed projection" : "no confirmed projection"}</text>}
+            fallback={<text flexShrink={0}>{health() === "waiting" ? renderUIText("dag.state.waiting") : renderUIText("dag.state.none")}</text>}
           >
             {(shown: Accessor<DagSnapshot>) => (
-              <Show when={hasContent(shown())} fallback={<text flexShrink={0}>empty DAG · no planned work</text>}>
+              <Show when={hasContent(shown())} fallback={<text flexShrink={0}>{renderUIText("dag.state.empty")}</text>}>
                 <GraphView snapshot={shown()} mode="route" />
               </Show>
             )}
@@ -1596,7 +1633,7 @@ export default Plugin.define({
       return (
         <box flexDirection="column">
           <text wrapMode="none" fg={context.theme.text.base}>
-            <b>DAG</b> <span style={{ fg: context.theme.text.muted }}>{sidebarDetail(snapshot(), health())}</span>
+            <b>{renderUIText("dag.sidebar_heading")}</b> <span style={{ fg: context.theme.text.muted }}>{sidebarDetail(snapshot(), health())}</span>
           </text>
           <text>{problem() ?? ""}</text>
           <SidebarGraph
@@ -1615,16 +1652,16 @@ export default Plugin.define({
     const abortLent = async () => {
       const route = context.ui.router.current()
       if (route.type !== "session") {
-        context.ui.toast.show({ variant: "warning", message: "Open the lent session, or the session that lent it, to abort it." })
+        context.ui.toast.show({ variant: "warning", message: renderUIText("dag.abort.open_session_warning") })
         return
       }
       const confirmed = await context.ui.dialog.confirm({
-        title: "Abort the lent session",
-        message: "End the lent specialist's session now and return the interface without a handoff?",
-        label: { confirm: "Abort", cancel: "Keep it" },
+        title: renderUIText("dag.abort.confirm_title"),
+        message: renderUIText("dag.abort.confirm_message"),
+        label: { confirm: renderUIText("dag.abort.confirm_button"), cancel: renderUIText("dag.abort.cancel_button") },
       })
       if (confirmed !== true) return
-      const request = { action: "abort_switch", child: route.sessionID, evidence: "the user ran /takt-abort", origin: "user" }
+      const request = { action: "abort_switch", child: route.sessionID, evidence: renderPrompt("interlocutor.abort_evidence_user"), origin: "user" }
       const proc = Bun.spawn(
         [TAKT_AI, "dispatch", "--workspace", workspace, "--request", JSON.stringify(request)],
         { cwd: workspace, stdin: "ignore", stdout: "pipe", stderr: "pipe" },
@@ -1633,26 +1670,30 @@ export default Plugin.define({
       let reply: unknown
       try { reply = JSON.parse(out) } catch { reply = undefined }
       if (code !== 0 || !isAbortReturn(reply)) {
-        const refusal = typeof reply === "object" && reply !== null && typeof (reply as { error?: unknown }).error === "string" ? (reply as { error: string }).error : ""
-        context.ui.toast.show({ variant: "error", message: refusal || (err || out).trim() || `abort exited ${code}` })
+        const refusal = isRecord(reply) && isString(reply.error) ? reply.error : ""
+        context.ui.toast.show({ variant: "error", message: refusal || (err || out).trim() || renderUIText("dag.abort.exited", { code: String(code) }) })
         return
       }
       // The core already cleared the holder, so the convening agent gets the
       // notice even when the stop fails, told that the lent session may still
       // run; each failure still reaches the toast.
       const stop = await context.client.session.interrupt({ sessionID: reply.child }).then(() => undefined, (error: unknown) => ({ error }))
-      const text = stop ? `${reply.notice}\n${PROMPTS["interlocutor.abort_stop_failed"]}` : reply.notice
+      const text = stop ? `${reply.notice}\n${renderPrompt("interlocutor.abort_stop_failed")}` : reply.notice
       try {
         await context.client.session.synthetic({ sessionID: reply.root, text })
       } catch (error) {
         if (stop) {
           const reason = (failure: unknown) => failure instanceof Error ? failure.message : String(failure)
-          throw new AggregateError([stop.error, error], `stopping the lent session failed (${reason(stop.error)}) and notifying the convening agent failed (${reason(error)})`, { cause: error })
+          throw new AggregateError(
+            [stop.error, error],
+            renderUIText("dag.abort.both_failed", { stop_error: reason(stop.error), notify_error: reason(error) }),
+            { cause: error },
+          )
         }
         throw error
       }
       if (stop) throw stop.error
-      context.ui.toast.show({ variant: "success", message: "Lent session aborted; the interface is back with the convening agent." })
+      context.ui.toast.show({ variant: "success", message: renderUIText("dag.abort.success") })
     }
 
     const unregisterRoute = context.ui.router.register({ name: "takt.dag", render: (input) => <DagView sessionID={input.data?.sessionID} /> })
@@ -1667,7 +1708,7 @@ export default Plugin.define({
           commands: [
             {
               id: "takt.dag.open",
-              title: "Open Takt DAG",
+              title: renderUIText("dag.command.open"),
               // ctrl+shift+d is OpenCode's default input.delete.line.
               bind: "<leader>d",
               palette: true,
@@ -1683,7 +1724,7 @@ export default Plugin.define({
             },
             {
               id: "takt.interlocutor.abort",
-              title: "Abort the lent Takt session",
+              title: renderUIText("dag.command.abort"),
               palette: true,
               slash: { name: "takt-abort" },
               run: () => void abortLent().catch((error: unknown) =>

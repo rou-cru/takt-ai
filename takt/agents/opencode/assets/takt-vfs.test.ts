@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
+import { z } from "zod"
 import { resolve } from "node:path"
-import type { OpenCodeEvent } from "@opencode/client"
 import vfsPlugin from "./takt-vfs"
 import {historyFixture} from "../testdata/history-fixture.mjs"
+import { ContractsSchema, OpenCodeEventSchema, ToolResultSchema, patchGlobal, setupPlugin } from "./test-support"
 import {
   asString,
   isBoolean,
@@ -23,12 +24,10 @@ import {
   vfsResponse,
 } from "./takt-vfs"
 
-const contracts = JSON.parse(readFileSync(resolve(import.meta.dir, "../testdata/contracts.json"), "utf8"))
+const contracts = ContractsSchema.parse(JSON.parse(readFileSync(resolve(import.meta.dir, "../testdata/contracts.json"), "utf8")))
 
 describe("plugin setup", () => {
   test("registers the VFS and dispatch tools and hooks", async () => {
-    const runtime = globalThis as unknown as { Bun: { spawn: (...args: never[]) => unknown } }
-    const originalSpawn = runtime.Bun.spawn
     const tools = new Map<string, { execute?: (...args: never[]) => unknown }>()
     const hooks = new Map<string, unknown[]>()
     const toolHooks = new Map<string, unknown[]>()
@@ -37,11 +36,11 @@ describe("plugin setup", () => {
     const storage = new Map<string, unknown>()
     const owner=historyFixture({executions:{"existing-dev":{dispatch:"existing-dev",root:"root",unit:"unit-a",attempt:"1",agent:"dev",caller:"root",child:"dispatch",inputs:[],admitted_at:0}}})
     const requests: Array<{ command: string; request: Record<string, unknown> }> = []
-    const eventQueue: OpenCodeEvent[] = []
+    const eventQueue: Array<ReturnType<typeof OpenCodeEventSchema.parse>> = []
     let wakeEvent: (() => void) | undefined
     let eventsClosed = false
     let disposePlugin: (() => void) | undefined
-    async function* subscribedEvents(): AsyncGenerator<OpenCodeEvent> {
+    async function* subscribedEvents(): AsyncGenerator<ReturnType<typeof OpenCodeEventSchema.parse>> {
       while (!eventsClosed) {
         while (eventQueue.length === 0 && !eventsClosed) {
           await new Promise<void>((resolve) => { wakeEvent = resolve })
@@ -51,11 +50,11 @@ describe("plugin setup", () => {
         if (event) yield event
       }
     }
-    const publishEvent = (event: OpenCodeEvent) => {
-      eventQueue.push(event)
+    const publishEvent = (event: unknown) => {
+      eventQueue.push(OpenCodeEventSchema.parse(event))
       wakeEvent?.()
     }
-    runtime.Bun.spawn = ((argv: string[]) => {
+    const restoreSpawn = patchGlobal(Bun, "spawn", (argv: string[]) => {
       let request: Record<string, unknown> = {}
       const command = argv[2]
       if (argv[1] === "dispatch") request = JSON.parse(argv[argv.indexOf("--request") + 1])
@@ -80,10 +79,10 @@ describe("plugin setup", () => {
         stderr: "",
         exited: Promise.resolve(0),
       }
-    }) as typeof originalSpawn
+    })
 
     try {
-      const cleanup = await vfsPlugin.setup({
+      const cleanup = await setupPlugin(vfsPlugin.setup, {
         location: { directory: "/workspace" },
         storage: { async get(key: string) { return storage.get(key) }, async set(key: string, value: unknown) { storage.set(key, value) }, async remove(key: string) { storage.delete(key) } },
         session: {
@@ -114,8 +113,8 @@ describe("plugin setup", () => {
           }, { once: true })
           return { [Symbol.asyncIterator]: subscribedEvents }
         } },
-      } as never)
-      if (typeof cleanup === "function") disposePlugin = cleanup
+      })
+      disposePlugin = cleanup
 
       expect(tools.has("vfs_bind")).toBe(true)
       expect(tools.has("vfs_write")).toBe(true)
@@ -123,15 +122,15 @@ describe("plugin setup", () => {
       expect(tools.has("dispatch_switch")).toBe(true)
       expect(hooks.has("context")).toBe(true)
 
-      const execute = (name: string, input: unknown, context = { sessionID: "dispatch", agent: "dev" }) => {
+      const execute = async (name: string, input: unknown, context = { sessionID: "dispatch", agent: "dev" }) => {
         const tool = tools.get(name)?.execute
         if (!tool) throw new Error(`missing tool ${name}`)
-        return (tool as unknown as (value: unknown, context: { sessionID: string; agent: string }) => Promise<{ content: string }>)(input, context)
+        return ToolResultSchema.parse(await Reflect.apply(tool, undefined, [input, context]))
       }
       const invokeHook = async (collection: Map<string, unknown[]>, name: string, index: number, event: Record<string, unknown>) => {
         const callback = collection.get(name)?.[index]
         if (typeof callback !== "function") throw new Error(`missing ${name} hook ${index}`)
-        await (callback as (value: Record<string, unknown>) => Promise<void>)(event)
+        await Reflect.apply(callback, undefined, [event])
       }
       await expect(execute("dispatch_commit", { version: "v1", plan: [] })).rejects.toThrow("dispatch_commit belongs to the root orchestrator")
       await expect(execute("vfs_discard", { author_key: "claim-1" })).rejects.toThrow("vfs_discard belongs to the orchestrator")
@@ -222,11 +221,11 @@ describe("plugin setup", () => {
       await invokeHook(permissionHooks, "evaluate", 1, { ...permission, effect: "deny" })
       await invokeHook(permissionHooks, "evaluate", 1, { ...permission, action: "read", effect: "allow" })
 
-      const contextEvent = { agent: "not-the-orchestrator", system: [] as Array<{ type: string; text: string }> }
+      const contextEvent: { agent: string; system: Array<{ type: string; text: string }> } = { agent: "not-the-orchestrator", system: [] }
       await invokeHook(hooks, "context", 0, contextEvent)
       expect(contextEvent.system).toEqual([])
 
-      const usageEvent: OpenCodeEvent = {
+      const usageEvent = {
         id: "evt-usage-1",
         created: 1,
         type: "session.usage.updated",
@@ -265,7 +264,7 @@ describe("plugin setup", () => {
       await execute("vfs_consolidate", { author_key: "author-1", checkpoint: "unit-a-verified" }, orchestrator)
     } finally {
       disposePlugin?.()
-      runtime.Bun.spawn = originalSpawn
+      restoreSpawn()
     }
   })
 })
@@ -322,7 +321,7 @@ describe("responseObject", () => {
 
 describe("parseVFSShell", () => {
   test("accepts a well-formed shell decision with every optional field", () => {
-    const raw = { decision: "ask" as const, reason: "confirm", mode: "staged", spec_path: "/tmp/s.json", cwd: "/work", scratch: "/tmp/x", confirm: "run it?", capture: true, outbox: true }
+    const raw = z.object({ decision: z.enum(["allow", "ask", "deny"]), reason: z.string(), mode: z.string(), spec_path: z.string(), cwd: z.string(), scratch: z.string(), confirm: z.string(), capture: z.boolean(), outbox: z.boolean() }).parse({ decision: "ask", reason: "confirm", mode: "staged", spec_path: "/tmp/s.json", cwd: "/work", scratch: "/tmp/x", confirm: "run it?", capture: true, outbox: true })
     expect(parseVFSShell(raw)).toEqual(raw)
   })
   test("accepts the minimal required shape", () => {
@@ -366,6 +365,9 @@ describe("vfsResponse", () => {
   })
   test("omits every field the response does not set", () => {
     expect(vfsResponse({}, false)).toEqual({ ok: false })
+  })
+  test("preserves structured error_code when present", () => {
+    expect(vfsResponse({ error: "refused", error_code: "base_changed" }, false)).toEqual({ ok: false, error: "refused", error_code: "base_changed" })
   })
 })
 

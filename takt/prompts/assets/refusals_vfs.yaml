@@ -204,6 +204,93 @@ entries:
       - skills/takt-result-handoff/SKILL.md
     text: "deliver_result belongs to a running delegation, and this session runs none: nothing was credited; only a result producer's delegation delivers, so report the Takt memory entry IDs you recorded in your reply to the caller"
 
+  - id: refusal.vfs.ipc_timeout
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - shared/BASELINE.md
+    vars: [label, seconds]
+    text: "{{label}} exceeded {{seconds}}s; the owned IPC process was cancelled; inspect its recorded disposition before repeating the operation"
+
+  - id: refusal.vfs.operation_orchestrator_only
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [operation]
+    text: "{{operation}} belongs to the orchestrator"
+
+  - id: refusal.vfs.root_orchestrator_only
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [delegated]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-interlocutor-lending/SKILL.md
+    vars: [operation]
+    text: "{{operation}} belongs to the root orchestrator"
+
+  - id: refusal.vfs.repair_diagnostic
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [reason, kind, id, author, paths, state]
+    text: "{{reason}}; {{kind}} {{id}}, author {{author}}, files {{paths}}, state {{state}}"
+
+  - id: refusal.vfs.unsettled_item
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [dispatch, unit, session, attempt]
+    text: "dispatch {{dispatch}} (unit {{unit}}, session {{session}}, attempt {{attempt}})"
+
+  - id: refusal.vfs.prepare_no_disposition
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [delegation]
+    text: "dispatch {{delegation}} preparation returned no disposition; retry the same subagent call"
+
+  - id: refusal.vfs.inputs_missing_unit
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "Name the unit the delegation will be named after"
+
+  - id: refusal.vfs.inspect_invalid_source
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator, analyst, verify]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - agents/takt-analyst/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "source must be journal or history"
+
+  - id: refusal.vfs.native_read_no_call_id
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [tool]
+    text: "{{tool}} call has no host call id, so its read reservation could never be reconciled; issue the call again"
+
   - id: refusal.vfs.no_held_binding
     surface: refusal_guidance
     owner: vfs

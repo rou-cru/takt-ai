@@ -54,6 +54,119 @@ entries:
     vars: [undelivered]
     text: " {{undelivered}} delivered nothing yet."
 
+  - id: directive.declared_inputs_from
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [unit]
+    text: " (from {{unit}})"
+
+  - id: directive.dispatch_abandon_already_returned
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [dispatch]
+    text: "Dispatch {{dispatch}} already returned"
+
+  - id: directive.dispatch_abandon_unstopped
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [session, error]
+    text: "; its session {{session}} could not be confirmed stopped: {{error}}"
+
+  - id: directive.dispatch_abandon_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit, dispatch, unstopped]
+    text: "Abandoned unit {{unit}} (dispatch {{dispatch}}); its staged work is kept{{unstopped}}"
+
+  - id: directive.vfs_bind_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [agent, scope, unit, attempt, invariants, version, key]
+    text: "Bound as {{agent}} to scope {{scope}}; unit {{unit}}, attempt {{attempt}}; invariants {{invariants}} at version {{version}}; author_key {{key}}"
+
+  - id: directive.vfs_bind_invariants_none
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "none"
+
+  - id: directive.vfs_write_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [path, revision, delta_hash]
+    text: "Staged {{path}} at revision {{revision}} (delta_hash {{delta_hash}})"
+
+  - id: directive.vfs_delete_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [path, revision, delta_hash]
+    text: "Staged deletion of {{path}} at revision {{revision}} (delta_hash {{delta_hash}})"
+
+  - id: directive.vfs_discard_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    text: "Discarded staged delta"
+
+  - id: directive.vfs_verify_passed
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [verifiers]
+    correlates_with:
+      - skills/takt-vfs-verification/SKILL.md
+    text: "Verdict: passed"
+
+  - id: directive.vfs_verify_rejected
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [verifiers]
+    correlates_with:
+      - skills/takt-vfs-verification/SKILL.md
+    vars: [finding]
+    text: "Verdict: rejected — {{finding}}"
+
+  - id: directive.vfs_consolidate_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    text: "Consolidated to workspace"
+
+  - id: directive.deliver_result_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [result_agents]
+    correlates_with:
+      - skills/takt-result-handoff/SKILL.md
+    vars: [count]
+    text: "Delivered {{count}} result id(s)"
+
   - id: directive.deliver_result_lent_interface
     surface: tool_output_directive
     owner: plugin/takt-vfs

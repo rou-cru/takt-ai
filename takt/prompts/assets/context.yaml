@@ -168,6 +168,24 @@ entries:
     vars: [reads]
     text: "Beyond its own paths, your unit reads {{reads}}; read with vfs_read what another unit left staged there."
 
+  - id: context.author_reads_all
+    surface: context_injection
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    text: "every path"
+
+  - id: context.author_reads_free
+    surface: context_injection
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    text: "every path no work in flight holds"
+
   - id: context.author_bind_failed
     surface: context_injection
     owner: plugin/takt-vfs

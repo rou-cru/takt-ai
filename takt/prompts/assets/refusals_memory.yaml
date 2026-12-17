@@ -137,6 +137,32 @@ entries:
     vars: [start, expected]
     text: "The related entry belongs to the column `{{start}}`, which is not yours; relate to the head of your own column `{{expected}}` with supersedes, or use disputes to state a contradiction."
 
+  - id: refusal.memory.http_error
+    surface: refusal_guidance
+    owner: plugin/takt-memory
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [tool, status]
+    text: "The Takt memory service answered {{tool}} with HTTP {{status}} and no result."
+
+  - id: refusal.memory.service_refused
+    surface: refusal_guidance
+    owner: plugin/takt-memory
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [tool]
+    text: "The Takt memory service refused {{tool}}."
+
+  - id: refusal.memory.unexpected_describe
+    surface: refusal_guidance
+    owner: plugin/takt-memory
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "The Takt memory service answered describe with an unexpected result."
+
   - id: refusal.memory.not_ready
     surface: refusal_guidance
     owner: memory/mcp

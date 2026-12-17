@@ -112,7 +112,7 @@ func TestBundleForOwner(t *testing.T) {
 		t.Fatal("opencode/layout entry leaked into plugin/takt-vfs bundle")
 	}
 	dagBundle := reg.BundleForOwner("plugin/takt-dag")
-	if len(dagBundle) != 1 || dagBundle["interlocutor.abort_stop_failed"] == "" {
+	if len(dagBundle) != 2 || dagBundle["interlocutor.abort_stop_failed"] == "" || dagBundle["interlocutor.abort_evidence_user"] == "" {
 		t.Fatalf("unexpected plugin/takt-dag bundle: %v", dagBundle)
 	}
 }
