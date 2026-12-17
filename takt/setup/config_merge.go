@@ -346,8 +346,14 @@ func hasLegacyMCPServers(live []byte) bool {
 	if err != nil {
 		return false
 	}
-	mcp, _ := object[model.MCPKeyOpenCode].(map[string]any)
-	servers, _ := mcp[model.MCPServersKeyOpenCode].(map[string]any)
+	mcp, hasMCP := object[model.MCPKeyOpenCode].(map[string]any)
+	if !hasMCP {
+		return false
+	}
+	servers, hasServers := mcp[model.MCPServersKeyOpenCode].(map[string]any)
+	if !hasServers {
+		return false
+	}
 	for _, server := range legacyMCPServers() {
 		if _, ok := servers[server].(map[string]any); ok {
 			return true

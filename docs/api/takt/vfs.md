@@ -16,7 +16,6 @@ Package vfs implements the Virtual File System, the transactional execution laye
 - [func ExecShell\(ctx context.Context, specPath string, stdin io.Reader, stdout, stderr io.Writer\) \(int, error\)](<#ExecShell>)
 - [func GuardGitMutation\(role model.RoleClass\) error](<#GuardGitMutation>)
 - [func MemoryInvariant\(id int64\) string](<#MemoryInvariant>)
-- [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
 - [func RequireVFSCapability\(instance string, capability model.VFSCapability\) error](<#RequireVFSCapability>)
 - [func SpecialistRole\(instance string\) \(model.RoleClass, error\)](<#SpecialistRole>)
 - [func StateHash\(value any\) string](<#StateHash>)
@@ -312,15 +311,6 @@ func MemoryInvariant(id int64) string
 ```
 
 MemoryInvariant spells the invariant that names memory entry id; the one spelling is what invariantsVersionLocked and errForeignAuthor parse, so a reference cannot be written one way and read another.
-
-<a name="ReadOnlyGitSubcommands"></a>
-## func ReadOnlyGitSubcommands
-
-```go
-func ReadOnlyGitSubcommands() []string
-```
-
-ReadOnlyGitSubcommands returns the read\-only git subcommands.
 
 <a name="RequireVFSCapability"></a>
 ## func RequireVFSCapability

@@ -1,7 +1,8 @@
 import {expect,test} from "bun:test"
 import {ipcOutput as vfsIPC} from "./takt-vfs"
 
-for (const [name,read] of [["VFS",vfsIPC]] as const) {
+const readers: Array<[string, typeof vfsIPC]> = [["VFS", vfsIPC]]
+for (const [name, read] of readers) {
   test(`${name} drains stderr alongside stdout without backpressure`,async()=>{
     const proc=Bun.spawn(["/bin/sh","-c","i=0; while [ $i -lt 4096 ]; do printf 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' >&2; i=$((i+1)); done; printf result"],{stdout:"pipe",stderr:"pipe"})
     const [out,err,code]=await read(proc,"test pipe",2000)

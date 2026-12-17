@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test"
 import * as solid from "solid-js"
 import { testRender } from "@opentui/solid"
+import type { JSX } from "solid-js"
 import dagPlugin from "./takt-dag"
+import { must, patchGlobal, setupPluginSync } from "./test-support"
 
 const FRAME = { width: 100, height: 40 }
 const SETTLE_ATTEMPTS = 100
@@ -9,7 +11,8 @@ const SETTLE_STEP_MS = 2
 
 type Reply = { out?: string; err?: string; code?: number; hang?: boolean }
 type Rendered = { data?: { sessionID?: string } }
-type Slot = { append?: string; prepend?: string; render: (input: { sessionID: string }) => unknown }
+type RenderFn = (input: { sessionID: string }) => JSX.Element
+ type Slot = { append?: string; prepend?: string; render: RenderFn }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 const until = async (ready: () => boolean, attempts = SETTLE_ATTEMPTS): Promise<void> => {
@@ -47,11 +50,9 @@ const reply = (value: unknown): Reply => ({ out: JSON.stringify(value) })
 // startDag mounts the real plugin against a scripted takt-ai; each poll is one
 // spawn, so the recorded argv shows exactly what the view asked for.
 function startDag(respond: () => Reply, opts: { confirm?: boolean; current?: string; interruptFails?: boolean; syntheticFails?: boolean } = {}) {
-  const runtime = globalThis as unknown as { Bun: { spawn: (...args: never[]) => unknown } }
-  const originalSpawn = runtime.Bun.spawn
   const spawned: string[][] = []
   const killed: number[] = []
-  let route: { render: (input: Rendered) => unknown } | undefined
+  let route: { render: (input: Rendered) => JSX.Element } | undefined
   let sidebar: Slot | undefined
   let app: Slot | undefined
   const layers: Array<() => { commands?: Array<{ id?: string; bind?: string; slash?: { name: string }; run: () => void }> }> = []
@@ -60,12 +61,12 @@ function startDag(respond: () => Reply, opts: { confirm?: boolean; current?: str
   const interrupts: string[] = []
   const synthetics: Array<{ sessionID: string; text: string }> = []
   const confirms: unknown[] = []
-  runtime.Bun.spawn = ((argv: string[]) => {
+  const restoreSpawn = patchGlobal(Bun, "spawn", (argv: string[]) => {
     spawned.push(argv)
     const answer = respond()
     return { stdout: answer.out ?? "", stderr: answer.err ?? "", exited: answer.hang ? new Promise<number>(() => {}) : Promise.resolve(answer.code ?? 0), kill() { killed.push(spawned.length) } }
-  }) as typeof originalSpawn
-  const cleanup = dagPlugin.setup({
+  })
+  const cleanup = setupPluginSync(dagPlugin.setup, {
     location: { directory: "/workspace" },
     data: { location: { default: () => ({ directory: "/workspace" }) }, session: { root: (id: string) => id } },
     theme: { text: { base: "white", muted: "gray", feedback: { error: { base: "red" } } } },
@@ -84,30 +85,30 @@ function startDag(respond: () => Reply, opts: { confirm?: boolean; current?: str
       },
     },
     keymap: { layer: (input: (typeof layers)[number]) => { layers.push(input) } },
-  } as never)
+  })
   return {
     spawned, killed, layers, navigated, toasts, interrupts, synthetics, confirms,
-    route: (sessionID: string | undefined) => route!.render({ data: { sessionID } }),
-    sidebar: (sessionID: string) => sidebar!.render({ sessionID }),
-    app: () => app!.render({ sessionID: "root" }),
+    route: (sessionID: string | undefined) => must(route, "route registration").render({ data: { sessionID } }),
+    sidebar: (sessionID: string) => must(sidebar, "sidebar registration").render({ sessionID }),
+    app: () => must(app, "app registration").render({ sessionID: "root" }),
     stop() {
-      if (typeof cleanup === "function") cleanup()
-      runtime.Bun.spawn = originalSpawn
+      cleanup()
+      restoreSpawn()
     },
   }
 }
 
 // visit mounts a view, lets its poll land, unmounts it, and remounts to read
 // what the poll left behind.
-async function visit(respond: () => Reply, view: (dag: ReturnType<typeof startDag>) => unknown) {
+async function visit(respond: () => Reply, view: (dag: ReturnType<typeof startDag>) => JSX.Element) {
   const dag = startDag(respond)
   try {
-    const first = await testRender(() => view(dag) as never, FRAME)
+    const first = await testRender(() => view(dag), FRAME)
     await until(() => dag.spawned.length > 0)
     await sleep(SETTLE_STEP_MS * 5)
     first.renderer.destroy()
     unmount()
-    const second = await testRender(() => view(dag) as never, FRAME)
+    const second = await testRender(() => view(dag), FRAME)
     try {
       await second.renderOnce()
       return { frame: second.captureCharFrame(), spawned: dag.spawned }
@@ -129,7 +130,7 @@ describe("DAG route view", () => {
     expect(spawned[0]).toEqual([
       "__TAKT_AI_BINARY__", "dag", "status", "--workspace", "/workspace",
       "--session", "root", "--format", "json",
-    ] as never)
+    ])
   })
 
   test("a failing query with nothing to keep leaves the DAG unavailable and says why", async () => {
@@ -192,7 +193,7 @@ describe("DAG route entry", () => {
       const open = dag.layers.flatMap((layer) => layer().commands ?? []).find((command) => command.id === "takt.dag.open")
       expect(open?.bind).toBe("<leader>d")
       expect(open?.slash?.name).toBe("takt-dag")
-      open!.run()
+      must(open, "open command").run()
       expect(dag.navigated).toEqual([{ type: "plugin", name: "takt.dag", data: { sessionID: "root" } }])
     } finally { dag.stop() }
   })
@@ -210,7 +211,7 @@ describe("/takt-abort", () => {
     try {
       const abort = command(dag)
       expect(abort?.slash?.name).toBe("takt-abort")
-      abort!.run()
+      must(abort, "abort command").run()
       await until(() => dag.synthetics.length > 0)
       expect(dag.spawned).toEqual([[
         "__TAKT_AI_BINARY__", "dispatch", "--workspace", "/workspace",
@@ -225,7 +226,7 @@ describe("/takt-abort", () => {
   test("a failed stop still hands the notice to the convening agent and reports the failure", async () => {
     const dag = startDag(() => reply(aborted), { current: "child", interruptFails: true })
     try {
-      command(dag)!.run()
+      must(command(dag), "abort command").run()
       await until(() => dag.toasts.length > 0)
       expect(dag.interrupts).toEqual(["child"])
       expect(dag.synthetics).toEqual([{ sessionID: "root", text: `${aborted.notice}\nStopping the lent session failed; it may still be running.` }])
@@ -237,7 +238,7 @@ describe("/takt-abort", () => {
   test("a failed stop and a failed notice report both failures", async () => {
     const dag = startDag(() => reply(aborted), { current: "child", interruptFails: true, syntheticFails: true })
     try {
-      command(dag)!.run()
+      must(command(dag), "abort command").run()
       await until(() => dag.toasts.length > 0)
       expect(dag.toasts.at(-1)?.variant).toBe("error")
       expect(dag.toasts.at(-1)?.message).toContain("interrupt failed")
@@ -248,7 +249,7 @@ describe("/takt-abort", () => {
   test("a declined confirmation aborts nothing", async () => {
     const dag = startDag(() => reply(aborted), { confirm: false, current: "child" })
     try {
-      command(dag)!.run()
+      must(command(dag), "abort command").run()
       await until(() => dag.confirms.length > 0)
       await sleep(SETTLE_STEP_MS * 5)
       expect(dag.spawned).toEqual([])
@@ -259,7 +260,7 @@ describe("/takt-abort", () => {
   test("a refusal from the core is shown and stops nothing", async () => {
     const dag = startDag(() => ({ out: JSON.stringify({ ok: false, error: "harness: no interlocutor switch is active for this session; nothing to abort" }), code: 1 }), { current: "root" })
     try {
-      command(dag)!.run()
+      must(command(dag), "abort command").run()
       await until(() => dag.toasts.length > 0)
       expect(dag.toasts).toEqual([{ variant: "error", message: "harness: no interlocutor switch is active for this session; nothing to abort" }])
       expect(dag.interrupts).toEqual([])
@@ -272,12 +273,12 @@ describe("DAG route exit", () => {
   test("Esc on the full-screen route returns to the session it was opened from", async () => {
     const dag = startDag(() => ({ hang: true }))
     try {
-      const view = await testRender(() => dag.route("root") as never, FRAME)
+      const view = await testRender(() => dag.route("root"), FRAME)
       const close = dag.layers.flatMap((layer) => layer().commands ?? []).find((command) => command.id === "takt.dag.close")
       expect(close?.bind).toBe("escape")
       const legend = dag.layers.flatMap((layer) => layer().commands ?? []).find((command) => command.id === "takt.dag.legend")
       expect(legend?.bind).toBe("?")
-      close!.run()
+      must(close, "close command").run()
       expect(dag.navigated).toEqual([{ type: "session", sessionID: "root" }])
       view.renderer.destroy()
       unmount()
@@ -314,8 +315,8 @@ describe("DAG polling lifetime", () => {
   test("views share one poll, and the last one out kills the query still in flight", async () => {
     const dag = startDag(() => ({ hang: true }))
     try {
-      const route = await testRender(() => dag.route("root") as never, FRAME)
-      const sidebar = await testRender(() => dag.sidebar("root") as never, FRAME)
+      const route = await testRender(() => dag.route("root"), FRAME)
+      const sidebar = await testRender(() => dag.sidebar("root"), FRAME)
       await until(() => dag.spawned.length > 0)
       expect(dag.spawned).toHaveLength(1)
       route.renderer.destroy()
@@ -329,9 +330,9 @@ describe("DAG polling lifetime", () => {
   test("following another session drops the query still in flight and asks for the new one", async () => {
     const dag = startDag(() => ({ hang: true }))
     try {
-      const first = await testRender(() => dag.route("root") as never, FRAME)
+      const first = await testRender(() => dag.route("root"), FRAME)
       await until(() => dag.spawned.length > 0)
-      const second = await testRender(() => dag.sidebar("other") as never, FRAME)
+      const second = await testRender(() => dag.sidebar("other"), FRAME)
       await until(() => dag.spawned.length > 1)
       expect(dag.killed).toEqual([1])
       expect(dag.spawned[1]).toContain("other")

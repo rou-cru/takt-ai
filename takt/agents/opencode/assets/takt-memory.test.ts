@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Error as ToolError } from "@opencode/plugin/promise/tool"
+import { z } from "zod"
+import { patchGlobal, setupPlugin } from "./test-support"
 
 // CONFIRM is the unrendered prefix of every consent the plugin asserts.
 const CONFIRM = "__TAKT_CONFIRMATION_PREFIX__"
@@ -30,10 +32,10 @@ function fakeAdmin(entries: Described[]) {
     async fetch(req) {
       const accept = req.headers.get("accept") ?? ""
       if (req.headers.get("content-type") !== "application/json" || !accept.includes("application/json") || !accept.includes("text/event-stream")) return new Response("bad headers", { status: 400 })
-      const body = await req.json() as { id: string; params: { name: string; arguments: Record<string, unknown> } }
+      const body = z.object({ id: z.string(), params: z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) }) }).parse(await req.json())
       calls.push({ tool: body.params.name, args: body.params.arguments })
       const structured = body.params.name === "describe"
-        ? { entries: (body.params.arguments.ids as number[]).map(id => entries.find(e => e.id === id) ?? { id, exists: false }) }
+        ? { entries: z.array(z.number()).parse(body.params.arguments.ids).map(id => entries.find(e => e.id === id) ?? { id, exists: false }) }
         : {}
       return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "{}" }], structuredContent: structured } })
     },
@@ -51,38 +53,43 @@ type Options = {
 }
 
 async function startMemory(options: Options = {}) {
-  const runtime = globalThis as unknown as { Bun: { spawn: (...args: never[]) => unknown } }
-  const originalSpawn = runtime.Bun.spawn
   const spawns: string[][] = []
   const cwds: Array<string | undefined> = []
   let admin = options.running === false ? undefined : fakeAdmin(options.entries ?? [])
   const created: Array<{ action: string; resources: string[]; metadata: Record<string, unknown> }> = []
   const effects = [...(options.effects ?? [])]
-  runtime.Bun.spawn = ((argv: string[], spawnOptions: { cwd?: string }) => {
+  const restoreSpawn = patchGlobal(Bun, "spawn", (argv: string[], spawnOptions: { cwd?: string }) => {
     spawns.push(argv)
     cwds.push(spawnOptions.cwd)
     if (options.startsService && spawns.length > 1) admin = fakeAdmin(options.entries ?? [])
     return { stdout: `${JSON.stringify({ workspace: KEY, socket: SOCKET })}\n`, stderr: "", exited: Promise.resolve(0) }
-  }) as typeof originalSpawn
+  })
   let hook: (event: HookEvent) => Promise<void> = async () => {}
   let after: (event: AfterEvent) => Promise<void> = async () => {}
   const hookNames: string[] = []
-  const cleanup = await memoryPlugin.setup({
+  const cleanup = await setupPlugin(memoryPlugin.setup, {
     location: { directory: WORKSPACE },
     session: { async get({ sessionID }: { sessionID: string }) { return { id: sessionID, ...options.sessions?.[sessionID] } } },
-    tool: { async hook(name: string, callback: typeof hook) { hookNames.push(name); if (name === "execute.after") after = callback as never; else hook = callback; return { dispose() {} } } },
+    tool: { async hook(name: string, callback: unknown) {
+      hookNames.push(name)
+      if (typeof callback !== "function") throw new Error(`hook ${name} is not callable`)
+      const run = async (event: unknown) => { await Reflect.apply(callback, undefined, [event]) }
+      if (name === "execute.after") after = async (event: AfterEvent) => { await run(event) }
+      else hook = async (event: HookEvent) => { await run(event) }
+      return { dispose() {} }
+    } },
     permission: { async assert(request: { action: string; resources: string[]; metadata: Record<string, unknown> }) {
       created.push(request)
       if (effects.shift() === "deny") throw new Error(`Permission denied: ${request.action}`)
     } },
-  } as never)
+  })
   return {
     spawns, cwds, created, hookNames, hook: (event: HookEvent) => hook(event),
     after: async (event: AfterEvent) => { await after(event); return event },
     calls: () => admin?.calls ?? [],
     run: (tool: string, input: unknown, agent = "dev", sessionID = "root") =>
       hook({ tool: `takt_memory_${tool}`, sessionID, agent, messageID: "message", id: "tool-call", input }),
-    stop() { if (typeof cleanup === "function") cleanup(); admin?.stop(); runtime.Bun.spawn = originalSpawn },
+    stop() { cleanup(); admin?.stop(); restoreSpawn() },
   }
 }
 

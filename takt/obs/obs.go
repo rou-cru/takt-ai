@@ -206,7 +206,7 @@ func (e *Envelope) Validate() error {
 		if _, ok := e.Attributes["stream"].(string); !ok {
 			return errors.New("obs: stream_liveness needs the attribute \"stream\"")
 		}
-		if state, _ := e.Attributes["state"].(string); !slices.Contains(streamStates, state) {
+		if state, ok := e.Attributes["state"].(string); !ok || !slices.Contains(streamStates, state) {
 			return fmt.Errorf("obs: stream_liveness state %v must be one of %v", e.Attributes["state"], streamStates)
 		}
 	}

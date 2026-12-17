@@ -176,15 +176,21 @@ func reassignableConfigFromBytes(path string, after []TargetPlan, changes map[st
 			}
 		}
 	}
-	renderedAgents, _ := rendered["agents"].(map[string]any)
+	renderedAgents, rendersAgents := rendered["agents"].(map[string]any)
+	if !rendersAgents {
+		return nil
+	}
 	config, err := filemerge.ParseJSONObject(raw)
 	if err != nil {
 		return fmt.Errorf("reassign models in %q (file left untouched): %w", path, err)
 	}
-	agents, _ := config["agents"].(map[string]any)
+	agents, hasAgents := config["agents"].(map[string]any)
 	for _, id := range slices.Sorted(maps.Keys(changes)) {
 		if _, rendersAgent := renderedAgents[id]; !rendersAgent {
 			continue
+		}
+		if !hasAgents {
+			return fmt.Errorf("reassign models in %q (file left untouched): agent %q is not an object", path, id)
 		}
 		if _, ok := agents[id].(map[string]any); !ok {
 			return fmt.Errorf("reassign models in %q (file left untouched): agent %q is not an object", path, id)

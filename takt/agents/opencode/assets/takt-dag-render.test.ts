@@ -46,6 +46,7 @@ interface Fixture extends Omit<DagSnapshot, "nodes" | "counts"> {
   readonly nodes: readonly Unit[]
   readonly counts?: Counts
 }
+type FixtureBase = Pick<DagSnapshot, "schema_version" | "projection_revision" | "history_position" | "session_id" | "capture" | "edges" | "activities">
 function layered(fixture: Fixture): DagSnapshot {
   const layers = new Map<string, number>()
   const layerOf = (id: string): number => {
@@ -94,7 +95,7 @@ describe("activityError", () => {
 })
 
 describe("topologyError", () => {
-  const base = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", activities: [] } as const
+  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("accepts a valid acyclic snapshot", () => {
     const snapshot = unlayered({ ...base, nodes: [node({ id: "a" }), node({ id: "b" })], edges: [{ from: "a", to: "b" }] })
@@ -119,7 +120,7 @@ describe("topologyError", () => {
 })
 
 describe("topologyKey", () => {
-  const base = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", activities: [] } as const
+  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
   test("is order-independent and reflects node kind and edges", () => {
     const forward = layered({ ...base, nodes: [node({ id: "a" }), node({ id: "b" })], edges: [{ from: "a", to: "b" }] })
     const reordered = layered({ ...base, nodes: [node({ id: "b" }), node({ id: "a" })], edges: [{ from: "a", to: "b" }] })
@@ -140,7 +141,7 @@ describe("topologyKey", () => {
 })
 
 describe("graph layout", () => {
-  const base = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", activities: [] } as const
+  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("lays out branching depth and layer-skipping edges with deterministic routes", () => {
     const graph = {
@@ -435,13 +436,14 @@ describe("node presentation", () => {
   })
 
   test("renders activity-only and layered graph views in both layouts", async () => {
-    const base = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", activities: [] } as const
+    const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
     const review = activity({ activity_id: "review-1", flight: "observed_running" })
     const snapshots: Fixture[] = [
       { ...base, nodes: [], edges: [], activities: [review] },
       { ...base, nodes: [node({ id: "root" }), node({ id: "child", state: "in_flight" })], edges: [{ from: "root", to: "child" }], activities: [review] },
     ]
-    for (const mode of ["route", "sidebar"] as const) {
+    const modes: Array<"route" | "sidebar"> = ["route", "sidebar"]
+    for (const mode of modes) {
       for (const snapshot of snapshots) {
         const setup = await testRender(() => GraphView({ snapshot, mode }), { width: 100, height: 30 })
         try {
@@ -490,7 +492,7 @@ describe("activity presentation", () => {
 })
 
 describe("sidebar rows", () => {
-  const base = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", activities: [] } as const
+  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
   const text = (fixture: Fixture) => sidebarRows(fixture).map((row) => row.text)
   const diamond = [{ from: "intent-pm", to: "experience-design" }, { from: "intent-pm", to: "structure-arch" },
     { from: "experience-design", to: "behavior-spec" }, { from: "structure-arch", to: "behavior-spec" }]
@@ -617,7 +619,7 @@ describe("sidebar rows", () => {
 })
 
 describe("hasContent / headerLine / sidebarDetail", () => {
-  const base = { schema_version: 1, projection_revision: 3, history_position: 3, session_id: "s", capture: "current", edges: [], activities: [] } as const
+  const base: FixtureBase = { schema_version: 1, projection_revision: 3, history_position: 3, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("hasContent is true with nodes, activities, or neither", () => {
     expect(hasContent(layered({ ...base, nodes: [node()] }))).toBe(true)
@@ -662,7 +664,7 @@ describe("hasContent / headerLine / sidebarDetail", () => {
 // needs a <text> parent. These render the exact falsy branches that used to
 // crash — no activities, no problem, no snapshot yet.
 describe("crash regressions: falsy branches under a plain box", () => {
-  const base = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", activities: [] } as const
+  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("GraphView renders without throwing when there are no activities", async () => {
     const build = (activities: readonly DagActivity[]): Fixture =>
