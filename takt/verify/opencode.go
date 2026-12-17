@@ -19,6 +19,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/skills"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 func nativeOpenCodeClient(root string) *opencodeapi.Client {
@@ -44,14 +45,14 @@ func nativeOrchestratorCheck(ctx context.Context, client *opencodeapi.Client) Ch
 	id := "orchestrator:opencode:" + shared.OrchestratorID
 	agents, err := client.Agents(ctx)
 	if err != nil {
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot query native OpenCode agent inventory: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyAgentInventoryQueryFailedFmt, err)}
 	}
 	for _, agent := range agents {
 		if agent.ID == shared.OrchestratorID && !agent.Hidden && (agent.Mode == "primary" || agent.Mode == "all") {
-			return CheckResult{id, Verified, "Native OpenCode API exposes the Takt orchestrator as a selectable primary agent."}
+			return CheckResult{id, Verified, texts.VerifyOrchestratorExposed}
 		}
 	}
-	return CheckResult{id, NotVerified, "Native OpenCode API does not expose a selectable Takt orchestrator."}
+	return CheckResult{id, NotVerified, texts.VerifyOrchestratorMissing}
 }
 
 // nativeAgentsCheck verifies every catalog subagent reached OpenCode as
@@ -61,11 +62,11 @@ func nativeAgentsCheck(ctx context.Context, client *opencodeapi.Client) CheckRes
 	const id = "agents:opencode"
 	expected, err := catalog.LoadNativeContent()
 	if err != nil {
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot load Takt agent catalog: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyAgentCatalogLoadFailedFmt, err)}
 	}
 	agents, err := client.Agents(ctx)
 	if err != nil {
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot query native OpenCode agent inventory: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyAgentInventoryQueryFailedFmt, err)}
 	}
 	seen := make(map[string]bool, len(agents))
 	for _, agent := range agents {
@@ -79,21 +80,21 @@ func nativeAgentsCheck(ctx context.Context, client *opencodeapi.Client) CheckRes
 	}
 	if len(missing) > 0 {
 		slices.Sort(missing)
-		return CheckResult{id, NotVerified, "Native OpenCode is missing delegatable Takt agents: " + strings.Join(missing, ", ")}
+		return CheckResult{id, NotVerified, texts.VerifyAgentsMissingPrefix + strings.Join(missing, ", ")}
 	}
-	return CheckResult{id, Verified, fmt.Sprintf("Native OpenCode registered all %d Takt subagents.", len(expected))}
+	return CheckResult{id, Verified, fmt.Sprintf(texts.VerifyAgentsRegisteredFmt, len(expected))}
 }
 
 func nativeDefaultModelCheck(ctx context.Context, client *opencodeapi.Client) CheckResult {
 	const id = "model:opencode:default"
 	model, err := client.DefaultModel(ctx)
 	if err != nil {
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot resolve OpenCode's default model: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyDefaultModelResolveFailedFmt, err)}
 	}
 	if model == nil {
-		return CheckResult{id, NotVerified, "OpenCode did not resolve a default model for the unassigned case of PR-SET-7."}
+		return CheckResult{id, NotVerified, texts.VerifyDefaultModelUnresolved}
 	}
-	return CheckResult{id, Verified, "OpenCode resolved the default model " + model.Ref.String() + "."}
+	return CheckResult{id, Verified, fmt.Sprintf(texts.VerifyDefaultModelResolvedFmt, model.Ref.String())}
 }
 
 func nativeSkillsCheck(ctx context.Context, root string, client *opencodeapi.Client) CheckResult {
@@ -108,15 +109,15 @@ func nativeSkillsCheck(ctx context.Context, root string, client *opencodeapi.Cli
 			components = append(components, model.ComponentID(c))
 		}
 	case !errors.Is(err, os.ErrNotExist):
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot read the installed component selection: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyInstalledSelectionReadFailedFmt, err)}
 	}
 	expected, err := skills.LoadSkills(components...)
 	if err != nil {
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot load Takt skill catalog: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifySkillCatalogLoadFailedFmt, err)}
 	}
 	actual, err := client.Skills(ctx)
 	if err != nil {
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot query native OpenCode skills: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifySkillsQueryFailedFmt, err)}
 	}
 	seen := make(map[string]bool, len(actual))
 	for _, entry := range actual {
@@ -139,16 +140,16 @@ func nativeSkillsCheck(ctx context.Context, root string, client *opencodeapi.Cli
 		}
 	}
 	if len(missing) > 0 {
-		return CheckResult{id, NotVerified, "Native OpenCode is missing Takt skills: " + strings.Join(missing, ", ")}
+		return CheckResult{id, NotVerified, texts.VerifySkillsMissingPrefix + strings.Join(missing, ", ")}
 	}
-	return CheckResult{id, Verified, fmt.Sprintf("Native OpenCode discovered all %d Takt skills.", len(names))}
+	return CheckResult{id, Verified, fmt.Sprintf(texts.VerifySkillsDiscoveredFmt, len(names))}
 }
 
 func nativePluginsCheck(ctx context.Context, client *opencodeapi.Client) CheckResult {
 	const id = "plugins:opencode"
 	plugins, err := client.Plugins(ctx)
 	if err != nil {
-		return CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot query native OpenCode plugins: %v", err)}
+		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyPluginsQueryFailedFmt, err)}
 	}
 	for _, plugin := range plugins {
 		if plugin.Status == "failed" {
@@ -159,7 +160,7 @@ func nativePluginsCheck(ctx context.Context, client *opencodeapi.Client) CheckRe
 			if plugin.Error != "" {
 				message += ": " + plugin.Error
 			}
-			return CheckResult{id, NotVerified, "OpenCode reports a failed plugin: " + message}
+			return CheckResult{id, NotVerified, texts.VerifyPluginFailedPrefix + message}
 		}
 	}
 	seen := make(map[string]bool, len(plugins))
@@ -173,9 +174,9 @@ func nativePluginsCheck(ctx context.Context, client *opencodeapi.Client) CheckRe
 		}
 	}
 	if len(missing) > 0 {
-		return CheckResult{id, NotVerified, "OpenCode did not load Takt plugins: " + strings.Join(missing, ", ")}
+		return CheckResult{id, NotVerified, texts.VerifyPluginsMissingPrefix + strings.Join(missing, ", ")}
 	}
-	return CheckResult{id, Verified, fmt.Sprintf("OpenCode reports %d active server plugins, including all Takt server plugins. TUI execution is not exposed by this API.", len(plugins))}
+	return CheckResult{id, Verified, fmt.Sprintf(texts.VerifyPluginsActiveFmt, len(plugins))}
 }
 
 func inventoryEnvironment(root string) []string {
@@ -210,9 +211,9 @@ func managedMCPStatus(ctx context.Context, root string) (map[string]opencodeapi.
 
 func mcpResult(id string, server opencodeapi.MCPServer) CheckResult {
 	if server.State == opencodeapi.MCPConnected {
-		return CheckResult{id, Verified, "OpenCode API reports the MCP server connected."}
+		return CheckResult{id, Verified, texts.VerifyMCPConnected}
 	}
-	detail := fmt.Sprintf("OpenCode API reports MCP state %q.", server.State)
+	detail := fmt.Sprintf(texts.VerifyMCPStateFmt, server.State)
 	if server.Error != "" {
 		detail += " " + server.Error
 	}

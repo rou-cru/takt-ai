@@ -23,6 +23,8 @@ import (
 	"io"
 	"io/fs"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 func execConfined(_ context.Context, _ string, _ SandboxPolicy, _ io.Reader, _, _ io.Writer) (int, error) {
@@ -44,7 +46,7 @@ func checkSandbox(_ string) SandboxHealth {
 	return SandboxHealth{
 		OK:      false,
 		Backend: "unsupported",
-		Detail:  "kernel confinement requires macOS Seatbelt or Linux Landlock",
-		Remedy:  "Run Takt on macOS ARM64 or Linux kernel >= 6.2 with Landlock ABI >= 3",
+		Detail:  texts.SandboxUnsupportedDetail,
+		Remedy:  texts.SandboxUnsupportedRemedy,
 	}
 }

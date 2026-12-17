@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
@@ -23,7 +24,7 @@ func TestVerificationRendersEachCheck(t *testing.T) {
 
 	got := ansi.Strip(ui.Verification(report))
 
-	for _, want := range []string{"✓ Memory", "✗ Code navigation" + ui.TextStateNotWorking, "no evidence", "? Skills" + ui.TextStateNotChecked, "cannot query", "final note text"} {
+	for _, want := range []string{"✓ Memory", "✗ Code navigation" + texts.StateNotWorking, "no evidence", "? Skills" + texts.StateNotChecked, "cannot query", "final note text"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("Verification() = %q, want it to contain %q", got, want)
 		}
@@ -57,14 +58,14 @@ func TestVerificationSeparatesFailedFromUnconfirmed(t *testing.T) {
 		{ID: "mcp:takt_memory", State: verify.Verified, Explanation: "connected"},
 		{ID: "skills", State: verify.NotVerifiable, Explanation: "cannot query"},
 	}})
-	if !strings.Contains(unconfirmed, ui.TextUnconfirmed) || strings.Contains(unconfirmed, ui.TextNotReady) {
+	if !strings.Contains(unconfirmed, texts.Unconfirmed) || strings.Contains(unconfirmed, texts.NotReady) {
 		t.Errorf("a check that could not run = %q, want unconfirmed and not a failure", unconfirmed)
 	}
 	failed := ui.Verification(verify.Report{Checks: []verify.CheckResult{
 		{ID: "mcp:takt_memory", State: verify.NotVerified, Explanation: "absent"},
 		{ID: "skills", State: verify.NotVerifiable, Explanation: "cannot query"},
 	}})
-	if !strings.Contains(failed, ui.TextNotReady) || strings.Count(failed, ui.TextNotReady) != 1 {
+	if !strings.Contains(failed, texts.NotReady) || strings.Count(failed, texts.NotReady) != 1 {
 		t.Errorf("a failed check = %q, want the not-ready verdict exactly once", failed)
 	}
 }

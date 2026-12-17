@@ -2,9 +2,12 @@ package setup
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 func TestDetectConflictsClassifiesImpact(t *testing.T) {
@@ -62,7 +65,7 @@ func TestDetectConflictsClassifiesImpact(t *testing.T) {
 			t.Errorf("%s impact = %q, want %q (%+v)", path, got[path].Impact, want, got[path])
 		}
 	}
-	if pm := got[".config/opencode/agents/takt-pm.md"]; pm.Affects != "OpenCode takt-pm agent" || pm.SHA256 == "" || pm.Consequence != "Takt cannot guarantee the OpenCode takt-pm agent while your version is kept." {
+	if pm := got[".config/opencode/agents/takt-pm.md"]; pm.Affects != "OpenCode takt-pm agent" || pm.SHA256 == "" || pm.Consequence != fmt.Sprintf(texts.ConflictUncertainKeptFmt, "OpenCode takt-pm agent") {
 		t.Errorf("uncertain entry = %+v", pm)
 	}
 	if cfg := got[".config/opencode/opencode.json"]; cfg.Alternative == "" {

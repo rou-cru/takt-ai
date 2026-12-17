@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
@@ -13,22 +14,22 @@ import (
 func CancelledBody(result ActionResult) string {
 	applied := slices.Concat(result.Changed, result.Removed, result.Restored, result.Retained)
 	if !result.Partial() {
-		return ui.Status(ui.StateWarning, ui.TextCancelledNone) + "\n\n" + theme.Label.Render(ui.TextOutcomeNothing)
+		return ui.Status(ui.StateWarning, texts.CancelledNone) + "\n\n" + theme.Label.Render(texts.OutcomeNothing)
 	}
 	var b strings.Builder
-	b.WriteString(ui.Status(ui.StatePartial, fmt.Sprintf(ui.TextCancelledPartFmt, len(applied), len(applied)+len(result.NotApplied))))
-	b.WriteString("\n\n" + theme.Label.Render(ui.TextOutcomeAppliedHead))
+	b.WriteString(ui.Status(ui.StatePartial, fmt.Sprintf(texts.CancelledPartFmt, len(applied), len(applied)+len(result.NotApplied))))
+	b.WriteString("\n\n" + theme.Label.Render(texts.OutcomeAppliedHead))
 	for _, path := range applied {
 		b.WriteString("\n" + theme.Label.Render("  "+path))
 	}
-	notApplied := fmt.Sprintf(ui.TextNotAppliedFmt, len(result.NotApplied))
+	notApplied := fmt.Sprintf(texts.NotAppliedFmt, len(result.NotApplied))
 	if len(result.NotApplied) == 1 {
-		notApplied = ui.TextOneNotApplied
+		notApplied = texts.OneNotApplied
 	}
-	b.WriteString("\n\n" + theme.Label.Render(ui.TextAppliedStaysIntro+notApplied+"."))
-	recovery := ui.TextNoRollback
+	b.WriteString("\n\n" + theme.Label.Render(texts.AppliedStaysIntro+notApplied+"."))
+	recovery := texts.NoRollback
 	if result.BackupDir != "" {
-		recovery += ui.TextBackupKeptIntro + result.BackupDir + "."
+		recovery += texts.BackupKeptIntro + result.BackupDir + "."
 	}
 	b.WriteString("\n" + theme.Label.Render(recovery))
 	if note := BackedUpNote(result); note != "" {
@@ -45,7 +46,7 @@ func BackedUpNote(result ActionResult) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(theme.Label.Render(ui.TextBackedUp))
+	b.WriteString(theme.Label.Render(texts.BackedUp))
 	for _, backup := range result.BackedUp {
 		b.WriteString("\n  " + theme.Label.Render(backup.Path+" → "+backup.Copy))
 	}
@@ -57,5 +58,5 @@ func LateCancelNote(result ActionResult) string {
 	if !result.CancelRequested || result.Cancelled() {
 		return ""
 	}
-	return theme.Label.Render(ui.TextLateCancel)
+	return theme.Label.Render(texts.LateCancel)
 }

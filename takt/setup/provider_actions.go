@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 const (
@@ -115,7 +117,7 @@ func executeProviderActions(result DeploymentResult, actions []ProviderAction, r
 	runtime = runtime.normalized()
 	for index, action := range actions {
 		if progress != nil {
-			progress(DeploymentProgress{Stage: "preparing", Message: "Running integration actions", Path: action.ID, Completed: index, Total: len(actions)})
+			progress(DeploymentProgress{Stage: "preparing", Message: texts.PhaseRunningActions, Path: action.ID, Completed: index, Total: len(actions)})
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), runtime.Timeout)
 		output, err := runtime.Run(ctx, action.Program, action.Args...)

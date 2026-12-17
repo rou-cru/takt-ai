@@ -41,6 +41,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 const (
@@ -509,21 +510,21 @@ func checkSandbox(_ string) SandboxHealth {
 		return SandboxHealth{
 			OK:      false,
 			Backend: "seatbelt",
-			Detail:  fmt.Sprintf("%s not available: %v", sandboxExecPath, err),
-			Remedy:  "macOS Seatbelt (/usr/bin/sandbox-exec) is required for specialist kernel confinement",
+			Detail:  fmt.Sprintf(texts.SandboxSeatbeltUnavailableFmt, sandboxExecPath, err),
+			Remedy:  texts.SandboxSeatbeltRequiredRemedy,
 		}
 	}
 	if err := runSmokeCheck(); err != nil {
 		return SandboxHealth{
 			OK:      false,
 			Backend: "seatbelt",
-			Detail:  fmt.Sprintf("Seatbelt smoke check failed: %v", err),
-			Remedy:  "Verify /usr/bin/sandbox-exec can enforce deny file-write* and deny file-read* profiles",
+			Detail:  fmt.Sprintf(texts.SandboxSeatbeltSmokeFailedFmt, err),
+			Remedy:  texts.SandboxSeatbeltSmokeRemedy,
 		}
 	}
 	return SandboxHealth{
 		OK:      true,
 		Backend: "seatbelt",
-		Detail:  "Seatbelt (/usr/bin/sandbox-exec) active",
+		Detail:  texts.SandboxSeatbeltActive,
 	}
 }

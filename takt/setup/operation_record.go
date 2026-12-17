@@ -17,11 +17,14 @@ package setup
 
 import (
 	"encoding/json"
-	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // OperationRecordFilename marks a mutating operation in progress on disk.
@@ -75,20 +78,17 @@ func IncompleteOperation(rootDir string) (OperationRecord, bool) {
 
 // Notice explains an unfinished operation: what stopped, that files are checked first, and how to recover replaced content.
 func (record OperationRecord) Notice(rootDir string) []string {
-	action := map[string]string{"install": "installation", "sync": "configuration change", "uninstall": "uninstall", "correct-drift": "drift correction", "reassign-models": "model assignment"}[record.Action]
-	if action == "" {
-		action = "operation"
-	}
+	action := texts.OperationActionLabel(record.Action)
 	started := ""
 	if !record.Started.IsZero() {
-		started = " (started " + record.Started.Local().Format("2006-01-02 15:04") + ")"
+		started = fmt.Sprintf(texts.OperationStartedFmt, record.Started.Local().Format("2006-01-02 15:04"))
 	}
-	recovery := "Rollback is not automatic and no replaced content was backed up."
+	recovery := texts.OperationNoticeNoBackup
 	backups := filepath.Join(rootDir, BackupDir)
 	if _, err := os.Stat(backups); err == nil {
-		recovery = "Run 'takt-ai restore --root " + rootDir + "' to restore the files it replaced (backed up under " + backups + ")."
+		recovery = fmt.Sprintf(texts.OperationNoticeRestoreFmt, rootDir, backups)
 	}
-	return []string{"A previous " + action + " did not finish" + started + ". Takt will check the actual files before any change.", recovery}
+	return []string{fmt.Sprintf(texts.OperationNoticeUnfinishedFmt, action, started), recovery}
 }
 
 // BackupsSince returns rootDir's backup directory when it holds a copy

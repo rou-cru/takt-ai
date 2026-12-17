@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
@@ -112,7 +113,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch {
-		case m.keymap.Confirm.Matches(msg) && actions[min(m.cursor, len(actions)-1)] == ui.TextActionRepair:
+		case m.keymap.Confirm.Matches(msg) && actions[min(m.cursor, len(actions)-1)] == texts.ActionRepair:
 			return m.applyTransition(eventRepair)
 		case m.keymap.Back.Matches(msg), m.keymap.Confirm.Matches(msg):
 			return m.applyTransition(eventBack)
@@ -125,28 +126,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // back is always available.
 func (m Model) actions() []string {
 	if m.state == StateReport && m.report != nil && m.report.Failed() {
-		return []string{ui.TextActionRepair, ui.TextActionBackToMenu}
+		return []string{texts.ActionRepair, texts.ActionBackToMenu}
 	}
-	return []string{ui.TextActionBackToMenu}
+	return []string{texts.ActionBackToMenu}
 }
 
 // Title identifies the task and current step for the stable header region.
 func (m Model) Title() string {
 	if m.state == StateReport {
-		return ui.TextDiagReportTitle
+		return texts.DiagReportTitle
 	}
-	return ui.TextDiagCheckingTitle
+	return texts.DiagCheckingTitle
 }
 
 // View renders the checking state, the empty report, or the collected
 // report inside the shared screen shell.
 func (m Model) View() tea.View {
-	body := theme.Caption.Render(ui.TextDiagBusy)
+	body := theme.Caption.Render(texts.DiagBusy)
 	switch {
 	case m.state == StateNotInstalled:
 		body = theme.Label.Render(setup.NotInstalledMessage)
 	case m.state == StateReport && len(m.report.Checks) == 0:
-		body = ui.Status(ui.StateWarning, ui.TextDiagNone) + "\n\n" + theme.Label.Render(m.report.FinalNote)
+		body = ui.Status(ui.StateWarning, texts.DiagNone) + "\n\n" + theme.Label.Render(m.report.FinalNote)
 	case m.state == StateReport:
 		body = ui.Verification(*m.report)
 	}

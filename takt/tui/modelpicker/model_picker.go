@@ -16,6 +16,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
@@ -359,7 +360,7 @@ func (p Model) current() model.ModelAssignment {
 	}
 	shared, ok := p.sharedAssignment()
 	if !ok {
-		return model.ModelAssignment{Model: ui.TextPickerMixed}
+		return model.ModelAssignment{Model: texts.PickerMixed}
 	}
 	return shared
 }
@@ -425,7 +426,7 @@ func (p Model) Detail() string {
 		return ""
 	}
 	if p.selected == allAgents {
-		return ui.TextPickerAllAgents
+		return texts.PickerAllAgents
 	}
 	return p.displayName(p.selected)
 }
@@ -447,9 +448,9 @@ func (p Model) Frame() ui.Frame {
 // footer renders Apply changes, unavailable with its reason while the draft
 // matches the installed baseline.
 func (p Model) footer() string {
-	action := ui.FooterAction{Label: ui.TextActionApplyChanges}
+	action := ui.FooterAction{Label: texts.ActionApplyChanges}
 	if p.Changes() == 0 {
-		action.Unavailable = ui.TextPickerNoChanges
+		action.Unavailable = texts.PickerNoChanges
 	}
 	return ui.FooterActions([]ui.FooterAction{action}, 0, p.focus == ui.SectionFooter)
 }
@@ -458,7 +459,7 @@ func (p Model) footer() string {
 // a • marks agents whose model changes when applied, and a rule separates
 // the catalog's groups.
 func (p Model) assignmentsView() string {
-	width := lipgloss.Width(ui.TextPickerAllAgents)
+	width := lipgloss.Width(texts.PickerAllAgents)
 	for _, agent := range p.agents {
 		width = max(width, lipgloss.Width(agent.Display))
 	}
@@ -472,7 +473,7 @@ func (p Model) assignmentsView() string {
 		}
 		return p.modelLabel(assignment.Model)
 	}
-	allValue := theme.Caption.Render(ui.TextPickerMixed)
+	allValue := theme.Caption.Render(texts.PickerMixed)
 	if shared, ok := p.sharedAssignment(); ok {
 		allValue = value(shared)
 	}
@@ -480,12 +481,12 @@ func (p Model) assignmentsView() string {
 	for _, agent := range p.agents {
 		marker := unchangedMark
 		if p.overrides[agent.Name] != p.base[agent.Name] {
-			marker = ui.TextPickerChangedMark
+			marker = texts.PickerChangedMark
 		}
 		rows = append(rows, row(agent.Display, marker, value(p.overrides[agent.Name])))
 	}
 	// A rule is as wide as the table's widest row, so it ends where the table does.
-	ruleWidth := lipgloss.Width(row(ui.TextPickerAllAgents, unchangedMark, allValue))
+	ruleWidth := lipgloss.Width(row(texts.PickerAllAgents, unchangedMark, allValue))
 	for _, text := range rows {
 		ruleWidth = max(ruleWidth, lipgloss.Width(text))
 	}
@@ -508,7 +509,7 @@ func (p Model) assignmentsView() string {
 		allCursor = 0
 	}
 	var b strings.Builder
-	b.WriteString(ui.Options([]string{row(ui.TextPickerAllAgents, unchangedMark, allValue)}, allCursor, focused) + "\n")
+	b.WriteString(ui.Options([]string{row(texts.PickerAllAgents, unchangedMark, allValue)}, allCursor, focused) + "\n")
 	start, end, overflow := p.windowBounds(len(table), cursorRow, assignmentListOverhead+allAgentsOverhead+resetHintOverhead)
 	// A rule cut off at either edge of the window would separate nothing.
 	for start < end && table[start] == rule {
@@ -519,10 +520,10 @@ func (p Model) assignmentsView() string {
 	}
 	b.WriteString(strings.TrimSuffix(ui.Options(table[start:end], cursorRow-start, focused && p.cursor > 0), "\n"))
 	if overflow {
-		b.WriteString("\n" + theme.Caption.Render(fmt.Sprintf(ui.TextPickerPosFmt, p.cursor+1, len(p.agents)+1)))
+		b.WriteString("\n" + theme.Caption.Render(fmt.Sprintf(texts.PickerPosFmt, p.cursor+1, len(p.agents)+1)))
 	}
 	if p.resettable() {
-		b.WriteString("\n\n" + theme.Caption.Render(ui.TextPickerResetHint))
+		b.WriteString("\n\n" + theme.Caption.Render(texts.PickerResetHint))
 	}
 	return b.String()
 }
@@ -585,7 +586,7 @@ func (p Model) modelLabel(ref string) string {
 		name = modelID(ref)
 	}
 	if otherProvider {
-		name += ui.TextListSeparator + p.providerLabel(provider)
+		name += texts.ListSeparator + p.providerLabel(provider)
 	}
 	return name
 }
@@ -608,29 +609,29 @@ func modelID(ref string) string {
 
 // defaultLabel names what an agent without an assigned model runs.
 func defaultLabel() string {
-	return ui.TextPickerDefault
+	return texts.PickerDefault
 }
 
 // loadFailReason names why the catalog is missing in the user's terms; the
 // adapter's error chain is diagnostic detail, not a reason.
 func loadFailReason(err error) string {
 	if errors.Is(err, opencodeapi.ErrBinaryMissing) {
-		return ui.TextPickerNotInstalled
+		return texts.PickerNotInstalled
 	}
-	return ui.TextPickerNoAnswer
+	return texts.PickerNoAnswer
 }
 
 // modelsView renders the model list with search, loading, and failure states.
 func (p Model) modelsView() string {
 	var b strings.Builder
-	b.WriteString(theme.Label.Render(p.Detail() + " · " + ui.TextPickerCurrent + p.assignmentLabel(p.current())))
+	b.WriteString(theme.Label.Render(p.Detail() + texts.ListSeparator + texts.PickerCurrent + p.assignmentLabel(p.current())))
 	b.WriteString("\n\n")
 	if p.Loading {
-		b.WriteString(ui.Status(ui.StatePending, fmt.Sprintf(ui.TextPickerLoadingFmt, ui.OpenCodeLabel)))
+		b.WriteString(ui.Status(ui.StatePending, fmt.Sprintf(texts.PickerLoadingFmt, texts.OpenCodeLabel)))
 		return b.String()
 	}
 	if p.LoadErr != nil {
-		b.WriteString(ui.Status(ui.StateWarning, fmt.Sprintf(ui.TextPickerLoadFailFmt, ui.OpenCodeLabel, loadFailReason(p.LoadErr))))
+		b.WriteString(ui.Status(ui.StateWarning, fmt.Sprintf(texts.PickerLoadFailFmt, texts.OpenCodeLabel, loadFailReason(p.LoadErr))))
 		b.WriteString("\n\n")
 	}
 	overhead := modelListOverhead
@@ -639,14 +640,14 @@ func (p Model) modelsView() string {
 		overhead += tabsOverhead
 	}
 	if p.Searching() {
-		b.WriteString(theme.Focus.Render(theme.Icon.FieldBar) + theme.Label.Render(ui.TextPickerSearchIntro+p.search) + searchCursor())
+		b.WriteString(theme.Focus.Render(theme.Icon.FieldBar) + theme.Label.Render(texts.PickerSearchIntro+p.search) + searchCursor())
 		b.WriteString("\n\n")
 	}
 	models := p.models()
 	if len(models) == 0 {
 		// A failed discovery already said why there is nothing to list.
 		if len(p.Available) > 0 {
-			b.WriteString(theme.Label.Render(fmt.Sprintf(ui.TextPickerNoMatchFmt, p.search)))
+			b.WriteString(theme.Label.Render(fmt.Sprintf(texts.PickerNoMatchFmt, p.search)))
 		}
 		return strings.TrimRight(b.String(), "\n")
 	}
@@ -654,7 +655,7 @@ func (p Model) modelsView() string {
 	list, overflow := p.window(p.modelRows(models, listWidth-lipgloss.Width(theme.Icon.Cursor)), p.modelCursor, true, overhead)
 	b.WriteString(p.withDetail(list, listWidth, paneWidth, models[min(p.modelCursor, len(models)-1)]))
 	if overflow {
-		b.WriteString("\n" + theme.Caption.Render(fmt.Sprintf(ui.TextPickerPosFmt, p.modelCursor+1, len(models))))
+		b.WriteString("\n" + theme.Caption.Render(fmt.Sprintf(texts.PickerPosFmt, p.modelCursor+1, len(models))))
 	}
 	return b.String()
 }

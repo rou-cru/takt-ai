@@ -10,6 +10,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
@@ -72,7 +73,7 @@ func TestRetainIsTheDefaultMemoryAnswer(t *testing.T) {
 	if screen.State() != uninstall.StateReview || screen.Dirty() {
 		t.Fatalf("state = %v dirty = %v, want review and a flow with nothing to apply", screen.State(), screen.Dirty())
 	}
-	if v := viewText(screen); !testutil.Shows(v, ui.TextUninstallMemoryRetains) || !testutil.Shows(v, filepath.Join(root, setup.RetainedDirName)) {
+	if v := viewText(screen); !testutil.Shows(v, texts.UninstallMemoryRetains) || !testutil.Shows(v, filepath.Join(root, setup.RetainedDirName)) {
 		t.Fatalf("review must say the memory is retained and where: %s", v)
 	}
 	if _, request := uninstallRequest(t, screen); !request.RetainMemory {
@@ -87,7 +88,7 @@ func TestDiscardMemoryChoiceCarriedIntoRequest(t *testing.T) {
 	if screen.State() != uninstall.StateReview || !screen.Dirty() {
 		t.Fatalf("state = %v dirty = %v, want review and a dirty flow", screen.State(), screen.Dirty())
 	}
-	if v := viewText(screen); !testutil.Shows(v, ui.TextUninstallMemoryGoes) {
+	if v := viewText(screen); !testutil.Shows(v, texts.UninstallMemoryGoes) {
 		t.Fatalf("review must say the memory is deleted: %s", v)
 	}
 	if _, request := uninstallRequest(t, screen); request.RetainMemory {
@@ -104,7 +105,7 @@ func TestResultReportsRetainedMemoryLocation(t *testing.T) {
 		Removed: []string{"c.md"}, RetainedDir: "/home/u/takt-retained/20260912T103000Z", RetainedMemory: location,
 	}})
 	v := viewText(screen)
-	if !strings.Contains(v, ui.TextUninstallMemoryKept+location) || strings.Contains(v, ui.TextUninstallIncomplete) {
+	if !strings.Contains(v, texts.UninstallMemoryKept+location) || strings.Contains(v, texts.UninstallIncomplete) {
 		t.Fatalf("result must name the delivered memory and report no incomplete work: %s", v)
 	}
 }
@@ -120,9 +121,9 @@ func TestResultSeparatesKeptFromIncomplete(t *testing.T) {
 	}})
 	v := viewText(screen)
 	for _, text := range []string{
-		ui.TextUninstallRestoreTitle, "original.md", ui.TextUninstallKeptChoice,
-		ui.TextUninstallRetainedIn + "/home/u/takt-retained/x",
-		ui.TextUninstallIncomplete, failed + ": permission denied",
+		texts.UninstallRestoreTitle, "original.md", texts.UninstallKeptChoice,
+		texts.UninstallRetainedIn + "/home/u/takt-retained/x",
+		texts.UninstallIncomplete, failed + ": permission denied",
 	} {
 		if !strings.Contains(v, text) {
 			t.Errorf("result missing %q:\n%s", text, v)

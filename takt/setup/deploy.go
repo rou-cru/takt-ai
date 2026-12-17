@@ -32,6 +32,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/internal/artifacts"
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // renameFile swaps staged content into place; tests override it to inject mid-commit failures.
@@ -257,7 +258,7 @@ func newDeploymentTransaction(pending []pendingDeployment) *deploymentTransactio
 func (tx *deploymentTransaction) stage(pending []pendingDeployment, progress func(DeploymentProgress)) error {
 	for index, pendingFile := range pending {
 		if progress != nil {
-			progress(DeploymentProgress{Stage: "preparing", Message: "Preparing installation files", Path: pendingFile.path, Completed: index, Total: len(pending)})
+			progress(DeploymentProgress{Stage: "preparing", Message: texts.PhasePreparingFiles, Path: pendingFile.path, Completed: index, Total: len(pending)})
 		}
 		file := &stagedDeployment{
 			path:        pendingFile.path,
@@ -324,7 +325,7 @@ func (p pendingDeployment) holds(want string, unchanged bool, content []byte) bo
 // names that edit as the reason the installation stopped and rolled back, so
 // the user reviews instead of retrying blindly.
 func changedDuringApply(path string) error {
-	return fmt.Errorf("%q changed while the installation was being applied; the installation was stopped and rolled back, review and apply again", path)
+	return fmt.Errorf(texts.ChangedDuringApplyFmt, path)
 }
 
 // stagedDeployment is one artifact written to temp files, awaiting rename into place.
@@ -394,7 +395,7 @@ func (tx *deploymentTransaction) commit(ctx context.Context, progress func(Deplo
 			return fmt.Errorf("install managed artifact %q: %w", file.path, err)
 		}
 		if progress != nil {
-			progress(DeploymentProgress{Stage: "applied", Message: "Applying installation files", Path: file.path, Completed: index + 1, Total: len(tx.files)})
+			progress(DeploymentProgress{Stage: "applied", Message: texts.PhaseApplyingFiles, Path: file.path, Completed: index + 1, Total: len(tx.files)})
 		}
 	}
 	for index := len(tx.createdOrder) - 1; index >= 0; index-- {

@@ -15,6 +15,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
 
@@ -89,7 +90,7 @@ type ActionResult struct {
 }
 
 // ErrVersionMismatch blocks drift correction built from the wrong definitions.
-var ErrVersionMismatch = errors.New("the installed version's definitions are not available in this build")
+var ErrVersionMismatch = errors.New(texts.DriftVersionUnavailable)
 
 // lastID seeds request IDs so every action stays matchable to its result.
 var lastID atomic.Uint64
@@ -185,7 +186,7 @@ func (adapter Adapter) execute(ctx context.Context, request ActionRequest, progr
 	result, err := adapter.lifecycle.Run(ctx, string(request.Action), request.RootDir, planRequest, request.PreservePaths...)
 	out := actionResult(request.Action, result)
 	if err == nil && out.Outcome == lifecycle.OutcomeCompleted && progress != nil && (request.Action == ActionInstall || request.Action == ActionSync) {
-		progress(setup.DeploymentProgress{Stage: "preparing", Message: "Verifying installation"})
+		progress(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseVerifyingInstallation})
 	}
 	return adapter.finishExecution(ctx, request, result, out, err)
 }
@@ -350,7 +351,10 @@ func installedPreview(rootDir string) (lifecycle.InstallPreview, error) {
 	if err != nil {
 		return lifecycle.InstallPreview{}, err
 	}
-	installPreview, _ := preview.(lifecycle.InstallPreview)
+	installPreview, ok := preview.(lifecycle.InstallPreview)
+	if !ok {
+		return lifecycle.InstallPreview{}, fmt.Errorf("lifecycle preview returned %T, want lifecycle.InstallPreview", preview)
+	}
 	return installPreview, nil
 }
 
@@ -490,7 +494,10 @@ func (adapter Adapter) PreviewUninstall(rootDir string) (setup.UninstallResult, 
 	if err != nil {
 		return setup.UninstallResult{}, err
 	}
-	result, _ := preview.(setup.UninstallResult)
+	result, ok := preview.(setup.UninstallResult)
+	if !ok {
+		return setup.UninstallResult{}, fmt.Errorf("lifecycle preview returned %T, want setup.UninstallResult", preview)
+	}
 	return result, nil
 }
 

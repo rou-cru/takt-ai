@@ -11,6 +11,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/modelpicker"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
@@ -58,10 +59,10 @@ func TestUnavailableScreenOffersOnlyBack(t *testing.T) {
 	if m.Init() != nil {
 		t.Error("Init() on an unavailable screen started model discovery")
 	}
-	if got := m.Title(); got != ui.TextModelsTitle {
-		t.Errorf("Title() = %q, want %q", got, ui.TextModelsTitle)
+	if got := m.Title(); got != texts.ModelsTitle {
+		t.Errorf("Title() = %q, want %q", got, texts.ModelsTitle)
 	}
-	if got := plain(m); !strings.Contains(got, ui.TextModelsNothing) {
+	if got := plain(m); !strings.Contains(got, texts.ModelsNothing) {
 		t.Errorf("View() = %q, want the nothing-installed message", got)
 	}
 	for _, key := range []tea.KeyPressMsg{{Code: tea.KeyEnter}, {Code: tea.KeyEscape}} {
@@ -82,8 +83,8 @@ func TestBusyScreenIgnoresKeysAndTracksCancelAndSpinner(t *testing.T) {
 	m := sized(installedModel(t))
 	m.run = m.run.Start(runtime.ActionRequest{ID: requestID, Action: runtime.ActionReassignModels})
 
-	if got := ansi.Strip(m.View().Content); !strings.Contains(got, ui.TextModelsBusy) {
-		t.Errorf("busy View() = %q, want %q", got, ui.TextModelsBusy)
+	if got := ansi.Strip(m.View().Content); !strings.Contains(got, texts.ModelsBusy) {
+		t.Errorf("busy View() = %q, want %q", got, texts.ModelsBusy)
 	}
 	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil || !next.(Model).Run().Busy() {
@@ -143,8 +144,8 @@ func TestResultMessageMovesRunningPickerToResult(t *testing.T) {
 	if m.state != StateResult || m.Run().Busy() {
 		t.Fatalf("state = %v busy = %v, want the idle result step", m.state, m.Run().Busy())
 	}
-	if got := m.Title(); got != ui.TextModelsResultTitle {
-		t.Errorf("Title() = %q, want %q", got, ui.TextModelsResultTitle)
+	if got := m.Title(); got != texts.ModelsResultTitle {
+		t.Errorf("Title() = %q, want %q", got, texts.ModelsResultTitle)
 	}
 }
 
@@ -159,30 +160,30 @@ func TestResultScreenBodies(t *testing.T) {
 		{
 			name:   "cancelled before any change",
 			result: runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledNothingApplied},
-			want:   []string{ui.TextCancelledNone, ui.TextModelsAssignAgain, ui.TextActionAssignAnother, ui.TextActionBackToMenu},
-			absent: []string{ui.TextActionKeepCurrent},
+			want:   []string{texts.CancelledNone, texts.ModelsAssignAgain, texts.ActionAssignAnother, texts.ActionBackToMenu},
+			absent: []string{texts.ActionKeepCurrent},
 		},
 		{
 			name:   "cancelled after partial changes keeps current state",
 			result: runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledPartial, Changed: []string{"a.md"}, NotApplied: []string{"b"}},
-			want:   []string{"a.md", ui.TextModelsAssignAgain, ui.TextActionKeepCurrent},
-			absent: []string{ui.TextActionBackToMenu},
+			want:   []string{"a.md", texts.ModelsAssignAgain, texts.ActionKeepCurrent},
+			absent: []string{texts.ActionBackToMenu},
 		},
 		{
 			name:   "failure names the harness and the cause",
 			result: runtime.ActionResult{},
 			err:    errors.New("disk full"),
-			want:   []string{ui.TextModelsAssignFail + ui.OpenCodeLabel + ": disk full", "keep their new model"},
+			want:   []string{texts.ModelsAssignFail + texts.OpenCodeLabel + ": disk full", "keep their new model"},
 		},
 		{
 			name:   "nothing needed changing",
 			result: runtime.ActionResult{},
-			want:   []string{ui.TextModelsNoChanges},
+			want:   []string{texts.ModelsNoChanges},
 		},
 		{
 			name:   "success lists each agent's new model and when it applies",
 			result: runtime.ActionResult{Changed: []string{".config/opencode/opencode.json"}, CancelRequested: true},
-			want:   []string{ui.AgentsAssigned(2), "analyst", "provider/one", "dev", "provider/two", ui.TextModelsTakeEffect + ui.OpenCodeLabel, ui.TextLateCancel},
+			want:   []string{ui.AgentsAssigned(2), "analyst", "provider/one", "dev", "provider/two", texts.ModelsTakeEffect + texts.OpenCodeLabel, texts.LateCancel},
 			absent: []string{".config/opencode/opencode.json"},
 		},
 	}

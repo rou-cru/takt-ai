@@ -28,6 +28,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // serveMemory runs the memory service on the resolved memory directory until SIGTERM or interrupt.
@@ -48,7 +49,7 @@ func serveMemory() error {
 // the workspace key; `serve` runs until SIGTERM or interrupt.
 func runMemory(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: takt-ai memory serve|mcp|start")
+		return errors.New(texts.CLIMemoryUsage)
 	}
 	switch args[0] {
 	case "serve":
@@ -58,7 +59,7 @@ func runMemory(args []string, stdin io.Reader, stdout io.Writer) error {
 	case "start":
 		return runMemoryStart(args[1:], stdout)
 	}
-	return fmt.Errorf("unknown memory command %q (valid: serve, mcp, start)", args[0])
+	return fmt.Errorf(texts.CLIMemoryUnknownCmdFmt, args[0])
 }
 
 func runMemoryMCP(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -68,7 +69,7 @@ func runMemoryMCP(args []string, stdin io.Reader, stdout io.Writer) error {
 	flags.BoolVar(&opts.Crew, "crew", false, "relay to the crew path")
 	flags.StringVar(&opts.Workspace, "workspace", "", "workspace directory")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return errors.New("usage: takt-ai memory mcp [--crew] [--workspace <dir>]")
+		return errors.New(texts.CLIMemoryMCPUsage)
 	}
 	dir, err := memory.ResolveDir()
 	if err != nil {
@@ -84,7 +85,7 @@ func runMemoryStart(args []string, stdout io.Writer) error {
 	flags.SetOutput(io.Discard)
 	create := flags.Bool("init", false, "create the memory directory and store when absent")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
-		return errors.New("usage: takt-ai memory start [--init]")
+		return errors.New(texts.CLIMemoryStartUsage)
 	}
 	dir, err := memory.ResolveDir()
 	if err != nil {
@@ -123,10 +124,10 @@ func runDefaultRequest(args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("setup default-request", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	if err := flags.Parse(args); err != nil {
-		return fmt.Errorf("invalid usage: %w", err)
+		return fmt.Errorf(texts.CLIInvalidUsageFmt, err)
 	}
 	if flags.NArg() != 0 {
-		return errors.New("usage: takt-ai setup default-request")
+		return errors.New(texts.CLIDefaultRequestUsage)
 	}
 	request, err := setup.DefaultPlanRequest()
 	if err != nil {

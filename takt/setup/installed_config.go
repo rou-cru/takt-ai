@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"golang.org/x/mod/semver"
 )
 
@@ -125,4 +126,4 @@ func IsInstalled(rootDir string) bool {
 
 // NotInstalledMessage is the full sentence shown by screens that require a
 // prior installation, so every such screen shows the same wording.
-const NotInstalledMessage = "Nothing installed yet — install first."
+const NotInstalledMessage = texts.NotInstalledMessage

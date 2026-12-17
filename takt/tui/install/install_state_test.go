@@ -15,6 +15,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/install"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
@@ -83,7 +84,7 @@ func shows(t *testing.T, m install.Model, wants ...string) {
 
 func TestComponentChecklistTogglesAndMakesFlowDirty(t *testing.T) {
 	m := press(t, reviewModel(t, t.TempDir()), "left", "enter")
-	shows(t, m, ui.TextComponentsIntro, "Context7")
+	shows(t, m, texts.ComponentsIntro, "Context7")
 
 	m = press(t, m, "space")
 	if !m.Dirty() {
@@ -114,15 +115,15 @@ func TestPageKeyScrollsAndBusyIgnoresKeys(t *testing.T) {
 	if got, cmd := m.Update(key("enter")); cmd != nil || got.(install.Model).Step() != install.StepReview {
 		t.Error("a key while busy changed the flow")
 	}
-	shows(t, m, ui.TextBusyInstallation)
+	shows(t, m, texts.BusyInstallation)
 
 	m, _ = func() (install.Model, tea.Cmd) {
 		next, cmd := install.New(configuredRoot(t, setup.PlanRequest{})).Update(key("enter"))
 		return next.(install.Model), cmd
 	}()
-	shows(t, m, ui.TextBusyConfiguration)
-	if !strings.Contains(m.Title(), ui.TextStepApplying) {
-		t.Errorf("Title() while configuring and busy = %q, want %q", m.Title(), ui.TextStepApplying)
+	shows(t, m, texts.BusyConfiguration)
+	if !strings.Contains(m.Title(), texts.StepApplying) {
+		t.Errorf("Title() while configuring and busy = %q, want %q", m.Title(), texts.StepApplying)
 	}
 }
 
@@ -132,9 +133,9 @@ func TestConflictsScreenBlocksUntilIncompatibleFileIsRestored(t *testing.T) {
 		t.Fatalf("step = %v, want the file decisions", m.Step())
 	}
 	shows(t, m,
-		ui.TextConflictsIntro, opencode.ConfigPath(), ui.TextConflictKnown, ui.TextConflictAlternative,
-		uncertainPlugin, ui.TextConflictUncertain, ui.TextConflictRecommend,
-		fmt.Sprintf(ui.TextKeepCannotWorkFmt, opencode.ConfigPath(), ""))
+		texts.ConflictsIntro, opencode.ConfigPath(), texts.ConflictKnown, texts.ConflictAlternative,
+		uncertainPlugin, texts.ConflictUncertain, texts.ConflictRecommend,
+		fmt.Sprintf(texts.KeepCannotWorkFmt, opencode.ConfigPath(), ""))
 
 	// Enter on each file keeps it and moves on; on the last file it would
 	// advance, but the kept incompatible file holds the flow here.
@@ -147,7 +148,7 @@ func TestConflictsScreenBlocksUntilIncompatibleFileIsRestored(t *testing.T) {
 	if !m.Dirty() {
 		t.Error("Dirty() after restoring = false")
 	}
-	if !strings.Contains(view(m), theme.Icon.Chosen+ui.TextRestoreTakt) {
+	if !strings.Contains(view(m), theme.Icon.Chosen+texts.RestoreTakt) {
 		t.Errorf("the restored file's choice is not visible once focus moved:\n%s", view(m))
 	}
 	// Choosing Keep again clears it.
@@ -184,12 +185,12 @@ func TestReviewListsEveryChangeCategory(t *testing.T) {
 		t.Fatalf("step = %v, want review", m.Step())
 	}
 	shows(t, m,
-		ui.TextReviewApplyTitle, ui.TextReviewScope, ui.TextGroupInstalls, ui.TextGroupDisk,
-		fmt.Sprintf(ui.TextAgentModelsFmt, 2, otherModel), ui.TextInheritedModel,
+		texts.ReviewApplyTitle, texts.ReviewScope, texts.GroupInstalls, texts.GroupDisk,
+		fmt.Sprintf(texts.AgentModelsFmt, 2, otherModel), texts.InheritedModel,
 		"MCP servers", "codegraph", "integrations", "updated",
-		"opencode.json", ui.TextConfigMerged,
-		"tui.tsx"+ui.TextYourVersionKept, ui.TextFieldKept, ui.TextFieldUncertain,
-		ui.TextActionApplyChanges)
+		"opencode.json", texts.ConfigMerged,
+		"tui.tsx"+texts.YourVersionKept, texts.FieldKept, texts.FieldUncertain,
+		texts.ActionApplyChanges)
 }
 
 func TestReviewWithPlanErrorOffersOnlyPersonalize(t *testing.T) {
@@ -201,8 +202,8 @@ func TestReviewWithPlanErrorOffersOnlyPersonalize(t *testing.T) {
 	if m.Step() != install.StepReview {
 		t.Fatalf("step = %v, want review", m.Step())
 	}
-	shows(t, m, ui.TextCannotPrepareIntro, ui.TextNothingChangedRetry, ui.TextActionPersonalize)
-	if testutil.Shows(view(m), ui.TextActionInstall) {
+	shows(t, m, texts.CannotPrepareIntro, texts.NothingChangedRetry, texts.ActionPersonalize)
+	if testutil.Shows(view(m), texts.ActionInstall) {
 		t.Error("an unresolvable plan still offers Install")
 	}
 	// Personalize goes to the component checklist; Back returns to review.
@@ -250,16 +251,16 @@ func TestResultSuccessDetails(t *testing.T) {
 			root:   keptUncertainRoot,
 			keep:   true,
 			result: runtime.ActionResult{Changed: []string{"a"}, Unchanged: []string{"b"}, Preserved: []string{"c"}, CancelRequested: true},
-			want: []string{fmt.Sprintf(ui.TextInstalledForFmt, ui.OpenCodeLabel), ui.TextLateCancel,
-				fmt.Sprintf(ui.TextFilesChangedFmt, 1, 1) + fmt.Sprintf(ui.TextPreservedFmt, 1),
-				ui.TextNotReady, fmt.Sprintf(ui.TextTakeEffectFmt, ui.OpenCodeLabel), "OpenCode tui.tsx"},
+			want: []string{fmt.Sprintf(texts.InstalledForFmt, texts.OpenCodeLabel), texts.LateCancel,
+				fmt.Sprintf(texts.FilesChangedFmt, 1, 1) + fmt.Sprintf(texts.PreservedFmt, 1),
+				texts.NotReady, fmt.Sprintf(texts.TakeEffectFmt, texts.OpenCodeLabel), "OpenCode tui.tsx"},
 		},
 		{
 			name:   "configure with verified readiness and incomplete work",
 			root:   func(t *testing.T) string { return configuredRoot(t, setup.PlanRequest{}) },
 			result: runtime.ActionResult{Verify: &report, Incomplete: []string{"plugin-x: failed"}},
-			want:   []string{fmt.Sprintf(ui.TextUpdatedForFmt, ui.OpenCodeLabel), ui.TextIncompleteWorkIntro, ui.TextIncompleteWorkTitle, "plugin-x: failed"},
-			absent: []string{ui.TextNotReady},
+			want:   []string{fmt.Sprintf(texts.UpdatedForFmt, texts.OpenCodeLabel), texts.IncompleteWorkIntro, texts.IncompleteWorkTitle, "plugin-x: failed"},
+			absent: []string{texts.NotReady},
 		},
 	}
 	for _, tt := range tests {
@@ -290,13 +291,13 @@ func TestResultSuccessDetails(t *testing.T) {
 
 func TestResultErrorNamesTheRightRetry(t *testing.T) {
 	roots := map[string]func(*testing.T) string{
-		ui.TextRetryInstall: func(t *testing.T) string { return t.TempDir() },
-		ui.TextRetryApply:   func(t *testing.T) string { return configuredRoot(t, setup.PlanRequest{}) },
+		texts.RetryInstall: func(t *testing.T) string { return t.TempDir() },
+		texts.RetryApply:   func(t *testing.T) string { return configuredRoot(t, setup.PlanRequest{}) },
 	}
 	for want, root := range roots {
 		next, cmd := install.New(root(t)).Update(key("enter"))
 		m := update(t, next.(install.Model), runtime.ActionResultMsg{Request: testutil.ActionRequest(t, cmd), Err: errors.New("disk full")})
-		shows(t, m, "disk full", want, ui.TextActionRetry)
+		shows(t, m, "disk full", want, texts.ActionRetry)
 	}
 }
 

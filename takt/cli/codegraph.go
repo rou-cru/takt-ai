@@ -14,6 +14,7 @@ import (
 	"os"
 
 	"github.com/rou-cru/takt-ai/takt/codegraph"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // runCodegraph prepares the active OpenCode workspace before its MCP server
@@ -32,7 +33,7 @@ func runCodegraph(args []string) error {
 	}
 	binary, found := codegraph.Resolve(home)
 	if !found {
-		return fmt.Errorf("CodeGraph %s is unavailable; reinstall Takt before opening this workspace", codegraph.CodegraphVersion)
+		return fmt.Errorf(texts.CLICodeGraphUnavailableFmt, codegraph.CodegraphVersion)
 	}
 	return codegraph.EnsureIndexed(context.Background(), binary, workspace)
 }

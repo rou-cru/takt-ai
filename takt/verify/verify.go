@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // State distinguishes evidence from an inability to obtain evidence.
@@ -61,7 +62,7 @@ func Collect(ctx context.Context, rootDir string) Report {
 func CollectWithReload(ctx context.Context, rootDir string, reload ReloadStatus) Report {
 	manifest, err := setup.LoadOwnershipManifest(rootDir)
 	if err != nil {
-		return summarize([]CheckResult{{"installation", NotVerifiable, fmt.Sprintf("Cannot identify managed installation: %v", err)}})
+		return summarize([]CheckResult{{"installation", NotVerifiable, fmt.Sprintf(texts.VerifyInstallationUnknownFmt, err)}})
 	}
 	targets := ownedTargets(manifest)
 	produce := func() []CheckResult { return produceChecks(ctx, rootDir, targets) }
@@ -103,7 +104,7 @@ func produceChecks(ctx context.Context, rootDir string, targets map[setup.Owners
 	if targets[setup.TargetOpenCode] {
 		checks = append(checks, nativeOpenCodeChecks(ctx, rootDir)...)
 	} else {
-		checks = append(checks, CheckResult{"orchestrator:opencode:takt", NotVerifiable, "The selectable orchestrator requires an installed OpenCode target; no other native projection is provided yet."})
+		checks = append(checks, CheckResult{"orchestrator:opencode:takt", NotVerifiable, texts.VerifyOrchestratorRequiresOpenCode})
 	}
 	return checks
 }
@@ -115,9 +116,9 @@ func reloadCheck(reload ReloadStatus) []CheckResult {
 		return nil
 	}
 	if reload.Err != nil {
-		return []CheckResult{{"reload:opencode", NotVerified, fmt.Sprintf("OpenCode configuration reload failed: %v", reload.Err)}}
+		return []CheckResult{{"reload:opencode", NotVerified, fmt.Sprintf(texts.VerifyReloadFailedFmt, reload.Err)}}
 	}
-	return []CheckResult{{"reload:opencode", Verified, "OpenCode configuration reload completed after deployment."}}
+	return []CheckResult{{"reload:opencode", Verified, texts.VerifyReloadOK}}
 }
 
 // reloadSettleTimeout and reloadSettleInterval bound settleAfterReload's wait
@@ -175,7 +176,7 @@ func summarize(checks []CheckResult) Report {
 	// Only a ready report needs a note: it states the scope the checks do not
 	// cover. Otherwise the verdict line and the failed checks say it all.
 	if report.Ready {
-		report.FinalNote = "LLM execution and Takt runtime enforcement were not tested."
+		report.FinalNote = texts.VerifyFinalNote
 	}
 	return report
 }

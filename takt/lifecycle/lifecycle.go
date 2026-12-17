@@ -43,6 +43,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/skills"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // LifecycleResult is the union of deploy and uninstall outcomes.
@@ -238,14 +239,14 @@ func (runtime Runtime) Run(ctx context.Context, action string, rootDir string, r
 
 func (runtime Runtime) install(ctx context.Context, action, rootDir string, request setup.PlanRequest, preserve []string) (LifecycleResult, error) {
 	started := time.Now()
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Preparing installation plan"})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhasePreparingPlan})
 	// Removals were already surfaced to the user by PreviewLifecycle before
 	// this request was authorized; applying does not need to see them again.
 	plans, _, err := installPlans(request)
 	if err != nil {
 		return LifecycleResult{}, err
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Checking OpenCode connection"})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseCheckingOpenCode})
 	if err := runtime.handshake(ctx, request); err != nil {
 		return LifecycleResult{}, err
 	}
@@ -270,15 +271,15 @@ func (runtime Runtime) install(ctx context.Context, action, rootDir string, requ
 		}
 		return result, errors.Join(err, restoreSetAside(aside))
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Acquiring the memory model"})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseAcquiringMemoryModel})
 	err = runtime.acquireModel(ctx, rootDir)
 	if Cancelled(ctx, err) {
 		return notApplied(LifecycleResult{Outcome: OutcomeCancelledNothingApplied, NotApplied: plannedPaths(plans)}, nil)
 	}
 	if err != nil {
-		return notApplied(LifecycleResult{}, fmt.Errorf("memory model unavailable: %w", err))
+		return notApplied(LifecycleResult{}, fmt.Errorf(texts.MemoryModelUnavailableFmt, err))
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Checking CodeGraph capability"})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseCheckingCodeGraph})
 	if aside, err = setAsideStale(rootDir, codegraph.ManagedPrefixKey(), codegraph.Resolve, aside); err != nil {
 		return notApplied(LifecycleResult{}, err)
 	}
@@ -287,12 +288,12 @@ func (runtime Runtime) install(ctx context.Context, action, rootDir string, requ
 		return notApplied(LifecycleResult{Outcome: OutcomeCancelledNothingApplied, NotApplied: plannedPaths(plans)}, nil)
 	}
 	if err != nil {
-		return notApplied(LifecycleResult{}, fmt.Errorf("codegraph capability unavailable: requires CodeGraph %s or newer, which is not on PATH and could not be installed: %w", codegraph.CodegraphVersion, err))
+		return notApplied(LifecycleResult{}, fmt.Errorf(texts.CodeGraphUnavailableFmt, codegraph.CodegraphVersion, err))
 	}
 	resolvedComponents, _, _ := setup.ResolveComponents(request.Components)
 	archifySelected := slices.Contains(resolvedComponents, model.ComponentArchify)
 	if archifySelected {
-		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Checking Archify capability"})
+		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseCheckingArchify})
 		manifest := runtime.archifyManifest()
 		if archifyMarkerOwned(rootDir) {
 			// A managed copy that no longer matches the tree Takt extracted, such
@@ -310,10 +311,10 @@ func (runtime Runtime) install(ctx context.Context, action, rootDir string, requ
 			return notApplied(LifecycleResult{Outcome: OutcomeCancelledNothingApplied, NotApplied: plannedPaths(plans)}, nil)
 		}
 		if err != nil {
-			return notApplied(LifecycleResult{}, fmt.Errorf("archify capability unavailable: %w", err))
+			return notApplied(LifecycleResult{}, fmt.Errorf(texts.ArchifyUnavailableFmt, err))
 		}
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Preparing managed files", Total: len(plannedPaths(plans))})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhasePreparingManagedFiles, Total: len(plannedPaths(plans))})
 	result, err := deploy(ctx, action, rootDir, plans, runtime.ProviderActions, runtime.Progress, preserve...)
 	// Files are written from here on: a later failure still reports them
 	// alongside the error, so callers can show partial work honestly.
@@ -425,7 +426,7 @@ func (runtime Runtime) handshake(ctx context.Context, request setup.PlanRequest)
 		return nil
 	}
 	if err := runtime.OpenCodeHandshake(ctx); err != nil {
-		return fmt.Errorf("OpenCode V2 preflight failed: %w", err)
+		return fmt.Errorf(texts.OpenCodePreflightFailedFmt, err)
 	}
 	return nil
 }
@@ -442,17 +443,17 @@ func deploy(ctx context.Context, action, rootDir string, plans []setup.TargetPla
 // surfaced to the caller, never a reason to roll the committed deployment
 // back.
 func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string, request setup.PlanRequest, codegraphCommand string, archifySelected, archifyInstalled bool, deployed LifecycleResult) (LifecycleResult, error) {
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Installing memory integration"})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseInstallingMemory})
 	if err := InjectMemory(rootDir); err != nil {
 		return deployed, err
 	}
 	if runtime.StartMemory {
-		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Starting the memory service"})
+		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseStartingMemory})
 		if err := startMemory(ctx, action); err != nil {
-			return deployed, fmt.Errorf("memory service did not become ready: %w", err)
+			return deployed, fmt.Errorf(texts.MemoryServiceStartFailedFmt, err)
 		}
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Installing CodeGraph integration"})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseInstallingCodeGraph})
 	if err := InjectCodegraph(rootDir, codegraphCommand); err != nil {
 		return deployed, fmt.Errorf("inject CodeGraph MCP server: %w", err)
 	}
@@ -478,12 +479,12 @@ func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string
 		deployed.Retained = append(deployed.Retained, retained...)
 		deployed.Restored = append(deployed.Restored, restored...)
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Recording installation"})
+	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseRecordingInstallation})
 	if err := setup.RecordInstallation(rootDir, request); err != nil {
 		return deployed, err
 	}
 	if runtime.Reload != nil {
-		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: "Reloading OpenCode"})
+		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseReloadingOpenCode})
 		deployed.ReloadAttempted = true
 		deployed.ReloadError = runtime.Reload(ctx)
 	}
@@ -775,11 +776,11 @@ func configEntry(rootDir string) (string, setup.OwnershipEntry, bool, error) {
 func (runtime Runtime) removeMemory(ctx context.Context, rootDir string, result *LifecycleResult) bool {
 	retired := true
 	if err := runtime.retireMemory(ctx, rootDir, result); err != nil {
-		result.Incomplete = append(result.Incomplete, "memory: "+err.Error())
+		result.Incomplete = append(result.Incomplete, texts.IncompleteMemoryPrefix+err.Error())
 		retired = false
 	}
 	if err := os.RemoveAll(embed.ModelDir(rootDir)); err != nil {
-		result.Incomplete = append(result.Incomplete, "memory model: "+err.Error())
+		result.Incomplete = append(result.Incomplete, texts.IncompleteMemoryModelPrefix+err.Error())
 	}
 	return retired
 }
@@ -800,10 +801,10 @@ func (runtime Runtime) retireMemory(ctx context.Context, rootDir string, result 
 	if _, err := os.Stat(dir); err == nil {
 		setAside := fmt.Sprintf("%s%s%d", dir, removedMemorySuffix, now.UnixNano())
 		if _, err := memory.SocketPath(setAside); err != nil {
-			return fmt.Errorf("%s was not set aside and stays in place: its set-aside path cannot host an owner for the backup: %w", dir, err)
+			return fmt.Errorf(texts.MemoryNotSetAsideSocketFmt, dir, err)
 		}
 		if err := os.Rename(dir, setAside); err != nil {
-			return fmt.Errorf("%s was not set aside and stays in place: %w", dir, err)
+			return fmt.Errorf(texts.MemoryNotSetAsideFmt, dir, err)
 		}
 		pending = append(pending, setAside)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -812,7 +813,7 @@ func (runtime Runtime) retireMemory(ctx context.Context, rootDir string, result 
 	var errs []error
 	for _, setAside := range pending {
 		if err := runtime.finishRetirement(ctx, rootDir, setAside, now, result); err != nil {
-			errs = append(errs, fmt.Errorf("kept at %s: %w", setAside, err))
+			errs = append(errs, fmt.Errorf(texts.MemoryKeptAtFmt, setAside, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -909,11 +910,11 @@ func backupMemory(ctx context.Context, rootDir, setAside string, now time.Time, 
 	defer func() { err = errors.Join(err, admin.Close()) }()
 	out, err := admin.Backup(ctx, memory.BackupInput{Path: filepath.Join(memoryDir, memory.StoreFile)})
 	if err != nil {
-		return fmt.Errorf("back up the store: %w", err)
+		return fmt.Errorf(texts.MemoryBackupStoreFailedFmt, err)
 	}
 	if result.RetainedMemory != "" {
 		// An earlier set-aside directory was backed up in this run too: its backup is still reported.
-		result.Actions = append(result.Actions, "retained memory backup: "+result.RetainedMemory)
+		result.Actions = append(result.Actions, texts.RetainedMemoryBackupPrefix+result.RetainedMemory)
 	}
 	result.RetainedDir, result.RetainedMemory = retained, out.Path
 	return nil

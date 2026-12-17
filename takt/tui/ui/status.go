@@ -9,6 +9,7 @@ import (
 
 	progressbar "charm.land/bubbles/v2/progress"
 
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
 
@@ -65,7 +66,7 @@ func Busy(operation string, marker string, progress Progress) string {
 	var body strings.Builder
 	done := progress.Done
 	if hidden := len(done) - maxVisibleDone; hidden > 0 {
-		body.WriteString(theme.Caption.Render(fmt.Sprintf(TextEarlierPhasesFmt, hidden)) + "\n")
+		body.WriteString(theme.Caption.Render(fmt.Sprintf(texts.EarlierPhasesFmt, hidden)) + "\n")
 		done = done[hidden:]
 	}
 	for _, phase := range done {
@@ -86,9 +87,9 @@ func Busy(operation string, marker string, progress Progress) string {
 // BusyFooter offers cancellation while an operation runs; once requested it
 // stays visible but unavailable, saying the current phase must finish.
 func BusyFooter(cancelRequested bool) string {
-	action := FooterAction{Label: TextActionCancel}
+	action := FooterAction{Label: texts.ActionCancel}
 	if cancelRequested {
-		action.Unavailable = TextCancelRequested
+		action.Unavailable = texts.CancelRequested
 	}
 	return FooterActions([]FooterAction{action}, 0, true)
 }

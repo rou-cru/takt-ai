@@ -11,6 +11,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
@@ -34,7 +35,7 @@ func TestGlyphRenderHelper(t *testing.T) {
 		ui.Status(ui.StateFailed, "cannot reach OpenCode"),
 		ui.Options([]string{"first", "second"}, 1, true),
 		ui.CheckList([]ui.Item{{Label: "OpenCode", Checked: true}, {Label: "Skills"}}, 0, true),
-		ui.Busy(ui.TextBusyInstallation, "*", ui.Progress{
+		ui.Busy(texts.BusyInstallation, "*", ui.Progress{
 			Done:      []string{"Checking OpenCode connection"},
 			Message:   "Applying installation files",
 			Current:   userFileName,
@@ -42,7 +43,7 @@ func TestGlyphRenderHelper(t *testing.T) {
 			Total:     4,
 		}),
 	}, "\n")
-	footer := ui.FooterActions(ui.Actions(ui.TextActionBack), 0, true)
+	footer := ui.FooterActions(ui.Actions(texts.ActionBack), 0, true)
 	var screens []string
 	for _, size := range [][2]int{{120, 32}, {80, 24}, {60, 20}} {
 		screens = append(screens, ui.Shell(ui.Frame{Header: "Install", Body: body, Footer: footer, Width: size[0], Height: size[1]}))

@@ -15,17 +15,10 @@
 
 package setup
 
+import "github.com/rou-cru/takt-ai/takt/texts"
+
 // DriftLabel maps a conflict reason to one display label, severity, and explanation.
 // CLI and TUI render from here so drift reasons always read the same.
 func DriftLabel(reason string) (label, severity, explanation string) {
-	switch reason {
-	case "missing":
-		return "missing/corrupt", "danger", "expected on disk but not found"
-	case "takt-additions":
-		return "pre-existing", "warning", "still contains settings Takt added"
-	case "user-edited":
-		return "modified", "warning", "content no longer matches what Takt deployed"
-	default:
-		return "pre-existing", "warning", "unmanaged file Takt would otherwise overwrite"
-	}
+	return texts.DriftLabel(reason)
 }

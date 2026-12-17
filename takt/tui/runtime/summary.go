@@ -9,6 +9,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // InstallSummary is what an install sets up, in the user's terms rather than
@@ -44,13 +45,6 @@ type ConfigChange struct {
 // injectedServers are configured after the files are written (lifecycle's
 // InjectMemory/InjectCodegraph), so no planned artifact names them.
 var injectedServers = []string{string(model.ComponentCodegraph), model.MemoryServerKey}
-
-// integrationLabels names the deployed plugins by their artifact base name.
-var integrationLabels = map[string]string{
-	"tui.tsx":        "DAG panel",
-	"takt-memory.ts": "memory",
-	"takt-vfs.ts":    "VFS",
-}
 
 // Summarize states what an install plan sets up in the user's terms, for
 // any surface that reviews a plan (the TUI review, the CLI's --plan-only).
@@ -94,13 +88,17 @@ func summarize(rootDir string, request setup.PlanRequest, plan InstallPlan) (Ins
 	slices.Sort(summary.MCPServers)
 	for _, target := range plan.Plans {
 		for _, artifact := range target.Artifacts {
-			if label, ok := integrationLabels[path.Base(artifact.Path)]; ok && strings.Contains(artifact.Path, "/plugins/") {
+			if !strings.Contains(artifact.Path, "/plugins/") {
+				continue
+			}
+			base := path.Base(artifact.Path)
+			if label := texts.IntegrationLabel(base); label != base {
 				summary.Integrations = append(summary.Integrations, label)
 			}
 		}
 	}
 	if archifyOn {
-		summary.Integrations = append(summary.Integrations, "Archify")
+		summary.Integrations = append(summary.Integrations, texts.ArchifyLabel)
 	}
 	manifest, _ := setup.LoadOwnershipManifest(rootDir)
 	for _, changed := range slices.Compact(slices.Sorted(slices.Values(slices.Concat(plan.Modify, plan.KeptModify)))) {

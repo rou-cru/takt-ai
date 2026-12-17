@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
@@ -38,19 +39,19 @@ const (
 // Footer action labels, also used to dispatch Enter.
 const (
 	// actionSelect opens the checklist of files to restore.
-	actionSelect = ui.TextActionSelectFiles
+	actionSelect = texts.ActionSelectFiles
 	// actionMenu returns to the menu without changing anything.
-	actionMenu = ui.TextActionBackToMenu
+	actionMenu = texts.ActionBackToMenu
 	// actionRestore applies the reviewed selection.
-	actionRestore = ui.TextActionRestoreSelected
+	actionRestore = texts.ActionRestoreSelected
 	// actionReselect returns to the selection to fix it.
-	actionReselect = ui.TextActionReselect
+	actionReselect = texts.ActionReselect
 	// actionRescan rechecks the files after a correction.
-	actionRescan = ui.TextActionRescan
+	actionRescan = texts.ActionRescan
 	// actionKeep leaves the current state after a partial correction.
-	actionKeep = ui.TextActionKeepCurrent
+	actionKeep = texts.ActionKeepCurrent
 	// actionUpgrade opens the upgrade that resolves version drift.
-	actionUpgrade = ui.TextActionUpgrade
+	actionUpgrade = texts.ActionUpgrade
 )
 
 // OpenUpgradeMsg asks the controller to open the upgrade flow, the operation
@@ -353,22 +354,22 @@ func (m Model) Dirty() bool {
 func (m Model) Title() string {
 	switch m.state {
 	case StateSelect:
-		return ui.TextDriftSelectTitle
+		return texts.DriftSelectTitle
 	case StateReview:
-		return ui.TextDriftReviewTitle
+		return texts.DriftReviewTitle
 	case StateResult:
-		return ui.TextDriftResultTitle
+		return texts.DriftResultTitle
 	case StateNotInstalled:
-		return ui.TextDriftEmptyTitle
+		return texts.DriftEmptyTitle
 	default:
-		return ui.TextDriftReportTitle
+		return texts.DriftReportTitle
 	}
 }
 
 // View renders the active drift step.
 func (m Model) View() tea.View {
 	if m.run.Busy() {
-		return tea.NewView(ui.Shell(ui.Frame{Header: m.Title(), Body: ui.Busy(ui.TextDriftBusy, m.run.SpinView(), m.run.ProgressView()), Footer: ui.BusyFooter(m.run.CancelRequested), Width: m.width, Height: m.height}))
+		return tea.NewView(ui.Shell(ui.Frame{Header: m.Title(), Body: ui.Busy(texts.DriftBusy, m.run.SpinView(), m.run.ProgressView()), Footer: ui.BusyFooter(m.run.CancelRequested), Width: m.width, Height: m.height}))
 	}
 	switch m.state {
 	case StateNotInstalled:
@@ -410,17 +411,17 @@ func (m Model) actionView(body string) string {
 func (m Model) report() string {
 	switch {
 	case !m.scanned:
-		return theme.Label.Render(ui.TextDriftChecking)
+		return theme.Label.Render(texts.DriftChecking)
 	case m.result.err != nil:
-		return ui.Status(ui.StateFailed, ui.TextDriftCannotCheck+m.result.err.Error())
+		return ui.Status(ui.StateFailed, texts.DriftCannotCheck+m.result.err.Error())
 	case m.versionDrift():
 		return m.versionReport()
 	case len(m.result.conflicts) == 0:
-		return ui.Status(ui.StateSuccess, ui.TextDriftClean) +
-			"\n\n" + theme.Caption.Render(ui.TextDriftNoVerify)
+		return ui.Status(ui.StateSuccess, texts.DriftClean) +
+			"\n\n" + theme.Caption.Render(texts.DriftNoVerify)
 	}
 	var b strings.Builder
-	b.WriteString(ui.Status(ui.StateWarning, count(len(m.result.conflicts))+ui.TextDriftDifferOutro))
+	b.WriteString(ui.Status(ui.StateWarning, count(len(m.result.conflicts))+texts.DriftDifferOutro))
 	b.WriteString("\n")
 	for _, conflict := range m.result.conflicts {
 		b.WriteString("\n" + row(conflict))
@@ -431,14 +432,14 @@ func (m Model) report() string {
 // versionReport states the version drift first, then any edited files, and
 // what resolves both.
 func (m Model) versionReport() string {
-	installed := cmp.Or(m.result.installedVersion, ui.TextVersionUnrecorded)
+	installed := cmp.Or(m.result.installedVersion, texts.VersionUnrecorded)
 	var b strings.Builder
-	b.WriteString(ui.Status(ui.StateWarning, fmt.Sprintf(ui.TextDriftVersionFmt, installed, setup.BuildVersion)))
+	b.WriteString(ui.Status(ui.StateWarning, fmt.Sprintf(texts.DriftVersionFmt, installed, setup.BuildVersion)))
 	b.WriteString("\n\n")
 	if len(m.result.conflicts) == 0 {
-		b.WriteString(theme.Label.Render(ui.TextDriftFilesMatch))
+		b.WriteString(theme.Label.Render(texts.DriftFilesMatch))
 	} else {
-		b.WriteString(theme.Label.Render(count(len(m.result.conflicts)) + ui.TextDriftDifferOutro))
+		b.WriteString(theme.Label.Render(count(len(m.result.conflicts)) + texts.DriftDifferOutro))
 		for _, conflict := range m.result.conflicts {
 			b.WriteString("\n" + row(conflict))
 		}
@@ -446,11 +447,11 @@ func (m Model) versionReport() string {
 	b.WriteString("\n\n")
 	switch {
 	case !setup.UpgradeAvailable(m.result.installedVersion):
-		b.WriteString(theme.Label.Render(ui.TextDriftNoUpgrade))
+		b.WriteString(theme.Label.Render(texts.DriftNoUpgrade))
 	case len(m.result.conflicts) == 0:
-		b.WriteString(theme.Label.Render(ui.TextDriftUpgradeNext))
+		b.WriteString(theme.Label.Render(texts.DriftUpgradeNext))
 	default:
-		b.WriteString(theme.Label.Render(ui.TextDriftUpgradeAsks))
+		b.WriteString(theme.Label.Render(texts.DriftUpgradeAsks))
 	}
 	return b.String()
 }
@@ -461,10 +462,10 @@ func (m Model) selectView() string {
 	for _, conflict := range m.result.conflicts {
 		items = append(items, ui.Item{Label: row(conflict), Checked: slices.Contains(m.selected, conflict.Path)})
 	}
-	body := theme.Label.Render(ui.TextDriftSelectIntro) + "\n\n" +
+	body := theme.Label.Render(texts.DriftSelectIntro) + "\n\n" +
 		ui.CheckList(items, m.cursor, m.focus == ui.SectionBody)
 	if len(m.selected) == 0 {
-		body += "\n\n" + theme.Label.Render(ui.TextDriftSelectStar)
+		body += "\n\n" + theme.Label.Render(texts.DriftSelectStar)
 	}
 	return ui.Shell(ui.Frame{Header: m.Title(), Body: body, Width: m.width, Height: m.height, Scroll: m.scroll})
 }
@@ -472,28 +473,28 @@ func (m Model) selectView() string {
 // review is the commitment point: scope, restored files, and preserved files.
 func (m Model) review() string {
 	var b strings.Builder
-	b.WriteString(theme.Label.Render(fmt.Sprintf(ui.TextScopeSimpleFmt, count(len(m.selected)))))
+	b.WriteString(theme.Label.Render(fmt.Sprintf(texts.ScopeSimpleFmt, count(len(m.selected)))))
 	b.WriteString("\n")
 	b.WriteString(theme.Label.Render(m.reference()))
-	b.WriteString("\n\n" + theme.Title.Render(ui.TextDriftRestoreHead))
+	b.WriteString("\n\n" + theme.Title.Render(texts.DriftRestoreHead))
 	for _, path := range m.selected {
 		b.WriteString("\n  " + theme.Label.Render(path))
 		b.WriteString("\n    " + theme.Label.Render(consequence(m.reason(path))))
 	}
-	b.WriteString("\n\n" + theme.Title.Render(ui.TextDriftPreserveHead))
-	b.WriteString("\n  " + theme.Label.Render(ui.TextDriftPreserveAll))
+	b.WriteString("\n\n" + theme.Title.Render(texts.DriftPreserveHead))
+	b.WriteString("\n  " + theme.Label.Render(texts.DriftPreserveAll))
 	return b.String()
 }
 
 // reference names the version-specific definitions a correction restores.
 func (m Model) reference() string {
-	return fmt.Sprintf(ui.TextDriftRefFmt, m.result.installedVersion)
+	return fmt.Sprintf(texts.DriftRefFmt, m.result.installedVersion)
 }
 
 // resultBody reports what the correction changed and what still differs.
 func (m Model) resultBody() string {
 	if m.correctErr == nil && m.correction.Cancelled() {
-		return runtime.CancelledBody(m.correction) + "\n\n" + theme.Label.Render(ui.TextDriftCheckAgain)
+		return runtime.CancelledBody(m.correction) + "\n\n" + theme.Label.Render(texts.DriftCheckAgain)
 	}
 	if m.correctErr != nil {
 		return m.failedBody()
@@ -505,21 +506,21 @@ func (m Model) resultBody() string {
 		b.WriteString("\n" + note)
 	}
 	if len(restored) > 0 {
-		writePaths(&b, ui.TextDriftRestoredHead, restored)
+		writePaths(&b, texts.DriftRestoredHead, restored)
 	}
 	if len(unresolved) > 0 {
-		b.WriteString("\n\n" + theme.Title.Render(ui.TextDriftUnplanned))
+		b.WriteString("\n\n" + theme.Title.Render(texts.DriftUnplanned))
 		for _, path := range unresolved {
 			b.WriteString("\n  " + theme.Label.Render(path))
-			b.WriteString("\n    " + theme.Label.Render(ui.TextDriftLeftAsIs))
+			b.WriteString("\n    " + theme.Label.Render(texts.DriftLeftAsIs))
 		}
 	}
-	b.WriteString("\n\n" + theme.Label.Render(ui.TextDriftNoFuncVerify))
+	b.WriteString("\n\n" + theme.Label.Render(texts.DriftNoFuncVerify))
 	if len(restored) > 0 {
-		b.WriteString("\n" + theme.Label.Render(ui.TextDriftTakeEffect))
+		b.WriteString("\n" + theme.Label.Render(texts.DriftTakeEffect))
 	}
 	if m.backedUp(restored) {
-		b.WriteString("\n" + theme.Label.Render(ui.TextDriftBackupIntro+setup.BackupDir+"."))
+		b.WriteString("\n" + theme.Label.Render(texts.DriftBackupIntro+setup.BackupDir+"."))
 	}
 	return b.String()
 }
@@ -530,14 +531,14 @@ func (m Model) failedBody() string {
 	var b strings.Builder
 	if changed := m.correction.Changed; len(changed) > 0 {
 		// Files were restored before a later step failed: report both.
-		b.WriteString(ui.Status(ui.StatePartial, fmt.Sprintf(ui.TextDriftRestoredFmt, count(len(changed)), m.correctErr.Error())))
-		writePaths(&b, ui.TextDriftRestoredHead, changed)
+		b.WriteString(ui.Status(ui.StatePartial, fmt.Sprintf(texts.DriftRestoredFmt, count(len(changed)), m.correctErr.Error())))
+		writePaths(&b, texts.DriftRestoredHead, changed)
 	} else {
 		// The runtime may fail after some files were written (for example
 		// while reapplying memory content), so nothing is claimed as unchanged.
-		b.WriteString(ui.Status(ui.StateFailed, ui.TextDriftFailedIntro+m.correctErr.Error()))
+		b.WriteString(ui.Status(ui.StateFailed, texts.DriftFailedIntro+m.correctErr.Error()))
 	}
-	b.WriteString("\n\n" + theme.Label.Render(ui.TextDriftSeeCurrent))
+	b.WriteString("\n\n" + theme.Label.Render(texts.DriftSeeCurrent))
 	return b.String()
 }
 
@@ -545,13 +546,13 @@ func (m Model) failedBody() string {
 func correctionStatus(restored, unresolved []string) string {
 	switch {
 	case len(unresolved) > 0 && len(restored) > 0:
-		return ui.Status(ui.StatePartial, fmt.Sprintf(ui.TextDriftPartialFmt, count(len(restored)), len(unresolved)))
+		return ui.Status(ui.StatePartial, fmt.Sprintf(texts.DriftPartialFmt, count(len(restored)), len(unresolved)))
 	case len(unresolved) > 0:
-		return ui.Status(ui.StateFailed, ui.TextDriftNoPlanned)
+		return ui.Status(ui.StateFailed, texts.DriftNoPlanned)
 	case len(restored) == 0:
-		return ui.Status(ui.StateSuccess, ui.TextDriftAlreadyMatch)
+		return ui.Status(ui.StateSuccess, texts.DriftAlreadyMatch)
 	default:
-		return ui.Status(ui.StateSuccess, ui.TextDriftRestoredOk+count(len(restored))+ui.TextDriftRestoredOut)
+		return ui.Status(ui.StateSuccess, texts.DriftRestoredOk+count(len(restored))+texts.DriftRestoredOut)
 	}
 }
 
@@ -589,11 +590,11 @@ func (m Model) reason(path string) string {
 func consequence(reason string) string {
 	switch reason {
 	case "missing":
-		return ui.TextDriftRecreated
+		return texts.DriftRecreated
 	case "user-edited":
-		return ui.TextDriftReplacedEdit
+		return texts.DriftReplacedEdit
 	default:
-		return ui.TextDriftReplacedFile
+		return texts.DriftReplacedFile
 	}
 }
 
@@ -610,7 +611,7 @@ func row(conflict setup.ConflictEntry) string {
 // count phrases a file count for scope lines.
 func count(n int) string {
 	if n == 1 {
-		return ui.TextDriftOneManaged
+		return texts.DriftOneManaged
 	}
-	return fmt.Sprintf(ui.TextDriftManagedFmt, n)
+	return fmt.Sprintf(texts.DriftManagedFmt, n)
 }

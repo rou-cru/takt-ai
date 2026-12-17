@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
@@ -46,10 +47,10 @@ func TestBusyListsPhasesAndTheCurrentOne(t *testing.T) {
 }
 
 func TestBusyFooterOffersCancelUntilRequested(t *testing.T) {
-	if got := ansi.Strip(ui.BusyFooter(false)); !strings.Contains(got, ui.TextActionCancel) || strings.Contains(got, ui.TextUnavailableIntro) {
+	if got := ansi.Strip(ui.BusyFooter(false)); !strings.Contains(got, texts.ActionCancel) || strings.Contains(got, texts.UnavailableIntro) {
 		t.Errorf("BusyFooter(false) = %q, want an available Cancel", got)
 	}
-	if got := ansi.Strip(ui.BusyFooter(true)); !strings.Contains(got, ui.TextUnavailableIntro+ui.TextCancelRequested) {
+	if got := ansi.Strip(ui.BusyFooter(true)); !strings.Contains(got, texts.UnavailableIntro+texts.CancelRequested) {
 		t.Errorf("BusyFooter(true) = %q, want Cancel unavailable while the phase finishes", got)
 	}
 }

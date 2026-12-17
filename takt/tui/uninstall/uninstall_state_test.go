@@ -16,6 +16,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
@@ -92,13 +93,13 @@ func uninstallRequest(t *testing.T, model uninstall.Model) (uninstall.Model, run
 // TestMemoryScreenShowsOnlyTheFocusedOptionDescription checks that all labels stay visible while only the focused choice's description is shown.
 func TestMemoryScreenShowsOnlyTheFocusedOptionDescription(t *testing.T) {
 	screen := memoryScreen(t)
-	if got := screen.Title(); got != ui.TextUninstallMemoryTitle {
-		t.Errorf("Title() = %q, want %q", got, ui.TextUninstallMemoryTitle)
+	if got := screen.Title(); got != texts.UninstallMemoryTitle {
+		t.Errorf("Title() = %q, want %q", got, texts.UninstallMemoryTitle)
 	}
-	descriptions := []string{ui.TextMemoryRetainDesc, ui.TextMemoryDiscardDesc}
-	for focused, labels := range []string{ui.TextMemoryRetain, ui.TextMemoryDiscard} {
+	descriptions := []string{texts.MemoryRetainDesc, texts.MemoryDiscardDesc}
+	for focused, labels := range []string{texts.MemoryRetain, texts.MemoryDiscard} {
 		v := viewText(screen)
-		for _, want := range []string{ui.TextMemoryQuestion, ui.TextMemoryRetain, ui.TextMemoryDiscard} {
+		for _, want := range []string{texts.MemoryQuestion, texts.MemoryRetain, texts.MemoryDiscard} {
 			if !testutil.Shows(v, want) {
 				t.Errorf("focus on %s: view missing %q:\n%s", labels, want, v)
 			}
@@ -122,7 +123,7 @@ func TestMemoryQuestionStaysBlockedWhenThePlanCannotBePrepared(t *testing.T) {
 		t.Fatalf("WriteFile(manifest) error = %v", err)
 	}
 	screen := uninstall.New(root)
-	if v := viewText(screen); !strings.Contains(v, ui.TextUninstallCannotPlan) {
+	if v := viewText(screen); !strings.Contains(v, texts.UninstallCannotPlan) {
 		t.Errorf("view must report the plan failure:\n%s", v)
 	}
 	screen = press(t, screen, tabKey, enterKey)
@@ -137,11 +138,11 @@ func TestModifiedFilesMustAllBeDecidedBeforeContinuing(t *testing.T) {
 	if screen.State() != uninstall.StateModified {
 		t.Fatalf("state = %v, want the modified-file questions", screen.State())
 	}
-	if got := screen.Title(); got != ui.TextUninstallModifiedTitle {
-		t.Errorf("Title() = %q, want %q", got, ui.TextUninstallModifiedTitle)
+	if got := screen.Title(); got != texts.UninstallModifiedTitle {
+		t.Errorf("Title() = %q, want %q", got, texts.UninstallModifiedTitle)
 	}
 	v := viewText(screen)
-	for _, want := range append([]string{ui.TextKeepMine, ui.TextUninstallRemoveOpt}, edited...) {
+	for _, want := range append([]string{texts.KeepMine, texts.UninstallRemoveOpt}, edited...) {
 		if !testutil.Shows(v, want) {
 			t.Errorf("modified view missing %q:\n%s", want, v)
 		}
@@ -153,7 +154,7 @@ func TestModifiedFilesMustAllBeDecidedBeforeContinuing(t *testing.T) {
 	if screen.State() != uninstall.StateModified {
 		t.Fatalf("state = %v, want to stay on the modified questions while a file is undecided", screen.State())
 	}
-	if v := viewText(screen); !strings.Contains(v, theme.Icon.Chosen+ui.TextKeepMine) {
+	if v := viewText(screen); !strings.Contains(v, theme.Icon.Chosen+texts.KeepMine) {
 		t.Errorf("first file's decision is not visible:\n%s", v)
 	}
 
@@ -211,7 +212,7 @@ func TestBusyScreenIgnoresKeysAndAdvancesSpinner(t *testing.T) {
 	if got := press(t, screen, enterKey); got.State() != uninstall.StateReview {
 		t.Errorf("Enter while busy changed state to %v", got.State())
 	}
-	if !strings.Contains(viewText(screen), ui.TextUninstallBusy) {
+	if !strings.Contains(viewText(screen), texts.UninstallBusy) {
 		t.Error("busy view does not name the operation")
 	}
 	if next := press(t, screen, spinner.TickMsg{}); next.Run().ProgressView().Frame != 1 {
@@ -236,22 +237,22 @@ func TestResultBodiesForCancelledAndFailedRuns(t *testing.T) {
 		{
 			name:   "cancelled before applying reports nothing changed",
 			result: runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledNothingApplied},
-			want:   []string{ui.TextCancelledNone, ui.TextUninstallAgainNote, ui.TextActionBackToMenu},
+			want:   []string{texts.CancelledNone, texts.UninstallAgainNote, texts.ActionBackToMenu},
 		},
 		{
 			name:   "cancelled partway offers to keep the current state",
 			result: runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledPartial, Removed: []string{"c.md"}, NotApplied: []string{"d.md"}},
-			want:   []string{"c.md", ui.TextUninstallAgainNote, ui.TextActionKeepCurrent},
+			want:   []string{"c.md", texts.UninstallAgainNote, texts.ActionKeepCurrent},
 		},
 		{
 			name: "failure with nothing done is a plain failure",
 			err:  errors.New("locked"),
-			want: []string{ui.TextUninstallFailedIntro + "locked"},
+			want: []string{texts.UninstallFailedIntro + "locked"},
 		},
 		{
 			name:   "a late cancel is explained on success",
 			result: runtime.ActionResult{Removed: []string{"c.md"}, CancelRequested: true},
-			want:   []string{ui.TextLateCancel, "c.md"},
+			want:   []string{texts.LateCancel, "c.md"},
 		},
 	}
 	for _, tt := range tests {
@@ -279,7 +280,7 @@ func TestDirtyIsFalseOnceFinishedOrNotInstalled(t *testing.T) {
 	if screen.Dirty() {
 		t.Error("Dirty() on the result screen = true, want false")
 	}
-	if got := uninstall.New(t.TempDir()).Title(); got != ui.TextUninstallTitle {
-		t.Errorf("Title() when not installed = %q, want %q", got, ui.TextUninstallTitle)
+	if got := uninstall.New(t.TempDir()).Title(); got != texts.UninstallTitle {
+		t.Errorf("Title() when not installed = %q, want %q", got, texts.UninstallTitle)
 	}
 }
