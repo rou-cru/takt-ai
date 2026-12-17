@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -436,31 +435,17 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 	// path is skipped, and a root holding a denied descendant is granted
 	// around it, so one protected file never costs its siblings their access.
 	var roDirs, roFiles, readDirOnly []string
-	grantRead := func(root string, deny map[string]bool) {
-		if isDeniedPath(root, deny) {
+	grantRead := func(root string) {
+		if isDeniedPath(root, denySet) {
 			return
 		}
-		// A file root, such as a submodule's .git file, takes a file rule:
-		// directory access rights on it would fail the whole ruleset.
-		if info, err := os.Stat(root); err == nil && !info.IsDir() {
-			roFiles = append(roFiles, root)
-			return
-		}
-		dirs, files, listOnly := allowedReadPaths(root, deny)
+		dirs, files, listOnly := allowedReadPaths(root, denySet)
 		roDirs = append(roDirs, dirs...)
 		roFiles = append(roFiles, files...)
 		readDirOnly = append(readDirOnly, listOnly...)
 	}
-	// A staged shell reads the workspace through its view: system, PATH and
-	// toolchain grants are partitioned around the workspace, and only the
-	// view's links into it, the read-only paths inside it, are granted there.
-	outside := denySet
-	if p.Mode == SandboxModeStaged {
-		outside = maps.Clone(denySet)
-		outside[canonWS] = true
-	}
 	for _, root := range systemReadRoots(p.Env) {
-		grantRead(root, outside)
+		grantRead(root)
 	}
 	for _, rawRO := range p.ReadOnlyPaths {
 		canonRO, rerr := canonicalPathInRoot("", rawRO)
@@ -470,15 +455,9 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if _, serr := os.Stat(canonRO); serr != nil {
 			continue
 		}
-		if pathUnder(canonRO, canonWS) && canonRO != canonWS {
-			grantRead(canonRO, denySet)
-		} else {
-			grantRead(canonRO, outside)
-		}
+		grantRead(canonRO)
 	}
-	if p.Mode != SandboxModeStaged {
-		grantRead(canonWS, denySet)
-	}
+	grantRead(canonWS)
 
 	rwDirs := []string{canonScratch}
 	if p.Mode == SandboxModeStaged && p.StageDir != "" {

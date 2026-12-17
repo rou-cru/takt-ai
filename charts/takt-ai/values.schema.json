@@ -254,24 +254,6 @@
         }
       }
     },
-    "extraVolumes": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
-    "extraVolumeMounts": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
-    "extraInitContainers": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
     "gateway": {
       "type": "object",
       "additionalProperties": false,
