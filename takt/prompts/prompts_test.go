@@ -80,6 +80,20 @@ func TestRenderAndToolDescription(t *testing.T) {
 	if _, err := reg.RenderToolDescription("subagent", nil); err == nil {
 		t.Fatal("expected error for tool without description")
 	}
+
+	paramDesc, err := reg.RenderToolParam("subagent", "sessionID", nil)
+	if err != nil || paramDesc == "" {
+		t.Fatalf("RenderToolParam(subagent, sessionID) = (%q, %v), want non-empty", paramDesc, err)
+	}
+	if got := reg.MustRenderToolParam("subagent", "sessionID", nil); got != paramDesc {
+		t.Fatalf("MustRenderToolParam mismatch: got %q, want %q", got, paramDesc)
+	}
+	if _, err := reg.RenderToolParam("no_such_tool", "x", nil); err == nil {
+		t.Fatal("expected error for unknown tool in RenderToolParam")
+	}
+	if _, err := reg.RenderToolParam("subagent", "no_such_param", nil); err == nil {
+		t.Fatal("expected error for unknown param in RenderToolParam")
+	}
 }
 
 func TestBundleForOwner(t *testing.T) {
@@ -98,7 +112,7 @@ func TestBundleForOwner(t *testing.T) {
 		t.Fatal("opencode/layout entry leaked into plugin/takt-vfs bundle")
 	}
 	dagBundle := reg.BundleForOwner("plugin/takt-dag")
-	if len(dagBundle) != 1 || dagBundle["interlocutor.abort_stop_failed"] == "" {
+	if len(dagBundle) != 2 || dagBundle["interlocutor.abort_stop_failed"] == "" || dagBundle["interlocutor.abort_evidence_user"] == "" {
 		t.Fatalf("unexpected plugin/takt-dag bundle: %v", dagBundle)
 	}
 }

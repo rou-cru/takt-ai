@@ -15,6 +15,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // serverConfig decodes the MCP fields Takt's installer emits, including the
@@ -42,23 +43,23 @@ const (
 func memoryServiceCheck(ctx context.Context) CheckResult {
 	dir, err := memory.ResolveDir()
 	if err != nil {
-		return CheckResult{memoryServiceCheckID, NotVerifiable, fmt.Sprintf("Cannot resolve the memory directory: %v", err)}
+		return CheckResult{memoryServiceCheckID, NotVerifiable, fmt.Sprintf(texts.MemoryDirResolveFailedFmt, err)}
 	}
 	status, health, err := memory.Assess(ctx, dir)
 	switch health {
 	case memory.HealthUnreachable:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf("No memory service answers in %s.", dir)}
+		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceUnreachableFmt, dir)}
 	case memory.HealthMalformed:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf("The memory service in %s answered with a malformed response: %v", dir, err)}
+		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceMalformedFmt, dir, err)}
 	case memory.HealthNewerStore:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf("The memory store is newer than this Takt build: %s", status.Reason)}
+		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceNewerStoreFmt, status.Reason)}
 	case memory.HealthNotReady:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf("The memory service %s is not ready (%s): %s", status.Version, status.State, status.Reason)}
+		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceNotReadyFmt, status.Version, status.State, status.Reason)}
 	case memory.HealthUncovered:
 		// Setup has just acquired the model, so entries still without a vector mean the service did not get that capability.
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf("The memory service %s is ready, but only %d of %d entries have semantic vectors.", status.Version, status.Covered, status.Total)}
+		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceUncoveredFmt, status.Version, status.Total-status.Covered, status.Total)}
 	}
-	return CheckResult{memoryServiceCheckID, Verified, fmt.Sprintf("The memory service %s reports %s; %d of %d entries have semantic vectors.", status.Version, status.State, status.Covered, status.Total)}
+	return CheckResult{memoryServiceCheckID, Verified, fmt.Sprintf(texts.MemoryServiceReadyFmt, status.Version, status.Total)}
 }
 
 func managedMCPChecks(ctx context.Context, root string, target setup.OwnershipTarget) []CheckResult {
@@ -72,21 +73,21 @@ func managedMCPChecks(ctx context.Context, root string, target setup.OwnershipTa
 		_, present, err := installedServer(root, target, name)
 		switch {
 		case err != nil:
-			checks = append(checks, CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot read installed MCP configuration: %v", err)})
+			checks = append(checks, CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyMCPConfigReadFailedFmt, err)})
 		case !present && name != string(model.ComponentContext7):
-			checks = append(checks, CheckResult{id, NotVerified, fmt.Sprintf("Required managed %s integration is absent from installed configuration.", name)})
+			checks = append(checks, CheckResult{id, NotVerified, fmt.Sprintf(texts.VerifyMCPIntegrationAbsentFmt, name)})
 		case present:
 			if !statusLoaded {
 				status, statusErr = managedMCPStatus(ctx, root)
 				statusLoaded = true
 			}
 			if statusErr != nil {
-				checks = append(checks, CheckResult{id, NotVerifiable, fmt.Sprintf("Cannot query OpenCode MCP status: %v", statusErr)})
+				checks = append(checks, CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyMCPStatusQueryFailedFmt, statusErr)})
 				continue
 			}
 			server, ok := status[name]
 			if !ok {
-				checks = append(checks, CheckResult{id, NotVerified, "OpenCode did not report the managed MCP server as registered."})
+				checks = append(checks, CheckResult{id, NotVerified, texts.VerifyMCPNotRegistered})
 				continue
 			}
 			checks = append(checks, mcpResult(id, server))

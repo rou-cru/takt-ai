@@ -264,11 +264,13 @@ func TestToolsMatchTheCallerFacingTexts(t *testing.T) {
 				t.Fatalf("%s tool %s differs from tools.go", path, tool.Name)
 			}
 			raw, _ := json.Marshal(tool.InputSchema)
+			type propSchema struct {
+				Description string                `json:"description"`
+				Enum        []string              `json:"enum"`
+				Properties  map[string]propSchema `json:"properties"`
+			}
 			var schema struct {
-				Properties map[string]struct {
-					Description string
-					Enum        []string
-				} `json:"properties"`
+				Properties map[string]propSchema `json:"properties"`
 			}
 			if err := json.Unmarshal(raw, &schema); err != nil {
 				t.Fatal(err)
@@ -278,13 +280,27 @@ func TestToolsMatchTheCallerFacingTexts(t *testing.T) {
 					t.Fatalf("%s has identity field %q", tool.Name, banned)
 				}
 			}
-			for name, p := range schema.Properties {
-				if p.Description == "" {
-					t.Fatalf("%s argument %s has no description", tool.Name, name)
+			var checkDescriptions func(prefix string, props map[string]propSchema)
+			checkDescriptions = func(prefix string, props map[string]propSchema) {
+				for name, p := range props {
+					full := name
+					if prefix != "" {
+						full = prefix + "." + name
+					}
+					if p.Description == "" {
+						t.Fatalf("%s argument %s has no description", tool.Name, full)
+					}
+					checkDescriptions(full, p.Properties)
 				}
 			}
-			if tool.Name == memory.ToolRecord && !slices.Equal(schema.Properties["nature"].Enum, memory.Natures) {
-				t.Fatalf("record nature enum = %v, want %v", schema.Properties["nature"].Enum, memory.Natures)
+			checkDescriptions("", schema.Properties)
+			if tool.Name == memory.ToolRecord {
+				if !slices.Equal(schema.Properties["nature"].Enum, memory.Natures) {
+					t.Fatalf("record nature enum = %v, want %v", schema.Properties["nature"].Enum, memory.Natures)
+				}
+				if len(schema.Properties["relates_to"].Properties) != 2 {
+					t.Fatalf("record relates_to properties = %v, want id and relation", schema.Properties["relates_to"].Properties)
+				}
 			}
 		}
 	}

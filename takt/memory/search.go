@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/rou-cru/takt-ai/takt/memory/embed"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // Search modes. Lexical matches the full-text index and always works; semantic
@@ -35,12 +37,12 @@ const (
 // SearchArgs are the arguments of a search. Scope is required; Mode defaults to lexical and
 // Limit to defaultSearchLimit.
 type SearchArgs struct {
-	Query          string `json:"query" jsonschema:"Terms to match in lexical mode, or the concept to find in semantic mode."`
-	Mode           string `json:"mode,omitempty" jsonschema:"lexical, the default: matches names, IDs, and exact terms. semantic: matches concepts and paraphrases, and also reports how many entries in scope have no semantic representation yet, which lexical mode still finds by their terms. semantic is refused while the semantic model is unavailable; use lexical."`
-	Scope          string `json:"scope" jsonschema:"Tier to search: workspace or global."`
-	Limit          int    `json:"limit,omitempty" jsonschema:"Maximum number of hits."`
-	IncludeHistory bool   `json:"include_history,omitempty" jsonschema:"Also return corrected and superseded entries, each marked [superseded by #<id>] with its current version. They are history, never current guidance."`
-	AllWorkspaces  bool   `json:"all_workspaces,omitempty" jsonschema:"With workspace scope, search every workspace instead of the active one."`
+	Query          string `json:"query"`
+	Mode           string `json:"mode,omitempty"`
+	Scope          string `json:"scope"`
+	Limit          int    `json:"limit,omitempty"`
+	IncludeHistory bool   `json:"include_history,omitempty"`
+	AllWorkspaces  bool   `json:"all_workspaces,omitempty"`
 }
 
 // Hit is one search result, carrying the metadata a caller needs to choose an
@@ -92,16 +94,19 @@ func ftsQuery(words []string, op string) string {
 
 func validateSearch(a SearchArgs) error {
 	if strings.TrimSpace(a.Query) == "" {
-		return refuse("query is required; give the terms or the concept to find")
+		return refusePrompt("refusal.memory.search_query_required", nil)
 	}
 	if a.Mode != ModeSemantic && len(terms(a.Query)) == 0 {
-		return refuse("query has no searchable terms; use words or numbers, or mode semantic")
+		return refusePrompt("refusal.memory.search_no_terms", nil)
 	}
 	if a.Limit < 0 {
-		return refuse("limit %d is not valid; use a positive number, or omit it for %d", a.Limit, defaultSearchLimit)
+		return refusePrompt("refusal.memory.search_invalid_limit", map[string]string{
+			"limit":         strconv.Itoa(a.Limit),
+			"default_limit": strconv.Itoa(defaultSearchLimit),
+		})
 	}
 	if a.AllWorkspaces && a.Scope != ScopeWorkspace {
-		return refuse("all_workspaces applies only to scope workspace; use scope workspace, or drop all_workspaces")
+		return refusePrompt("refusal.memory.search_all_workspaces_scope", nil)
 	}
 	return nil
 }
@@ -117,7 +122,7 @@ func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *em
 	}
 	semantic := a.Mode == ModeSemantic
 	if semantic && model == nil {
-		return SearchResult{}, refuse("semantic search is unavailable because the semantic model is not loaded; use mode lexical")
+		return SearchResult{}, refusePrompt("refusal.memory.search_semantic_unavailable", nil)
 	}
 	limit := a.Limit
 	if limit == 0 {
@@ -193,7 +198,7 @@ func selectPartitions(ctx context.Context, tx *sql.Tx, w writer, a SearchArgs) (
 	args := []any{a.Scope}
 	if a.Scope == ScopeWorkspace && !a.AllWorkspaces {
 		if w.workspace == "" {
-			return nil, refuse("the workspace tier needs a workspace; start the adapter with %s <dir>, use scope global, or set all_workspaces", workspaceFlag)
+			return nil, refusePrompt("refusal.memory.search_workspace_required", map[string]string{"flag": workspaceFlag})
 		}
 		q += ` AND workspace_key = ?`
 		args = append(args, w.workspace)
@@ -298,25 +303,38 @@ func loadHit(ctx context.Context, tx *sql.Tx, id int64) (Hit, error) {
 // Text formats the result as the text the search tool returns: one line per hit and, in semantic mode,
 // the count of entries in scope without a semantic representation.
 func (r SearchResult) Text() string {
+	reg := prompts.Default()
 	var b strings.Builder
 	if len(r.Hits) == 0 {
-		b.WriteString("No matching entries.\n")
+		b.WriteString(reg.MustRender("directive.memory.search_empty", nil))
 	}
 	for _, h := range r.Hits {
-		fmt.Fprintf(&b, "#%d | %s | %s | %s | %s | %s", h.ID, h.Nature, h.Tier, h.Title, h.Author, formatDate(h.CreatedAt))
+		var markers strings.Builder
 		if h.Disputed {
-			b.WriteString(" [disputed]")
+			markers.WriteString(" [disputed]")
 		}
 		if h.Exception {
-			b.WriteString(" [exception]")
+			markers.WriteString(" [exception]")
 		}
 		if h.SupersededBy != 0 {
-			fmt.Fprintf(&b, " [superseded by #%d]", h.SupersededBy)
+			markers.WriteString(reg.MustRender("directive.memory.search_marker_superseded", map[string]string{
+				"id": strconv.FormatInt(h.SupersededBy, 10),
+			}))
 		}
-		b.WriteByte('\n')
+		b.WriteString(reg.MustRender("directive.memory.search_hit", map[string]string{
+			"id":      strconv.FormatInt(h.ID, 10),
+			"nature":  h.Nature,
+			"tier":    h.Tier,
+			"title":   h.Title,
+			"author":  h.Author,
+			"date":    formatDate(h.CreatedAt),
+			"markers": markers.String(),
+		}))
 	}
 	if r.Semantic {
-		fmt.Fprintf(&b, "Entries in scope without a semantic representation: %d (lexical mode finds them by their terms)\n", r.Uncovered)
+		b.WriteString(reg.MustRender("directive.memory.search_semantic_uncovered", map[string]string{
+			"count": strconv.FormatInt(r.Uncovered, 10),
+		}))
 	}
 	return b.String()
 }

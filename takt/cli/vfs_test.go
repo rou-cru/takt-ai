@@ -29,6 +29,7 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -57,6 +58,7 @@ func TestVFSCommand(t *testing.T) {
 		{"a forged cycle attribution is refused", scenarioVFSIPCRejectsForgedCycleAttribution},
 		{"a verdict with forged cycle attribution is refused", scenarioVFSVerifyRefusesForgedCycleAttribution},
 		{"a read before any write reports revision zero", scenarioVFSReadBeforeAnyWriteReportsRevisionZero},
+		{"consolidation base drift returns structured error_code", scenarioVFSConsolidateBaseChangedErrorCode},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, bin) })
 	}
@@ -84,6 +86,7 @@ type reply struct {
 	DeltaHash         string               `json:"delta_hash"`
 	OutdatedPaths     []string             `json:"outdated_paths"`
 	Error             string               `json:"error"`
+	ErrorCode         string               `json:"error_code"`
 	AttemptID         string               `json:"attempt_id"`
 	InvariantsVersion string               `json:"invariants_version"`
 	Claims            []vfs.OwnershipClaim `json:"claims"`
@@ -685,7 +688,7 @@ func scenarioVFSCrossSessionContinuation(t *testing.T, bin string) {
 			// A failing verdict is refused with the state it refused; the user's
 			// acceptance has to name exactly that state.
 			failing, err := fx.mutate("consolidate", orchReq(rootB, map[string]any{"author_key": docs}))
-			if err != nil || failing.OK || failing.Revision == nil || failing.DeltaHash == "" || !strings.Contains(failing.Error, vfs.ErrFailingVerdict.Error()) {
+			if err != nil || failing.OK || failing.ErrorCode != model.IPCErrorFailingVerdict || failing.Revision == nil || failing.DeltaHash == "" || !strings.Contains(failing.Error, vfs.ErrFailingVerdict.Error()) {
 				t.Fatalf("consolidation over a failing verdict = %+v, %v", failing, err)
 			}
 			accept := func(revision uint64, hash string) (reply, error) {
@@ -863,5 +866,21 @@ func scenarioVFSOfflineJournalCommand(t *testing.T, bin string) {
 	}
 	if res := fx.s.run("vfs", "recover", "--workspace", fx.root, "--state", fx.state); res.code == 0 {
 		t.Fatal("recovery lacked explicit intent")
+	}
+}
+
+func scenarioVFSConsolidateBaseChangedErrorCode(t *testing.T, bin string) {
+	fx := newVFSFixture(t, bin)
+	if err := os.WriteFile(filepath.Join(fx.root, "a.go"), []byte("v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key := fx.delegate(rootA, "u1", "dev", "a.go")
+	fx.write(rootA, "u1", "dev", "w1", "a.go", "staged")
+	if err := os.WriteFile(filepath.Join(fx.root, "a.go"), []byte("external"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	drifted, err := fx.mutate("consolidate", orchReq(rootA, map[string]any{"author_key": key, "checkpoint": "cp"}))
+	if err != nil || drifted.OK || drifted.ErrorCode != model.IPCErrorBaseChanged || !strings.Contains(drifted.Error, vfs.ErrBaseChanged.Error()) {
+		t.Fatalf("consolidation over drifted base = %+v, %v; want ok=false error_code=%q", drifted, err, model.IPCErrorBaseChanged)
 	}
 }

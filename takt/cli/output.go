@@ -18,13 +18,14 @@ package main
 import (
 	"errors"
 	"fmt"
-	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"io"
 	"slices"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
+	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
 
@@ -33,10 +34,6 @@ type deploymentResult struct {
 	setup.DeploymentResult
 	Verify *verify.Report `json:"verify,omitempty"`
 }
-
-// labeledLineFmt renders a bracketed label followed by a subject and an
-// explanation, one per line.
-const labeledLineFmt = "  [%s] %s — %s\n"
 
 // renderPlanText shows the preview as text so users can review before applying.
 func renderPlanText(w io.Writer, command string, plan any) error {
@@ -57,29 +54,29 @@ func renderInstallPlanText(w io.Writer, command string, plan lifecycle.InstallPr
 	for _, targetPlan := range plan.Plans {
 		managed += len(targetPlan.ManagedPaths)
 	}
-	if err := writef(w, "Plan for %s (nothing changes without --yes)\n", command); err != nil {
+	if err := writef(w, texts.CLIPlanHeaderFmt, command); err != nil {
 		return err
 	}
-	rows := [][2]string{{"Agents", fmt.Sprint(len(summary.Agents))}, {"Skills", fmt.Sprint(summary.Skills)},
-		{"MCP servers", strings.Join(summary.MCPServers, ", ")}, {"Integrations", strings.Join(summary.Integrations, ", ")},
-		{"Files", fmt.Sprintf("%d managed", managed)}}
+	rows := [][2]string{{texts.CLIPlanRowAgents, fmt.Sprint(len(summary.Agents))}, {texts.CLIPlanRowSkills, fmt.Sprint(summary.Skills)},
+		{texts.CLIPlanRowMCPServers, strings.Join(summary.MCPServers, ", ")}, {texts.CLIPlanRowIntegrations, strings.Join(summary.Integrations, ", ")},
+		{texts.CLIPlanRowFiles, fmt.Sprintf(texts.CLIPlanManagedFilesFmt, managed)}}
 	for _, row := range rows {
 		if row[1] == "" || row[1] == "0" {
 			continue
 		}
-		if err := writef(w, "  %-13s %s\n", row[0], row[1]); err != nil {
+		if err := writef(w, texts.CLIPlanRowFmt, row[0], row[1]); err != nil {
 			return err
 		}
 	}
 	if len(plan.Conflicts) == 0 {
 		return nil
 	}
-	if err := writeln(w, "\nConflicts that require a decision (only available in the TUI):"); err != nil {
+	if err := writeln(w, texts.CLIConflictsHeading); err != nil {
 		return err
 	}
 	for _, conflict := range plan.Conflicts {
 		label, _, explanation := setup.DriftLabel(conflict.Reason)
-		if err := writef(w, labeledLineFmt, label, conflict.Path, explanation); err != nil {
+		if err := writef(w, texts.CLILabeledLineFmt, label, conflict.Path, explanation); err != nil {
 			return err
 		}
 	}
@@ -88,22 +85,22 @@ func renderInstallPlanText(w io.Writer, command string, plan lifecycle.InstallPr
 
 // renderUninstallPlanText lists removals and restores so users can review before deleting.
 func renderUninstallPlanText(w io.Writer, result setup.UninstallResult) error {
-	if err := writef(w, "Plan for uninstall: %d file(s) to remove, %d file(s) preserved.\n", len(result.Removed), len(result.Preserved)); err != nil {
+	if err := writef(w, texts.CLIUninstallPlanHeaderFmt, len(result.Removed), len(result.Preserved)); err != nil {
 		return err
 	}
 	for _, path := range result.Removed {
-		if err := writef(w, "  [remove] %s\n", path); err != nil {
+		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagRemove, path); err != nil {
 			return err
 		}
 	}
 	for _, path := range result.Preserved {
 		label, _, explanation := setup.DriftLabel(result.PreservedReasons[path])
-		if err := writef(w, "  [preserve] %s — %s (%s)\n", path, explanation, label); err != nil {
+		if err := writef(w, texts.CLIUninstallPreserveFmt, path, explanation, label); err != nil {
 			return err
 		}
 	}
 	for _, path := range result.Restored {
-		if err := writef(w, "  [restore] %s — content from before Takt was installed\n", path); err != nil {
+		if err := writef(w, texts.CLIUninstallRestoreFmt, path); err != nil {
 			return err
 		}
 	}
@@ -132,7 +129,7 @@ func renderDeploymentResult(w io.Writer, command string, r deploymentResult) err
 }
 
 func renderUninstall(w io.Writer, r setup.UninstallResult) error {
-	if err := writef(w, "Uninstall complete: %d removed, %d preserved.\n", len(r.Removed), len(r.Preserved)); err != nil {
+	if err := writef(w, texts.CLIUninstallCompleteFmt, len(r.Removed), len(r.Preserved)); err != nil {
 		return err
 	}
 	return renderUninstallPaths(w, r)
@@ -142,9 +139,9 @@ func renderUninstallPaths(w io.Writer, r setup.UninstallResult) error {
 	for _, item := range []struct {
 		label string
 		paths []string
-	}{{"removed", r.Removed}, {"preserved", r.Preserved}, {"restored", r.Restored}} {
+	}{{texts.CLITagRemoved, r.Removed}, {texts.CLITagPreserved, r.Preserved}, {texts.CLITagRestored, r.Restored}} {
 		for _, path := range item.paths {
-			if err := writef(w, "  [%s] %s\n", item.label, path); err != nil {
+			if err := writef(w, texts.CLIPathTagFmt, item.label, path); err != nil {
 				return err
 			}
 		}
@@ -154,16 +151,16 @@ func renderUninstallPaths(w io.Writer, r setup.UninstallResult) error {
 
 // renderPartialResultText reports work that reached disk before a later step failed.
 func renderPartialResultText(w io.Writer, command string, result any, cause error) error {
-	if err := writef(w, "%s failed after applying partial work: %v\n", capitalize(command), cause); err != nil {
+	if err := writef(w, texts.CLIPartialFailedFmt, capitalize(command), cause); err != nil {
 		return err
 	}
 	switch r := result.(type) {
 	case deploymentResult:
-		if err := renderDeploymentStatus(w, command, r.DeploymentResult, "partial"); err != nil {
+		if err := renderDeploymentStatus(w, command, r.DeploymentResult, texts.CLIStatusPartial); err != nil {
 			return err
 		}
 	case setup.DeploymentResult:
-		if err := renderDeploymentStatus(w, command, r, "partial"); err != nil {
+		if err := renderDeploymentStatus(w, command, r, texts.CLIStatusPartial); err != nil {
 			return err
 		}
 	default:
@@ -174,34 +171,34 @@ func renderPartialResultText(w io.Writer, command string, result any, cause erro
 
 // renderDeployment prints changed files so users can confirm what was applied.
 func renderDeployment(w io.Writer, command string, r setup.DeploymentResult) error {
-	status := "complete"
+	status := texts.CLIStatusComplete
 	if len(r.Incomplete) > 0 {
-		status = "incomplete"
+		status = texts.CLIStatusIncomplete
 	}
 	return renderDeploymentStatus(w, command, r, status)
 }
 
 func renderDeploymentStatus(w io.Writer, command string, r setup.DeploymentResult, status string) error {
-	if err := writef(w, "%s %s: %d changed, %d unchanged.\n", capitalize(command), status, len(r.Changed), len(r.Unchanged)); err != nil {
+	if err := writef(w, texts.CLIDeploymentSummaryFmt, capitalize(command), status, len(r.Changed), len(r.Unchanged)); err != nil {
 		return err
 	}
 	for _, path := range r.Changed {
-		if err := writef(w, "  [changed] %s\n", path); err != nil {
+		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagChanged, path); err != nil {
 			return err
 		}
 	}
 	for _, action := range r.Actions {
-		if err := writef(w, "  [action] %s\n", action); err != nil {
+		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagAction, action); err != nil {
 			return err
 		}
 	}
 	for _, item := range r.Incomplete {
-		if err := writef(w, "  [incomplete] %s\n", item); err != nil {
+		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagIncomplete, item); err != nil {
 			return err
 		}
 	}
 	for _, path := range r.Retained {
-		if err := writef(w, "  [retained] %s\n", path); err != nil {
+		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagRetained, path); err != nil {
 			return err
 		}
 	}
@@ -213,56 +210,56 @@ func renderVerificationText(w io.Writer, report *verify.Report) error {
 	if report == nil {
 		return nil
 	}
-	if err := writeln(w, "Verification:"); err != nil {
+	if err := writeln(w, texts.CLIVerificationHeading); err != nil {
 		return err
 	}
 	for _, check := range report.Checks {
-		if err := writef(w, labeledLineFmt, string(check.State), check.ID, check.Explanation); err != nil {
+		if err := writef(w, texts.CLILabeledLineFmt, string(check.State), texts.CapabilityName(check.ID), check.Explanation); err != nil {
 			return err
 		}
 	}
 	if report.Ready {
-		if err := writeln(w, "  Ready: yes"); err != nil {
+		if err := writeln(w, texts.CLIVerifyReadyLine); err != nil {
 			return err
 		}
 	} else if report.Failed() {
-		if err := writeln(w, "  Not ready: some capabilities failed their check."); err != nil {
+		if err := writeln(w, texts.CLIIndent+texts.NotReady); err != nil {
 			return err
 		}
-	} else if err := writeln(w, "  Unconfirmed: some checks could not run; those capabilities are not known to be broken."); err != nil {
+	} else if err := writeln(w, texts.CLIIndent+texts.Unconfirmed); err != nil {
 		return err
 	}
 	if report.FinalNote == "" {
 		return nil
 	}
-	return writef(w, "  %s\n", report.FinalNote)
+	return writef(w, texts.CLIIndentLineFmt, report.FinalNote)
 }
 
 // renderCancelledText explains a cancelled change so users know what stayed and how to finish.
 func renderCancelledText(w io.Writer, command string, result lifecycle.LifecycleResult) error {
 	if result.Outcome == lifecycle.OutcomeCancelledNothingApplied {
-		return writef(w, "%s cancelled before any change was applied. Nothing was changed.\n", capitalize(command))
+		return writef(w, texts.CLICancelledNoneFmt, capitalize(command))
 	}
 	applied := slices.Concat(result.Changed, result.Removed, result.Restored)
-	if err := writef(w, "%s cancelled after applying %d of %d changes.\n", capitalize(command), len(applied), len(applied)+len(result.NotApplied)); err != nil {
+	if err := writef(w, texts.CLICancelledPartialFmt, capitalize(command), len(applied), len(applied)+len(result.NotApplied)); err != nil {
 		return err
 	}
 	for _, path := range applied {
-		if err := writef(w, "  [applied] %s\n", path); err != nil {
+		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagApplied, path); err != nil {
 			return err
 		}
 	}
-	if err := writef(w, "Not applied: %d. The applied changes stay in place.\n", len(result.NotApplied)); err != nil {
+	if err := writef(w, texts.CLINotAppliedStaysFmt, len(result.NotApplied)); err != nil {
 		return err
 	}
-	recovery := "Automatic rollback is not available."
+	recovery := texts.NoRollback
 	if result.BackupDir != "" {
-		recovery += " Backup copies of replaced files are in " + result.BackupDir + "."
+		recovery += texts.BackupKeptIntro + result.BackupDir + "."
 	}
 	if err := writeln(w, recovery); err != nil {
 		return err
 	}
-	return writef(w, "Run takt-ai setup %s again to finish the remaining changes; it checks the actual files first.\n", command)
+	return writef(w, texts.CLICancelledRetryFmt, command)
 }
 
 func writef(w io.Writer, format string, args ...any) error {
@@ -300,12 +297,12 @@ func blockOnConflicts(command string, conflicts []setup.ConflictEntry) ([]string
 		return unrelated, nil
 	}
 	var b strings.Builder
-	if err := writef(&b, "setup %s: %d file(s) require a decision the CLI cannot make; open the TUI to resolve them:\n", command, len(blocking)); err != nil {
+	if err := writef(&b, texts.CLIBlockOnConflictsFmt, command, len(blocking)); err != nil {
 		return nil, err
 	}
 	for _, conflict := range blocking {
 		label, _, explanation := setup.DriftLabel(conflict.Reason)
-		if err := writef(&b, labeledLineFmt, label, conflict.Path, explanation); err != nil {
+		if err := writef(&b, texts.CLILabeledLineFmt, label, conflict.Path, explanation); err != nil {
 			return nil, err
 		}
 	}
@@ -324,11 +321,11 @@ func blockOnModifiedFiles(preview setup.UninstallResult) error {
 		return nil
 	}
 	var b strings.Builder
-	if err := writef(&b, "setup uninstall: %d modified file(s) need a keep or remove decision the CLI cannot make; open the TUI to decide:\n", len(modified)); err != nil {
+	if err := writef(&b, texts.CLIBlockOnModifiedFmt, len(modified)); err != nil {
 		return err
 	}
 	for _, path := range modified {
-		if err := writef(&b, "  [modified] %s\n", path); err != nil {
+		if err := writef(&b, texts.CLIPathTagFmt, texts.CLITagModified, path); err != nil {
 			return err
 		}
 	}

@@ -3,12 +3,14 @@ package setup
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Impact values rank what keeping local content means for ConflictEntry.Impact.
@@ -40,22 +42,22 @@ func classifyConflict(conflict *ConflictEntry, artifact Artifact, entry Ownershi
 	switch {
 	case conflict.Reason == "missing" && injectedConfigPaths[artifact.Path]:
 		conflict.Impact = ImpactIncompatible
-		conflict.Consequence = "Takt memory setup recreates this file, so it cannot stay deleted."
-		conflict.Alternative = "Restore Takt version to recreate it."
+		conflict.Consequence = texts.ConflictMissingInjectedConsequence
+		conflict.Alternative = texts.ConflictMissingInjectedAlternative
 	case artifact.Path == opencode.ConfigPath() && current != nil && unmergeableJSON(current) != nil:
 		conflict.Impact = ImpactIncompatible
-		conflict.Consequence = "Your version is not valid JSON, so Takt memory setup would replace its content instead of merging into it."
-		conflict.Alternative = "Restore Takt version, or fix the JSON in " + artifact.Path + " and run this operation again."
+		conflict.Consequence = texts.ConflictInvalidJSONConsequence
+		conflict.Alternative = fmt.Sprintf(texts.ConflictInvalidJSONAlternativeFmt, artifact.Path)
 	case managed && (hashOf(artifact.Content) == entry.SHA256 || len(conflict.Fields) > 0 && !taktChanges):
 		conflict.Impact = ImpactUnrelated
-		conflict.Consequence = "This operation does not change Takt's version of this file."
+		conflict.Consequence = texts.ConflictUnrelatedConsequence
 	default:
 		conflict.Impact = ImpactUncertain
-		kept := "while your version is kept"
 		if conflict.Reason == "missing" {
-			kept = "while this file stays deleted"
+			conflict.Consequence = fmt.Sprintf(texts.ConflictUncertainDeletedFmt, conflict.Affects)
+		} else {
+			conflict.Consequence = fmt.Sprintf(texts.ConflictUncertainKeptFmt, conflict.Affects)
 		}
-		conflict.Consequence = "Takt cannot guarantee the " + conflict.Affects + " " + kept + "."
 	}
 }
 
@@ -69,12 +71,12 @@ func fieldsCapability(fields []string) string {
 		for i := range parts {
 			parts[i] = unescape.Replace(parts[i])
 		}
-		name := "OpenCode " + parts[0] + " setting"
+		name := fmt.Sprintf(texts.ConflictAffectsSettingFmt, parts[0])
 		switch {
 		case parts[0] == "agents" && len(parts) > 1:
-			name = "OpenCode " + parts[1] + " agent"
+			name = fmt.Sprintf(texts.ConflictAffectsAgentFmt, parts[1])
 		case parts[0] == model.MCPKeyOpenCode && len(parts) > 2 && parts[1] == model.MCPServersKeyOpenCode:
-			name = parts[2] + " MCP server"
+			name = fmt.Sprintf(texts.ConflictAffectsMCPServerFmt, parts[2])
 		}
 		if !slices.Contains(names, name) {
 			names = append(names, name)
@@ -93,17 +95,16 @@ func hashOf(content []byte) string {
 // a conflict says which capability is at stake rather than showing only a
 // path.
 func capabilityFor(artifactPath string) string {
-	harness := "OpenCode"
 	switch {
 	case strings.HasPrefix(artifactPath, model.OpenCodeSkillsDir+"/"):
-		return strings.Split(artifactPath, "/")[2] + " skill"
+		return fmt.Sprintf(texts.ConflictAffectsSkillFmt, strings.Split(artifactPath, "/")[2])
 	}
 	base := path.Base(artifactPath)
 	switch {
 	case path.Base(path.Dir(artifactPath)) == "agents":
-		return harness + " " + strings.TrimSuffix(base, path.Ext(base)) + " agent"
+		return fmt.Sprintf(texts.ConflictAffectsAgentFmt, strings.TrimSuffix(base, path.Ext(base)))
 	case base == "opencode.json":
-		return "OpenCode orchestrator agent and Takt configuration"
+		return texts.ConflictAffectsConfig
 	}
-	return harness + " " + base
+	return fmt.Sprintf(texts.ConflictAffectsFileFmt, base)
 }

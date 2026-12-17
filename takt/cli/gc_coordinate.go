@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/gc"
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -91,7 +93,7 @@ func runGCCoordinate(args []string, stdout, stderr io.Writer) (err error) {
 
 func coordinatePrepare(ctx context.Context, workspace, state string, c *gc.Coordinator, r coordinationRequest) (any, error) {
 	if c.Held() {
-		return nil, errors.New("gc: preparation is ordinary work, not permitted during a cycle")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.prepare_during_cycle", nil))
 	}
 	return gc.Prepare(ctx, workspace, state, r.Session)
 }
@@ -137,7 +139,7 @@ func coordinateGC(ctx context.Context, fs *vfs.FS, h *history.History, workspace
 	case actionNoChange:
 		return coordinateNoChange(h, fs, workspace, c, r)
 	default:
-		return nil, fmt.Errorf("gc: unknown coordination action %q", r.Action)
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.unknown_action", map[string]string{"action": strconv.Quote(r.Action)}))
 	}
 }
 
@@ -156,7 +158,7 @@ func coordinateBaseline(ctx context.Context, workspace, state string, c *gc.Coor
 		return nil, e
 	}
 	if c.Cycle.Phase != "baseline" {
-		return nil, errors.New("gc: baseline phase required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.baseline_phase_required", nil))
 	}
 	p, e := gc.LoadPreparation(workspace, state)
 	if e != nil {
@@ -185,7 +187,7 @@ func coordinateInvestigation(c *gc.Coordinator, r coordinationRequest) (any, err
 		return nil, e
 	}
 	if c.Cycle.Phase != "investigate" {
-		return nil, errors.New("gc: investigation phase required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.investigation_phase_required", nil))
 	}
 	rs, e := gc.Investigate(c.Cycle.Plan, c.Cycle.Report, c.Cycle.Investigations, gc.Investigation{FindingID: r.Finding, Outcome: r.Outcome, Evidence: r.Evidence, Instance: gc.CollectorSpecialistID, At: time.Now().UTC()})
 	if e != nil {
@@ -203,17 +205,17 @@ func coordinateAuthorization(fs *vfs.FS, h *history.History, c *gc.Coordinator, 
 		return nil, e
 	}
 	if c.Cycle.Phase != "investigate" {
-		return nil, errors.New("gc: investigation phase required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.investigation_phase_required", nil))
 	}
 	if !gc.ChecksPass(c.Cycle.Baseline) {
-		return c, errors.New("gc: failing or missing baseline permits proposals only")
+		return c, errors.New(prompts.Default().MustRender("refusal.gc.baseline_proposals_only", nil))
 	}
 	scope, e := gc.AuthorizedScope(c.Cycle.Plan, c.Cycle.Report.Findings, c.Cycle.Investigations, c.Demoted)
 	if e != nil {
 		return nil, e
 	}
 	if len(scope) == 0 {
-		return nil, errors.New("gc: no explicitly investigated findings authorize mutation")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.no_authorized_findings", nil))
 	}
 	// The collector lane's session holds the binding, so its commands resolve it.
 	collector := cycleIdentity(h, c.Cycle, gc.CollectorSpecialistID)
@@ -221,7 +223,10 @@ func coordinateAuthorization(fs *vfs.FS, h *history.History, c *gc.Coordinator, 
 	verifier := cycleIdentity(h, c.Cycle, gc.VerifierSpecialistID)
 	c.Cycle.AuthorKey, c.Cycle.VerifierKey, e = fs.PrepareMaintenance(collector, verifier, scope)
 	if e != nil {
-		return nil, fmt.Errorf("gc authorization preparation refused: %w; no partial lane reservation was retained; retry the authorize action", e)
+		return nil, wrappedRefusal{
+			msg: prompts.Default().MustRender("refusal.gc.authorization_preparation_refused", map[string]string{"error": e.Error()}),
+			err: e,
+		}
 	}
 	c.Cycle.Scope, c.Cycle.Phase = scope, "collect"
 	return c.Cycle, nil
@@ -232,7 +237,7 @@ func coordinateCollected(fs *vfs.FS, c *gc.Coordinator, r coordinationRequest) (
 		return nil, e
 	}
 	if c.Cycle.Phase != "collect" {
-		return nil, errors.New("gc: collect phase required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.collect_phase_required", nil))
 	}
 	c.Cycle.Phase = "verify"
 	return fs.InspectDelta(c.Cycle.AuthorKey), nil
@@ -250,10 +255,10 @@ func coordinateVerdict(h *history.History, fs *vfs.FS, workspace, state string, 
 		return nil, e
 	}
 	if c.Cycle.Phase != "verify" {
-		return nil, errors.New("gc: verify phase required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.verify_phase_required", nil))
 	}
 	if r.Evidence == "" {
-		return nil, errors.New("gc: verdict evidence required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.verdict_evidence_required", nil))
 	}
 	delta := fs.InspectDelta(c.Cycle.AuthorKey)
 	if e := fs.VerifyJudgedDelta(c.Cycle.VerifierKey, c.Cycle.AuthorKey, "gc-verdict/"+c.Cycle.Plan.CycleID, r.Pass, r.Evidence); e != nil {
@@ -279,7 +284,7 @@ func coordinateAcceptance(ctx context.Context, h *history.History, fs *vfs.FS, w
 		return nil, e
 	}
 	if c.Cycle.Phase != "acceptance" {
-		return nil, errors.New("gc: materialized acceptance phase required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.acceptance_phase_required", nil))
 	}
 	p, e := gc.LoadPreparation(workspace, state)
 	if e != nil {
@@ -309,7 +314,7 @@ func coordinateNoChange(h *history.History, fs *vfs.FS, workspace string, c *gc.
 		return nil, e
 	}
 	if c.Cycle.Phase != "investigate" {
-		return nil, errors.New("gc: no-change is only allowed before mutation")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.no_change_before_mutation", nil))
 	}
 	reason := actionNoChange
 	if len(c.Cycle.Report.Findings) > 0 {
@@ -327,7 +332,7 @@ func coordinateNoChange(h *history.History, fs *vfs.FS, workspace string, c *gc.
 
 func coordinateAdvance(ctx context.Context, fs *vfs.FS, h *history.History, workspace string, c *gc.Coordinator, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
 	if r.Session == "" {
-		return nil, errors.New("gc: root session required")
+		return nil, errors.New(prompts.Default().MustRender("refusal.gc.root_session_required", nil))
 	}
 	d, b, e := c.Advance(ctx, fs, h, entries, r.Session, nil)
 	if e != nil {
@@ -438,6 +443,14 @@ type requiredLanes struct {
 func (e *requiredLanes) Error() string {
 	return fmt.Sprintf("gc: cycle %s still has active native lanes %v; stop these exact sessions through host controls and observe termination before abort or admission; resources remain held", e.Cycle, e.Lanes)
 }
+
+type wrappedRefusal struct {
+	msg string
+	err error
+}
+
+func (e wrappedRefusal) Error() string { return e.msg }
+func (e wrappedRefusal) Unwrap() error { return e.err }
 
 type requiredRepair struct {
 	Repair *vfs.Repair

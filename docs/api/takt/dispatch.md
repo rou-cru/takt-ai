@@ -11,6 +11,7 @@ Package dispatch is the generic admission and lifecycle protocol for any unit of
 ## Index
 
 - [Constants](<#constants>)
+- [Variables](<#variables>)
 - [func Abort\(h \*history.History, journalRef, root, childSession, reason, origin string\) error](<#Abort>)
 - [func Account\(h \*history.History, entries \[\]vfs.JournalEntry\) error](<#Account>)
 - [func Admit\(h \*history.History, p AdmissionPolicy, journalRef string, req AdmissionRequest\) error](<#Admit>)
@@ -94,6 +95,14 @@ const CauseWithdrawn = "control/unit-withdrawn"
 
 ```go
 const UnprovenModelCause = "seat/unproven-model"
+```
+
+## Variables
+
+<a name="ErrUnprovenModel"></a>ErrUnprovenModel marks a seat restoration refused because the requested model has not completed work in this session and lacks user approval.
+
+```go
+var ErrUnprovenModel = errors.New(UnprovenModelCause)
 ```
 
 <a name="Abort"></a>

@@ -20,6 +20,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,6 +34,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 
 	_ "modernc.org/sqlite"
@@ -236,11 +238,11 @@ func TestRunMemoryServiceStates(t *testing.T) {
 		}
 		_ = db.Close()
 		h.serve()
-		expect(t, h.mustRun(), name, failMark, "newer than this Takt build", "Update Takt")
+		expect(t, h.mustRun(), name, failMark, "newer than this "+texts.Brand+" build", texts.DoctorMemoryUpdateRemedy)
 	})
 	t.Run("unreachable", func(t *testing.T) {
 		h := newHostWithoutMemory(t)
-		expect(t, h.mustRun(), name, failMark, "no memory service answers in "+h.memoryDir, "memory start")
+		expect(t, h.mustRun(), name, failMark, fmt.Sprintf(texts.MemoryServiceUnreachableFmt, h.memoryDir), "memory start")
 	})
 	t.Run("malformed response", func(t *testing.T) {
 		h := newHostWithoutMemory(t)
@@ -494,7 +496,7 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 		if !errors.Is(err, doctor.ErrUnhealthy) {
 			t.Fatalf("Run() error = %v, want ErrUnhealthy", err)
 		}
-		expect(t, checks, "archify:skill", failMark, "no archify", "takt-ai setup sync")
+		expect(t, checks, "archify:skill", failMark, "no "+texts.ArchifyLabel, "takt-ai setup sync")
 	})
 
 	t.Run("passes when selected and verified with node", func(t *testing.T) {
@@ -507,7 +509,7 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 		}
 		h.tool("node", []byte("#!/bin/sh\nif [ \"$2\" = \"doctor\" ]; then echo \"Archify ready\"; exit 0; fi\nexit 1\n"))
 		checks := h.mustRun()
-		expect(t, checks, "archify:skill", passMark, "archify ", "")
+		expect(t, checks, "archify:skill", passMark, texts.ArchifyLabel+" ", "")
 	})
 
 	t.Run("fails when node doctor fails", func(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
@@ -72,7 +73,7 @@ func TestFooterActionsRenderUnavailableReasonAndDanger(t *testing.T) {
 	if !found || !strings.Contains(row, "Continue") || !strings.Contains(row, "Uninstall") || strings.Contains(row, "Unavailable") {
 		t.Fatalf("the reason must leave the button row: %q", out)
 	}
-	if reason != ui.TextUnavailableIntro+"select at least one file" {
+	if reason != texts.UnavailableIntro+"select at least one file" {
 		t.Fatalf("reason line = %q", reason)
 	}
 }

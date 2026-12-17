@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/diagnostics"
 	"github.com/rou-cru/takt-ai/takt/tui/drift"
 	"github.com/rou-cru/takt-ai/takt/tui/install"
@@ -56,12 +57,12 @@ type menuItem struct {
 }
 
 var menuItems = []menuItem{
-	{RouteInstall, ui.TextMenuInstall, ui.TextMenuInstallDesc},
-	{RouteModels, ui.TextMenuAssignModels, ui.TextMenuAssignModelsDesc},
-	{RouteDrift, ui.TextMenuCheckDrift, ui.TextMenuCheckDriftDesc},
-	{RouteUpgrade, ui.TextMenuUpgrade, ui.TextMenuUpgradeDesc},
-	{RouteUninstall, ui.TextMenuUninstall, ui.TextMenuUninstallDesc},
-	{RouteDiagnostics, ui.TextMenuDiagnostics, ui.TextMenuDiagnosticsDesc},
+	{RouteInstall, texts.MenuInstall, texts.MenuInstallDesc},
+	{RouteModels, texts.MenuAssignModels, texts.MenuAssignModelsDesc},
+	{RouteDrift, texts.MenuCheckDrift, texts.MenuCheckDriftDesc},
+	{RouteUpgrade, texts.MenuUpgrade, texts.MenuUpgradeDesc},
+	{RouteUninstall, texts.MenuUninstall, texts.MenuUninstallDesc},
+	{RouteDiagnostics, texts.MenuDiagnostics, texts.MenuDiagnosticsDesc},
 }
 
 // visibleMenu exposes only operations that can actually run.
@@ -74,7 +75,7 @@ func (m Model) visibleMenu() []menuItem {
 	items := slices.DeleteFunc(slices.Clone(menuItems), func(item menuItem) bool {
 		return item.route == RouteUpgrade && !upgradable
 	})
-	items[0].label, items[0].description = ui.TextMenuConfigure, ui.TextMenuConfigureDesc
+	items[0].label, items[0].description = texts.MenuConfigure, texts.MenuConfigureDesc
 	return items
 }
 
@@ -137,7 +138,7 @@ const (
 	eventGuardDiscard  = "guard-discard"
 )
 
-var guardOptions = []string{ui.TextGuardKeepEditing, ui.TextGuardDiscard}
+var guardOptions = []string{texts.GuardKeepEditing, texts.GuardDiscard}
 
 // active returns the top of the stack, or nil at the menu.
 func (m Model) active() tea.Model {
@@ -539,17 +540,17 @@ func (m Model) guardView() string {
 	// Keeping is the safe default; discarding loses edits, so it reads as danger.
 	actions := []ui.FooterAction{{Label: guardOptions[0]}, {Label: guardOptions[1], Danger: true}}
 	footer := ui.FooterActions(actions, m.guard.cursor, true)
-	return ui.Shell(ui.Frame{Header: m.guardTitle(), Body: theme.Label.Render(ui.TextGuardDiscardBody), Footer: footer, Width: m.width, Height: m.height})
+	return ui.Shell(ui.Frame{Header: m.guardTitle(), Body: theme.Label.Render(texts.GuardDiscardBody), Footer: footer, Width: m.width, Height: m.height})
 }
 
 // guardTitle names the interrupted task.
 func (m Model) guardTitle() string {
 	titled, ok := m.active().(interface{ Title() string })
 	if !ok {
-		return ui.TextGuardUnappliedWord
+		return texts.GuardUnappliedWord
 	}
-	task, _, _ := strings.Cut(titled.Title(), " · ")
-	return task + " · " + ui.TextGuardUnappliedWord
+	task, _, _ := strings.Cut(titled.Title(), texts.ListSeparator)
+	return task + texts.ListSeparator + texts.GuardUnappliedWord
 }
 
 func (m Model) updateAction(message tea.Msg) (tea.Model, tea.Cmd) {
@@ -670,7 +671,7 @@ func (m Model) menuBody() string {
 	for _, item := range m.visibleMenu() {
 		items = append(items, ui.Item{Label: item.label, Description: item.description})
 	}
-	items = append(items, ui.Item{Label: ui.TextMenuQuit, Description: ui.TextMenuQuitDesc})
+	items = append(items, ui.Item{Label: texts.MenuQuit, Description: texts.MenuQuitDesc})
 	menu := ui.Menu(items, min(m.cursor, len(items)-1))
 	menuWidth, menuHeight := lipgloss.Width(menu), lipgloss.Height(menu)
 

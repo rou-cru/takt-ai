@@ -1,0 +1,700 @@
+entries:
+  - id: refusal.dispatch.concurrency_ceiling
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [ceiling, bound]
+    text: "harness: concurrent specialist ceiling of {{ceiling}} reached; admission denied (bound {{bound}}); delegate again once a delegation returns; a delegation that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch; or ask the user to raise the ceiling with dispatch_exception on {{bound}}"
+
+  - id: refusal.dispatch.unit_in_flight
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit, dispatch]
+    text: "harness: work unit {{unit}} is already in flight under dispatch {{dispatch}}; a retry starts once that delegation returns; if it will never return, ask the user and call dispatch_abandon with dispatch {{dispatch}}"
+
+  - id: refusal.dispatch.unit_withdrawn
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [unit]
+    text: "harness: work unit {{unit}} was withdrawn from the plan; delegate the work under a new unit name"
+
+  - id: refusal.dispatch.unplanned_bound
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [limit, bound]
+    text: "harness: unplanned delegation bound of {{limit}} reached; commit a plan covering this unit with dispatch_commit and delegate it under that identity, or propose dispatch_exception (the harness asks the user) on bound {{bound}}"
+
+  - id: refusal.dispatch.qa_rounds_exhausted
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-qa-workflow/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [limit, objective, bound]
+    text: "harness: strengthening round budget of {{limit}} consumed for objective {{objective}}; Close/Report remain available: close with residual risk, or propose dispatch_exception (the harness asks the user) on {{bound}} with this objective and a finite allowance"
+
+  - id: refusal.dispatch.recovery_abandoned
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [objective, cause, exit]
+    text: "harness: recovery {{objective}} is abandoned, its {{cause}} spent; {{exit}}"
+
+  - id: refusal.dispatch.recovery_unreconciled
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [bound, objective]
+    text: "harness: action consumption of this recovery is unestablished; admission waits for reconciliation, which only a dispatch_exception the user agrees to on {{bound}} for objective {{objective}} provides"
+
+  - id: refusal.dispatch.recovery_attempts_exhausted
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [attempts, bound, objective]
+    text: "harness: attempt budget of {{attempts}} consumed for this recovery; the admitted attempt may still finish; close the recovery with dispatch_close_recovery, stating whether its result was demonstrated; for more attempts propose dispatch_exception (the harness asks the user) on {{bound}} for objective {{objective}}"
+
+  - id: refusal.dispatch.recovery_actions_exhausted
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [actions, bound, objective]
+    text: "harness: action budget of {{actions}} consumed for this recovery; for more actions propose dispatch_exception (the harness asks the user) on {{bound}} for objective {{objective}}"
+
+  - id: refusal.dispatch.uncertain_launch
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    text: "harness: uncertain launch must be reconciled before it may be repeated"
+
+  - id: refusal.dispatch.withdraw_not_planned
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "dispatch: only still-planned work may be withdrawn"
+
+  - id: refusal.dispatch.exception_missing_objective
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [bound]
+    text: "dispatch: an exception on {{bound}} names the objective it applies to"
+
+  - id: refusal.dispatch.exception_wrong_bound
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [objective, cause]
+    text: "dispatch: recovery {{objective}} was abandoned because its {{cause}} was spent; the exception that lifts it is on {{cause}}"
+
+  - id: refusal.dispatch.contest_no_failure
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [unit]
+    text: "harness: work unit {{unit}} has no recorded terminal failure to contest; to correct its delivery, claim_assign its author_key and delegate the unit again, or delegate a Verify of that author_key to judge it"
+
+  - id: refusal.dispatch.contest_allowance_exhausted
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [limit, bound]
+    text: "harness: contest allowance of {{limit}} consumed; propose dispatch_exception (the harness asks the user) on {{bound}}"
+
+  - id: refusal.dispatch.unknown_crew_member
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [agent]
+    text: "dispatch: {{agent}} is not a Takt crew member"
+
+  - id: refusal.dispatch.interlocutor_wrong_role
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-lending/SKILL.md
+    vars: [agent]
+    text: "harness: {{agent}} does not resolve to the direct-interlocutor role"
+
+  - id: refusal.dispatch.interlocutor_already_held
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-lending/SKILL.md
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    vars: [agent, session]
+    text: "harness: the interlocutor interface is already held by {{agent}} (session {{session}}); no chaining; to replace it, ask the user to run /takt-abort, then call dispatch_switch again"
+
+  - id: refusal.dispatch.interlocutor_not_holder
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [interlocutors]
+    correlates_with:
+      - skills/takt-interlocutor-handoff/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    text: "only the temporary interlocutor holder may hand off; in a delegation deliver with deliver_result, otherwise answer the user directly"
+
+  - id: refusal.dispatch.interlocutor_abort_origin
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    vars: [origin]
+    text: "harness: an abortion may only originate from the user or the harness, not {{origin}}"
+
+  - id: refusal.dispatch.interlocutor_abort_none_active
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    text: "harness: no interlocutor switch is active for this session; nothing to abort"
+
+  - id: refusal.dispatch.interlocutor_abort_wrong_holder
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    vars: [session]
+    text: "harness: session {{session}} is not the current interlocutor holder; abort the holder session instead"
+
+  - id: refusal.dispatch.delivery_retry
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [result_agents, interlocutors]
+    correlates_with:
+      - skills/takt-result-handoff/SKILL.md
+      - skills/takt-interlocutor-handoff/SKILL.md
+    vars: [cause, retry, record_tool]
+    text: "{{cause}}; call {{retry}} again with the current IDs of Takt memory entries recorded in this session, recording with {{record_tool}} first only a result not yet recorded here"
+
+  - id: refusal.dispatch.delivery_empty
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [result_agents, interlocutors]
+    correlates_with:
+      - skills/takt-result-handoff/SKILL.md
+      - skills/takt-interlocutor-handoff/SKILL.md
+    text: "refused: a completed result delivers at least one Takt memory entry ID"
+
+  - id: refusal.dispatch.handoff_invalid_result
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [interlocutors]
+    correlates_with:
+      - skills/takt-interlocutor-handoff/SKILL.md
+    vars: [result, valid, retry]
+    text: "harness: handoff result {{result}} is not valid; valid values: {{valid}}; call {{retry}} again with one of them"
+
+  - id: refusal.dispatch.handoff_invalid_artifact
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [interlocutors]
+    correlates_with:
+      - skills/takt-interlocutor-handoff/SKILL.md
+    vars: [ref, prefix, retry]
+    text: "harness: extra artifact {{ref}} is not a valid reference; use #<positive Takt memory entry ID> or a non-empty path not starting with {{prefix}}; call {{retry}} again with valid references"
+
+  - id: refusal.dispatch.recovery_scope_exit
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [objective, bound]
+    text: "ask the user: to map the real state first, the blind review pair over objective {{objective}}; to continue, propose dispatch_exception on {{bound}} for objective {{objective}} with a finite allowance, which the harness confirms with them; to drop the scope, dispatch_restore for objective {{objective}}"
+
+  - id: refusal.dispatch.recovery_incomplete
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    text: "harness: a recovery declares a binary result, both budgets, an objective and its scope; declare it again with every field set and both budgets above zero"
+
+  - id: refusal.dispatch.recovery_escalation_required
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [allowed, bound, objective]
+    text: "harness: {{allowed}} consecutive failed recoveries of this objective require escalation; present the evidence and alternatives to the user; to continue, propose dispatch_exception on {{bound}} for objective {{objective}}, which the harness confirms with them, then declare the recovery again"
+
+  - id: refusal.dispatch.recovery_budget_ceiling
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [max_actions, max_attempts]
+    text: "harness: declared budgets exceed the admissible ceiling of {{max_actions}} actions and {{max_attempts}} attempts; declare it again within them"
+
+  - id: refusal.dispatch.recovery_overlap_open
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [objective]
+    text: "harness: the declared scope belongs to recovery {{objective}}, which is still open; close it with dispatch_close_recovery or declare disjoint units"
+
+  - id: refusal.dispatch.recovery_overlap_abandoned
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [objective, cause, exit]
+    text: "harness: the declared scope belongs to recovery {{objective}}, abandoned with its {{cause}} spent; {{exit}}"
+
+  - id: refusal.dispatch.recovery_close_abandoned
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [objective, exit]
+    text: "dispatch: recovery {{objective}} was abandoned, not left open; {{exit}}"
+
+  - id: refusal.dispatch.recovery_not_open
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [objective]
+    text: "dispatch: no declared recovery {{objective}} is open; check the objective identity"
+
+  - id: refusal.dispatch.recovery_missing_evidence
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    text: "harness: a demonstrated recovery result must link its evidence"
+
+  - id: refusal.dispatch.restore_still_open
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [objective]
+    text: "dispatch: recovery {{objective}} is still open; close it with dispatch_close_recovery before anything is restored"
+
+  - id: refusal.dispatch.restore_already_restored
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [objective]
+    text: "dispatch: recovery {{objective}} is already restored; declare a new recovery to go on"
+
+  - id: refusal.dispatch.restore_not_abandoned
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [objective]
+    text: "dispatch: no abandoned recovery {{objective}} exists; check the objective identity"
+
+  - id: refusal.dispatch.restore_in_flight
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [objective, scope, in_flight]
+    text: "harness: restoration waits until the affected executions can no longer act; call dispatch_restore for {{objective}} again once the delegations of {{scope}} have returned (in flight: {{in_flight}}); one that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch"
+
+  - id: refusal.dispatch.restore_rollback_failed
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [key, objective, error]
+    text: "dispatch: restoring {{key}} of recovery {{objective}} failed: {{error}}; call dispatch_restore again to retry what remains"
+
+  - id: refusal.dispatch.restore_release_failed
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-sdd-recovery/SKILL.md
+    vars: [key, objective, error]
+    text: "dispatch: releasing {{key}} of recovery {{objective}} failed: {{error}}; call dispatch_restore again to retry what remains"
+
+  - id: refusal.dispatch.seat_unchanged_model
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [agent]
+    text: "dispatch: seat_reason declares a restoration of {{agent}} but its effective model is unchanged; choose another model, or omit seat_reason for an ordinary retry"
+
+  - id: refusal.dispatch.seat_orchestrator
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    text: "dispatch: the orchestrator seat is never restored by delegation; crew execution stops and the user decides its recovery"
+
+  - id: refusal.dispatch.seat_missing_reason_or_model
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [agent]
+    text: "dispatch: restoring the {{agent}} seat names the model it runs and a seat_reason stating why the instance cannot run; retry the subagent call with both"
+
+  - id: refusal.dispatch.seat_substitute_before_reassignment
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [agent]
+    text: "dispatch: a substitute fills the {{agent}} seat only after a model reassignment of that seat is recorded and still fails; reassign its model first"
+
+  - id: refusal.dispatch.seat_unproven_model
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [model]
+    text: "model {{model}} has completed no work in this session; with the user present, their approval admits it"
+
+  - id: refusal.dispatch.activity_start_identity_required
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "dispatch: activity start requires session and activity_id"
+
+  - id: refusal.dispatch.activity_already_recorded
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [activity_id]
+    text: "dispatch: activity identity {{activity_id}} is already recorded"
+
+  - id: refusal.dispatch.activity_finish_identity_required
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "dispatch: activity finish requires session and activity_id"
+
+  - id: refusal.dispatch.activity_not_active
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [activity_id]
+    text: "dispatch: activity {{activity_id}} is not active for this session and kind"
+
+  - id: refusal.dispatch.activity_already_finished
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [activity_id, outcome]
+    text: "dispatch: activity {{activity_id}} already finished with outcome {{outcome}}"
+
+  - id: refusal.dispatch.activity_unmonitored_identity_required
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "dispatch: activity unmonitored requires session and activity_id"
+
+  - id: refusal.dispatch.activity_orchestrator_not_active
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [activity_id]
+    text: "dispatch: orchestrator activity {{activity_id}} is not active for this session"
+
+  - id: refusal.dispatch.activity_invalid_node_kind
+    surface: refusal_guidance
+    owner: dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [node_kind]
+    text: "dispatch: node kind {{node_kind}} is not a non-work-unit activity"
+
+  - id: refusal.cli.dispatch.inputs_unit_required
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "dispatch_inputs: name the unit the delegation will be named after"
+
+  - id: refusal.cli.dispatch.inputs_missing_entries
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [error]
+    text: "{{error}}; call dispatch_inputs again without them"
+
+  - id: refusal.cli.dispatch.inputs_memory_retry
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [error]
+    text: "{{error}}; retry dispatch_inputs with the same declaration"
+
+  - id: refusal.cli.dispatch.inputs_changed_during_prepare
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit]
+    text: "inputs changed during interrupted preparation for unit {{unit}}; dispatch_inputs now declares a different set"
+
+  - id: refusal.cli.dispatch.execution_identity_mismatch
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [dispatch, root, unit, agent]
+    text: "dispatch {{dispatch}} already identifies root {{root}} unit {{unit}} agent {{agent}}; retry the intended delegation with a new subagent call"
+
+  - id: refusal.cli.dispatch.execution_seat_mismatch
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [dispatch, model, substitute]
+    text: "dispatch {{dispatch}} is recorded with model {{model}} and substitute {{substitute}}; to run another seat, make a new subagent call"
+
+  - id: refusal.cli.dispatch.missing_host_identity
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    text: "dispatch: exact host call identity and harness instance required; retry the same subagent call, or run takt-ai setup sync to re-deploy the plugin"
+
+  - id: refusal.cli.dispatch.inputs_absent
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [root, unit]
+    text: "launch refused: inputs absent for root {{root}} unit {{unit}}; call dispatch_inputs, then retry the same subagent call"
+
+  - id: refusal.cli.dispatch.inputs_invalid
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [error, unit]
+    text: "{{error}}; redeclare valid IDs with dispatch_inputs for unit {{unit}}, then retry delegation"
+
+  - id: refusal.cli.dispatch.prepare_compensated_continuation
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    text: "prepared gates released and attempt closed; retry this unit with a new subagent call"
+
+  - id: refusal.cli.dispatch.prepare_compensation_failed_continuation
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    text: "preparation compensation could not complete; retry this unit after the reported store failure is resolved"
+
+  - id: refusal.cli.dispatch.prepare_refused
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [root, unit, dispatch, error, continuation]
+    text: "launch preparation refused for root {{root}} unit {{unit}} dispatch {{dispatch}}: {{error}}; {{continuation}} (use dispatch_inputs or claim_assign to correct a declaration if named)"
+
+  - id: refusal.cli.dispatch.not_running_unit
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [dispatch, unit]
+    text: "dispatch {{dispatch}} is not running unit {{unit}}; retry the unit with a new subagent call"
+
+  - id: refusal.cli.dispatch.attach_stale_attempt
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    text: "native callback no longer names its prepared attempt; resume the current delegation"
+
+  - id: refusal.cli.dispatch.attach_ambiguous_child
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    text: "dispatch: ambiguous native child; resume the exact sessionID in the subagent call"
+
+  - id: refusal.cli.dispatch.execution_stale_dispatch
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    text: "native execution no longer holds this dispatch; resume its current delegation"
+
+  - id: refusal.cli.dispatch.recycled_pm
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [session, id]
+    text: "launch refused: pm session {{session}} recorded consumed invariant #{{id}}; delegate a fresh pm unit to formalize it"
+
+  - id: refusal.cli.dispatch.unblocked_continuation
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [session, returned_unit, unit]
+    text: "launch refused: session {{session}} returned unit {{returned_unit}} without a blocker, so it is not continued; delegate unit {{unit}} again without sessionID to start a new session"
+
+  - id: refusal.cli.dispatch.switch_requirements_missing
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-lending/SKILL.md
+    text: "dispatch_switch: name the Takt memory entry IDs the specialist needs as requirements, or an empty list when nothing useful exists"
+
+  - id: refusal.cli.dispatch.switch_requirements_invalid
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-lending/SKILL.md
+    vars: [error]
+    text: "{{error}}; name current IDs as requirements, then call dispatch_switch again"
+
+  - id: refusal.cli.dispatch.switch_memory_unavailable
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-lending/SKILL.md
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    vars: [error]
+    text: "switch refused: {{error}}; nothing was recorded; call dispatch_switch again"
+
+  - id: refusal.cli.dispatch.switch_bind_failed
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-lending/SKILL.md
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    vars: [error]
+    text: "switch refused: the lent session could not be bound to its conversation: {{error}}; nothing was recorded; call dispatch_switch again"

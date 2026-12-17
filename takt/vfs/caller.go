@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // The commands in this file serve a Caller: each resolves, under the store
@@ -33,19 +35,19 @@ import (
 var (
 	// errNoHeldBinding refuses an author operation from a delegation holding no
 	// author binding.
-	errNoHeldBinding = fmt.Errorf("%w: no VFS binding in this delegation; call vfs_bind first", ErrIdentity)
+	errNoHeldBinding = fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.no_held_binding", nil))
 	// errSeveralHeld refuses an operation that names no key while the
 	// delegation holds more than one author binding.
-	errSeveralHeld = fmt.Errorf("%w: this delegation holds several VFS bindings; name the author_key your vfs_bind returned", ErrIdentity)
+	errSeveralHeld = fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.several_held_bindings", nil))
 	// errReadAgain refuses a verdict over a state the gate did not read.
-	errReadAgain = fmt.Errorf("%w: verdict refused because staged work changed or was not read; read the author's files again with vfs_read, then call vfs_verify again", ErrInvalidVerdict)
+	errReadAgain = fmt.Errorf("%w: %s", ErrInvalidVerdict, prompts.Default().MustRender("refusal.vfs.verdict_read_again", nil))
 	// errNotThisSession refuses consolidating, discarding or releasing a key no
 	// binding has.
-	errNotThisSession = fmt.Errorf("%w: author_key names no staged work; list claims with claim_list and use a key it reports", ErrIdentity)
+	errNotThisSession = fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.unknown_author_key", nil))
 	// errOrchestratorOnly refuses consolidation or discard by any other agent.
-	errOrchestratorOnly = fmt.Errorf("%w: only the orchestrator consolidates or discards staged work; return the author_key to the orchestrator", ErrScopeDenied)
+	errOrchestratorOnly = fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.orchestrator_only", nil))
 	// errStaleAcceptance refuses an acceptance given for another staged state.
-	errStaleAcceptance = fmt.Errorf("%w: the staged work changed since the user accepted it; call vfs_consolidate again and ask the user about the state it refuses", ErrStaleRevision)
+	errStaleAcceptance = fmt.Errorf("%w: %s", ErrStaleRevision, prompts.Default().MustRender("refusal.vfs.stale_acceptance", nil))
 	// ErrNoAdmission is returned when a delegated unit binds or is given a gate
 	// without an admitted delegation in the execution history.
 	ErrNoAdmission = errors.New("vfs: no admitted delegation")
@@ -53,17 +55,28 @@ var (
 
 // errGateKey refuses closing a verifier gate's key in place of its author's.
 func errGateKey(key, author AgentID) error {
-	return fmt.Errorf("%w: %s is a verifier gate over author_key %s; name that author_key", ErrIdentity, key, author)
+	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.gate_key_not_author", map[string]string{
+		"key":    string(key),
+		"author": string(author),
+	}))
 }
 
 // errOtherRoot refuses closing work another root session staged, naming the
 // claim_assign that continues it in the caller's root.
 func errOtherRoot(key AgentID, b Identity, staged []string) error {
-	return fmt.Errorf("%w: author_key %s belongs to root session %s (unit %s, agent %s); continue it in this session with claim_assign naming author_key %s and a scope that keeps its staged paths [%s], then vfs_consolidate or vfs_discard it", ErrIdentity, key, b.SessionID, b.WorkUnitID, b.Specialist, key, strings.Join(staged, ", "))
+	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.other_root_session", map[string]string{
+		"key":        string(key),
+		"session_id": b.SessionID,
+		"unit":       b.WorkUnitID,
+		"specialist": b.Specialist,
+		"staged":     strings.Join(staged, ", "),
+	}))
 }
 
 func errKeyNotHeld(key AgentID) error {
-	return fmt.Errorf("%w: author_key %s is not held by this delegation; use the key your own vfs_bind returned, and when you hold none, return to the orchestrator", ErrIdentity, key)
+	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.key_not_held", map[string]string{
+		"key": string(key),
+	}))
 }
 
 // errForeignAuthor answers a read of another author's staged work with the
@@ -75,17 +88,24 @@ func errForeignAuthor(key AgentID, invariants InvariantSet) error {
 			ids = append(ids, "#"+id)
 		}
 	}
-	inputs := "consumes no Takt memory entry: return to the orchestrator a blocker naming what you need"
 	if len(ids) > 0 {
-		inputs = "consumes Takt memory entries " + strings.Join(ids, ", ") + ": read them with " + model.MemoryPrefixedToolName(model.MemoryToolRead) + ", and return to the orchestrator a blocker naming what they leave unsettled"
+		return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.foreign_author_with_inputs", map[string]string{
+			"key":       string(key),
+			"entries":   strings.Join(ids, ", "),
+			"read_tool": model.MemoryPrefixedToolName(model.MemoryToolRead),
+		}))
 	}
-	return fmt.Errorf("%w: author_key %s is another unit's staged work, not an input of yours; your unit %s", ErrIdentity, key, inputs)
+	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.foreign_author_no_inputs", map[string]string{
+		"key": string(key),
+	}))
 }
 
 // errStagedRead answers a native read of staged work the caller's unit reads:
 // the physical file is not that work, so vfs_read serves it.
 func errStagedRead(path string) error {
-	return fmt.Errorf("%w: %s holds staged work your unit reads; read it with vfs_read, and keep this native call away from that path", ErrIdentity, path)
+	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.staged_read_use_vfs", map[string]string{
+		"path": path,
+	}))
 }
 
 func errNotYourGate(key AgentID, gates []AgentID) error {
@@ -93,11 +113,16 @@ func errNotYourGate(key AgentID, gates []AgentID) error {
 	for i, gate := range gates {
 		authors[i] = string(gate)
 	}
-	return fmt.Errorf("%w: author_key %s is not one of your gates: %s", ErrIdentity, key, strings.Join(authors, ", "))
+	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.not_your_gate", map[string]string{
+		"key":   string(key),
+		"gates": strings.Join(authors, ", "),
+	}))
 }
 
 func errUnadmitted(unit string) error {
-	return fmt.Errorf("%w: work unit %s has no admitted delegation; the orchestrator delegates it before it binds", ErrNoAdmission, unit)
+	return fmt.Errorf("%w: %s", ErrNoAdmission, prompts.Default().MustRender("refusal.vfs.unadmitted_delegation", map[string]string{
+		"unit": unit,
+	}))
 }
 
 // heldLocked lists, in key order, the bindings c holds: its author bindings, or
@@ -223,7 +248,9 @@ func (f *FS) bindHeldLocked(c Caller, identity Identity, scope []string) (AgentI
 			continue
 		}
 		if len(scope) > 0 && !sameScope(f.ownedScopeLocked(key), scope) {
-			return "", fmt.Errorf("%w: this delegation already holds %q with another scope; reassign it with claim_assign and that author_key", ErrScopeDenied, key)
+			return "", fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.held_with_other_scope", map[string]string{
+				"key": strconv.Quote(string(key)),
+			}))
 		}
 		return key, nil
 	}
@@ -528,7 +555,12 @@ func (f *FS) ReleaseClaim(session string, key AgentID, inFlight func(Identity) (
 			return errors.Join(ErrStagedWork, errOtherRoot(key, b, f.stagedPathsLocked(key)))
 		}
 	} else if dispatch, running := inFlight(b); running {
-		return fmt.Errorf("%w: its unit %s (agent %s, root %s) is still running under dispatch %s; wait for its delivery or end it with dispatch_abandon dispatch %s, then claim_release again", ErrScopeDenied, b.WorkUnitID, b.AgentID, b.SessionID, dispatch, dispatch)
+		return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.release_still_running", map[string]string{
+			"unit":     b.WorkUnitID,
+			"agent":    string(b.AgentID),
+			"root":     b.SessionID,
+			"dispatch": dispatch,
+		}))
 	}
 	return f.revokeLocked(key)
 }

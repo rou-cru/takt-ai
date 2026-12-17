@@ -9,9 +9,9 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rou-cru/takt-ai/takt/codegraph"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/install"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
-	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
 // TestMain makes the suite hermetic: RunWithFakeTools puts a fake opencode first on
@@ -39,7 +39,7 @@ func openCodeNoticeShown(t *testing.T) bool {
 		t.Fatalf("step = %v", m.Step())
 	}
 	sized, _ := m.Update(tea.WindowSizeMsg{Width: 200, Height: 80})
-	return strings.Contains(ansi.Strip(sized.View().Content), ui.TextOpenCodeNotFound)
+	return strings.Contains(ansi.Strip(sized.View().Content), texts.OpenCodeNotFound)
 }
 
 // A missing OpenCode binary is a notice on the first screen, never a block:

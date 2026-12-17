@@ -108,9 +108,11 @@ func TaktMemoryPluginArtifact(taktAIBinary string) Artifact {
 		"admin_path":  model.MemoryPathAdmin,
 	})
 	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-memory"))
+	uiTextsJSON, _ := json.Marshal(DefaultPluginUI().BundleForOwner("plugin/takt-memory"))
 	content := strings.Replace(string(artifact.Content), `"__TAKT_MEMORY_WIRE__"`, string(wireJSON), 1)
 	content = strings.Replace(content, `"__TAKT_CREW_ROSTER__"`, string(rosterJSON), 1)
-	artifact.Content = []byte(strings.Replace(content, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1))
+	content = strings.Replace(content, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
+	artifact.Content = []byte(strings.Replace(content, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1))
 	return artifact
 }
 
@@ -130,11 +132,15 @@ func TaktVFSPluginArtifact(taktAIBinary string, shellEnforced bool) Artifact {
 		"read":   model.MemoryPrefixedToolName(model.MemoryToolRead),
 	})
 	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-vfs"))
+	uiTextsJSON, _ := json.Marshal(DefaultPluginUI().BundleForOwner("plugin/takt-vfs"))
+	errorCodesJSON, _ := json.Marshal(model.VFSErrorCodes())
 	content := strings.Replace(string(artifact.Content), `"__TAKT_VFS_SHELL_ENFORCED__"`, string(enforced), 1)
 	content = strings.Replace(content, `"__TAKT_VFS_AUTHORS__"`, string(authors), 1)
 	content = strings.Replace(content, `"__TAKT_MEMORY_TOOLS__"`, string(memoryTools), 1)
 	content = strings.Replace(content, `"__TAKT_RESULT_AGENTS__"`, string(resultAgents), 1)
-	artifact.Content = []byte(strings.Replace(content, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1))
+	content = strings.Replace(content, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
+	content = strings.Replace(content, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1)
+	artifact.Content = []byte(strings.Replace(content, `"__TAKT_VFS_ERROR_CODES__"`, string(errorCodesJSON), 1))
 	return artifact
 }
 
@@ -263,7 +269,9 @@ var taktDagPluginSource string
 func TaktDagPluginArtifact(taktAIBinary string) Artifact {
 	artifact := taktPluginArtifact(taktDagPluginSource, "takt-dag/tui.tsx", taktAIBinary)
 	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-dag"))
-	artifact.Content = []byte(strings.Replace(string(artifact.Content), `"__TAKT_PROMPTS__"`, string(promptsJSON), 1))
+	uiTextsJSON, _ := json.Marshal(DefaultPluginUI().BundleForOwner("plugin/takt-dag"))
+	content := strings.Replace(string(artifact.Content), `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
+	artifact.Content = []byte(strings.Replace(content, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1))
 	return artifact
 }
 

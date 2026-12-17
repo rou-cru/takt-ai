@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/modelpicker"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
@@ -55,7 +56,7 @@ const (
 )
 
 // resultActions lists the result screen's footer actions in order.
-var resultActions = []string{ui.TextActionAssignAnother, ui.TextActionBackToMenu}
+var resultActions = []string{texts.ActionAssignAnother, texts.ActionBackToMenu}
 
 // Model owns model-reassignment interaction state.
 type Model struct {
@@ -260,12 +261,12 @@ func (m Model) Dirty() bool {
 func (m Model) Title() string {
 	switch {
 	case m.unavailable():
-		return ui.TextModelsTitle
+		return texts.ModelsTitle
 	case m.state == StateResult:
-		return ui.TextModelsResultTitle
+		return texts.ModelsResultTitle
 	}
 	// The specialist being edited is named inside the panel, not here.
-	return fmt.Sprintf(ui.TextModelsTitleFmt, ui.TextModelsAgentsStep)
+	return fmt.Sprintf(texts.ModelsTitleFmt, texts.ModelsAgentsStep)
 }
 
 // View renders the active reassignment step.
@@ -275,7 +276,7 @@ func (m Model) View() tea.View {
 	case m.unavailable():
 		frame = m.unavailableFrame()
 	case m.run.Busy():
-		frame = ui.Frame{Body: ui.Busy(ui.TextModelsBusy, m.run.SpinView(), m.run.ProgressView()), Footer: ui.BusyFooter(m.run.CancelRequested)}
+		frame = ui.Frame{Body: ui.Busy(texts.ModelsBusy, m.run.SpinView(), m.run.ProgressView()), Footer: ui.BusyFooter(m.run.CancelRequested)}
 	case m.state == StateResult:
 		frame = m.resultFrame()
 	default:
@@ -287,39 +288,39 @@ func (m Model) View() tea.View {
 
 // blockedActions is the blocked screen's single labeled return below the
 // panel; Enter activates it and Esc reaches the same menu.
-var blockedActions = []string{ui.TextActionBackToMenu}
+var blockedActions = []string{texts.ActionBackToMenu}
 
 // unavailableFrame explains why nothing is assignable yet and offers the
 // labeled return to the menu.
 func (m Model) unavailableFrame() ui.Frame {
 	footer := ui.FooterActions(ui.Actions(blockedActions...), 0, true)
 	if m.loadErr != nil {
-		body := ui.Status(ui.StateFailed, ui.TextModelsLoadFail+m.loadErr.Error()) + "\n\n" + theme.Caption.Render(ui.TextOutcomeNothing)
+		body := ui.Status(ui.StateFailed, texts.ModelsLoadFail+m.loadErr.Error()) + "\n\n" + theme.Caption.Render(texts.OutcomeNothing)
 		return ui.Frame{Body: body, Footer: footer}
 	}
-	return ui.Frame{Body: theme.Label.Render(ui.TextModelsNothing), Footer: footer}
+	return ui.Frame{Body: theme.Label.Render(texts.ModelsNothing), Footer: footer}
 }
 
 // resultFrame reports what happened, what changed, when it takes effect,
 // and the next actions.
 func (m Model) resultFrame() ui.Frame {
-	harness := ui.OpenCodeLabel
+	harness := texts.OpenCodeLabel
 	var b strings.Builder
 	actions := resultActions
 	switch {
 	case m.result.Cancelled() && m.err == nil:
 		b.WriteString(runtime.CancelledBody(m.result))
 		b.WriteString("\n\n")
-		b.WriteString(theme.Label.Render(ui.TextModelsAssignAgain))
+		b.WriteString(theme.Label.Render(texts.ModelsAssignAgain))
 		if m.result.Partial() {
-			actions = []string{resultActions[0], ui.TextActionKeepCurrent}
+			actions = []string{resultActions[0], texts.ActionKeepCurrent}
 		}
 	case m.err != nil:
-		b.WriteString(ui.Status(ui.StateFailed, ui.TextModelsAssignFail+harness+": "+m.err.Error()))
+		b.WriteString(ui.Status(ui.StateFailed, texts.ModelsAssignFail+harness+": "+m.err.Error()))
 		b.WriteString("\n\n")
-		b.WriteString(theme.Caption.Render(ui.TextModelsFailNote))
+		b.WriteString(theme.Caption.Render(texts.ModelsFailNote))
 	case len(m.result.Changed) == 0:
-		b.WriteString(ui.Status(ui.StateSuccess, ui.TextModelsNoChanges))
+		b.WriteString(ui.Status(ui.StateSuccess, texts.ModelsNoChanges))
 	default:
 		b.WriteString(ui.Status(ui.StateSuccess, ui.AgentsAssigned(len(m.changes))))
 		if note := runtime.LateCancelNote(m.result); note != "" {
@@ -331,7 +332,7 @@ func (m Model) resultFrame() ui.Frame {
 			fields[index] = ui.Field{Label: change.Agent, Value: change.To}
 		}
 		b.WriteString(ui.Fields(fields) + "\n")
-		b.WriteString(theme.Label.Render(ui.TextModelsTakeEffect + harness + "."))
+		b.WriteString(theme.Label.Render(texts.ModelsTakeEffect + harness + "."))
 	}
 	return ui.Frame{Body: b.String(), Footer: ui.FooterActions(ui.Actions(actions...), m.resultCursor, true)}
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui"
 	"github.com/rou-cru/takt-ai/takt/tui/models"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
@@ -113,8 +114,8 @@ func TestBlockedModelReturnsToMenu(t *testing.T) {
 			before := wayOutSnapshot(t, root)
 			app := wayOutSized(t, tui.WithStack(models.New(root)))
 			screen := wayOutScreen(app)
-			reason := strings.Contains(screen, strings.TrimSpace(ui.TextModelsLoadFail)) || strings.Contains(screen, ui.TextModelsNothing)
-			if !reason || !strings.Contains(screen, ui.TextActionBackToMenu) {
+			reason := strings.Contains(screen, strings.TrimSpace(texts.ModelsLoadFail)) || strings.Contains(screen, texts.ModelsNothing)
+			if !reason || !strings.Contains(screen, texts.ActionBackToMenu) {
 				t.Fatalf("blocked-model screen must state why nothing is assignable and offer Back to menu:\n%s", screen)
 			}
 			app = wayOutPress(t, app, wayOutEnter)
@@ -160,7 +161,7 @@ func TestPendingChangeGuard(t *testing.T) {
 		t.Helper()
 		app = wayOutPress(t, app, key)
 		screen := wayOutScreen(app)
-		if !strings.Contains(screen, ui.TextGuardKeepEditing) || !strings.Contains(screen, ui.TextGuardDiscard) || app.CurrentRoute() != tui.RouteInstall {
+		if !strings.Contains(screen, texts.GuardKeepEditing) || !strings.Contains(screen, texts.GuardDiscard) || app.CurrentRoute() != tui.RouteInstall {
 			t.Fatalf("leaving an unapplied edit must stay on the edit and offer keep editing or discard:\n%s", screen)
 		}
 		return app
@@ -197,13 +198,13 @@ func TestCancellationDuringMutation(t *testing.T) {
 
 	// wayOutPress fails on a quit, so Ctrl+C may not exit.
 	app = wayOutPress(t, app, wayOutCtrlC)
-	if app.CurrentRoute() != tui.RouteInstall || !strings.Contains(wayOutScreen(app), ui.TextCancelRequested) {
+	if app.CurrentRoute() != tui.RouteInstall || !strings.Contains(wayOutScreen(app), texts.CancelRequested) {
 		t.Fatalf("Ctrl+C during mutation navigated to %q or hid cancellation pending", app.CurrentRoute())
 	}
 
 	stopped := runtime.ActionResult{Action: runtime.ActionInstall, Outcome: lifecycle.OutcomeCancelledNothingApplied, CancelRequested: true}
 	app, _ = wayOutStep(t, app, runtime.ActionResultMsg{Request: request, Result: stopped})
-	if screen := wayOutScreen(app); strings.Contains(screen, ui.TextCancelRequested) || !strings.Contains(screen, ui.TextActionBackToMenu) {
+	if screen := wayOutScreen(app); strings.Contains(screen, texts.CancelRequested) || !strings.Contains(screen, texts.ActionBackToMenu) {
 		t.Fatalf("the typed result screen must drop cancellation pending and offer a labeled exit:\n%s", screen)
 	}
 	app, _ = wayOutStep(t, app, wayOutRight)

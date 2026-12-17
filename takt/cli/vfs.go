@@ -28,6 +28,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/session"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
@@ -251,6 +252,7 @@ type response struct {
 	OutdatedPaths []string `json:"outdated_paths,omitempty"`
 	Seq           int      `json:"seq,omitempty"`
 	Error         string   `json:"error,omitempty"`
+	ErrorCode     string   `json:"error_code,omitempty"`
 	// AttemptID and InvariantsVersion report what a bind belongs to: the
 	// attempt the execution history admitted and the version of the invariant
 	// set that governs it.
@@ -305,7 +307,7 @@ func runVFSOperation(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 		return err
 	}
 	if req.CycleID != "" || req.MandateClass != "" {
-		return errors.New(`gc: ordinary transport cannot declare a GC cycle; use gc coordinate --request with action "authorize" or "verdict"`)
+		return errors.New(prompts.Default().MustRender("refusal.vfs.gc_cycle_on_ordinary_transport", nil))
 	}
 	if _, claim := claimCommandCapability[command]; claim {
 		return runVFSClaimControl(*workspace, *state, command, req, stdout)
@@ -378,7 +380,7 @@ func validVFSCommand(command string) bool { return slices.Contains(vfsCommands, 
 
 func runVFSClaimControl(workspace, state, command string, req request, stdout io.Writer) (err error) {
 	if command != "claims" && (req.CallerAgent != vfs.OrchestratorInstance || req.CallerSession != req.SessionID) {
-		return errors.New("VFS claim mutation belongs to the root orchestrator; return to it for claim_assign or claim_release")
+		return errors.New(prompts.Default().MustRender("refusal.vfs.claim_mutation_orchestrator_only", nil))
 	}
 	if err := vfs.RequireVFSCapability(vfs.OrchestratorInstance, claimCommandCapability[command]); err != nil {
 		return err
@@ -424,7 +426,10 @@ func assignClaim(fs *vfs.FS, req request, stdout io.Writer) error {
 	}
 	consumed, declared := p.Inputs[history.UnitKey(req.SessionID, req.WorkUnitID)]
 	if !declared {
-		return fmt.Errorf("claim assignment refused: inputs absent for root %s unit %s; call dispatch_inputs before claim_assign", req.SessionID, req.WorkUnitID)
+		return errors.New(prompts.Default().MustRender("refusal.vfs.assign_inputs_absent", map[string]string{
+			"root": req.SessionID,
+			"unit": req.WorkUnitID,
+		}))
 	}
 	// The target's identity is the harness's; it carries no attempt until the
 	// execution history issues one when the target binds.
@@ -562,7 +567,19 @@ func mutateConsolidate(fs *vfs.FS, req request, caller vfs.Caller) (response, er
 	seq, err := fs.ConsolidateAs(caller, vfs.AgentID(req.AuthorKey), req.Checkpoint, accepted)
 	var failing *vfs.FailingVerdictError
 	if errors.As(err, &failing) {
-		return response{OK: false, Error: err.Error(), Revision: &failing.Revision, DeltaHash: failing.DeltaHash}, nil
+		return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorFailingVerdict, Revision: &failing.Revision, DeltaHash: failing.DeltaHash}, nil
+	}
+	if errors.Is(err, vfs.ErrBaseChanged) {
+		if pending, diagErr := fs.RecoveryRepair(); diagErr == nil && pending != nil {
+			return response{}, err
+		}
+		return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorBaseChanged}, nil
+	}
+	if errors.Is(err, vfs.ErrRecoveryRequired) {
+		if pending, diagErr := fs.RecoveryRepair(); diagErr == nil && pending != nil {
+			return response{}, err
+		}
+		return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorRecoveryRequired}, nil
 	}
 	if err != nil {
 		return response{}, err
@@ -599,10 +616,10 @@ func admitRepair(stdout io.Writer, fs *vfs.FS, approval **vfs.RepairApproval, or
 		return refuseForRepair(stdout, pending)
 	}
 	if pending == nil {
-		return true, errors.New("manifest repair approval is obsolete; evaluate the normal operation again without it")
+		return true, errors.New(prompts.Default().MustRender("refusal.vfs.repair_approval_obsolete", nil))
 	}
 	if !orchestrator {
-		return true, errors.New("incomplete consolidation requires the root orchestrator to request approval for its exact repair; return the manifest diagnostic to it")
+		return true, errors.New(prompts.Default().MustRender("refusal.vfs.repair_requires_orchestrator", nil))
 	}
 	if err := fs.RepairRecovery(*a); err != nil {
 		return true, err

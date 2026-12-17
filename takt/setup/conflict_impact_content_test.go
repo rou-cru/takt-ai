@@ -2,6 +2,7 @@ package setup_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // conflictsOf reports the conflicts DetectConflicts finds for one artifact
@@ -38,7 +40,7 @@ func TestConflictNamesTheCapabilityTheFileDefines(t *testing.T) {
 	for path, want := range map[string]string{
 		model.OpenCodeSkillsDir + "/takt-memory/SKILL.md": "takt-memory skill",
 		".config/opencode/agents/takt-dev.md":             "OpenCode takt-dev agent",
-		".config/opencode/opencode.json":                  "OpenCode orchestrator agent and Takt configuration",
+		".config/opencode/opencode.json":                  texts.ConflictAffectsConfig,
 		".config/opencode/cli.json":                       "OpenCode cli.json",
 	} {
 		if got := conflictsOf(t, path).Affects; got != want {
@@ -79,7 +81,7 @@ func TestDeletedInjectedFileIsIncompatible(t *testing.T) {
 
 func TestDeletedOrdinaryFileIsUncertainAndMentionsDeletion(t *testing.T) {
 	conflict := deletedAfterInstall(t, ".config/opencode/agents/a.md")
-	if conflict.Impact != setup.ImpactUncertain || conflict.Consequence != "Takt cannot guarantee the OpenCode a agent while this file stays deleted." {
+	if conflict.Impact != setup.ImpactUncertain || conflict.Consequence != fmt.Sprintf(texts.ConflictUncertainDeletedFmt, "OpenCode a agent") {
 		t.Fatalf("conflict = %+v", conflict)
 	}
 }

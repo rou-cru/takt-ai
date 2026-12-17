@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
@@ -63,15 +64,15 @@ const (
 	resultQuit
 )
 
-var modifiedChoices = []string{ui.TextKeepMine, ui.TextUninstallRemoveOpt}
+var modifiedChoices = []string{texts.KeepMine, texts.UninstallRemoveOpt}
 var memoryChoices = []ui.Item{
-	{Label: ui.TextMemoryRetain, Description: ui.TextMemoryRetainDesc},
-	{Label: ui.TextMemoryDiscard, Description: ui.TextMemoryDiscardDesc},
+	{Label: texts.MemoryRetain, Description: texts.MemoryRetainDesc},
+	{Label: texts.MemoryDiscard, Description: texts.MemoryDiscardDesc},
 }
-var reviewActions = []ui.FooterAction{{Label: ui.TextActionUninstall, Danger: true}, {Label: ui.TextActionBack}}
+var reviewActions = []ui.FooterAction{{Label: texts.ActionUninstall, Danger: true}, {Label: texts.ActionBack}}
 
 // resultActions lists the result screen's footer actions in order.
-var resultActions = []string{ui.TextActionBackToMenu, ui.TextActionQuit}
+var resultActions = []string{texts.ActionBackToMenu, texts.ActionQuit}
 
 // Model owns only uninstall interaction state. It emits lifecycle action
 // messages; runtime.Adapter owns the uninstall itself as one busy operation,
@@ -395,15 +396,15 @@ func (model Model) updateActions(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (model Model) Title() string {
 	switch model.state {
 	case StateModified:
-		return ui.TextUninstallModifiedTitle
+		return texts.UninstallModifiedTitle
 	case StateMemory:
-		return ui.TextUninstallMemoryTitle
+		return texts.UninstallMemoryTitle
 	case StateReview:
-		return ui.TextUninstallReviewTitle
+		return texts.UninstallReviewTitle
 	case StateResult:
-		return ui.TextUninstallResultTitle
+		return texts.UninstallResultTitle
 	default:
-		return ui.TextUninstallTitle
+		return texts.UninstallTitle
 	}
 }
 
@@ -417,10 +418,10 @@ func (model Model) View() tea.View {
 func (model Model) fillFrame(frame *ui.Frame) {
 	switch {
 	case model.run.Busy():
-		frame.Body, frame.Footer = ui.Busy(ui.TextUninstallBusy, model.run.SpinView(), model.run.ProgressView()), ui.BusyFooter(model.run.CancelRequested)
+		frame.Body, frame.Footer = ui.Busy(texts.UninstallBusy, model.run.SpinView(), model.run.ProgressView()), ui.BusyFooter(model.run.CancelRequested)
 	case model.state == StateNotInstalled:
 		frame.Body = theme.Label.Render(setup.NotInstalledMessage)
-		frame.Footer = ui.FooterActions(ui.Actions(ui.TextActionBackToMenu), 0, true)
+		frame.Footer = ui.FooterActions(ui.Actions(texts.ActionBackToMenu), 0, true)
 	case model.state == StateModified:
 		model.modifiedFrame(frame)
 	case model.state == StateMemory:
@@ -442,7 +443,7 @@ func (model Model) modifiedFrame(frame *ui.Frame) {
 func (model Model) memoryFrame(frame *ui.Frame) {
 	frame.Body = model.memoryBody()
 	if model.previewErr != nil {
-		frame.Body += "\n\n" + ui.Status(ui.StateFailed, ui.TextUninstallCannotPlan+model.previewErr.Error())
+		frame.Body += "\n\n" + ui.Status(ui.StateFailed, texts.UninstallCannotPlan+model.previewErr.Error())
 	}
 }
 
@@ -450,7 +451,7 @@ func (model Model) resultFrame(frame *ui.Frame) {
 	frame.Body = model.resultBody()
 	actions := resultActions
 	if model.err == nil && model.result.Partial() {
-		actions = []string{ui.TextActionKeepCurrent, ui.TextActionQuit}
+		actions = []string{texts.ActionKeepCurrent, texts.ActionQuit}
 	}
 	frame.Footer = ui.FooterActions(ui.Actions(actions...), model.cursor, true)
 }
@@ -458,7 +459,7 @@ func (model Model) resultFrame(frame *ui.Frame) {
 // modifiedBody renders each modified file with its keep/remove choice.
 func (model Model) modifiedBody() string {
 	var view strings.Builder
-	view.WriteString(theme.Caption.Render(ui.TextUninstallModifiedIntro))
+	view.WriteString(theme.Caption.Render(texts.UninstallModifiedIntro))
 	view.WriteString("\n")
 	for index, path := range model.modified {
 		cursor := -1
@@ -475,7 +476,7 @@ func (model Model) modifiedBody() string {
 		view.WriteString("\n" + theme.Strong.Render(path) + "\n")
 		view.WriteString(ui.Selector(modifiedChoices, cursor, chosen, cursor >= 0))
 	}
-	view.WriteString("\n" + theme.Caption.Render(ui.TextUninstallKeptMoveIntro+model.retainedHint()+ui.TextUninstallKeptMoveOutro))
+	view.WriteString("\n" + theme.Caption.Render(texts.UninstallKeptMoveIntro+model.retainedHint()+texts.UninstallKeptMoveOutro))
 	return view.String()
 }
 
@@ -488,7 +489,7 @@ func (model Model) retainedHint() string {
 // about, never inferred from the uninstall request itself.
 func (model Model) memoryBody() string {
 	var view strings.Builder
-	view.WriteString(theme.Caption.Render(ui.TextMemoryQuestion))
+	view.WriteString(theme.Caption.Render(texts.MemoryQuestion))
 	view.WriteString("\n" + ui.SelectorDescribed(memoryChoices, model.cursor, model.memory))
 	return view.String()
 }
@@ -499,38 +500,38 @@ func (model Model) reviewBody() string {
 	var keptInPlace []string
 	for _, path := range model.preview.Preserved {
 		if _, decided := model.decisions[path]; !decided {
-			keptInPlace = append(keptInPlace, path+ui.TextReasonSep+preserveReasonLabel(model.preview.PreservedReasons[path]))
+			keptInPlace = append(keptInPlace, path+texts.ReasonSep+preserveReasonLabel(model.preview.PreservedReasons[path]))
 		}
 	}
 	removeCount := len(model.preview.Removed) + len(choices.Remove)
 
 	var view strings.Builder
-	view.WriteString(theme.Label.Render(fmt.Sprintf(ui.TextScopeFmt, ui.OpenCodeLabel)))
-	view.WriteString("\n\n" + section(fmt.Sprintf(ui.TextUninstallRemoveFmt, files(removeCount)),
-		append(slices.Clone(model.preview.Removed), suffixed(choices.Remove, ui.TextModifiedSuffix)...)))
-	view.WriteString("\n" + theme.Label.Render(ui.TextUninstallMemoryLine))
+	view.WriteString(theme.Label.Render(fmt.Sprintf(texts.ScopeFmt, texts.OpenCodeLabel)))
+	view.WriteString("\n\n" + section(fmt.Sprintf(texts.UninstallRemoveFmt, files(removeCount)),
+		append(slices.Clone(model.preview.Removed), suffixed(choices.Remove, texts.ModifiedSuffix)...)))
+	view.WriteString("\n" + theme.Label.Render(texts.UninstallMemoryLine))
 	model.reviewKeptSections(&view, keptInPlace, choices.Keep)
 	if len(choices.Keep) > 0 || model.memory == memoryRetain {
-		view.WriteString("\n\n" + theme.Label.Render(ui.TextUninstallRetainedData+model.retainedHint()))
+		view.WriteString("\n\n" + theme.Label.Render(texts.UninstallRetainedData+model.retainedHint()))
 	}
-	view.WriteString("\n\n" + theme.WarningText.Render(ui.TextUninstallNoBackup))
+	view.WriteString("\n\n" + theme.WarningText.Render(texts.UninstallNoBackup))
 	if model.memory == memoryRetain {
-		view.WriteString("\n" + theme.Caption.Render(ui.TextUninstallMemoryRetains))
+		view.WriteString("\n" + theme.Caption.Render(texts.UninstallMemoryRetains))
 	} else {
-		view.WriteString("\n" + theme.Caption.Render(ui.TextUninstallMemoryGoes))
+		view.WriteString("\n" + theme.Caption.Render(texts.UninstallMemoryGoes))
 	}
 	return view.String()
 }
 
 func (model Model) reviewKeptSections(view *strings.Builder, keptInPlace, kept []string) {
 	if len(model.preview.Restored) > 0 {
-		view.WriteString("\n\n" + section(ui.TextUninstallRestoreTitle, model.preview.Restored))
+		view.WriteString("\n\n" + section(texts.UninstallRestoreTitle, model.preview.Restored))
 	}
 	if len(keptInPlace) > 0 {
-		view.WriteString("\n\n" + section(ui.TextUninstallKeepInPlace, keptInPlace))
+		view.WriteString("\n\n" + section(texts.UninstallKeepInPlace, keptInPlace))
 	}
 	if len(kept) > 0 {
-		view.WriteString("\n\n" + section(ui.TextUninstallKeepMine, kept))
+		view.WriteString("\n\n" + section(texts.UninstallKeepMine, kept))
 	}
 }
 
@@ -539,10 +540,10 @@ func (model Model) resultBody() string {
 	var view strings.Builder
 	result := model.result
 	if model.err == nil && result.Cancelled() {
-		return runtime.CancelledBody(result) + "\n\n" + theme.Label.Render(ui.TextUninstallAgainNote)
+		return runtime.CancelledBody(result) + "\n\n" + theme.Label.Render(texts.UninstallAgainNote)
 	}
 	if model.err != nil && len(result.Removed)+len(result.Restored)+len(result.Retained) == 0 {
-		view.WriteString(ui.Status(ui.StateFailed, ui.TextUninstallFailedIntro+model.err.Error()))
+		view.WriteString(ui.Status(ui.StateFailed, texts.UninstallFailedIntro+model.err.Error()))
 		return view.String()
 	}
 
@@ -552,11 +553,11 @@ func (model Model) resultBody() string {
 	if model.err != nil {
 		incomplete = append(incomplete, model.err.Error())
 	}
-	names := ui.OpenCodeLabel
+	names := texts.OpenCodeLabel
 	if len(incomplete) > 0 {
-		view.WriteString(ui.Status(ui.StatePartial, fmt.Sprintf(ui.TextUninstallPartialFmt, names)))
+		view.WriteString(ui.Status(ui.StatePartial, fmt.Sprintf(texts.UninstallPartialFmt, names)))
 	} else {
-		view.WriteString(ui.Status(ui.StateSuccess, fmt.Sprintf(ui.TextUninstallOkFmt, names)))
+		view.WriteString(ui.Status(ui.StateSuccess, fmt.Sprintf(texts.UninstallOkFmt, names)))
 	}
 	if note := runtime.LateCancelNote(result); note != "" {
 		view.WriteString("\n" + note)
@@ -564,9 +565,9 @@ func (model Model) resultBody() string {
 
 	view.WriteString("\n\n" + model.resultFilesBody())
 	if len(incomplete) > 0 {
-		view.WriteString("\n\n" + section(ui.TextUninstallIncomplete, incomplete))
+		view.WriteString("\n\n" + section(texts.UninstallIncomplete, incomplete))
 	}
-	view.WriteString("\n\n" + theme.Label.Render(fmt.Sprintf(ui.TextUninstallTakeEffectFmt, names)))
+	view.WriteString("\n\n" + theme.Label.Render(fmt.Sprintf(texts.UninstallTakeEffectFmt, names)))
 	return view.String()
 }
 
@@ -574,19 +575,19 @@ func (model Model) resultBody() string {
 func (model Model) resultFilesBody() string {
 	var view strings.Builder
 	result := model.result
-	view.WriteString(section(fmt.Sprintf(ui.TextUninstallRemovedFmt, files(len(result.Removed))), result.Removed))
+	view.WriteString(section(fmt.Sprintf(texts.UninstallRemovedFmt, files(len(result.Removed))), result.Removed))
 	if len(result.Restored) > 0 {
-		view.WriteString("\n\n" + section(ui.TextUninstallRestoreTitle, result.Restored))
+		view.WriteString("\n\n" + section(texts.UninstallRestoreTitle, result.Restored))
 	}
 	if keptInPlace := model.resultKeptInPlace(); len(keptInPlace) > 0 {
-		view.WriteString("\n\n" + section(ui.TextUninstallKeepInPlace, keptInPlace))
+		view.WriteString("\n\n" + section(texts.UninstallKeepInPlace, keptInPlace))
 	}
 	if len(result.Retained) > 0 {
-		view.WriteString("\n\n" + section(ui.TextUninstallKeptChoice, result.Retained))
-		view.WriteString("\n\n" + theme.Label.Render(ui.TextUninstallRetainedIn+result.RetainedDir))
+		view.WriteString("\n\n" + section(texts.UninstallKeptChoice, result.Retained))
+		view.WriteString("\n\n" + theme.Label.Render(texts.UninstallRetainedIn+result.RetainedDir))
 	}
 	if result.RetainedMemory != "" {
-		view.WriteString("\n\n" + theme.Label.Render(ui.TextUninstallMemoryKept+result.RetainedMemory))
+		view.WriteString("\n\n" + theme.Label.Render(texts.UninstallMemoryKept+result.RetainedMemory))
 	}
 	return view.String()
 }
@@ -602,7 +603,7 @@ func (model Model) resultKeptInPlace() []string {
 	var kept []string
 	for _, path := range result.Preserved {
 		if !slices.Contains(decided, path) {
-			kept = append(kept, path+ui.TextReasonSep+preserveReasonLabel(model.preview.PreservedReasons[path]))
+			kept = append(kept, path+texts.ReasonSep+preserveReasonLabel(model.preview.PreservedReasons[path]))
 		}
 	}
 	return kept
@@ -629,20 +630,20 @@ func suffixed(items []string, suffix string) []string {
 // files phrases a file count for section titles.
 func files(count int) string {
 	if count == 1 {
-		return ui.TextOneFile
+		return texts.OneFile
 	}
-	return fmt.Sprintf(ui.TextFilesFmt, count)
+	return fmt.Sprintf(texts.FilesFmt, count)
 }
 
 // preserveReasonLabel explains why PreviewUninstall keeps a file in place.
 func preserveReasonLabel(reason string) string {
 	switch reason {
 	case "pre-existing":
-		return ui.TextReasonPreexisting
+		return texts.ReasonPreexisting
 	case "takt-additions":
-		return ui.TextReasonAdditions
+		return texts.ReasonAdditions
 	case "user-content":
-		return ui.TextReasonUserContent
+		return texts.ReasonUserContent
 	}
 	return reason
 }

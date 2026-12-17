@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/diagnostics"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 	"github.com/rou-cru/takt-ai/takt/verify"
@@ -46,8 +47,8 @@ func TestNotInstalledDiagnosticsSkipsCollectionAndReturnsToMenu(t *testing.T) {
 	if model.Init() != nil {
 		t.Fatal("Init() should skip collection when nothing is installed")
 	}
-	if got := model.Title(); got != ui.TextDiagCheckingTitle {
-		t.Fatalf("Title() = %q, want %q", got, ui.TextDiagCheckingTitle)
+	if got := model.Title(); got != texts.DiagCheckingTitle {
+		t.Fatalf("Title() = %q, want %q", got, texts.DiagCheckingTitle)
 	}
 	if got := renderDiagnostics(model); !strings.Contains(got, setup.NotInstalledMessage) {
 		t.Fatalf("View() = %q, want not-installed message", got)
@@ -60,7 +61,7 @@ func TestDiagnosticsCollectingAndReportViews(t *testing.T) {
 	if model.Init() == nil {
 		t.Fatal("Init() should start collection while installed-state checks are pending")
 	}
-	if got := renderDiagnostics(model); !strings.Contains(got, ui.TextDiagBusy) {
+	if got := renderDiagnostics(model); !strings.Contains(got, texts.DiagBusy) {
 		t.Fatalf("collecting View() = %q, want pending status", got)
 	}
 
@@ -70,10 +71,10 @@ func TestDiagnosticsCollectingAndReportViews(t *testing.T) {
 	if command != nil {
 		t.Fatalf("Update(report) returned a command %v", command)
 	}
-	if got := model.Title(); got != ui.TextDiagReportTitle {
-		t.Fatalf("Title() = %q, want %q", got, ui.TextDiagReportTitle)
+	if got := model.Title(); got != texts.DiagReportTitle {
+		t.Fatalf("Title() = %q, want %q", got, texts.DiagReportTitle)
 	}
-	if got := renderDiagnostics(model); !strings.Contains(got, ui.TextDiagNone) || !strings.Contains(got, empty.FinalNote) {
+	if got := renderDiagnostics(model); !strings.Contains(got, texts.DiagNone) || !strings.Contains(got, empty.FinalNote) {
 		t.Fatalf("empty report View() = %q, want empty-report warning and final note", got)
 	}
 
@@ -105,10 +106,10 @@ func TestDiagnosticsKeepsStateOnResizeAndUnrelatedMessages(t *testing.T) {
 	}
 	model = updated.(diagnostics.Model)
 	updated, command = model.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
-	if command != nil || updated.(diagnostics.Model).Title() != ui.TextDiagCheckingTitle {
+	if command != nil || updated.(diagnostics.Model).Title() != texts.DiagCheckingTitle {
 		t.Fatal("unrelated input changed state or emitted a command")
 	}
-	if got := renderDiagnostics(updated.(diagnostics.Model)); !strings.Contains(got, ui.TextDiagBusy) {
+	if got := renderDiagnostics(updated.(diagnostics.Model)); !strings.Contains(got, texts.DiagBusy) {
 		t.Fatalf("View() = %q, want the screen still collecting", got)
 	}
 }
@@ -118,7 +119,7 @@ func TestFailedReportOffersRepair(t *testing.T) {
 	failed := verify.Report{Checks: []verify.CheckResult{{ID: "mcp:opencode:takt_memory", State: verify.NotVerified, Explanation: "absent"}}}
 	updated, _ := installedModel(t).Update(failed)
 	model := updated.(diagnostics.Model)
-	if got := renderDiagnostics(model); !strings.Contains(got, ui.TextActionRepair) {
+	if got := renderDiagnostics(model); !strings.Contains(got, texts.ActionRepair) {
 		t.Fatalf("failed report must offer Repair:\n%s", got)
 	}
 	_, command := model.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -129,7 +130,7 @@ func TestFailedReportOffersRepair(t *testing.T) {
 		t.Fatal("Repair must ask to open the configure flow")
 	}
 	passed, _ := installedModel(t).Update(verify.Report{Ready: true, Checks: []verify.CheckResult{{ID: "mcp:opencode:takt_memory", State: verify.Verified}}})
-	if got := renderDiagnostics(passed.(diagnostics.Model)); strings.Contains(got, ui.TextActionRepair) {
+	if got := renderDiagnostics(passed.(diagnostics.Model)); strings.Contains(got, texts.ActionRepair) {
 		t.Fatalf("a passing report must not offer Repair:\n%s", got)
 	}
 }

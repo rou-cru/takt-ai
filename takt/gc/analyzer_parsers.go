@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 func normalizeAnalyzer(a Analyzer, raw string) ([]Finding, error) {
@@ -125,7 +127,7 @@ func parseDeadcode(raw string) ([]Finding, error) {
 			if f.Name == "" || f.Position.File == "" || f.Position.Line < 1 {
 				return nil, fmt.Errorf("deadcode: missing function identity or position")
 			}
-			out = append(out, Finding{Path: f.Position.File, Line: f.Position.Line, Symbol: f.Name, Rule: "unreachable", Evidence: "deadcode RTA: unreachable from production main/init entry points"})
+			out = append(out, Finding{Path: f.Position.File, Line: f.Position.Line, Symbol: f.Name, Rule: "unreachable", Evidence: prompts.Default().MustRender("gc.evidence.deadcode", nil)})
 		}
 	}
 	return out, nil
@@ -149,7 +151,7 @@ func parseKnip(raw string) ([]Finding, error) {
 	}
 	out := []Finding{}
 	unusedFile := func(path string) {
-		out = append(out, Finding{Path: path, Line: 1, Rule: "unused-file", Evidence: "Knip production graph: unused file", ProposalOnly: true})
+		out = append(out, Finding{Path: path, Line: 1, Rule: "unused-file", Evidence: prompts.Default().MustRender("gc.evidence.knip_unused_file", nil), ProposalOnly: true})
 	}
 	for _, p := range result.Files {
 		unusedFile(p)
@@ -159,7 +161,7 @@ func parseKnip(raw string) ([]Finding, error) {
 			unusedFile(f.Name)
 		}
 		for _, f := range r.Exports {
-			out = append(out, Finding{Path: r.File, Line: f.Line, Symbol: f.Name, Rule: "unused-export", Evidence: "Knip production graph: unused export", Exported: true})
+			out = append(out, Finding{Path: r.File, Line: f.Line, Symbol: f.Name, Rule: "unused-export", Evidence: prompts.Default().MustRender("gc.evidence.knip_unused_export", nil), Exported: true})
 		}
 	}
 	return out, nil
@@ -181,7 +183,11 @@ func parseJSCPD(raw string) ([]Finding, error) {
 	}
 	out := []Finding{}
 	for _, r := range result.Duplicates {
-		out = append(out, Finding{Path: r.FirstFile.Name, Line: r.FirstFile.Start, Rule: "duplicate", Evidence: fmt.Sprintf("duplicate with %s:%d\n%s", r.SecondFile.Name, r.SecondFile.Start, r.Fragment)})
+		out = append(out, Finding{Path: r.FirstFile.Name, Line: r.FirstFile.Start, Rule: "duplicate", Evidence: prompts.Default().MustRender("gc.evidence.jscpd_duplicate", map[string]string{
+			"path":     r.SecondFile.Name,
+			"line":     strconv.Itoa(r.SecondFile.Start),
+			"fragment": r.Fragment,
+		})})
 	}
 	return out, nil
 }

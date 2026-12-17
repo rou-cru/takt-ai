@@ -11,16 +11,20 @@ import { Plugin } from "@opencode/plugin"
 
 // Short IPC has a transport deadline, never a deadline on a human decision.
 // Drain both pipes together and terminate only the process this call created.
+function readableStream(value: unknown): BodyInit {
+ if (typeof value === "string" || value instanceof ReadableStream) return value
+ throw new Error("IPC pipe was not readable")
+}
 export async function ipcOutput(proc: ReturnType<typeof Bun.spawn>, label: string, timeout = 60_000): Promise<[string, string, number]> {
  let timer: ReturnType<typeof setTimeout> | undefined
- const output = Promise.all([new Response(proc.stdout as BodyInit).text(), new Response(proc.stderr as BodyInit).text(), proc.exited])
+ const output = Promise.all([new Response(readableStream(proc.stdout)).text(), new Response(readableStream(proc.stderr)).text(), proc.exited])
  if (!timeout) return output
  try {
   return await Promise.race([output, new Promise<never>((_, reject) => {
    timer = setTimeout(() => {
     try { process.kill(-proc.pid, "SIGKILL") }
     catch { try { proc.kill("SIGKILL") } catch { /* Already exited. */ } }
-    reject(new Error(`${label} exceeded ${timeout / 1000}s; the owned IPC process was cancelled; inspect its recorded disposition before repeating the operation`))
+    reject(new Error(renderPrompt("refusal.vfs.ipc_timeout", { label, seconds: String(timeout / 1000) })))
    }, timeout)
   })])
  } finally { if (timer !== undefined) clearTimeout(timer) }
@@ -29,14 +33,24 @@ export async function ipcOutput(proc: ReturnType<typeof Bun.spawn>, label: strin
 const TAKT_AI = "__TAKT_AI_BINARY__"
 const ORCHESTRATOR_ID = "__TAKT_ORCHESTRATOR_ID__"
 // Prompt templates owned by this plugin, rendered from takt/prompts/assets/*.yaml.
-const PROMPTS: Record<string, string> = "__TAKT_PROMPTS__" as unknown as Record<string, string>
-function renderPrompt(id: string, vars: Record<string, string> = {}): string {
-  const template = PROMPTS[id]
-  if (template === undefined) throw new Error(`missing Takt prompt template: ${id}`)
+const PROMPTS: Record<string, string> = requireStringRecord("__TAKT_PROMPTS__", "prompts")
+// Human-facing UI texts owned by this plugin, rendered from plugin_ui.yaml.
+const UI_TEXTS: Record<string, string> = requireStringRecord("__TAKT_UI_TEXTS__", "UI texts")
+// Structured IPC error codes emitted by `takt-ai vfs` and `takt-ai dispatch`.
+const ERROR_CODES: Record<string, string> = requireStringRecord("__TAKT_VFS_ERROR_CODES__", "VFS error codes")
+function renderTemplate(templates: Record<string, string>, label: string, id: string, vars: Record<string, string> = {}): string {
+  const template = templates[id]
+  if (template === undefined) throw new Error(`missing Takt ${label} template: ${id}`)
   return template.replace(/\{\{([a-z0-9_]+)\}\}/g, (_, key: string) => {
-    if (!(key in vars)) throw new Error(`missing variable ${key} for Takt prompt ${id}`)
+    if (!(key in vars)) throw new Error(`missing variable ${key} for Takt ${label} ${id}`)
     return vars[key]
   })
+}
+function renderPrompt(id: string, vars?: Record<string, string>): string {
+  return renderTemplate(PROMPTS, "prompt", id, vars)
+}
+function renderUIText(id: string, vars?: Record<string, string>): string {
+  return renderTemplate(UI_TEXTS, "UI text", id, vars)
 }
 const toolDesc = (name: string, vars?: Record<string, string>) => renderPrompt(`tool.${name}.description`, vars)
 const paramDesc = (name: string, param: string, vars?: Record<string, string>) => renderPrompt(`tool.${name}.param.${param}`, vars)
@@ -58,13 +72,69 @@ async function sameDirectory(left: string, right: string): Promise<boolean> {
 }
 
 type ToolInput = Record<string, unknown>
-export function isToolInput(value: unknown): value is ToolInput {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
-export function toolInput<T extends ToolInput = ToolInput>(value: unknown): T {
-  if (!isToolInput(value)) throw new Error("tool input must be an object")
-  return value as T
+function requireStringRecord(value: unknown, label: string): Record<string, string> {
+  if (!isRecord(value)) throw new Error(`${label} must be a string map`)
+  const record: Record<string, string> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string") throw new Error(`${label} must be a string map`)
+    record[key] = item
+  }
+  return record
 }
+function requireStrings(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be a string array`)
+  return value.map((item: unknown) => {
+    if (typeof item !== "string") throw new Error(`${label} must be a string array`)
+    return item
+  })
+}
+function requireNumbers(value: unknown, label: string): number[] {
+  if (!Array.isArray(value)) throw new Error(`${label} must be a number array`)
+  return value.map((item: unknown) => {
+    if (typeof item !== "number") throw new Error(`${label} must be a number array`)
+    return item
+  })
+}
+function requireBoolean(value: unknown, label: string): boolean {
+  if (typeof value !== "boolean") throw new Error(`${label} must be a boolean`)
+  return value
+}
+function requireMemoryTools(value: unknown): { record: string; read: string } {
+  if (!isRecord(value) || typeof value.record !== "string" || typeof value.read !== "string") throw new Error("memory tool names must be strings")
+  return { record: value.record, read: value.read }
+}
+export function isToolInput(value: unknown): value is ToolInput {
+  return isRecord(value)
+}
+export function toolInput(value: unknown): ToolInput {
+  if (!isToolInput(value)) throw new Error("tool input must be an object")
+  return value
+}
+const stringArg = (args: ToolInput, key: string): string => {
+  const value = args[key]
+  if (typeof value !== "string") throw new Error(`${key} must be a string`)
+  return value
+}
+const optionalStringArg = (args: ToolInput, key: string): string | undefined => args[key] === undefined ? undefined : stringArg(args, key)
+const booleanArg = (args: ToolInput, key: string): boolean => {
+  const value = args[key]
+  if (typeof value !== "boolean") throw new Error(`${key} must be a boolean`)
+  return value
+}
+const optionalBooleanArg = (args: ToolInput, key: string): boolean | undefined => args[key] === undefined ? undefined : booleanArg(args, key)
+const numberArg = (args: ToolInput, key: string): number => {
+  const value = args[key]
+  if (typeof value !== "number") throw new Error(`${key} must be a number`)
+  return value
+}
+const optionalNumberArg = (args: ToolInput, key: string): number | undefined => args[key] === undefined ? undefined : numberArg(args, key)
+const stringArrayArg = (args: ToolInput, key: string): string[] => requireStrings(args[key], key)
+const optionalStringArrayArg = (args: ToolInput, key: string): string[] | undefined => args[key] === undefined ? undefined : requireStrings(args[key], key)
+const numberArrayArg = (args: ToolInput, key: string): number[] => requireNumbers(args[key], key)
+const optionalNumberArrayArg = (args: ToolInput, key: string): number[] | undefined => args[key] === undefined ? undefined : requireNumbers(args[key], key)
 
 type VFSShellResponse = { decision: "allow" | "ask" | "deny"; reason: string; mode?: string; spec_path?: string; scratch?: string; capture?: boolean; outbox?: boolean; cwd?: string; confirm?: string }
 // AdoptedGate is one gate the core adopted for the calling host session.
@@ -73,7 +143,7 @@ type Repair = { kind: "manifest"; id: string; author: string; paths: string[]; s
 type VFSResponse = {
  repair?: Repair
   ok: boolean; key?: string; content?: string; revision?: number; delta_hash?: string
-  error?: string; attempt_id?: string; invariants_version?: string
+  error?: string; readonly error_code?: string; attempt_id?: string; invariants_version?: string
   inspections?: Array<{call_id:string;session_id:string;caller_session:string;caller_agent:string;tool_call_id?:string}>
   shell?: VFSShellResponse; claims?: OwnershipClaim[]; outdated_paths?: string[]; gates?: AdoptedGate[]
 }
@@ -86,9 +156,6 @@ type InterlocutorReturn = { envelope: HandoffEnvelope; child?: string; root?: st
 type NotHeld = { aborted: false }
 type Inspection = NonNullable<VFSResponse["inspections"]>[number]
 type Delegation = { dispatch: string; unit: string; root: string; attempt: string; agent: string; caller: string; child?: string; admitted_at: number; inputs: number[]; undelivered?: string[]; delivery?: number[]; terminated?: boolean; settled?: boolean; owner?: string; model?: string; substitute?: boolean; identity?: string[] }
-// SEAT_UNPROVEN marks the core's refusal of an autonomous seat reassignment to
-// a model this session has not seen complete work; the user may approve it.
-const SEAT_UNPROVEN = "seat/unproven-model"
 // modelName is the native model reference, including a selected variant.
 export function modelName(value: unknown): string | undefined {
   if (typeof value === "string" && value) return value
@@ -102,9 +169,38 @@ export function withoutIdentity<Part extends { type: string; text: string }>(sys
   return system.map(part => ({ ...part, text: identity.reduce((text, block) => text.split(block).join(""), part.text) }))
 }
 type DispatchResponse = InterlocutorReturn | NotHeld | Record<string, unknown> | null
-const delegationOf = (value: unknown): Delegation | undefined =>
-  value && isResponseObject(value) && typeof value.dispatch === "string" && typeof value.attempt === "string" && typeof value.root === "string" && typeof value.unit === "string" && typeof value.agent === "string" ? value as Delegation : undefined
+const delegationOf = (value: unknown): Delegation | undefined => {
+  if (!isResponseObject(value) || !isString(value.dispatch) || !isString(value.attempt) || !isString(value.root) ||
+      !isString(value.unit) || !isString(value.agent) || !isString(value.caller)) return undefined
+  if (value.admitted_at !== undefined && typeof value.admitted_at !== "number") return undefined
+  if (value.inputs !== undefined && !isNumberArray(value.inputs)) return undefined
+  if (value.undelivered !== undefined && !isStringArray(value.undelivered)) return undefined
+  if (value.delivery !== undefined && !isNumberArray(value.delivery)) return undefined
+  if (value.child !== undefined && !isString(value.child)) return undefined
+  if (value.terminated !== undefined && !isBoolean(value.terminated)) return undefined
+  if (value.settled !== undefined && !isBoolean(value.settled)) return undefined
+  if (value.owner !== undefined && !isString(value.owner)) return undefined
+  if (value.model !== undefined && !isString(value.model)) return undefined
+  if (value.substitute !== undefined && !isBoolean(value.substitute)) return undefined
+  if (value.identity !== undefined && !isStringArray(value.identity)) return undefined
+  return {
+    dispatch: value.dispatch, unit: value.unit, root: value.root, attempt: value.attempt, agent: value.agent,
+    caller: value.caller, admitted_at: value.admitted_at ?? 0, inputs: value.inputs ?? [],
+    ...(value.child === undefined ? {} : { child: value.child }),
+    ...(value.undelivered === undefined ? {} : { undelivered: value.undelivered }),
+    ...(value.delivery === undefined ? {} : { delivery: value.delivery }),
+    ...(value.terminated === undefined ? {} : { terminated: value.terminated }),
+    ...(value.settled === undefined ? {} : { settled: value.settled }),
+    ...(value.owner === undefined ? {} : { owner: value.owner }),
+    ...(value.model === undefined ? {} : { model: value.model }),
+    ...(value.substitute === undefined ? {} : { substitute: value.substitute }),
+    ...(value.identity === undefined ? {} : { identity: value.identity }),
+  }
+}
 export function isMemoryIDs(value: unknown): value is MemoryIDs {
+  return Array.isArray(value) && value.every(item => typeof item === "number")
+}
+function isNumberArray(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(item => typeof item === "number")
 }
 export function isHandoffEnvelope(value: unknown): value is HandoffEnvelope {
@@ -154,12 +250,20 @@ export function parseGate(item: unknown): AdoptedGate[] {
   return [{ key: item.key, author_key: item.author_key, scope: item.scope, ...(isString(item.error) ? { error: item.error } : {}) }]
 }
 function parseRepair(value: unknown): Repair | undefined {
- if (!isResponseObject(value) || value.kind !== "manifest" || !isString(value.id) || !isString(value.author) || !isStringArray(value.paths) || !isString(value.state) || !isBoolean(value.preserve) || !isString(value.reason)) return undefined
- return value as Repair
+  if (!isResponseObject(value) || value.kind !== "manifest" || !isString(value.id) || !isString(value.author) || !isStringArray(value.paths) || !isString(value.state) || !isBoolean(value.preserve) || !isString(value.reason)) return undefined
+  return { kind: value.kind, id: value.id, author: value.author, paths: value.paths, state: value.state, preserve: value.preserve, reason: value.reason }
 }
-function parseInspections(value: unknown): VFSResponse["inspections"] | undefined {
+function parseInspections(value: unknown): NonNullable<VFSResponse["inspections"]> | undefined {
   if (!Array.isArray(value)) return undefined
-  return value.every(item => isResponseObject(item) && isString(item.call_id) && isString(item.session_id) && isString(item.caller_session) && isString(item.caller_agent) && isOptional(item.tool_call_id, isString)) ? value as VFSResponse["inspections"] : undefined
+  const inspections: NonNullable<VFSResponse["inspections"]> = []
+  for (const item of value) {
+    if (!isResponseObject(item) || !isString(item.call_id) || !isString(item.session_id) || !isString(item.caller_session) || !isString(item.caller_agent) || !isOptional(item.tool_call_id, isString)) return undefined
+    inspections.push({
+      call_id: item.call_id, session_id: item.session_id, caller_session: item.caller_session, caller_agent: item.caller_agent,
+      ...(isString(item.tool_call_id) ? { tool_call_id: item.tool_call_id } : {}),
+    })
+  }
+  return inspections
 }
 // vfsResponse keeps the fields of a `takt-ai vfs` answer the plugin knows, each only when well typed.
 export function vfsResponse(parsed: Record<string, unknown>, ok: boolean): VFSResponse {
@@ -175,6 +279,7 @@ export function vfsResponse(parsed: Record<string, unknown>, ok: boolean): VFSRe
     ...(typeof parsed.revision === "number" ? { revision: parsed.revision } : {}),
     ...(typeof parsed.delta_hash === "string" ? { delta_hash: parsed.delta_hash } : {}),
     ...(typeof parsed.error === "string" ? { error: parsed.error } : {}),
+    ...(typeof parsed.error_code === "string" ? { error_code: parsed.error_code } : {}),
     ...(typeof parsed.attempt_id === "string" ? { attempt_id: parsed.attempt_id } : {}),
     ...(typeof parsed.invariants_version === "string" ? { invariants_version: parsed.invariants_version } : {}),
     ...(Array.isArray(parsed.claims) ? { claims: parsed.claims.flatMap(parseClaim) } : {}),
@@ -241,7 +346,7 @@ const invariantsNotice = (unit: string, consumed: number[], undelivered: string[
   : renderPrompt("context.invariants_none", { unit }))
   + (undelivered.length ? renderPrompt("context.invariants_undelivered", { undelivered: undelivered.join(", ") }) : "")
 // declaredInputs reports what a unit will consume, as dispatch_inputs recorded it.
-const fromUnit = (unit?: string) => unit ? ` (from ${unit})` : ""
+const fromUnit = (unit?: string) => unit ? renderPrompt("directive.declared_inputs_from", { unit }) : ""
 const declaredInputs = (unit: string, inputs: { id: number; title: string; unit?: string }[], undelivered: string[]) => {
   const lines = inputs.map(i => `#${i.id} ${i.title}${fromUnit(i.unit)}`)
   const absent = undelivered.length ? renderPrompt("directive.declared_inputs_absent", { undelivered: undelivered.join(", ") }) : ""
@@ -262,8 +367,8 @@ const gateNotice = (unit: string, allowed: string[], gates: AdoptedGate[]) => {
 }
 // readsLabel names a reads selector the way its reader understands it.
 const readsLabels = new Map([
-  ["all", "every path"],
-  ["free", "every path no work in flight holds"],
+  ["all", renderPrompt("context.author_reads_all")],
+  ["free", renderPrompt("context.author_reads_free")],
 ])
 const readsLabel = (selector: string) => readsLabels.get(selector) ?? selector
 // authorNotice is the assignment of an author: the paths it owns, what else its
@@ -280,7 +385,7 @@ const authorNotice = (unit: string, scope: string[], reads: string[], allowed: s
 
 // orchestratorOnly refuses a claim operation from any agent but the orchestrator.
 export const orchestratorOnly = (c: { agent?: string }, operation: string) => {
-  if (c.agent !== ORCHESTRATOR_ID) throw new Error(`${operation} belongs to the orchestrator`)
+  if (c.agent !== ORCHESTRATOR_ID) throw new Error(renderPrompt("refusal.vfs.operation_orchestrator_only", { operation }))
 }
 
 // The native subagent result invites follow-ups by sessionID; a Takt
@@ -322,21 +427,21 @@ const SHELL_MARKER_PATTERN = new RegExp(`${SHELL_MARKER_PREFIX}([0-9a-f]{${SHELL
 // VFS_SHELL_ENFORCED decides whether specialist shell commands are admitted
 // through the VFS and run against its projection. When false every shell command runs
 // natively under its OpenCode permission profile; file edits stay governed.
-const VFS_SHELL_ENFORCED: boolean = "__TAKT_VFS_SHELL_ENFORCED__" as unknown as boolean
+const VFS_SHELL_ENFORCED: boolean = requireBoolean("__TAKT_VFS_SHELL_ENFORCED__", "VFS shell enforcement")
 
 
 // RESULT_AGENTS are the catalog instances that carry the takt-result-handoff
 // skill. Those that stage no work deliver a memory artifact, so their
 // delegation must call deliver_result before it ends; a VFS author calls it
 // only to deliver a blocker.
-const RESULT_AGENTS: string[] = "__TAKT_RESULT_AGENTS__" as unknown as string[]
+const RESULT_AGENTS: string[] = requireStrings("__TAKT_RESULT_AGENTS__", "result agents")
 
 // CONFIRMATION_PREFIX starts the permission action of every consent this plugin
 // asks; every agent's rules ask the user for it.
 const CONFIRMATION_PREFIX = "__TAKT_CONFIRMATION_PREFIX__"
 // VFS_AUTHORS are the catalog instances granted VFS writes; only their native
 // inspections reserve a read scope, so no other agent's read needs the core.
-const VFS_AUTHORS: string[] = "__TAKT_VFS_AUTHORS__" as unknown as string[]
+const VFS_AUTHORS: string[] = requireStrings("__TAKT_VFS_AUTHORS__", "VFS authors")
 
 // deliversArtifact holds for an instance that delivers a memory artifact and
 // stages no work: its shell runs natively, and its delegation is reminded to deliver.
@@ -349,9 +454,6 @@ const EXCEPTION_BOUNDS = [
   "budget/recovery-failures", "budget/recovery-actions", "budget/recovery-attempts", "budget/qa-strengthening-rounds",
 ]
 
-// FAILING_VERDICT is how the core words a refusal to consolidate over a current
-// failing verdict: only the user's acceptance lets the work through.
-const FAILING_VERDICT = "a current verification verdict failed"
 const VFS_TOOL_NAMES = ["vfs_bind", "vfs_write", "vfs_read", "vfs_delete", "vfs_discard", "vfs_verify", "vfs_consolidate"]
 
 // entryRefs renders memory entry IDs the way agents cite them.
@@ -368,7 +470,7 @@ const obj = (properties: Record<string, unknown>, required: string[]) =>
 export const asString = (v: unknown, fallback: string): string => (typeof v === "string" ? v : fallback)
 
 // Prefixed names of the memory tools this plugin names, rendered from the Go constants that define them.
-const MEMORY_TOOLS: { record: string; read: string } = "__TAKT_MEMORY_TOOLS__" as unknown as never
+const MEMORY_TOOLS: { record: string; read: string } = requireMemoryTools("__TAKT_MEMORY_TOOLS__")
 
 export default Plugin.define({
   id: "takt.vfs",
@@ -378,7 +480,7 @@ export default Plugin.define({
     let hostWaits = new AbortController()
     const home = homedir()
     if (await sameDirectory(workspace, home)) {
-      console.warn(`Takt: CodeGraph was not initialized because OpenCode is open in the home directory (${home}). Open a specific project to enable CodeGraph tools.`)
+      console.warn(renderUIText("vfs.codegraph.home_dir_warning", { home }))
     } else {
       // MCP tools are catalogued during OpenCode startup. Prepare the index
       // synchronously here rather than from a later session event, so CodeGraph
@@ -412,7 +514,7 @@ export default Plugin.define({
       if (!result || !isResponseObject(result) || !isResponseObject(result.executions)) return []
       const orphaned = isStringArray(result.orphaned) ? result.orphaned : []
       return Object.values(result.executions).flatMap(d => {
-        const parsed = delegationOf(d as DispatchResponse)
+        const parsed = delegationOf(d)
         return parsed && !parsed.settled ? [{ ...parsed, mine: parsed.owner === INSTANCE || orphaned.includes(parsed.dispatch) }] : []
       })
     }
@@ -612,14 +714,17 @@ export default Plugin.define({
     async function repairOperation<T>(run: () => Promise<T>, resume: (approval: Request) => Promise<T>, c: Caller): Promise<T> {
       try { return await run() }
       catch (error) {
-        const repair = error instanceof VFSRefusal ? error.response.repair : undefined
+        if (!(error instanceof VFSRefusal)) throw error
+        const repair = error.response.repair
         if (!repair) throw error
-        const diagnostic = `${repair.reason}; ${repair.kind} ${repair.id}, author ${repair.author}, files ${repair.paths.join(", ")}, state ${repair.state}`
+        const diagnostic = renderPrompt("refusal.vfs.repair_diagnostic", {
+          reason: repair.reason, kind: repair.kind, id: repair.id, author: repair.author, paths: repair.paths.join(", "), state: repair.state,
+        })
         // The user approves a repair; whoever speaks with the user asks.
         const interlocutor = c.agent === ORCHESTRATOR_ID || await holdsInterface(c.sessionID)
-        if (!interlocutor) throw new VFSRefusal(renderPrompt("refusal.vfs.repair_non_interlocutor", { diagnostic }), (error as VFSRefusal).response)
+        if (!interlocutor) throw new VFSRefusal(renderPrompt("refusal.vfs.repair_non_interlocutor", { diagnostic }), error.response)
         if (!c.agent || !c.id || !c.messageID) {
-          throw new VFSRefusal(renderPrompt(c.agent === ORCHESTRATOR_ID ? "refusal.vfs.repair_retry_orchestrator" : "refusal.vfs.repair_retry_interlocutor", { diagnostic }), (error as VFSRefusal).response)
+          throw new VFSRefusal(renderPrompt(c.agent === ORCHESTRATOR_ID ? "refusal.vfs.repair_retry_orchestrator" : "refusal.vfs.repair_retry_interlocutor", { diagnostic }), error.response)
         }
         const approval = { kind: repair.kind, id: repair.id, state: repair.state, preserve: repair.preserve }
         await confirmWithUser(`vfs_repair_${repair.kind}`, repair.id, { reason: repair.reason, author: repair.author, files: repair.paths.join(", "), state: repair.state, preserve_current_files: String(repair.preserve) }, { sessionID:c.sessionID, agent:c.agent, id:c.id, messageID:c.messageID })
@@ -874,9 +979,9 @@ export default Plugin.define({
         try {
           const plan = shellPlanOf((await takt("shell-continue",{sessionID:mine.session,agent:mine.agent},{call_id:mine.callID,phase:"evaluate"})).shell,mine.agent,mine.session)
           // Monotonic tightening only: never weaken an existing `ask` or `deny` ruleset decision.
-          const rank = { allow: 0, ask: 1, deny: 2 } as const
-          const currentRank = rank[event.effect as keyof typeof rank] ?? 0
-          if (rank[plan.decision] > currentRank) {
+          const rank = new Map<string, number>([["allow", 0], ["ask", 1], ["deny", 2]])
+          const currentRank = rank.get(event.effect) ?? 0
+          if ((rank.get(plan.decision) ?? 0) > currentRank) {
             event.effect = plan.decision
             event.message = plan.reason
           }
@@ -1021,7 +1126,7 @@ export default Plugin.define({
     }
     // unsettledNotice tells a refused admission which delegations still hold their unit.
     const unsettledNotice = (held: Delegation[]) => {
-      const named = held.map(d => `dispatch ${d.dispatch} (unit ${d.unit}, session ${d.child ?? d.caller}, attempt ${d.attempt})`).join(", ")
+      const named = held.map(d => renderPrompt("refusal.vfs.unsettled_item", { dispatch: d.dispatch, unit: d.unit, session: d.child ?? d.caller, attempt: d.attempt })).join(", ")
       return renderPrompt("refusal.vfs.unsettled_delegations", { named })
     }
 
@@ -1056,7 +1161,7 @@ export default Plugin.define({
           try { return await dispatchAction(request) }
           catch (error) {
             // PR-CRW-13: an unproven model restores the seat only with the user's approval.
-            if (error instanceof Error && error.message.includes(SEAT_UNPROVEN) && request.user_confirmed !== true) {
+            if (error instanceof VFSRefusal && error.response.error_code === ERROR_CODES.seat_unproven_model && request.user_confirmed !== true) {
               await confirmWithUser("seat_restore", specialist, { model: model ?? "", reason: asString(input.seat_reason, ""), substitute: String(input.seat_substitute === true) }, event)
               request.user_confirmed = true
               return prepare()
@@ -1065,13 +1170,13 @@ export default Plugin.define({
           }
         }
         const prepared = await repairOperation(prepare, approval => dispatchAction({ ...request, repair:approval }), event)
-        if (!prepared || !isResponseObject(prepared)) throw new Error(`dispatch ${delegation} preparation returned no disposition; retry the same subagent call`)
+        if (!prepared || !isResponseObject(prepared)) throw new Error(renderPrompt("refusal.vfs.prepare_no_disposition", { delegation }))
         if (responseObject(prepared,"dispatch prepare").launchable !== true) throw new Error(renderPrompt("refusal.vfs.already_prepared", { delegation }))
       } catch (error) {
         const cause = error instanceof Error ? error : new Error(String(error))
         const held = await unsettledExecutions().catch(() => [])
         if (held.length) cause.message += unsettledNotice(held)
-        throw refused(cause.message.includes("claim_assign") ? "missing_claim" : "admission_denied", specialist, root, cause, unit)
+        throw refused(cause instanceof VFSRefusal && cause.response.error_code === ERROR_CODES.missing_claim ? "missing_claim" : "admission_denied", specialist, root, cause, unit)
       }
       // This instance already owns the host callback for this native call.
       // Do not start a second wait on it during transport reconciliation.
@@ -1325,13 +1430,13 @@ export default Plugin.define({
       // a specialist's, so every one requires the calling session to be the
       // root interlocutor.
       // after runs once the history accepted the request, with the root session it named.
-      const dispatch = <Args extends ToolInput>(name: string, description: string, action: string, input: ReturnType<typeof obj>, fields: (args: Args) => Record<string, unknown>) =>
+      const dispatch = (name: string, description: string, action: string, input: ReturnType<typeof obj>, fields: (args: ToolInput) => Record<string, unknown>) =>
         editor.add({
           name, description, input,
           async execute(value: unknown, c) {
-            const args = toolInput<Args>(value)
+            const args = toolInput(value)
             const session = await rootSession(c.sessionID)
-            if (c.sessionID !== session) throw new Error(`${name} belongs to the root orchestrator`)
+            if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: name }))
             const result = await governed(c, { action, session, ...fields(args) })
             return { content: JSON.stringify(result) }
           },
@@ -1351,14 +1456,26 @@ export default Plugin.define({
           }, ["objective", "units"]),
           withdraw: { type: "array", items: { type: "string" }, description: paramDesc("dispatch_commit", "withdraw") },
         }, ["version", "plan"]),
-        (args: { version: string; base_version?: string; withdraw?: string[]; qa_round?: { objective: string; units: string[] }; plan: { unit: string; contract: string; prerequisites?: string[] }[] }) =>
-          ({
-            version: args.version,
-            ...(args.qa_round ? { qa_round: args.qa_round } : {}),
-            ...(args.base_version ? { base_version: args.base_version } : {}),
-            plan: args.plan.map(u => ({ unit: u.unit, contract: u.contract, prerequisites: u.prerequisites ?? [] })),
-            ...(args.withdraw?.length ? { withdrawals: args.withdraw } : {}),
-          }))
+        (args) => {
+          if (!Array.isArray(args.plan)) throw new Error("plan must be an array of objects")
+          const plan = args.plan.map((item: unknown) => {
+            if (!isResponseObject(item)) throw new Error("plan must be an array of objects")
+            return { unit: stringArg(item, "unit"), contract: stringArg(item, "contract"), prerequisites: optionalStringArrayArg(item, "prerequisites") ?? [] }
+          })
+          const qaRound = args.qa_round === undefined ? undefined : (() => {
+            if (!isResponseObject(args.qa_round)) throw new Error("qa_round must be an object")
+            return { objective: stringArg(args.qa_round, "objective"), units: stringArrayArg(args.qa_round, "units") }
+          })()
+          const baseVersion = optionalStringArg(args, "base_version")
+          const withdraw = optionalStringArrayArg(args, "withdraw")
+          return {
+            version: stringArg(args, "version"),
+            ...(qaRound ? { qa_round: qaRound } : {}),
+            ...(baseVersion ? { base_version: baseVersion } : {}),
+            plan,
+            ...(withdraw?.length ? { withdrawals: withdraw } : {}),
+          }
+        })
 
       editor.add({
         name: "dispatch_inputs",
@@ -1369,17 +1486,23 @@ export default Plugin.define({
           units: { type: "array", items: str(), description: paramDesc("dispatch_inputs", "units") },
         }, ["work_unit_id", "result_ids"]),
         async execute(value: unknown, c) {
-          const args = toolInput<{ work_unit_id: string; result_ids?: number[]; units?: string[] }>(value)
+          const args = toolInput(value)
           const session = await rootSession(c.sessionID)
           orchestratorOnly(c, "dispatch_inputs")
-          if (c.sessionID !== session) throw new Error("dispatch_inputs belongs to the root orchestrator")
+          if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_inputs" }))
           const unit = asString(args.work_unit_id, "").trim()
-          const ids = Array.isArray(args.result_ids) ? args.result_ids : []
-          const units = Array.isArray(args.units) ? args.units.map(u => asString(u, "").trim()).filter(Boolean) : []
-          if (!unit) throw new Error("Name the unit the delegation will be named after")
-          const declared = toolInput<{ inputs: { id: number; title: string; unit?: string }[]; undelivered?: string[] }>(
-            await governed(c, { action: "inputs", session, event: unit, result_ids: ids, units }))
-          return { content: declaredInputs(unit, declared.inputs, declared.undelivered ?? []) }
+          const ids = optionalNumberArrayArg(args, "result_ids") ?? []
+          const units = (optionalStringArrayArg(args, "units") ?? []).map(u => u.trim()).filter(Boolean)
+          if (!unit) throw new Error(renderPrompt("refusal.vfs.inputs_missing_unit"))
+          const declared = toolInput(await governed(c, { action: "inputs", session, event: unit, result_ids: ids, units }))
+          if (!Array.isArray(declared.inputs)) throw new Error("dispatch_inputs response omitted inputs")
+          const inputs = declared.inputs.map((item: unknown) => {
+            if (!isResponseObject(item) || typeof item.id !== "number" || typeof item.title !== "string") throw new Error("dispatch_inputs response has an invalid input")
+            const inputUnit = optionalStringArg(item, "unit")
+            return { id: item.id, title: item.title, ...(inputUnit === undefined ? {} : { unit: inputUnit }) }
+          })
+          const undelivered = optionalStringArrayArg(declared, "undelivered") ?? []
+          return { content: declaredInputs(unit, inputs, undelivered) }
         },
       })
 
@@ -1403,16 +1526,16 @@ export default Plugin.define({
         return { content: JSON.stringify(await takt("assign", c, { work_unit_id: unit, agent_id: args.agent, specialist: args.agent, scope: args.scope, reads: args.reads, author_key: args.author_key })) }
       } })
       editor.add({ name: "claim_release", description: toolDesc("claim_release"), input: obj({ claim_key: str(paramDesc("claim_release", "claim_key")) }, ["claim_key"]), async execute(value: unknown, c) {
-        const args = toolInput<{ claim_key: string }>(value)
+        const args = toolInput(value)
         orchestratorOnly(c, "VFS claim release")
         // The core decides under its lock: staged work and a claim whose unit
         // is still running are refused there, each naming its exit.
-        const released = await takt("release", c, { key: args.claim_key })
+        const released = await takt("release", c, { key: stringArg(args, "claim_key") })
         return { content: JSON.stringify(released) }
       } })
 
-      dispatch("dispatch_activity_start", toolDesc("dispatch_activity_start"), "activity_start", obj({ activity_id: str(paramDesc("dispatch_activity_start", "activity_id")), node_kind: { type: "string", enum: ["orchestrator"], description: paramDesc("dispatch_activity_start", "node_kind") } }, ["activity_id", "node_kind"]), (args: { activity_id: string; node_kind: string }) => ({ ...args, owner: INSTANCE }))
-      dispatch("dispatch_activity_finish", toolDesc("dispatch_activity_finish"), "activity_finish", obj({ activity_id: str(paramDesc("dispatch_activity_finish", "activity_id")), node_kind: { type: "string", enum: ["orchestrator"], description: paramDesc("dispatch_activity_finish", "node_kind") }, outcome: { type: "string", enum: ["completed", "failed", "interrupted"], description: paramDesc("dispatch_activity_finish", "outcome") } }, ["activity_id", "node_kind", "outcome"]), (args: { activity_id: string; node_kind: string; outcome: string }) => args)
+      dispatch("dispatch_activity_start", toolDesc("dispatch_activity_start"), "activity_start", obj({ activity_id: str(paramDesc("dispatch_activity_start", "activity_id")), node_kind: { type: "string", enum: ["orchestrator"], description: paramDesc("dispatch_activity_start", "node_kind") } }, ["activity_id", "node_kind"]), (args) => ({ activity_id: stringArg(args, "activity_id"), node_kind: stringArg(args, "node_kind"), owner: INSTANCE }))
+      dispatch("dispatch_activity_finish", toolDesc("dispatch_activity_finish"), "activity_finish", obj({ activity_id: str(paramDesc("dispatch_activity_finish", "activity_id")), node_kind: { type: "string", enum: ["orchestrator"], description: paramDesc("dispatch_activity_finish", "node_kind") }, outcome: { type: "string", enum: ["completed", "failed", "interrupted"], description: paramDesc("dispatch_activity_finish", "outcome") } }, ["activity_id", "node_kind", "outcome"]), (args) => ({ activity_id: stringArg(args, "activity_id"), node_kind: stringArg(args, "node_kind"), outcome: stringArg(args, "outcome") }))
 
       dispatch("dispatch_declare_recovery", toolDesc("dispatch_declare_recovery"),
         "recovery",
@@ -1424,7 +1547,8 @@ export default Plugin.define({
           attempts: { type: "number", description: paramDesc("dispatch_declare_recovery", "attempts") },
         }, ["objective", "result", "scope", "actions", "attempts"]),
         /** Copies the recovery declaration, using its objective as the history event's work unit. */
-        (args: { objective: string; result: string; scope: string[]; actions: number; attempts: number }) => ({ ...args, event: args.objective }))
+        (args) => ({ objective: stringArg(args, "objective"), result: stringArg(args, "result"), scope: stringArrayArg(args, "scope"),
+          actions: numberArg(args, "actions"), attempts: numberArg(args, "attempts"), event: stringArg(args, "objective") }))
 
       dispatch("dispatch_close_recovery", toolDesc("dispatch_close_recovery"),
         "recovered",
@@ -1434,14 +1558,14 @@ export default Plugin.define({
           demonstrated: { type: "boolean", description: paramDesc("dispatch_close_recovery", "demonstrated") },
         }, ["objective", "evidence", "demonstrated"]),
         /** Maps the recovery result to history fields, using the objective as the work unit and demonstrated as pass. */
-        (args: { objective: string; evidence: string; demonstrated: boolean }) => ({ event: args.objective, objective: args.objective, evidence: args.evidence, pass: args.demonstrated }))
+        (args) => ({ event: stringArg(args, "objective"), objective: stringArg(args, "objective"), evidence: stringArg(args, "evidence"), pass: booleanArg(args, "demonstrated") }))
 
       dispatch("dispatch_restore", toolDesc("dispatch_restore"),
         "restore",
         obj({
           objective: str(paramDesc("dispatch_restore", "objective")),
         }, ["objective"]),
-        (args: { objective: string }) => ({ objective: args.objective }))
+        (args) => ({ objective: stringArg(args, "objective") }))
 
       // A limit exception is the user's decision: the harness asks them itself and
       // records it only on their agreement (PR-HAR-22).
@@ -1456,11 +1580,16 @@ export default Plugin.define({
           evidence: str(paramDesc("dispatch_exception", "evidence")),
         }, ["bound", "allowance", "evidence"]),
         async execute(value: unknown, c) {
-          const args = toolInput<{ event?: string; bound: string; objective?: string; allowance: number; evidence: string }>(value)
+          const args = toolInput(value)
           const session = await rootSession(c.sessionID)
-          if (c.sessionID !== session) throw new Error("dispatch_exception belongs to the root orchestrator")
-          await confirmWithUser("dispatch_exception", args.bound, { bound: args.bound, objective: args.objective ?? "", allowance: String(args.allowance), evidence: args.evidence }, c)
-          const result = await governed(c, { action: "exception", session, event: args.event, bound: args.bound, objective: args.objective, allowance: args.allowance })
+          if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_exception" }))
+          const event = optionalStringArg(args, "event")
+          const bound = stringArg(args, "bound")
+          const objective = optionalStringArg(args, "objective")
+          const allowance = numberArg(args, "allowance")
+          const evidence = stringArg(args, "evidence")
+          await confirmWithUser("dispatch_exception", bound, { bound, objective: objective ?? "", allowance: String(allowance), evidence }, c)
+          const result = await governed(c, { action: "exception", session, event, bound, objective, allowance })
           return { content: JSON.stringify(result) }
         },
       })
@@ -1471,26 +1600,28 @@ export default Plugin.define({
           event: str(paramDesc("dispatch_contest", "event")),
           attempt: str(paramDesc("dispatch_contest", "attempt")),
         }, ["event"]),
-        (args: { event: string; attempt?: string }) => ({ event: args.event, attempt: args.attempt ?? "" }))
+        (args) => ({ event: stringArg(args, "event"), attempt: optionalStringArg(args, "attempt") ?? "" }))
 
       editor.add({
         name: "dispatch_abandon",
         description: toolDesc("dispatch_abandon"),
         input: obj({ dispatch: str(paramDesc("dispatch_abandon", "dispatch")) }, ["dispatch"]),
         async execute(value: unknown, c) {
-          const args = toolInput<{ dispatch: string }>(value)
+          const args = toolInput(value)
           orchestratorOnly(c, "dispatch_abandon")
-          if (c.sessionID !== await rootSession(c.sessionID)) throw new Error("dispatch_abandon belongs to the root orchestrator")
-          const d = await execution(asString(args.dispatch, ""))
-          if (!d) throw new Error(renderPrompt("refusal.vfs.dispatch_abandon_unknown", { dispatch: args.dispatch }))
-          if (d.settled) return { content: `Dispatch ${d.dispatch} already returned` }
+          if (c.sessionID !== await rootSession(c.sessionID)) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
+          const dispatchID = stringArg(args, "dispatch")
+          const d = await execution(dispatchID)
+          if (!d) throw new Error(renderPrompt("refusal.vfs.dispatch_abandon_unknown", { dispatch: dispatchID }))
+          if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
           const request = { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit }
           await confirmWithUser("dispatch_abandon", d.dispatch, { unit: d.unit, agent: d.agent, root: d.root, session: d.child ?? d.caller }, c)
           // The user's decision stands even when the host cannot confirm the stop.
-          const unstopped = d.child ? await stopChild(d.child).then(() => "", error => `; its session ${d.child} could not be confirmed stopped: ${error instanceof Error ? error.message : error}`) : ""
+          const child = d.child
+          const unstopped = child ? await stopChild(child).then(() => "", error => renderPrompt("directive.dispatch_abandon_unstopped", { session: child, error: error instanceof Error ? error.message : String(error) })) : ""
           await governed(c, request)
           watching.delete(d.dispatch)
-          return { content: `Abandoned unit ${d.unit} (dispatch ${d.dispatch}); its staged work is kept${unstopped}` }
+          return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch, unstopped }) }
         },
       })
 
@@ -1515,24 +1646,28 @@ export default Plugin.define({
           client: str(paramDesc("dispatch_switch", "client")),
         }, ["target_agent", "objective", "requirements", "client"]),
         async execute(value: unknown, c) {
-          const args = toolInput<{ target_agent: string; objective: string; requirements: number[]; client: string }>(value)
+          const args = toolInput(value)
           const session = await rootSession(c.sessionID)
-          if (c.sessionID !== session) throw new Error("dispatch_switch belongs to the root orchestrator")
+          if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_switch" }))
+          const targetAgent = stringArg(args, "target_agent")
+          const objective = stringArg(args, "objective")
+          const client = stringArg(args, "client")
+          const requestedRequirements = numberArrayArg(args, "requirements")
           // A switch that would be refused is returned to the agent before the user is asked.
-          await dispatchAction({ action: "validate_switch", session, agent: args.target_agent, requirements: args.requirements })
-          await confirmWithUser("interlocutor_switch", args.target_agent, { target_agent: args.target_agent, objective: args.objective, requirements: entryRefs(args.requirements), client: args.client }, c)
-          const requirements = args.requirements.length
-            ? renderPrompt("interlocutor.switch_requirements_some", { entries: entryRefs(args.requirements), read_tool: MEMORY_TOOLS.read })
+          await dispatchAction({ action: "validate_switch", session, agent: targetAgent, requirements: requestedRequirements })
+          await confirmWithUser("interlocutor_switch", targetAgent, { target_agent: targetAgent, objective, requirements: entryRefs(requestedRequirements), client }, c)
+          const requirements = requestedRequirements.length
+            ? renderPrompt("interlocutor.switch_requirements_some", { entries: entryRefs(requestedRequirements), read_tool: MEMORY_TOOLS.read })
             : renderPrompt("interlocutor.switch_requirements_none")
-          const text = renderPrompt("interlocutor.switch_opening", { objective: args.objective, requirements, client: args.client })
+          const text = renderPrompt("interlocutor.switch_opening", { objective, requirements, client })
           const child = await createChildSession({
-            title: `Takt switch: ${args.target_agent}`,
-            agent: args.target_agent,
+            title: renderUIText("vfs.switch.session_title", { agent: targetAgent }),
+            agent: targetAgent,
             metadata: { takt_switch: session },
           })
           let result: DispatchResponse
           try {
-            result = await governed(c, { action: "switch", session, child, agent: args.target_agent, requirements: args.requirements })
+            result = await governed(c, { action: "switch", session, child, agent: targetAgent, requirements: requestedRequirements })
           } catch (error) {
             // The switch never registered, so the child is stopped rather than
             // left dangling unprompted.
@@ -1543,7 +1678,7 @@ export default Plugin.define({
             await promptChild(child, text)
           } catch (error) {
             // The switch is recorded, so the failed child is aborted to clear the holder.
-            await dispatchAction({ action: "abort_switch", session, child, evidence: "the switched session could not be prompted", origin: "harness" })
+            await dispatchAction({ action: "abort_switch", session, child, evidence: renderPrompt("interlocutor.abort_evidence_prompt_failed"), origin: "harness" })
               .catch(abortError => console.error("Takt interlocutor abort_switch", abortError))
             await stopChild(child).catch(() => undefined)
             throw error
@@ -1563,16 +1698,20 @@ export default Plugin.define({
         // Not built on dispatch(): the caller here is the temporary holder,
         // never the root, so dispatch()'s root-only guard does not apply.
         async execute(value: unknown, c) {
-          const args = toolInput<{ result: string; additional_context: string; extra_artifacts: string[]; result_ids: number[] }>(value)
+          const args = toolInput(value)
           const session = await rootSession(c.sessionID)
+          const result = stringArg(args, "result")
+          const additionalContext = stringArg(args, "additional_context")
+          const extraArtifacts = stringArrayArg(args, "extra_artifacts")
+          const resultIDs = numberArrayArg(args, "result_ids")
           // A handoff that would be refused is returned to the holder before the user is asked.
-          await dispatchAction({ action: "validate_handoff", session, child: c.sessionID, result: args.result, extra_artifacts: args.extra_artifacts, result_ids: args.result_ids })
-          await confirmWithUser("interlocutor_handoff", c.agent, { result: args.result, additional_context: args.additional_context, extra_artifacts: (args.extra_artifacts ?? []).join(", "), result_ids: (args.result_ids ?? []).join(", ") }, c)
+          await dispatchAction({ action: "validate_handoff", session, child: c.sessionID, result, extra_artifacts: extraArtifacts, result_ids: resultIDs })
+          await confirmWithUser("interlocutor_handoff", c.agent, { result, additional_context: additionalContext, extra_artifacts: extraArtifacts.join(", "), result_ids: resultIDs.join(", ") }, c)
           // A refused handoff throws here, and its reason is all the holder
           // receives: it corrects and retries.
           const envelope = await governed(c, {
             action: "handoff", session, child: c.sessionID, agent: c.agent,
-            result: args.result, additional_context: args.additional_context, extra_artifacts: args.extra_artifacts, result_ids: args.result_ids,
+            result, additional_context: additionalContext, extra_artifacts: extraArtifacts, result_ids: resultIDs,
           })
           if (envelope === null || !isInterlocutorReturn(envelope)) throw new Error("dispatch_handoff: the core returned no envelope")
           await returnInterface(session, envelope)
@@ -1596,19 +1735,24 @@ export default Plugin.define({
           limit: { type: "integer", minimum: 1, maximum: INSPECT_PAGE_LIMIT, description: paramDesc("vfs_inspect", "limit", { max_limit: String(INSPECT_PAGE_LIMIT) }) },
         }, ["source"]),
         async execute(input: unknown) {
-          const args = toolInput<{ source: "journal" | "history"; session?: string; unit?: string; after?: number; limit?: number }>(input)
-          if (args.source !== "journal" && args.source !== "history") throw new Error("source must be journal or history")
+          const args = toolInput(input)
+          const source = stringArg(args, "source")
+          if (source !== "journal" && source !== "history") throw new Error(renderPrompt("refusal.vfs.inspect_invalid_source"))
+          const session = optionalStringArg(args, "session")
+          const unit = optionalStringArg(args, "unit")
+          const after = optionalNumberArg(args, "after")
+          const limit = optionalNumberArg(args, "limit")
           const flags = [
-            ...args.session ? ["--session", args.session] : [],
-            ...args.unit ? ["--unit", args.unit] : [],
-            ...args.after !== undefined ? ["--after", String(args.after)] : [],
-            ...args.limit !== undefined ? ["--limit", String(args.limit)] : [],
+            ...session ? ["--session", session] : [],
+            ...unit ? ["--unit", unit] : [],
+            ...after !== undefined ? ["--after", String(after)] : [],
+            ...limit !== undefined ? ["--limit", String(limit)] : [],
           ]
-          const proc = Bun.spawn([TAKT_AI, "vfs", args.source, "--workspace", workspace, ...flags], {
+          const proc = Bun.spawn([TAKT_AI, "vfs", source, "--workspace", workspace, ...flags], {
             detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: workspace,
           })
-          const [out, err, code] = await ipcOutput(proc, `vfs ${args.source}`)
-          if (code !== 0) throw new Error(`takt-ai vfs ${args.source} exited ${code}: ${err || out}`)
+          const [out, err, code] = await ipcOutput(proc, `vfs ${source}`)
+          if (code !== 0) throw new Error(`takt-ai vfs ${source} exited ${code}: ${err || out}`)
           return { content: out }
         },
       })
@@ -1619,13 +1763,22 @@ export default Plugin.define({
           scope: { type: "array", items: { type: "string" }, description: paramDesc("vfs_bind", "scope") },
         }, ["scope"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ scope: string[] }>(input)
+          const args = toolInput(input)
+          const scope = stringArrayArg(args, "scope")
           if (isResponseObject(input) && input.author_key !== undefined) throw new Error(renderPrompt("refusal.vfs.vfs_bind_verifier"))
           const who = { ...await callerBlock(c), work_unit_id: await delegatedUnit(c.sessionID) }
           const consumed = (await executionFor(c.sessionID, c.agent))?.inputs ?? []
-          const res = await taktUnlocked("bind", { ...who, scope: args.scope })
+          const res = await taktUnlocked("bind", { ...who, scope })
           const key = res.key ?? (() => { throw new Error("vfs bind response omitted key") })()
-          return { content: `Bound as ${c.agent} to scope ${JSON.stringify(args.scope)}; unit ${who.work_unit_id}, attempt ${res.attempt_id}; invariants ${entryRefs(consumed) || "none"} at version ${res.invariants_version}; author_key ${key}` }
+          return { content: renderPrompt("directive.vfs_bind_ok", {
+            agent: c.agent,
+            scope: JSON.stringify(scope),
+            unit: who.work_unit_id,
+            attempt: String(res.attempt_id),
+            invariants: entryRefs(consumed) || renderPrompt("directive.vfs_bind_invariants_none"),
+            version: String(res.invariants_version),
+            key,
+          }) }
         },
       })
       // authorKey passes a model-named author_key through only when it is a string.
@@ -1639,9 +1792,10 @@ export default Plugin.define({
           author_key: str(paramDesc("vfs_write", "author_key")),
         }, ["path", "content"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ path: string; content: string; author_key?: string }>(input)
-          const res = mutated(await takt("op", c, { call_id: randomUUID(), action: "create", path: args.path, content: args.content, ...authorKey(args.author_key) }))
-          return { content: `Staged ${args.path} at revision ${res.revision} (delta_hash ${res.delta_hash})` }
+          const args = toolInput(input)
+          const path = stringArg(args, "path")
+          const res = mutated(await takt("op", c, { call_id: randomUUID(), action: "create", path, content: stringArg(args, "content"), ...authorKey(args.author_key) }))
+          return { content: renderPrompt("directive.vfs_write_ok", { path, revision: String(res.revision), delta_hash: String(res.delta_hash) }) }
         },
       })
       editor.add({
@@ -1649,8 +1803,8 @@ export default Plugin.define({
         description: toolDesc("vfs_read"),
         input: obj({ path: str(paramDesc("vfs_read", "path")), author_key: str(paramDesc("vfs_read", "author_key")) }, ["path"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ path: string; author_key?: string }>(input)
-          const res = await takt("op", c, { call_id: randomUUID(), action: "read", path: args.path, ...authorKey(args.author_key) })
+          const args = toolInput(input)
+          const res = await takt("op", c, { call_id: randomUUID(), action: "read", path: stringArg(args, "path"), ...authorKey(args.author_key) })
           // The verdict covers the state of the last read. Files read under an
           // earlier state may be outdated, so the read that moved it names them.
           const outdated = res.outdated_paths ?? []
@@ -1670,9 +1824,10 @@ export default Plugin.define({
           author_key: str(paramDesc("vfs_delete", "author_key")),
         }, ["path"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ path: string; author_key?: string }>(input)
-          const res = mutated(await takt("op", c, { call_id: randomUUID(), action: "delete", path: args.path, ...authorKey(args.author_key) }))
-          return { content: `Staged deletion of ${args.path} at revision ${res.revision} (delta_hash ${res.delta_hash})` }
+          const args = toolInput(input)
+          const path = stringArg(args, "path")
+          const res = mutated(await takt("op", c, { call_id: randomUUID(), action: "delete", path, ...authorKey(args.author_key) }))
+          return { content: renderPrompt("directive.vfs_delete_ok", { path, revision: String(res.revision), delta_hash: String(res.delta_hash) }) }
         },
       })
       editor.add({
@@ -1682,12 +1837,12 @@ export default Plugin.define({
           author_key: str(paramDesc("vfs_discard", "author_key")),
         }, ["author_key"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ author_key: string }>(input)
+          const args = toolInput(input)
           // Discarding is the orchestrator's backtracking decision (PR-VFS-CSL-5).
           orchestratorOnly(c, "vfs_discard")
-          if (typeof args.author_key !== "string") throw new Error("author_key must be a string")
-          await takt("discard", c, { author_key: args.author_key })
-          return { content: "Discarded staged delta" }
+          const authorKeyValue = stringArg(args, "author_key")
+          await takt("discard", c, { author_key: authorKeyValue })
+          return { content: renderPrompt("directive.vfs_discard_ok") }
         },
       })
       editor.add({
@@ -1699,12 +1854,14 @@ export default Plugin.define({
           finding: str(paramDesc("vfs_verify", "finding")),
         }, ["author_key", "pass"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ author_key: string; pass: boolean; finding?: string }>(input)
-          if (typeof args.author_key !== "string") throw new Error("author_key must be a string")
+          const args = toolInput(input)
+          const authorKeyValue = stringArg(args, "author_key")
+          const pass = booleanArg(args, "pass")
+          const finding = optionalStringArg(args, "finding") ?? ""
           // The core judges through the caller's gate over this author, at the
           // state that gate last read.
-          await takt("verify", c, { call_id: randomUUID(), author_key: args.author_key, pass: args.pass, finding: args.finding ?? "" })
-          return { content: args.pass ? "Verdict: passed" : `Verdict: rejected — ${args.finding}` }
+          await takt("verify", c, { call_id: randomUUID(), author_key: authorKeyValue, pass, finding })
+          return { content: pass ? renderPrompt("directive.vfs_verify_passed") : renderPrompt("directive.vfs_verify_rejected", { finding }) }
         },
       })
       editor.add({
@@ -1715,33 +1872,34 @@ export default Plugin.define({
           checkpoint: str(paramDesc("vfs_consolidate", "checkpoint")),
         }, ["author_key"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ author_key: string; checkpoint?: string }>(input)
-          if (typeof args.author_key !== "string") throw new Error("author_key must be a string")
+          const args = toolInput(input)
+          const authorKeyValue = stringArg(args, "author_key")
+          const checkpoint = optionalStringArg(args, "checkpoint")
           // Consolidation is the orchestrator's act over work its own delegations
           // staged (PR-DAG-REP-5).
-          if (c.agent !== ORCHESTRATOR_ID) throw new Error("vfs_consolidate belongs to the orchestrator")
+          orchestratorOnly(c, "vfs_consolidate")
           // consolidate asks the core, passing the user's acceptance when given.
           const consolidate = (accepted: Request = {}) => takt("consolidate", c, {
-            author_key: args.author_key, checkpoint: args.checkpoint, ...accepted,
+            author_key: authorKeyValue, checkpoint, ...accepted,
           })
           try {
             try {
               await consolidate()
             } catch (error) {
-              if (!(error instanceof VFSRefusal) || !error.message.includes(FAILING_VERDICT)) throw error
+              if (!(error instanceof VFSRefusal) || error.response.error_code !== ERROR_CODES.failing_verdict) throw error
               const { revision, delta_hash: hash } = error.response
               if (typeof revision !== "number" || typeof hash !== "string") throw new Error(`${error.message}; the refusal omitted the staged state it refused`, { cause: error })
               // The core's refusal lists every failing finding; the user sees them.
-              await confirmWithUser("vfs_consolidate_failing", args.author_key, { author_key: args.author_key, findings: error.message }, c)
+              await confirmWithUser("vfs_consolidate_failing", authorKeyValue, { author_key: authorKeyValue, findings: error.message }, c)
               // The acceptance covers exactly the staged state the refusal named.
               await consolidate({ accept_failing: true, accepted_revision: revision, accepted_hash: hash })
             }
           } catch (error) {
-            if (error instanceof Error && /physical base changed|recovery required/.test(error.message))
+            if (error instanceof VFSRefusal && (error.response.error_code === ERROR_CODES.base_changed || error.response.error_code === ERROR_CODES.recovery_required))
               error.message += renderPrompt("refusal.vfs.consolidate_base_changed")
             throw error
           }
-          return { content: "Consolidated to workspace" }
+          return { content: renderPrompt("directive.vfs_consolidate_ok") }
         },
       })
       editor.add({
@@ -1752,14 +1910,16 @@ export default Plugin.define({
           blocker: { type: "boolean", description: paramDesc("deliver_result", "blocker") },
         }, ["result_ids"]),
         async execute(input: unknown, c) {
-          const args = toolInput<{ result_ids: number[]; blocker?: boolean }>(input)
+          const args = toolInput(input)
+          const resultIDs = numberArrayArg(args, "result_ids")
+          const blocker = optionalBooleanArg(args, "blocker") === true
           // Only the session a running delegation runs in delivers for it: an
           // earlier attempt's session of the same unit never credits this one.
           const call=c.id ? invocations.get(`${c.sessionID}:${c.id}`) : undefined
           const running = await adoptChild(c.sessionID, c.agent,call)
-          const count = Array.isArray(args.result_ids) ? args.result_ids.length : 0
+          const count = resultIDs.length
           if (!running) {
-            await governed(c, { action: "validate_results", session: c.sessionID, agent: c.agent, result_ids: args.result_ids })
+            await governed(c, { action: "validate_results", session: c.sessionID, agent: c.agent, result_ids: resultIDs })
             // A delegated session that runs no delegation has nobody to deliver
             // to; a top-level session (an interlocutor) hands off its results itself.
             if ((await ctx.session.get({ sessionID: c.sessionID })).parentID) {
@@ -1767,8 +1927,8 @@ export default Plugin.define({
             }
             return { content: renderPrompt("directive.deliver_result_lent_interface", { count: String(count) }) }
           }
-          await governed(c, { action: "deliver", child: c.sessionID, agent: c.agent, dispatch:call?.dispatch ?? running.dispatch,attempt:call?.attempt ?? running.attempt,result_ids: args.result_ids, blocker: args.blocker === true })
-          return { content: `Delivered ${count} result id(s)` }
+          await governed(c, { action: "deliver", child: c.sessionID, agent: c.agent, dispatch:call?.dispatch ?? running.dispatch,attempt:call?.attempt ?? running.attempt,result_ids: resultIDs, blocker })
+          return { content: renderPrompt("directive.deliver_result_ok", { count: String(count) }) }
         },
       })
       // Keep OpenCode's native readers as the execution path. The VFS reserves
@@ -1784,7 +1944,7 @@ export default Plugin.define({
             const args = toolInput(value)
             const pathValue = nativeReadPath(args)
             // Reconciliation finds a reservation only by the host's own call id.
-            if (typeof c.id !== "string" || !c.id) throw new Error(`${name} call has no host call id, so its read reservation could never be reconciled; issue the call again`)
+            if (typeof c.id !== "string" || !c.id) throw new Error(renderPrompt("refusal.vfs.native_read_no_call_id", { tool: name }))
             const callID = c.id
             await takt("native-inspection-start", c, {
               call_id: callID, tool: name, path: /codegraph/i.test(name) ? "" : pathValue,
@@ -1798,7 +1958,8 @@ export default Plugin.define({
               throw error
             }
             if (failure !== undefined) throw failure
-            return result!
+            if (result === undefined) throw new Error(`${name} returned no result`)
+            return result
           }
         })
       }

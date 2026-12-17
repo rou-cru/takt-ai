@@ -10,8 +10,8 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/modelpicker"
-	"github.com/rou-cru/takt-ai/takt/tui/ui"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -276,7 +276,7 @@ func TestAllAgentsAssignsEveryAgentAtOnce(t *testing.T) {
 			t.Fatalf("%s not assigned the shared model: %v", agent, p.SparseOverrides())
 		}
 	}
-	if !rowShows(body(p), ui.TextPickerAllAgents, "shared") {
+	if !rowShows(body(p), texts.PickerAllAgents, "shared") {
 		t.Fatalf("All agents row does not show the shared model:\n%s", body(p))
 	}
 	if len(p.Pending()) != len(displayNames(t)) {

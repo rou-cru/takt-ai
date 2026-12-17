@@ -23,10 +23,12 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"golang.org/x/sys/unix"
 	"golang.org/x/text/unicode/norm"
 )
@@ -37,6 +39,8 @@ var (
 	ErrInvalidPath = errors.New("vfs: non-canonical, aliased or unsupported path")
 	// ErrScopeDenied is returned when a mutation falls outside declared ownership.
 	ErrScopeDenied = errors.New("vfs: mutation outside declared ownership")
+	// ErrMissingClaim is returned when a delegated implementation launch has no valid pending claim.
+	ErrMissingClaim = errors.New("missing pending claim")
 	// ErrInvalidVerdict is returned for invalid or stale verification verdicts.
 	ErrInvalidVerdict = errors.New("vfs: invalid or stale verification verdict")
 	// ErrBaseChanged is returned when the physical base diverged from the recorded one.
@@ -72,14 +76,21 @@ func (f *FS) validatePath(rel string) error {
 	parts := strings.Split(rel, "/")
 	// Lexical, so it holds below directories that do not exist yet.
 	if slices.ContainsFunc(parts, func(part string) bool { return strings.EqualFold(part, model.OutboxDirName) }) {
-		return fmt.Errorf("%w: %q is in %s/ (outside VFS); inspect natively and promote approved outputs outside %s/", ErrInvalidPath, rel, model.OutboxDirName, model.OutboxDirName)
+		return fmt.Errorf("%w: %s", ErrInvalidPath, prompts.Default().MustRender("refusal.vfs.path_in_outbox", map[string]string{
+			"path":   strconv.Quote(rel),
+			"outbox": model.OutboxDirName,
+		}))
 	}
 	if slices.ContainsFunc(parts, reservedName) {
-		return fmt.Errorf("%w: %q is a protected workspace-relative path", ErrInvalidPath, rel)
+		return fmt.Errorf("%w: %s", ErrInvalidPath, prompts.Default().MustRender("refusal.vfs.path_protected", map[string]string{
+			"path": strconv.Quote(rel),
+		}))
 	}
 	// The secrets native tools deny stay out of VFS reads, staging and claims.
 	if sensitiveInspection(rel, false) {
-		return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
+		return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_sensitive", map[string]string{
+			"path": strconv.Quote(rel),
+		}))
 	}
 	return f.validatePathParts(parts, false)
 }
@@ -107,7 +118,9 @@ func (f *FS) publishOutboxFilesLocked(files []outboxFile) (err error) {
 			return fmt.Errorf("%w: %q is outside %s/", ErrInvalidPath, of.rel, model.OutboxDirName)
 		}
 		if sensitiveInspection(of.rel, false) || sensitiveInspection(of.rel, true) {
-			return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, of.rel)
+			return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_sensitive", map[string]string{
+				"path": strconv.Quote(of.rel),
+			}))
 		}
 		folded := strings.ToLower(of.rel)
 		if _, dup := seenFold[folded]; dup {

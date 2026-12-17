@@ -55,7 +55,10 @@ func applyEdit(root *hujson.Value, edit jsonEdit) error {
 	holder, indent := root, ""
 	parents, name := edit.keys[:len(edit.keys)-1], edit.keys[len(edit.keys)-1]
 	for _, key := range parents {
-		object, _ := holder.Value.(*hujson.Object)
+		object, isObject := holder.Value.(*hujson.Object)
+		if !isObject {
+			return fmt.Errorf("edit %s: no object holds %q", FieldPointer(edit.keys...), key)
+		}
 		at := memberIndex(object, key)
 		if at < 0 {
 			return fmt.Errorf("edit %s: no object holds %q", FieldPointer(edit.keys...), key)

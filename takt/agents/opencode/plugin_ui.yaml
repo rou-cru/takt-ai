@@ -1,0 +1,159 @@
+entries:
+  # plugin/takt-dag — OpenCode TUI DAG route, sidebar, commands, and abort dialog
+  - id: dag.title
+    owner: plugin/takt-dag
+    text: "Takt DAG"
+
+  - id: dag.title_with_detail
+    owner: plugin/takt-dag
+    vars: [detail]
+    text: "Takt DAG · {{detail}}"
+
+  - id: dag.sidebar_heading
+    owner: plugin/takt-dag
+    text: "DAG"
+
+  - id: dag.count.done
+    owner: plugin/takt-dag
+    text: "done"
+
+  - id: dag.count.in_flight
+    owner: plugin/takt-dag
+    text: "in flight"
+
+  - id: dag.count.planned
+    owner: plugin/takt-dag
+    text: "planned"
+
+  - id: dag.count.failed
+    owner: plugin/takt-dag
+    text: "failed"
+
+  - id: dag.count.backtracked
+    owner: plugin/takt-dag
+    text: "backtracked"
+
+  - id: dag.count.interrupted
+    owner: plugin/takt-dag
+    text: "interrupted"
+
+  - id: dag.legend.line1
+    owner: plugin/takt-dag
+    vars: [done, running, planned, admitted, uncertain]
+    text: "{{done}} done   {{running}} in flight   {{planned}} planned   {{admitted}} admitted   {{uncertain}} uncertain"
+
+  - id: dag.legend.line2
+    owner: plugin/takt-dag
+    vars: [unmonitored, failed, backtracked]
+    text: "{{unmonitored}} unmonitored   {{failed}} failed   {{backtracked}} backtracked"
+
+  - id: dag.legend.line3
+    owner: plugin/takt-dag
+    vars: [suspended, stopping, interrupted]
+    text: "{{suspended}} suspended   {{stopping}} stopping   {{interrupted}} interrupted"
+
+  - id: dag.sidebar.parallel
+    owner: plugin/takt-dag
+    vars: [glyphs, count]
+    text: "{{glyphs}} {{count}} parallel"
+
+  - id: dag.sidebar.more
+    owner: plugin/takt-dag
+    vars: [count]
+    text: "… {{count}} more"
+
+  - id: dag.status.unavailable
+    owner: plugin/takt-dag
+    text: "takt cannot provide a projection"
+
+  - id: dag.status.rejected
+    owner: plugin/takt-dag
+    vars: [reason]
+    text: "projection rejected: {{reason}}"
+
+  - id: dag.status.exited
+    owner: plugin/takt-dag
+    vars: [code]
+    text: "dag status exited {{code}}"
+
+  - id: dag.status.unknown_error
+    owner: plugin/takt-dag
+    text: "Unknown DAG status error"
+
+  - id: dag.state.waiting
+    owner: plugin/takt-dag
+    text: "waiting for confirmed projection"
+
+  - id: dag.state.none
+    owner: plugin/takt-dag
+    text: "no confirmed projection"
+
+  - id: dag.state.empty
+    owner: plugin/takt-dag
+    text: "empty DAG · no planned work"
+
+  - id: dag.command.legend
+    owner: plugin/takt-dag
+    text: "Show or hide the DAG legend"
+
+  - id: dag.command.close
+    owner: plugin/takt-dag
+    text: "Back to session"
+
+  - id: dag.command.open
+    owner: plugin/takt-dag
+    text: "Open Takt DAG"
+
+  - id: dag.command.abort
+    owner: plugin/takt-dag
+    text: "Abort the lent Takt session"
+
+  - id: dag.abort.open_session_warning
+    owner: plugin/takt-dag
+    text: "Open the lent session, or the session that lent it, to abort it."
+
+  - id: dag.abort.confirm_title
+    owner: plugin/takt-dag
+    text: "Abort the lent session"
+
+  - id: dag.abort.confirm_message
+    owner: plugin/takt-dag
+    text: "End the lent specialist's session now and return the interface without a handoff?"
+
+  - id: dag.abort.confirm_button
+    owner: plugin/takt-dag
+    text: "Abort"
+
+  - id: dag.abort.cancel_button
+    owner: plugin/takt-dag
+    text: "Keep it"
+
+  - id: dag.abort.exited
+    owner: plugin/takt-dag
+    vars: [code]
+    text: "abort exited {{code}}"
+
+  - id: dag.abort.both_failed
+    owner: plugin/takt-dag
+    vars: [stop_error, notify_error]
+    text: "stopping the lent session failed ({{stop_error}}) and notifying the convening agent failed ({{notify_error}})"
+
+  - id: dag.abort.success
+    owner: plugin/takt-dag
+    text: "Lent session aborted; the interface is back with the convening agent."
+
+  # plugin/takt-vfs — human-facing startup warning and child session title
+  - id: vfs.codegraph.home_dir_warning
+    owner: plugin/takt-vfs
+    vars: [home]
+    text: "Takt: CodeGraph was not initialized because OpenCode is open in the home directory ({{home}}). Open a specific project to enable CodeGraph tools."
+
+  - id: vfs.switch.session_title
+    owner: plugin/takt-vfs
+    vars: [agent]
+    text: "Takt switch: {{agent}}"
+
+  # plugin/takt-memory — human-facing confirmation dialog question
+  - id: memory.confirm.user_order_question
+    owner: plugin/takt-memory
+    text: "Did you order recording this?"

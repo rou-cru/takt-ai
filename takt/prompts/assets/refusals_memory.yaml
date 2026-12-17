@@ -136,3 +136,317 @@ entries:
       - skills/takt-memory-qa/references/traceability-matrix.md
     vars: [start, expected]
     text: "The related entry belongs to the column `{{start}}`, which is not yours; relate to the head of your own column `{{expected}}` with supersedes, or use disputes to state a contradiction."
+
+  - id: refusal.memory.http_error
+    surface: refusal_guidance
+    owner: plugin/takt-memory
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [tool, status]
+    text: "The Takt memory service answered {{tool}} with HTTP {{status}} and no result."
+
+  - id: refusal.memory.service_refused
+    surface: refusal_guidance
+    owner: plugin/takt-memory
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [tool]
+    text: "The Takt memory service refused {{tool}}."
+
+  - id: refusal.memory.unexpected_describe
+    surface: refusal_guidance
+    owner: plugin/takt-memory
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "The Takt memory service answered describe with an unexpected result."
+
+  - id: refusal.memory.not_ready
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+      - shared/BASELINE.md
+    vars: [state, reason]
+    text: "the Takt memory service is not ready ({{state}}): {{reason}}; record nothing more and report this failure"
+
+  - id: refusal.memory.no_host_session
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "this call carried no host session; /crew is reachable only through the Takt crew integration"
+
+  - id: refusal.memory.no_session_key
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "this call carried no session key; connect through `takt-ai memory mcp`, which supplies it"
+
+  - id: refusal.memory.title_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "title is required; give the entry a short descriptive title"
+
+  - id: refusal.memory.evidence_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [nature]
+    text: "a {{nature}} requires evidence; state what it rests on"
+
+  - id: refusal.memory.content_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "content is required; send the complete body, also when revising with corrects or supersedes"
+
+  - id: refusal.memory.record_workspace_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [flag]
+    text: "the workspace tier needs a workspace; start the adapter with {{flag}} <dir>, or use scope global"
+
+  - id: refusal.memory.no_binding
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "this session has no Takt memory binding; crew agents reach it only through the Takt crew integration"
+
+  - id: refusal.memory.relates_target_missing
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id]
+    text: "entry #{{id}} does not exist; relates_to must name an existing entry"
+
+  - id: refusal.memory.relates_target_tier
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, tier, scope]
+    text: "entry #{{id}} is in the {{tier}} tier; relates_to must name an entry of the same tier ({{scope}})"
+
+  - id: refusal.memory.relates_target_workspace
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id]
+    text: "entry #{{id}} belongs to another workspace; relates_to must name an entry of this workspace"
+
+  - id: refusal.memory.relates_not_head
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, head]
+    text: "entry #{{id}} was already revised; its head is #{{head}}, so use relates_to #{{head}}"
+
+  - id: refusal.memory.grant_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [tool]
+    text: "a global-tier or user-order record needs the user's confirmation of exactly these arguments; call {{tool}} again with the same arguments, which asks the user"
+
+  - id: refusal.memory.search_query_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "query is required; give the terms or the concept to find"
+
+  - id: refusal.memory.search_no_terms
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "query has no searchable terms; use words or numbers, or mode semantic"
+
+  - id: refusal.memory.search_invalid_limit
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [limit, default_limit]
+    text: "limit {{limit}} is not valid; use a positive number, or omit it for {{default_limit}}"
+
+  - id: refusal.memory.search_all_workspaces_scope
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "all_workspaces applies only to scope workspace; use scope workspace, or drop all_workspaces"
+
+  - id: refusal.memory.search_semantic_unavailable
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "semantic search is unavailable because the semantic model is not loaded; use mode lexical"
+
+  - id: refusal.memory.search_workspace_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [flag]
+    text: "the workspace tier needs a workspace; start the adapter with {{flag}} <dir>, use scope global, or set all_workspaces"
+
+  - id: refusal.memory.read_not_found
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id]
+    text: "entry #{{id}} does not exist; report it as not found"
+
+  - id: refusal.memory.read_section_not_found
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, section, outline]
+    text: "entry #{{id}} has no section {{section}}; choose a heading from its outline: {{outline}}"
+
+  - id: refusal.memory.close_fields_required
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    text: "objective and state are both required; state what the session set out to do and where it stands"
+
+  - id: refusal.memory.close_nothing_new
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    text: "nothing new to close: this session has recorded no entry since its last close, so no close is needed"
+
+  - id: refusal.memory.continue_already_fixed
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    text: "this session already has an entry, so its continuity is fixed; continue without the link"
+
+  - id: refusal.memory.continue_crew_from_external
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [target, tool]
+    text: "session {{target}} is a crew session and cannot be continued from this connection; name a closed external session, which the {{tool}} tool lists"
+
+  - id: refusal.memory.continue_target_missing
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [target, tool]
+    text: "session {{target}} does not exist; take the ID from the {{tool}} tool"
+
+  - id: refusal.memory.continue_target_not_closed
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [target, tool]
+    text: "session {{target}} is not closed; continuity names a closed session, so choose one the {{tool}} tool lists as closed, or resume an open session without a continuity link"
+
+  - id: refusal.memory.entry_missing
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    vars: [id]
+    text: "#{{id}} does not exist"
+
+  - id: refusal.memory.entry_wrong_session
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    vars: [id]
+    text: "#{{id}} was written by another session"
+
+  - id: refusal.memory.entry_superseded
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    vars: [id, current_id]
+    text: "#{{id}} is superseded; its current version is #{{current_id}}"
+
+  - id: refusal.memory.entry_superseded_during_resolution
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    vars: [id]
+    text: "refused Takt memory entry #{{id}}: superseded during resolution; retry"
+
+  - id: refusal.memory.entries_refused
+    surface: refusal_guidance
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    vars: [problems]
+    text: "refused Takt memory entries: {{problems}}"

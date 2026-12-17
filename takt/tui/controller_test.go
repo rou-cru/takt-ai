@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
@@ -66,7 +67,7 @@ func step(t *testing.T, m tui.Model, msg tea.Msg) (tui.Model, tea.Cmd) {
 func screenText(m tui.Model) string { return ansi.Strip(m.View().Content) }
 
 // guardOpen reports whether the pending-change overlay is on screen.
-func guardOpen(m tui.Model) bool { return strings.Contains(screenText(m), ui.TextGuardDiscardBody) }
+func guardOpen(m tui.Model) bool { return strings.Contains(screenText(m), texts.GuardDiscardBody) }
 
 func isKey(msg tea.Msg) bool { _, ok := msg.(tea.KeyPressMsg); return ok }
 

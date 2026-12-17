@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // OperationType classifies a journal entry; the set is closed, so a reader
@@ -212,9 +213,16 @@ type CollisionError struct {
 // calls that free the path, so the caller can correct the claim instead of
 // guessing.
 func (e *CollisionError) Error() string {
-	return fmt.Sprintf("%v: requested path %q for target %q (instance %q, session %q, unit %q) is owned by agent %q (session %q, unit %q); consult claim_list; continue the existing work with claim_assign and its author_key, wait for delivery, or narrow the scope",
-		ErrCollision, e.RequestedPath, e.TargetAgent, e.TargetInstance, e.TargetSession, e.TargetUnit,
-		e.OwnerAgent, e.OwnerSession, e.OwnerUnit)
+	return fmt.Sprintf("%v: %s", ErrCollision, prompts.Default().MustRender("refusal.vfs.collision", map[string]string{
+		"path":            strconv.Quote(e.RequestedPath),
+		"target_agent":    strconv.Quote(string(e.TargetAgent)),
+		"target_instance": strconv.Quote(e.TargetInstance),
+		"target_session":  strconv.Quote(e.TargetSession),
+		"target_unit":     strconv.Quote(e.TargetUnit),
+		"owner_agent":     strconv.Quote(string(e.OwnerAgent)),
+		"owner_session":   strconv.Quote(e.OwnerSession),
+		"owner_unit":      strconv.Quote(e.OwnerUnit),
+	}))
 }
 
 // Unwrap preserves errors.Is(err, ErrCollision) for typed refusals.
@@ -530,7 +538,7 @@ func (f *FS) maintenanceGateLocked(agent AgentID) error {
 	current := f.currentVerdictsLocked(agent)
 	if len(current) == 0 {
 		if len(f.staged[agent].verdicts) > 0 {
-			return fmt.Errorf("%w: no verdict describes the staged work and its invariant set as they are now; re-verify the work as it is now", ErrInvalidVerdict)
+			return fmt.Errorf("%w: %s", ErrInvalidVerdict, prompts.Default().MustRender("refusal.vfs.stale_verdict", nil))
 		}
 		return ErrVerificationRequired
 	}
@@ -555,7 +563,10 @@ func (f *FS) verdictRequiredLocked(agent AgentID) bool {
 // execute mutating git commands; only model.RoleOrchestrator is (PR-CRW-5).
 func GuardGitMutation(role model.RoleClass) error {
 	if role != model.RoleOrchestrator {
-		return fmt.Errorf("%w: role %q cannot issue mutating git commands; %s", ErrGitMutationDenied, role, readOnlyGitHint())
+		return fmt.Errorf("%w: %s", ErrGitMutationDenied, prompts.Default().MustRender("refusal.vfs.git_mutation_denied", map[string]string{
+			"role":        strconv.Quote(string(role)),
+			"subcommands": strings.Join(model.ReadOnlyGitSubcommands(), ", "),
+		}))
 	}
 	return nil
 }
@@ -567,18 +578,6 @@ type GitPermissionRule = model.GitPermissionRule
 // callers read the same rules the native permission set uses.
 func GitPermissionRules(role model.RoleClass) []GitPermissionRule {
 	return model.GitPermissionRules(role)
-}
-
-// readOnlyGitHint names the git a denied caller may still run and where any
-// other git goes, so the refusal states a replacement instead of only a
-// prohibition.
-func readOnlyGitHint() string {
-	return "read-only git subcommands: " + strings.Join(model.ReadOnlyGitSubcommands(), ", ") + "; return any other git to the orchestrator in your result"
-}
-
-// ReadOnlyGitSubcommands returns the read-only git subcommands.
-func ReadOnlyGitSubcommands() []string {
-	return model.ReadOnlyGitSubcommands()
 }
 
 // ─── internal helpers ─────────────────────────────────────────────────────────
@@ -634,7 +633,9 @@ func (f *FS) appendJournalLocked(entry JournalEntry) {
 func (f *FS) checkOwnership(agent AgentID, rel string) error {
 	existing, owned := f.owners[rel]
 	if !owned {
-		return fmt.Errorf("%w: %q is outside this binding's scope; return that path to the orchestrator, which adds it with claim_assign and your author_key and delegates the unit again", ErrScopeDenied, rel)
+		return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_outside_scope", map[string]string{
+			"path": strconv.Quote(rel),
+		}))
 	}
 	if existing == agent {
 		return nil

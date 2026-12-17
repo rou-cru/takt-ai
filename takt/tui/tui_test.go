@@ -9,10 +9,10 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui"
 	"github.com/rou-cru/takt-ai/takt/tui/drift"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
-	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
 func TestFreshMenuHidesUnavailableOperations(t *testing.T) {
@@ -123,7 +123,7 @@ const upgradeRow = 3
 func TestUpgradeIsATaskOnlyWhenThisBuildIsNewer(t *testing.T) {
 	newer := tui.New(recordedAt(t, "0.0.25", "0.0.27"))
 	newer, _ = update(newer, tea.WindowSizeMsg{Width: 200, Height: 50})
-	if !strings.Contains(ansi.Strip(newer.View().Content), ui.TextMenuUpgrade) {
+	if !strings.Contains(ansi.Strip(newer.View().Content), texts.MenuUpgrade) {
 		t.Error("menu hides Upgrade although this build is newer")
 	}
 	if got := openFromMenu(tui.New(recordedAt(t, "0.0.25", "0.0.27")), upgradeRow).CurrentRoute(); got != tui.RouteUpgrade {

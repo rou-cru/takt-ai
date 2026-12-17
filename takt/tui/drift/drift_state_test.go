@@ -19,6 +19,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/drift"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
@@ -306,23 +307,23 @@ func restoreRequest(t *testing.T) (drift.Model, runtime.ActionRequest) {
 // when it finds no drift.
 func TestReportStatesBeforeAndAfterScan(t *testing.T) {
 	clean := cleanRoot(t)
-	requireContains(t, text(drift.New(clean.root)), ui.TextDriftChecking)
+	requireContains(t, text(drift.New(clean.root)), texts.DriftChecking)
 
 	withFile(t, clean.root, setup.OwnershipManifestFilename, []byte("{"), func() {
-		requireContains(t, text(scanNow(t, clean.root)), ui.TextDriftCannotCheck)
+		requireContains(t, text(scanNow(t, clean.root)), texts.DriftCannotCheck)
 	})
-	requireContains(t, text(scanned(t, clean.root, setup.BuildVersion)), ui.TextDriftClean, ui.TextDriftNoVerify)
+	requireContains(t, text(scanned(t, clean.root, setup.BuildVersion)), texts.DriftClean, texts.DriftNoVerify)
 
 	f := driftedRoot(t)
 	found := text(scanned(t, f.root, setup.BuildVersion))
-	requireContains(t, found, fmt.Sprintf(ui.TextDriftManagedFmt, 3)+ui.TextDriftDifferOutro, f.missing, f.edited, f.preexisting, ui.TextActionSelectFiles)
+	requireContains(t, found, fmt.Sprintf(texts.DriftManagedFmt, 3)+texts.DriftDifferOutro, f.missing, f.edited, f.preexisting, texts.ActionSelectFiles)
 }
 
 // TestCleanReportOffersOnlyTheMenu checks that a scan without drift offers neither correction nor
 // upgrade.
 func TestCleanReportOffersOnlyTheMenu(t *testing.T) {
 	m := scanned(t, cleanRoot(t).root, setup.BuildVersion)
-	requireAbsent(t, text(m), ui.TextActionSelectFiles, ui.TextActionUpgrade)
+	requireAbsent(t, text(m), texts.ActionSelectFiles, texts.ActionUpgrade)
 	requireMsg[ui.BackMsg](t, m)
 }
 
@@ -332,8 +333,8 @@ func TestVersionDriftAloneRecommendsUpgrade(t *testing.T) {
 	withBuild(t, newerVersion)
 	m := scanned(t, cleanRoot(t).root, olderVersion)
 	view := text(m)
-	requireContains(t, view, fmt.Sprintf(ui.TextDriftVersionFmt, olderVersion, newerVersion), ui.TextDriftFilesMatch, ui.TextDriftUpgradeNext, ui.TextActionUpgrade)
-	requireAbsent(t, view, ui.TextDriftClean, ui.TextActionSelectFiles)
+	requireContains(t, view, fmt.Sprintf(texts.DriftVersionFmt, olderVersion, newerVersion), texts.DriftFilesMatch, texts.DriftUpgradeNext, texts.ActionUpgrade)
+	requireAbsent(t, view, texts.DriftClean, texts.ActionSelectFiles)
 	// Upgrade is the focused, recommended action.
 	requireMsg[drift.OpenUpgradeMsg](t, m)
 }
@@ -345,8 +346,8 @@ func TestVersionDriftWithEditsReportsBoth(t *testing.T) {
 	f := driftedRoot(t)
 	m := scanned(t, f.root, olderVersion)
 	view := text(m)
-	requireContains(t, view, fmt.Sprintf(ui.TextDriftVersionFmt, olderVersion, newerVersion), f.missing, f.edited, f.preexisting, ui.TextDriftUpgradeAsks)
-	requireAbsent(t, view, ui.TextActionSelectFiles)
+	requireContains(t, view, fmt.Sprintf(texts.DriftVersionFmt, olderVersion, newerVersion), f.missing, f.edited, f.preexisting, texts.DriftUpgradeAsks)
+	requireAbsent(t, view, texts.ActionSelectFiles)
 	requireMsg[drift.OpenUpgradeMsg](t, m)
 }
 
@@ -355,7 +356,7 @@ func TestVersionDriftWithEditsReportsBoth(t *testing.T) {
 func TestUnrecordedVersionIsVersionDrift(t *testing.T) {
 	withBuild(t, newerVersion)
 	view := text(scanned(t, cleanRoot(t).root, ""))
-	requireContains(t, view, fmt.Sprintf(ui.TextDriftVersionFmt, ui.TextVersionUnrecorded, newerVersion), ui.TextActionUpgrade)
+	requireContains(t, view, fmt.Sprintf(texts.DriftVersionFmt, texts.VersionUnrecorded, newerVersion), texts.ActionUpgrade)
 }
 
 // TestNewerInstallationCannotBeUpgradedOrCorrected checks that a newer installation is neither
@@ -364,8 +365,8 @@ func TestNewerInstallationCannotBeUpgradedOrCorrected(t *testing.T) {
 	withBuild(t, olderVersion)
 	m := scanned(t, driftedRoot(t).root, newerVersion)
 	view := text(m)
-	requireContains(t, view, fmt.Sprintf(ui.TextDriftVersionFmt, newerVersion, olderVersion), ui.TextDriftNoUpgrade)
-	requireAbsent(t, view, ui.TextActionUpgrade, ui.TextActionSelectFiles)
+	requireContains(t, view, fmt.Sprintf(texts.DriftVersionFmt, newerVersion, olderVersion), texts.DriftNoUpgrade)
+	requireAbsent(t, view, texts.ActionUpgrade, texts.ActionSelectFiles)
 	requireMsg[ui.BackMsg](t, m)
 }
 
@@ -375,7 +376,7 @@ func TestSelectionRequiresAtLeastOneFile(t *testing.T) {
 	if m.State() != drift.StateSelect {
 		t.Fatalf("state = %v, want select", m.State())
 	}
-	requireContains(t, text(m), ui.TextDriftSelectIntro, ui.TextDriftSelectStar)
+	requireContains(t, text(m), texts.DriftSelectIntro, texts.DriftSelectStar)
 
 	m, _ = send(t, m, keyEnter)
 	if m.State() != drift.StateSelect {
@@ -429,11 +430,11 @@ func TestPageKeysScrollTheBody(t *testing.T) {
 func TestReviewNamesReferenceAndConsequencePerReason(t *testing.T) {
 	m, f := reviewScreen(t)
 	requireContains(t, text(m),
-		fmt.Sprintf(ui.TextDriftRefFmt, setup.BuildVersion),
-		ui.TextDriftRestoreHead, ui.TextDriftPreserveHead, ui.TextDriftPreserveAll,
-		ui.TextDriftRecreated, ui.TextDriftReplacedEdit, ui.TextDriftReplacedFile,
+		fmt.Sprintf(texts.DriftRefFmt, setup.BuildVersion),
+		texts.DriftRestoreHead, texts.DriftPreserveHead, texts.DriftPreserveAll,
+		texts.DriftRecreated, texts.DriftReplacedEdit, texts.DriftReplacedFile,
 		f.missing, f.edited, f.preexisting,
-		ui.TextActionRestoreSelected, ui.TextActionReselect)
+		texts.ActionRestoreSelected, texts.ActionReselect)
 
 	back, _ := send(t, m, keyEsc)
 	if back.State() != drift.StateSelect || !back.Dirty() {
@@ -457,7 +458,7 @@ func TestRestoreStartsCorrectionForSelectedPaths(t *testing.T) {
 	if !m.Run().Busy() {
 		t.Fatal("the correction is not running")
 	}
-	requireContains(t, text(m), ui.TextDriftBusy)
+	requireContains(t, text(m), texts.DriftBusy)
 
 	m, _ = send(t, m, keyEnter)
 	if !m.Run().Busy() {
@@ -503,38 +504,38 @@ func TestResultBodies(t *testing.T) {
 		{
 			name:       "restored files with a backup note",
 			correction: runtime.ActionResult{Changed: []string{edited}, CancelRequested: true},
-			want:       []string{ui.TextDriftRestoredOk, ui.TextDriftRestoredHead, edited, ui.TextDriftTakeEffect, ui.TextDriftBackupIntro + setup.BackupDir, ui.TextLateCancel},
+			want:       []string{texts.DriftRestoredOk, texts.DriftRestoredHead, edited, texts.DriftTakeEffect, texts.DriftBackupIntro + setup.BackupDir, texts.LateCancel},
 		},
 		{
 			name:       "nothing needed restoring",
 			correction: runtime.ActionResult{},
-			want:       []string{ui.TextDriftAlreadyMatch, ui.TextDriftNoFuncVerify},
+			want:       []string{texts.DriftAlreadyMatch, texts.DriftNoFuncVerify},
 		},
 		{
 			name:       "only unplanned files",
 			correction: runtime.ActionResult{Unresolved: []string{"agents/gone.md"}},
-			want:       []string{ui.TextDriftNoPlanned, ui.TextDriftUnplanned, "agents/gone.md", ui.TextDriftLeftAsIs},
+			want:       []string{texts.DriftNoPlanned, texts.DriftUnplanned, "agents/gone.md", texts.DriftLeftAsIs},
 		},
 		{
 			name:       "restored and unplanned files",
 			correction: runtime.ActionResult{Changed: []string{"agents/missing.md"}, Unresolved: []string{"agents/gone.md"}},
-			want:       []string{"agents/missing.md", "agents/gone.md", ui.TextDriftLeftAsIs},
+			want:       []string{"agents/missing.md", "agents/gone.md", texts.DriftLeftAsIs},
 		},
 		{
 			name:       "cancelled after some restores",
 			correction: runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledPartial, Changed: []string{"agents/missing.md"}, NotApplied: []string{"agents/edited.md"}},
-			want:       []string{"agents/missing.md", ui.TextDriftCheckAgain, ui.TextActionKeepCurrent},
+			want:       []string{"agents/missing.md", texts.DriftCheckAgain, texts.ActionKeepCurrent},
 		},
 		{
 			name:       "failure after some restores",
 			correction: runtime.ActionResult{Changed: []string{"agents/missing.md"}},
 			err:        errors.New("memory gone"),
-			want:       []string{"memory gone", ui.TextDriftRestoredHead, "agents/missing.md", ui.TextDriftSeeCurrent},
+			want:       []string{"memory gone", texts.DriftRestoredHead, "agents/missing.md", texts.DriftSeeCurrent},
 		},
 		{
 			name: "failure before any restore",
 			err:  errors.New("locked"),
-			want: []string{ui.TextDriftFailedIntro + "locked", ui.TextDriftSeeCurrent},
+			want: []string{texts.DriftFailedIntro + "locked", texts.DriftSeeCurrent},
 		},
 	}
 	for _, tt := range tests {
@@ -543,7 +544,7 @@ func TestResultBodies(t *testing.T) {
 			if m.State() != drift.StateResult || m.Run().Busy() {
 				t.Fatalf("state = %v busy = %v, want the idle result step", m.State(), m.Run().Busy())
 			}
-			if m.Title() != ui.TextDriftResultTitle || m.Dirty() {
+			if m.Title() != texts.DriftResultTitle || m.Dirty() {
 				t.Errorf("title = %q dirty = %v, want the result title and a clean flow", m.Title(), m.Dirty())
 			}
 			requireContains(t, text(m), tt.want...)
@@ -560,7 +561,7 @@ func TestResultActionsRescanAndLeave(t *testing.T) {
 		if m.State() != drift.StateReport || m.Dirty() || cmd == nil {
 			t.Fatalf("state = %v dirty = %v cmd = %v, want a fresh pending scan", m.State(), m.Dirty(), cmd != nil)
 		}
-		requireContains(t, text(m), ui.TextDriftChecking)
+		requireContains(t, text(m), texts.DriftChecking)
 	})
 	t.Run("menu leaves the flow", func(t *testing.T) {
 		m, _ := send(t, result(t, restored, nil), keyRight)
@@ -581,11 +582,11 @@ func TestTitlesFollowTheStep(t *testing.T) {
 		m    drift.Model
 		want string
 	}{
-		{drift.New(t.TempDir()), ui.TextDriftEmptyTitle},
-		{report, ui.TextDriftReportTitle},
-		{selecting, ui.TextDriftSelectTitle},
-		{review, ui.TextDriftReviewTitle},
-		{result(t, runtime.ActionResult{}, nil), ui.TextDriftResultTitle},
+		{drift.New(t.TempDir()), texts.DriftEmptyTitle},
+		{report, texts.DriftReportTitle},
+		{selecting, texts.DriftSelectTitle},
+		{review, texts.DriftReviewTitle},
+		{result(t, runtime.ActionResult{}, nil), texts.DriftResultTitle},
 	}
 	for _, step := range steps {
 		if got := step.m.Title(); got != step.want {

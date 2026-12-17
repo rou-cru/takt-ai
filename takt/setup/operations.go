@@ -31,6 +31,7 @@ import (
 
 	artifactutil "github.com/rou-cru/takt-ai/takt/internal/artifacts"
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // loadOrCreateManifest loads the ownership manifest for rootDir, or returns an empty manifest when none exists.
@@ -213,10 +214,10 @@ func RejectKeptIncompatible(rootDir string, plans []TargetPlan, syncing bool, pr
 	for _, conflict := range conflicts {
 		kept := slices.Contains(preserve, conflict.Path) || (syncing && conflict.Reason == "user-edited")
 		if kept && conflict.Impact == ImpactIncompatible {
-			return fmt.Errorf("keeping %s cannot work with this update: %s %s", conflict.Path, conflict.Consequence, conflict.Alternative)
+			return fmt.Errorf(texts.RejectKeptIncompatibleFmt, conflict.Path, conflict.Consequence, conflict.Alternative)
 		}
 		if !kept && conflict.ReplaceErr != "" {
-			return fmt.Errorf("cannot replace %s: %s", conflict.Path, conflict.ReplaceErr)
+			return fmt.Errorf(texts.RejectCannotReplaceFmt, conflict.Path, conflict.ReplaceErr)
 		}
 	}
 	return nil
@@ -239,7 +240,7 @@ func detectArtifactConflict(rootDir string, artifact Artifact, manifest *Ownersh
 	}
 	classifyConflict(&conflict, artifact, entry, managed, current, true)
 	if conflict.Line > 0 {
-		conflict.Consequence += fmt.Sprintf(" Its JSON does not parse at line %d, column %d.", conflict.Line, conflict.Column)
+		conflict.Consequence += fmt.Sprintf(texts.ConflictInvalidJSONLocationFmt, conflict.Line, conflict.Column)
 	}
 	conflict.Accepted = conflictAccepted(conflict, accepted)
 	return conflict, true, nil
@@ -926,7 +927,7 @@ func placeStaged(rel string, content []byte, mode os.FileMode, staged *uninstall
 }
 
 func changedDuringUninstall(rel string) error {
-	return fmt.Errorf("%q changed while it was being uninstalled; the uninstall was stopped and rolled back, run it again", rel)
+	return fmt.Errorf(texts.ChangedDuringUninstallFmt, rel)
 }
 
 func applyUninstallItem(root string, item uninstallPlanEntry, manifest *OwnershipManifest, result *UninstallResult, staged *uninstallStaging) (bool, error) {

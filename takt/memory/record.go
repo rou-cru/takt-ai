@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // Natures of an entry. A nature is fixed for the entry's life, so a later
@@ -65,20 +68,20 @@ type Identity struct {
 
 // RelatesTo names the entry a record relates to and how.
 type RelatesTo struct {
-	ID       int64  `json:"id" jsonschema:"ID of an existing entry in the same tier, taken from Takt memory results and never guessed; any other ID is refused. corrects and supersedes must name the head of that entry's chain; otherwise the call is refused, naming the head to relate to instead."`
-	Relation string `json:"relation" jsonschema:"corrects: the entry was wrong. supersedes: the entry was valid and no longer governs. Both make this entry its complete new version; to revise an entry you did not write, use them only with user approval, or with verified evidence when that entry is not a decision; otherwise use disputes. supplements: a distinct artifact that adds to the entry without changing it, never a revision of the same artifact. exception-to: the entry still governs except in a stated scope. disputes: an unresolved disagreement, which neither a later entry nor a different author settles."`
+	ID       int64  `json:"id"`
+	Relation string `json:"relation"`
 }
 
 // RecordArgs are the arguments of a record. Content is the complete body, also for a revision.
 // Grants carry these same arguments.
 type RecordArgs struct {
-	Nature    string     `json:"nature" jsonschema:"What the entry is, fixed for its life: proposal (an option raised and not adopted, with its tradeoff), decision (a choice the user approved, with the approval as evidence), observation (a result verified against evidence), or hypothesis (an interpretation not yet verified). Recording or citing never upgrades a nature: a confirmed hypothesis becomes a new observation that supersedes it."`
-	Scope     string     `json:"scope" jsonschema:"Tier of the entry. workspace: the active repository's architectural invariants, technical constraints, domain models, and verified facts. global: durable user preferences, communication habits, and environment quirks that hold across projects, never workspace content such as code, repository paths, proprietary business logic, or copies of workspace entries. When unsure, use workspace. A connection without a workspace refuses every workspace-scope call, naming how to provide one; global scope still works."`
-	Title     string     `json:"title" jsonschema:"Short, searchable name of what happened or is true."`
-	Content   string     `json:"content,omitempty" jsonschema:"The entry body: what happened or is true, why, and the files or artifacts involved. Keep routine entries concise; record an artifact or a user-ordered Takt memory entry whole, at any length."`
-	Evidence  string     `json:"evidence,omitempty" jsonschema:"What supports the entry, distinct from its writer: a file, command, test output, entry #<id>, or the user's approval. Required for observation and decision; add it, or choose the nature the support actually allows."`
-	RelatesTo *RelatesTo `json:"relates_to,omitempty" jsonschema:"The existing entry this entry relates to, and how."`
-	UserOrder bool       `json:"user_order,omitempty" jsonschema:"Set only when the user directly ordered recording this entry; the user is asked to confirm it. An assigned artifact never sets it. Such an entry may record a plan, next step, or prediction, attributed to that order."`
+	Nature    string     `json:"nature"`
+	Scope     string     `json:"scope"`
+	Title     string     `json:"title"`
+	Content   string     `json:"content,omitempty"`
+	Evidence  string     `json:"evidence,omitempty"`
+	RelatesTo *RelatesTo `json:"relates_to,omitempty"`
+	UserOrder bool       `json:"user_order,omitempty"`
 }
 
 // RecordResult is the outcome of a record; its ID is what a later entry or a
@@ -96,6 +99,10 @@ func (e *RefusalError) Error() string { return e.Message }
 
 func refuse(format string, args ...any) error {
 	return &RefusalError{Message: fmt.Sprintf(format, args...)}
+}
+
+func refusePrompt(id string, vars map[string]string) error {
+	return &RefusalError{Message: prompts.Default().MustRender(id, vars)}
 }
 
 // sessionKey namespaces a session by principal, so a crew session cannot be addressed as external.
@@ -123,13 +130,13 @@ func revises(r *RelatesTo) bool {
 // malformed call is refused before it takes the write lock.
 func validateArgs(a RecordArgs) error {
 	if strings.TrimSpace(a.Title) == "" {
-		return refuse("title is required; give the entry a short descriptive title")
+		return refusePrompt("refusal.memory.title_required", nil)
 	}
 	if (a.Nature == NatureObservation || a.Nature == NatureDecision) && strings.TrimSpace(a.Evidence) == "" {
-		return refuse("a %s requires evidence; state what it rests on", a.Nature)
+		return refusePrompt("refusal.memory.evidence_required", map[string]string{"nature": a.Nature})
 	}
 	if a.Content == "" {
-		return refuse("content is required; send the complete body, also when revising with corrects or supersedes")
+		return refusePrompt("refusal.memory.content_required", nil)
 	}
 	return nil
 }
@@ -148,7 +155,7 @@ func (s *Store) Record(ctx context.Context, id Identity, a RecordArgs) (RecordRe
 		}
 		// A crew binding always has a workspace (Bind refuses an empty one); only external can lack it.
 		if a.Scope == ScopeWorkspace && w.workspace == "" {
-			return refuse("the workspace tier needs a workspace; start the adapter with %s <dir>, or use scope global", workspaceFlag)
+			return refusePrompt("refusal.memory.record_workspace_required", map[string]string{"flag": workspaceFlag})
 		}
 		var target *entryRef
 		if a.RelatesTo != nil {
@@ -193,7 +200,7 @@ func resolveWriter(ctx context.Context, tx *sql.Tx, id Identity) (writer, error)
 		return writer{}, err
 	}
 	if !found {
-		return writer{}, refuse("this session has no Takt memory binding; crew agents reach it only through the Takt crew integration")
+		return writer{}, refusePrompt("refusal.memory.no_binding", nil)
 	}
 	return writer{session: sessionKey(PrincipalCrew, b.root), host: id.HostSession, root: b.root, agent: b.agent, workspace: b.workspace}, nil
 }
@@ -212,16 +219,20 @@ func loadTarget(ctx context.Context, tx *sql.Tx, w writer, a RecordArgs) (*entry
 		FROM entries e LEFT JOIN current c ON c.entry_id = e.id WHERE e.id = ?`, t.id).
 		Scan(&t.tier, &workspace, &t.title, &t.partition)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, refuse("entry #%d does not exist; relates_to must name an existing entry", t.id)
+		return nil, refusePrompt("refusal.memory.relates_target_missing", map[string]string{"id": strconv.FormatInt(t.id, 10)})
 	}
 	if err != nil {
 		return nil, err
 	}
 	if t.tier != a.Scope {
-		return nil, refuse("entry #%d is in the %s tier; relates_to must name an entry of the same tier (%s)", t.id, t.tier, a.Scope)
+		return nil, refusePrompt("refusal.memory.relates_target_tier", map[string]string{
+			"id":    strconv.FormatInt(t.id, 10),
+			"tier":  t.tier,
+			"scope": a.Scope,
+		})
 	}
 	if a.Scope == ScopeWorkspace && workspace != w.workspace {
-		return nil, refuse("entry #%d belongs to another workspace; relates_to must name an entry of this workspace", t.id)
+		return nil, refusePrompt("refusal.memory.relates_target_workspace", map[string]string{"id": strconv.FormatInt(t.id, 10)})
 	}
 	return t, nil
 }
@@ -233,7 +244,10 @@ func checkHead(ctx context.Context, tx *sql.Tx, r *RelatesTo) error {
 		return err
 	}
 	if head != r.ID {
-		return refuse("entry #%d was already revised; its head is #%d, so use relates_to #%d", r.ID, head, head)
+		return refusePrompt("refusal.memory.relates_not_head", map[string]string{
+			"id":   strconv.FormatInt(r.ID, 10),
+			"head": strconv.FormatInt(head, 10),
+		})
 	}
 	return nil
 }
@@ -272,7 +286,7 @@ func consumeGrant(ctx context.Context, tx *sql.Tx, id Identity, w writer, a Reco
 		_, err = tx.ExecContext(ctx, `UPDATE bindings SET pending_grants = ? WHERE host_session = ?`, string(rest), id.HostSession)
 		return string(have), err
 	}
-	return "", refuse("a global-tier or user-order record needs the user's confirmation of exactly these arguments; call %s again with the same arguments, which asks the user", ToolRecord)
+	return "", refusePrompt("refusal.memory.grant_required", map[string]string{"tool": ToolRecord})
 }
 
 func insertEntry(ctx context.Context, tx *sql.Tx, id Identity, w writer, a RecordArgs, target *entryRef, grant string) (int64, error) {

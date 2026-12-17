@@ -2,12 +2,18 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname } from "node:path"
-import type { OpenCodeEvent } from "@opencode/client"
+import { z } from "zod"
 import { Schema } from "effect"
 import vfsPlugin, { modelName, withoutIdentity, STREAM_INACTIVITY_MS } from "./takt-vfs"
 import { historyFixture, type FixtureActivity, type FixtureExecution } from "../testdata/history-fixture.mjs"
+import { ContractsSchema, OpenCodeEventSchema, ToolResultSchema, type TestClaim, must, patchGlobal, setupPlugin } from "./test-support"
 
-const contracts = JSON.parse(readFileSync(new URL("../testdata/contracts.json", import.meta.url), "utf8"))
+const contracts = ContractsSchema.parse(JSON.parse(readFileSync(new URL("../testdata/contracts.json", import.meta.url), "utf8")))
+const ToolSchemaShape = z.object({
+  input: z.object({ properties: z.record(z.string(), z.record(z.string(), z.unknown())).optional() }).loose().optional(),
+  description: z.string().optional(),
+}).loose()
+const ModelSchema = z.object({ properties: z.object({ model: z.object({ type: z.string(), description: z.string() }).loose() }).loose() }).loose()
 
 // The placeholders the harness templates at deploy time stay literal here, so
 // the identities below are the exact strings the plugin compares against.
@@ -40,6 +46,7 @@ type Call = { kind: string; command: string; request: Record<string, unknown>; a
 type HookEvent = Record<string, unknown>
 type Hooks = Map<string, Array<(event: HookEvent) => Promise<void>>>
 type Ctx = { sessionID: string; agent: string; id?: string }
+type TestTool = { name?: string; execute?: (...args: never[]) => unknown; input?: unknown; description?: string }
 type SessionInfo = { agent?: string; model?: { providerID: string; id: string }; parentID?: string; title?: string; metadata?: Record<string, unknown>; time?: { created: number } }
 type Options = {
   nativeCalls?: Record<string,"completed"|"error"|"running">
@@ -47,7 +54,7 @@ type Options = {
   history?: { inputs?: Record<string,number[]>; executions?: Record<string,Partial<FixtureExecution>>; holders?: Record<string,string>; activities?: Record<string,Partial<FixtureActivity>>; leases?: string[] }
   nativeInput?: unknown
   respond?: (call: Call) => Reply | undefined
-  claims?: unknown[]
+  claims?: TestClaim[]
   sessions?: Record<string, SessionInfo>
   storage?: Record<string, unknown>
   permissions?: Record<string, unknown[]>
@@ -63,6 +70,8 @@ type Options = {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+const systemEntries = (): Array<{ type?: string; text: string }> => []
+const attrsOf = (value: unknown) => z.record(z.string(), z.unknown()).safeParse(value).data ?? {}
 // CONFIRM is the unrendered prefix of every consent the plugin asserts.
 const CONFIRM = "__TAKT_CONFIRMATION_PREFIX__"
 // assertPermission answers each consent the plugin asserts; without a user, none is granted.
@@ -90,7 +99,7 @@ const dev: Ctx = { sessionID: "dispatch", agent: "dev" }
 const author: Ctx = { sessionID: "dispatch", agent: VFS_AUTHOR }
 const unitSessions = { dispatch: { parentID: "root", title: "unit-a" } }
 
-const claim = (extra: Record<string, unknown>) =>
+const claim = (extra: Partial<TestClaim> = {}): TestClaim =>
   ({ key: "claim-1", root_session_id: "root", work_unit_id: "unit-a", agent_id: "dev", target_instance: "dev", ...extra })
 const shellPlan = (extra: Record<string, unknown> = {}) => ({
   decision: "ask", reason: "review each run", mode: "readonly", spec_path: "/private/tmp/spec.json", cwd: WORKSPACE, scratch: "/private/tmp/scratch", confirm: "/private/tmp/confirm",
@@ -114,7 +123,6 @@ function defaultReply({ kind, command, request }: Call, claims: unknown[]): Repl
 // startVfs wires the plugin to a scripted takt-ai, a scripted session tree and
 // a controllable event stream; nothing touches the network or the real HOME.
 async function startVfs(options: Options = {}) {
-  const runtime = globalThis as unknown as { Bun: { spawn: (...args: never[]) => unknown } }
   const initial = structuredClone(options.history ?? {})
   if (options.sessions?.dispatch?.title === "unit-a") {
     initial.executions ??= {}
@@ -122,20 +130,17 @@ async function startVfs(options: Options = {}) {
   }
   const history=historyFixture(initial,[VFS_AGENT])
   const nativeCalls = new Map(Object.entries(options.nativeCalls ?? {}))
-  const claims=(options.claims??[]) as Array<{pending?:boolean;active?:boolean;scope?:string[];work_unit_id?:string;agent_id?:string;[key:string]:unknown}>
-  const originalSpawn = runtime.Bun.spawn
-  const originalWarn = console.warn
-  const originalError = console.error
+  const claims = options.claims ?? []
   const calls: Call[] = []
   const warnings: unknown[][] = []
   const errors: unknown[][] = []
-  const log = {
-    created: [] as unknown[], interrupts: [] as string[], waits: [] as string[],
-    prompts: [] as Array<{ sessionID: string; text: string }>, synthetics: [] as Array<{ sessionID: string; text: string }>,
-  }
-  const nativeSubagent = { input: options.nativeInput ?? { type: "object", properties: { description: { type: "string" }, agent: { type: "string" }, sessionID: { type: "string", description: "Native session description" }, model: { type: "string", description: "Native model description" } } } as unknown }
+  const log: {
+    created: unknown[]; interrupts: string[]; waits: string[]
+    prompts: Array<{ sessionID: string; text: string }>; synthetics: Array<{ sessionID: string; text: string }>
+  } = { created: [], interrupts: [], waits: [], prompts: [], synthetics: [] }
+  const nativeSubagent = { input: options.nativeInput ?? { type: "object", properties: { description: { type: "string" }, agent: { type: "string" }, sessionID: { type: "string", description: "Native session description" }, model: { type: "string", description: "Native model description" } } } }
   const nativeRead = { input: { type: "object", properties: { filePath: { type: "string" } } }, execute: async (value: unknown) => options.nativeRead ? options.nativeRead(value) : ({ content: "native read", original: value }) }
-  const tools = new Map<string, { execute?: (...args: never[]) => unknown }>()
+  const tools = new Map<string, TestTool>()
   tools.set("read", nativeRead)
   const toolHooks: Hooks = new Map()
   const permissionHooks: Hooks = new Map()
@@ -145,16 +150,17 @@ async function startVfs(options: Options = {}) {
   // reads and writes name every storage key the plugin touched, in order.
   const reads: string[] = []
   const writes: string[] = []
-  const events: OpenCodeEvent[] = []
+  const events: Array<ReturnType<typeof OpenCodeEventSchema.parse>> = []
   let wake: (() => void) | undefined
   let closed = false
       // ended is how the scripted host ends the event stream: cleanly, or failing.
       let ended: { error?: Error } | undefined
   const register = (hooks: Hooks) => async (name: string, callback: unknown) => {
-    hooks.set(name, [...(hooks.get(name) ?? []), callback as (event: HookEvent) => Promise<void>])
+    if (typeof callback !== "function") throw new Error(`hook ${name} is not callable`)
+    hooks.set(name, [...(hooks.get(name) ?? []), async (event: HookEvent) => { await Reflect.apply(callback, undefined, [event]) }])
     return { dispose() {} }
   }
-  async function* stream(): AsyncGenerator<OpenCodeEvent> {
+  async function* stream(): AsyncGenerator<ReturnType<typeof OpenCodeEventSchema.parse>> {
     while (!closed) {
       while (events.length === 0 && !closed && !ended) await new Promise<void>((resolve) => { wake = resolve })
       if (ended) { if (ended.error) throw ended.error; return }
@@ -162,9 +168,9 @@ async function startVfs(options: Options = {}) {
       if (event) yield event
     }
   }
-  console.warn = (...args: unknown[]) => { warnings.push(args) }
-  console.error = (...args: unknown[]) => { errors.push(args) }
-  runtime.Bun.spawn = ((argv: string[], spawnOptions: Record<string, unknown> = {}) => {
+  const restoreWarn = patchGlobal(console, "warn", (...args: unknown[]) => { warnings.push(args) })
+  const restoreError = patchGlobal(console, "error", (...args: unknown[]) => { errors.push(args) })
+  const restoreSpawn = patchGlobal(Bun, "spawn", (argv: string[], spawnOptions: Record<string, unknown> = {}) => {
     const kind = argv[1]
     let request: Record<string, unknown> = kind === "dispatch" ? JSON.parse(argv[argv.indexOf("--request") + 1]) : {}
     let settled: Reply | undefined
@@ -175,14 +181,16 @@ async function startVfs(options: Options = {}) {
         let custom=options.respond?.(call)
         if (!custom && kind==="vfs" && call.command==="assign" && !history.inputs.has(`${request.session_id}\0${request.work_unit_id}`))custom={code:1,err:"inputs absent; call dispatch_inputs before claim_assign"}
         if (!custom && kind==="vfs" && call.command==="edit-guard") {
-          const held=claims.find(c=>(c.pending||c.active) && (request.resources as string[]).some(path=>(c.scope??[]).includes(path.replace(`${WORKSPACE}/`,"").replace(/^\.\//,""))))
-          if(held)custom={code:1,err:`edit refused: ${(held.scope as string[])[0]} is held by work unit ${held.work_unit_id} (agent ${held.agent_id}); wait for its consolidation or use vfs_discard`}
+          const resources = z.array(z.string()).parse(request.resources)
+          const held=claims.find(c=>(c.pending||c.active) && resources.some(path=>(c.scope??[]).includes(path.replace(`${WORKSPACE}/`,"").replace(/^\.\//,""))))
+          if(held)custom={code:1,err:`edit refused: ${(held.scope ?? [])[0] ?? ""} is held by work unit ${held.work_unit_id} (agent ${held.agent_id}); wait for its consolidation or use vfs_discard`}
         }
         // Successful scripts still apply owner-side effects; failures do not.
-        const owned = custom?.code === 1 ? undefined : history.answer(kind,call.command,request,claims)
+        const customRefusal = custom?.code === 1 || (typeof custom?.out === "string" && custom.out.includes(`"ok":false`))
+        const owned = customRefusal ? undefined : history.answer(kind,call.command,request,claims)
         settled ??= owned ?? custom ?? defaultReply(call,claims)
       }
-      return settled!
+      return must(settled, "settled reply")
     }
     return {
       stdin: { write(value: string) { request = JSON.parse(value) }, end() {} },
@@ -190,16 +198,16 @@ async function startVfs(options: Options = {}) {
       get stderr() { return settle().err ?? "" },
       get exited() { return Promise.resolve(settle().code ?? 0) },
     }
-  }) as typeof originalSpawn
+  })
 
   const restore = () => {
-    runtime.Bun.spawn = originalSpawn
-    console.warn = originalWarn
-    console.error = originalError
+    restoreSpawn()
+    restoreWarn()
+    restoreError()
   }
-  let cleanup: unknown
+  let cleanup: () => void
   try {
-    cleanup = await vfsPlugin.setup({
+    cleanup = await setupPlugin(vfsPlugin.setup, {
       location: { directory: options.home ? homedir() : WORKSPACE },
       storage: { async get(key: string) { reads.push(key); return storage.get(key) }, async set(key: string, value: unknown) { writes.push(key); storage.set(key, value) }, async remove(key: string) { storage.delete(key) } },
       session: {
@@ -226,7 +234,7 @@ async function startVfs(options: Options = {}) {
       shell: { hook: register(shellHooks) },
       tool: {
         hook: register(toolHooks),
-        async transform(callback: (editor: { list(): Array<{id:string}>; get(name: string): typeof nativeSubagent | undefined; update(name: string, change: (tool: typeof nativeSubagent) => void): void; add(definition: { name: string; execute?: (...args: never[]) => unknown }): void }) => void) {
+        async transform(callback: (editor: { list(): Array<{id:string}>; get(name: string): TestTool | undefined; update(name: string, change: (tool: TestTool) => void): void; add(definition: TestTool & { name: string }): void }) => void) {
           await callback({ list() { return [...tools.keys()].map(id=>({id})) }, get(name) { return name === "subagent" ? nativeSubagent : name === "read" ? nativeRead : undefined }, update(name, change) { if (name === "subagent") change(nativeSubagent); if (name === "read") change(nativeRead) }, add(definition) { tools.set(definition.name, definition) } })
           return { dispose() {} }
         },
@@ -235,7 +243,7 @@ async function startVfs(options: Options = {}) {
         signal.addEventListener("abort", () => { closed = true; wake?.() }, { once: true })
         return { [Symbol.asyncIterator]: stream }
       } },
-    } as never)
+    })
   } catch (error) {
     restore()
     throw error
@@ -245,14 +253,14 @@ async function startVfs(options: Options = {}) {
     callStatus: (dispatch:string,status:"completed"|"error"|"running")=>nativeCalls.set(dispatch,status),
     actions: (kind: string) => calls.filter((call) => call.kind === kind).map((call) => call.command),
     // schema is the input schema a registered tool advertises to the host.
-    schema: (name: string) => (tools.get(name) as { input?: { properties?: Record<string, Record<string, unknown>> } } | undefined)?.input,
+    schema: (name: string) => { const tool = tools.get(name); return tool ? ToolSchemaShape.parse(tool).input : undefined },
     // description is the text a registered tool advertises to the model.
-    description: (name: string) => (tools.get(name) as { description?: string } | undefined)?.description,
+    description: (name: string) => tools.get(name)?.description,
     requests: (kind: string, command: string) => calls.filter((call) => call.kind === kind && call.command === command).map((call) => call.request),
-    run(name: string, input: unknown, ctx: Ctx = dev) {
+    async run(name: string, input: unknown, ctx: Ctx = dev) {
       const execute = tools.get(name)?.execute
       if (!execute) throw new Error(`missing tool ${name}`)
-      return (execute as unknown as (value: unknown, context: Ctx) => Promise<{ content: string; metadata?: Record<string, unknown> }>)(input, ctx)
+      return ToolResultSchema.parse(await Reflect.apply(execute, undefined, [input, ctx]))
     },
     // fire runs every hook registered under name in order, as the host does.
     fire: (hooks: Hooks, name: string, event: HookEvent) => {
@@ -260,14 +268,14 @@ async function startVfs(options: Options = {}) {
       return (hooks.get(name) ?? []).reduce((chain, callback) => chain.then(() => callback(event)), Promise.resolve())
     },
     tool: toolHooks, permission: permissionHooks, shell: shellHooks, session: sessionHooks,
-    publish(event: OpenCodeEvent) { events.push(event); wake?.() },
+    publish(event: unknown) { events.push(OpenCodeEventSchema.parse(event)); wake?.() },
     endStream(error?: Error) { ended = { error }; wake?.() },
     // dispose unloads the plugin, as the host does on a reload.
-    dispose() { if (typeof cleanup === "function") cleanup() },
+    dispose() { cleanup() },
     async stop() {
       // Telemetry is deferred to a timer; let it drain before the stub goes.
       await sleep(SETTLE_STEP_MS * 2)
-      if (typeof cleanup === "function") cleanup()
+      cleanup()
       await sleep(DRAIN_MS)
       restore()
     },
@@ -288,7 +296,7 @@ describe("setup guards", () => {
         properties: { description: { type: "string" }, agent: { type: "string" },
           author_keys: { type: "array", minItems: 1, uniqueItems: true } },
       })
-      const schema = vfs.nativeSubagent.input as { properties: { model: { type: string; description: string } } }
+      const schema = ModelSchema.parse(vfs.nativeSubagent.input)
       expect(schema.properties.model.type).toBe("string")
       expect(schema.properties.model.description).toContain("restoration conditions in your Takt operations")
       expect(schema.properties.model.description).toContain("the user explicitly requests")
@@ -311,8 +319,8 @@ describe("setup guards", () => {
       const vfs = await startVfs({ respond:call => call.kind === "codegraph" ? reply : undefined })
       try {
         expect(vfs.errors.some(error => String(error[0]).includes("protection hooks remain active"))).toBe(true)
-        expect(vfs.tool.get("execute.before")!.length).toBeGreaterThan(0)
-        expect(vfs.permission.get("evaluate")!.length).toBeGreaterThan(0)
+        expect(must(vfs.tool.get("execute.before"), "execute.before hooks").length).toBeGreaterThan(0)
+        expect(must(vfs.permission.get("evaluate"), "evaluate hooks").length).toBeGreaterThan(0)
         await expect(vfs.run("vfs_discard", {author_key:"a"})).rejects.toThrow("belongs to the orchestrator")
       } finally { await vfs.stop() }
     }
@@ -337,7 +345,9 @@ describe("takt-ai answers", () => {
       await expect(write()).rejects.toThrow("takt-ai vfs op exited 0: garbage")
       reply = { out: "", err: "stderr text", code: 4 }
       await expect(write()).rejects.toThrow("takt-ai vfs op exited 4: stderr text")
-      expect((await write().catch((e: Error) => e) as Error).cause).toBeUndefined()
+      const failure = await write().catch((error: Error) => error)
+      expect(failure).toBeInstanceOf(Error)
+      expect(z.instanceof(Error).parse(failure).cause).toBeUndefined()
       reply = json({ ok: false, error: "scope violation" })
       await expect(write()).rejects.toThrow("scope violation")
       reply = { out: JSON.stringify({ ok: false }), err: "denied upstream", code: 1 }
@@ -379,7 +389,7 @@ describe("stateless VFS caller", () => {
     const devCtx: Ctx = { sessionID: "dev-child", agent: "dev" }
     const reviewer: Ctx = { sessionID: "verify-child", agent: "verify" }
     const verifierGrants = [{ action: "*", resource: "*", effect: "deny" }, ...["vfs_read", "vfs_verify"].map((name) => ({ action: name, resource: name, effect: "allow" }))]
-    const claims: Record<string, unknown>[] = [
+    const claims: TestClaim[] = [
       { key: "old-key", root_session_id: "root", work_unit_id: "unit-b", agent_id: "dev", target_instance: "dev", pending: true, staged: true, scope: ["src/a.go"] },
       { key: "other-key", root_session_id: "root", work_unit_id: "unit-c", agent_id: "dev", target_instance: "dev", active: true, staged: true, scope: ["src/b.go"] },
     ]
@@ -410,7 +420,7 @@ describe("stateless VFS caller", () => {
       await vfs.run("dispatch_inputs", { work_unit_id: "gate", result_ids: [] }, orchestrator)
       await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "review", agent: ORCHESTRATOR,
         input: { agent: "verify", description: "gate", author_keys: ["old-key", "other-key"] } })
-      const gate = { tools: { vfs_read: {}, vfs_verify: {} }, ...reviewer, system: [] as Array<{ type: string; text: string }> }
+      const gate = { tools: { vfs_read: {}, vfs_verify: {} }, ...reviewer, system: systemEntries() }
       await vfs.fire(vfs.session, "context", gate)
       expect(gate.system.map(({ text }) => text).join("\n")).toContain("author_key other-key: src/b.go")
       for (const author of ["old-key", "other-key"]) {
@@ -535,10 +545,10 @@ describe("delegation lifecycle", () => {
   const admitProducer = async (vfs: Awaited<ReturnType<typeof startVfs>>, consumed?: number[]) => {
     await vfs.run("dispatch_inputs", consumed ? { work_unit_id: "unit-r", result_ids: consumed } : { work_unit_id: "unit-r", result_ids: [] }, orchestrator)
     await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
-    const context = { tools: Object.fromEntries(VFS_TOOL_NAMES.map((name) => [name, {}])), sessionID: "child-r", agent: RESULT_AGENT, system: [] }
+    const context: { tools: Record<string, unknown>; sessionID: string; agent: string; system: Array<{ type?: string; text: string }> } = { tools: Object.fromEntries(VFS_TOOL_NAMES.map((name) => [name, {}])), sessionID: "child-r", agent: RESULT_AGENT, system: systemEntries() }
     await vfs.fire(vfs.session, "context", context)
     expect(context.tools).toEqual({})
-    return context.system as Array<{ text: string }>
+    return context.system
   }
   // finished is the native launch result, not the end of the child turn.
   const finished = () => ({ tool: "subagent", sessionID: "root", id: "call-r", status: "completed", result: { content: "Working in the background.", metadata: { sessionID: "child-r", status: "running" } } })
@@ -561,7 +571,7 @@ describe("delegation lifecycle", () => {
     try {
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-r", result_ids: [], units: ["prd"] }, orchestrator)
       await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
-      const context = { tools: Object.fromEntries(VFS_TOOL_NAMES.map((name) => [name, {}])), sessionID: "child-r", agent: RESULT_AGENT, system: [] as Array<{ text: string }> }
+      const context = { tools: Object.fromEntries(VFS_TOOL_NAMES.map((name) => [name, {}])), sessionID: "child-r", agent: RESULT_AGENT, system: systemEntries() }
       await vfs.fire(vfs.session, "context", context)
       expect(context.system.map((entry) => entry.text)).toContain("Work unit unit-r consumes no recorded invariant yet; author it from the brief. prd had delivered nothing when this unit was declared.")
     } finally { await vfs.stop() }
@@ -578,7 +588,7 @@ describe("delegation lifecycle", () => {
     const restarted = await startVfs({ sessions: producerSessions, history: { inputs: stored } })
     try {
       await restarted.fire(restarted.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
-      const context = { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: [] as Array<{ text: string }> }
+      const context = { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: systemEntries() }
       await restarted.fire(restarted.session, "context", context)
       expect(context.system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7. Read each with takt_memory_read; they bind as read-only and prevail over any restatement in the brief.")
     } finally { await restarted.stop() }
@@ -586,7 +596,7 @@ describe("delegation lifecycle", () => {
 
   const idleProducer = async (vfs: Awaited<ReturnType<typeof startVfs>>, child = "child-r") => {
     const before = vfs.requests("dispatch", "finish").length
-    vfs.publish({ id: `idle-${before}`, created: 1, type: "session.idle", data: { sessionID: child } } as OpenCodeEvent)
+    vfs.publish({ id: `idle-${before}`, created: 1, type: "session.idle", data: { sessionID: child } })
     await until(() => vfs.requests("dispatch", "finish").length > before)
     expect(vfs.requests("dispatch", "finish")).toHaveLength(before + 1)
   }
@@ -624,7 +634,7 @@ describe("delegation lifecycle", () => {
       const native = "The subagent is working in the background (sessionID: child-r).\nTo send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
       const event = { ...finished(), result: { content: [{ type: "text", text: native }], metadata: { sessionID: "child-r", status: "running" } } }
       await vfs.fire(vfs.tool, "execute.after", event)
-      const text = (event.result.content as Array<{ text: string }>)[0].text
+      const text = z.array(z.object({ text: z.string() }).loose()).parse(event.result.content)[0].text
       expect(text).not.toContain("To send it follow-ups")
       expect(text).toContain("It takes no follow-up while it runs: wait for its return.")
       expect(text).toContain("continue this session only after it delivers a blocker")
@@ -686,7 +696,7 @@ describe("delegation lifecycle", () => {
       expect(event.result.content).toBe("Working in the background.")
       expect(vfs.log.prompts).toEqual([])
       expect(vfs.requests("dispatch", "finish")).toEqual([])
-      vfs.publish({ id: "evt-child", created: 1, type: "session.idle", data: { sessionID: "child-r" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-child", created: 1, type: "session.idle", data: { sessionID: "child-r" } })
       await until(() => vfs.requests("dispatch", "finish").length > 0)
       expect(vfs.requests("dispatch", "finish")).toEqual([{ action: "finish", event: "unit-r", dispatch: "root:call-r", attempt:"1", session: "root" }])
       expect(vfs.log.prompts).toEqual([])
@@ -737,10 +747,10 @@ describe("delegation lifecycle", () => {
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-r", result_ids: [] }, orchestrator)
       await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
       await vfs.fire(vfs.tool, "execute.after", finished())
-      vfs.publish({ id: "evt-new", created: 1, type: "session.created", data: { sessionID: "child-r", agent: RESULT_AGENT, parentID: "root", title: "unit-r" } } as unknown as OpenCodeEvent)
+      vfs.publish({ id: "evt-new", created: 1, type: "session.created", data: { sessionID: "child-r", agent: RESULT_AGENT, parentID: "root", title: "unit-r" } })
       await until(() => vfs.history.executions["root:call-r"]?.child === "child-r")
       vfs.callStatus("root:call-r","error")
-      vfs.publish({ id: "evt-gone", created: 2, type: "session.deleted", data: { sessionID: "child-r" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-gone", created: 2, type: "session.deleted", data: { sessionID: "child-r" } })
       await until(() => vfs.requests("dispatch", "finish").length > 0)
       expect(vfs.requests("dispatch", "finish")).toEqual([{ action: "finish", event: "unit-r", dispatch: "root:call-r", attempt:"1", session: "root" }])
       expect(Object.values(vfs.history.executions).filter((d)=>!d.settled)).toEqual([])
@@ -828,7 +838,7 @@ describe("delegation lifecycle", () => {
       await vfs.fire(vfs.tool, "execute.after", { ...finished(), status: "error" })
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-r-fix", result_ids: [] }, orchestrator)
       await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-fix", input: { description: "unit-r-fix", agent: RESULT_AGENT, sessionID: "child-r" } })
-      const context = { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: [] as Array<{ text: string }> }
+      const context = { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: systemEntries() }
       await vfs.fire(vfs.session, "context", context)
       expect(context.system.map((part) => part.text)).toContain("Work unit unit-r-fix consumes no recorded invariant yet; author it from the brief.")
     } finally { await vfs.stop() }
@@ -846,7 +856,7 @@ describe("delegation lifecycle", () => {
     const vfs = await startVfs({ sessions: producerSessions, respond: acceptInputs })
     // usage is a host usage event for sessionID; usageOf finds what was recorded for it.
     const usage = (id: string, sessionID: string) => ({ id, created: 1, type: "session.usage.updated",
-      data: { sessionID, cost: 0.01, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } } }) as unknown as OpenCodeEvent
+      data: { sessionID, cost: 0.01, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } } })
     const usageOf = (sessionID: string) => vfs.requests("obs", "ingest").find((r) => r.event_class === "model_usage" && r.session_id === sessionID)
     try {
       await admitProducer(vfs)
@@ -871,7 +881,7 @@ describe("delegation lifecycle", () => {
       await vfs.run("deliver_result", { result_ids: [4] }, { sessionID: "child-r", agent: RESULT_AGENT })
       await vfs.fire(vfs.tool, "execute.after", finished())
       await idleProducer(vfs)
-      expect(Object.keys(recorded as object)).toEqual(["root:call-r"])
+      expect(Object.keys(z.record(z.string(), z.unknown()).parse(recorded))).toEqual(["root:call-r"])
       expect(Object.values(vfs.history.executions).filter((d)=>!d.settled)).toEqual([])
     } finally { await vfs.stop() }
   })
@@ -885,7 +895,7 @@ describe("delegation lifecycle", () => {
       await vfs.fire(vfs.session, "context", { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: [] })
       await vfs.fire(vfs.tool, "execute.after", finished())
       missing.push("child-r");vfs.callStatus("root:call-r","error")
-      vfs.publish({ id: "evt-gone", created: 1, type: "session.deleted", data: { sessionID: "child-r" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-gone", created: 1, type: "session.deleted", data: { sessionID: "child-r" } })
       await until(() => vfs.requests("dispatch", "finish").length > 0)
       expect(vfs.requests("dispatch", "finish")).toEqual([{ action: "finish", event: "unit-r", dispatch: "root:call-r", attempt:"1", session: "root" }])
       expect(Object.values(vfs.history.executions).filter((d)=>!d.settled)).toEqual([])
@@ -899,7 +909,7 @@ describe("delegation lifecycle", () => {
       history: { executions: saved({ "old:1": { unit: "unit-r", root: "root", agent: RESULT_AGENT, child: "child-r" } }) },
     })
     try {
-      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "child-r" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "child-r" } })
       await until(() => vfs.requests("dispatch", "finish").length > 0)
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-r", result_ids: [] }, orchestrator)
       await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
@@ -922,8 +932,8 @@ describe("delegation lifecycle", () => {
     const vfs = await startVfs({ sessions: unitSessions })
     try {
       await vfs.fire(vfs.tool, "execute.after", { tool: "vfs_write", sessionID: "dispatch", id: "t1", agent: "dev" })
-      vfs.publish({ id: "evt-leaf", created: 1, type: "session.idle", data: { sessionID: "dispatch" } } as OpenCodeEvent)
-      vfs.publish({ id: "evt-root", created: 2, type: "session.idle", data: { sessionID: "root" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-leaf", created: 1, type: "session.idle", data: { sessionID: "dispatch" } })
+      vfs.publish({ id: "evt-root", created: 2, type: "session.idle", data: { sessionID: "root" } })
       // Each idle handler's last IPC: the root resolves to no execution and
       // stops; the leaf resolves its unit, reconciles it and finishes it.
       const resolved = (child: string) => vfs.requests("dispatch", "resolve").some((r) => r.child === child)
@@ -941,7 +951,8 @@ describe("launch uncertainty and stream loss", () => {
     vfs.requests("obs", "ingest").filter(r => r.event_class === "stream_liveness")
   const lost = () => [["u1", "rootA", "a:1"], ["u2", "rootB", "b:1"]].map(([unit, root, dispatch]) => ({ unit, root, dispatch }))
 
-  for (const [name, end, state] of [["ends", undefined, "eof"], ["fails", new Error("socket reset"), "disconnected"]] as const) {
+  const streamEnds: Array<[string, Error | undefined, string]> = [["ends", undefined, "eof"], ["fails", new Error("socket reset"), "disconnected"]]
+  for (const [name, end, state] of streamEnds) {
     test(`a host event stream that ${name} marks each live execution unmonitored with state ${state}`, async () => {
       const vfs = await startVfs({ history: { executions: saved(live) } })
       try {
@@ -962,7 +973,7 @@ describe("launch uncertainty and stream loss", () => {
     const vfs = await startVfs({ history: { executions: saved(live) } })
     await vfs.stop()
     expect(vfs.requests("dispatch", "unmonitored").map(r => r.dispatch)).toEqual(["a:1", "b:1"])
-    expect(livenessEvents(vfs).map(r => (r.attributes as Record<string, unknown>).state)).toEqual(["closed", "closed"])
+    expect(livenessEvents(vfs).map(r => attrsOf(r.attributes).state)).toEqual(["closed", "closed"])
   })
 })
 
@@ -972,13 +983,13 @@ describe("stream inactivity", () => {
   const live = { "a:1": { unit: "u1", root: "rootA", agent: RESULT_AGENT } }
   const withShortSilence = async (run: () => Promise<void>) => {
     const original = globalThis.setTimeout
-    globalThis.setTimeout = ((handler: () => void, ms?: number, ...rest: unknown[]) =>
-      original(handler, ms === STREAM_INACTIVITY_MS ? SHORT_SILENCE_MS : ms, ...rest)) as unknown as typeof setTimeout
-    try { await run() } finally { globalThis.setTimeout = original }
+    const restore = patchGlobal(globalThis, "setTimeout", (handler: () => void, ms?: number) =>
+      original(handler, ms === STREAM_INACTIVITY_MS ? SHORT_SILENCE_MS : ms))
+    try { await run() } finally { restore() }
   }
   const inactive = (vfs: Awaited<ReturnType<typeof startVfs>>) =>
-    vfs.requests("obs", "ingest").filter(r => (r.attributes as Record<string, unknown>)?.state === "inactive")
-  const hostEvent = { type: "permission.replied", data: { requestID: "none", reply: "once" } } as unknown as OpenCodeEvent
+    vfs.requests("obs", "ingest").filter(r => attrsOf(r.attributes).state === "inactive")
+  const hostEvent = { type: "permission.replied", data: { requestID: "none", reply: "once" } }
 
   test("silence is observed once, a host event arms it again, and it never marks anything unmonitored or failed", async () => {
     await withShortSilence(async () => {
@@ -1049,8 +1060,8 @@ describe("lost capture retry", () => {
   const SHORT_RENEWAL_MS = 8
   test("a lost-capture write that fails is recorded on a later lease renewal while the stream is down", async () => {
     const original = globalThis.setInterval
-    globalThis.setInterval = ((handler: () => void, ms?: number, ...rest: unknown[]) =>
-      original(handler, ms === 30_000 ? SHORT_RENEWAL_MS : ms, ...rest)) as unknown as typeof setInterval
+    const restoreInterval = patchGlobal(globalThis, "setInterval", (handler: () => void, ms?: number) =>
+      original(handler, ms === 30_000 ? SHORT_RENEWAL_MS : ms))
     let failing = true
     const vfs = await startVfs({
       history: { executions: saved({ "a:1": { unit: "u1", root: "rootA", agent: RESULT_AGENT } }) },
@@ -1066,7 +1077,7 @@ describe("lost capture retry", () => {
       expect(vfs.requests("dispatch", "unmonitored").length).toBeGreaterThanOrEqual(2)
       expect(new Set(vfs.requests("dispatch", "unmonitored").map(r => r.dispatch))).toEqual(new Set(["a:1"]))
       for (const action of ["finish", "abandon"]) expect(vfs.requests("dispatch", action)).toEqual([])
-    } finally { await vfs.stop(); globalThis.setInterval = original }
+    } finally { await vfs.stop(); restoreInterval() }
   })
 })
 
@@ -1100,7 +1111,7 @@ describe("seat restoration", () => {
     ["same agent retains child model", RESULT_AGENT, models, "p/retained"],
     ["changed agent uses configured model", "another", models, "p/a"],
     ["changed agent without configuration retains child", "another", {}, "p/retained"],
-  ] as const)("%s", async (_name, agent, configuredModels, expected) => {
+  ])("%s", async (_name, agent, configuredModels, expected) => {
     const vfs = await startVfs({ models: configuredModels, sessions: {
       root: { model: { providerID: "p", id: "parent" } },
       retained: { parentID: "root", agent, model: { providerID: "p", id: "retained" } },
@@ -1124,8 +1135,8 @@ describe("seat restoration", () => {
 
   test("an unproven model restores the seat only after the user approves it", async () => {
     const vfs = await startVfs({ models,
-      respond: (call) => call.kind === "dispatch" && call.command === "prepare" && !(call.request as { user_confirmed?: boolean }).user_confirmed
-        ? { code: 1, err: "seat/unproven-model: model p/b has completed no work in this session; with the user present, their approval admits it" } : undefined })
+      respond: (call) => call.kind === "dispatch" && call.command === "prepare" && !z.object({ user_confirmed: z.boolean().optional() }).loose().parse(call.request).user_confirmed
+        ? json({ ok: false, error_code: "seat_unproven_model", error: "seat/unproven-model: model p/b has completed no work in this session; with the user present, their approval admits it" }) : undefined })
     try {
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-s", result_ids: [] }, orchestrator)
       await vfs.fire(vfs.tool, "execute.before", launch({ description: "unit-s", agent: RESULT_AGENT, model: "p/b", seat_reason: "the instance timed out twice" }))
@@ -1134,6 +1145,25 @@ describe("seat restoration", () => {
       const prepared = vfs.requests("dispatch", "prepare")
       expect(prepared).toHaveLength(2)
       expect(prepared[1]).toMatchObject({ model: "p/b", previous_model: "p/a", seat_reason: "the instance timed out twice", user_confirmed: true })
+    } finally { await vfs.stop() }
+  })
+
+  test("dispatch prepare classifies missing_claim telemetry from structured error_code", async () => {
+    let refusal: Record<string, unknown> = { ok: false, error_code: "missing_claim", error: "no pending claim" }
+    const vfs = await startVfs({
+      models,
+      respond: (call) => call.kind === "dispatch" && call.command === "prepare" ? json(refusal) : undefined,
+    })
+    try {
+      await expect(vfs.fire(vfs.tool, "execute.before", launch({ description: "unit-s", agent: RESULT_AGENT }))).rejects.toThrow("no pending claim")
+      refusal = { ok: false, error: "call claim_assign in prose without code" }
+      await expect(vfs.fire(vfs.tool, "execute.before", launch({ description: "unit-s", agent: RESULT_AGENT }))).rejects.toThrow("call claim_assign in prose without code")
+      await until(() => vfs.requests("obs", "ingest").filter((r) => r.event_class === "dispatch" && attrsOf(r.attributes).decision === "refused").length >= 4)
+      const reasons = vfs.requests("obs", "ingest")
+        .filter((r) => r.event_class === "dispatch" && attrsOf(r.attributes).decision === "refused")
+        .map((r) => attrsOf(r.attributes).reason_code)
+      expect(reasons).toContain("missing_claim")
+      expect(reasons).toContain("admission_denied")
     } finally { await vfs.stop() }
   })
 })
@@ -1167,7 +1197,7 @@ describe("interlocutor switch", () => {
     let holder: string | undefined
     return (call: Call): Reply | undefined => {
       if (call.kind !== "dispatch") return undefined
-      const body = call.request as { child?: string }
+      const body = z.object({ child: z.string().optional() }).loose().parse(call.request)
       if (call.command === "switch") { holder = body.child; return { out: "{}" } }
       if (call.command === "handoff") { holder = undefined; return json({ envelope, artifact: { path: "PRD.md", present: false }, notice: HANDOFF_NOTICE }) }
       if (call.command === "session_deleted") {
@@ -1319,7 +1349,7 @@ describe("interlocutor switch", () => {
     const vfs = await startVfs({ sessions: lent, respond: core() })
     try {
       await vfs.run("dispatch_switch", request, orchestrator)
-      vfs.publish({ id: "evt-dead", created: 2, type: "session.deleted", data: { sessionID: "child" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-dead", created: 2, type: "session.deleted", data: { sessionID: "child" } })
       await until(() => vfs.log.synthetics.length > 0)
       expect(vfs.requests("dispatch", "session_deleted")).toEqual([{ action: "session_deleted", child: "child" }])
       expect(vfs.log.synthetics[0]).toEqual({ sessionID: "root", text: ABORT_NOTICE })
@@ -1330,7 +1360,7 @@ describe("interlocutor switch", () => {
     const vfs = await startVfs({ sessions: { other: { parentID: "root" } }, respond: core() })
     try {
       await vfs.run("dispatch_switch", request, orchestrator)
-      vfs.publish({ id: "evt-other", created: 1, type: "session.deleted", data: { sessionID: "other" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-other", created: 1, type: "session.deleted", data: { sessionID: "other" } })
       await until(() => vfs.requests("dispatch", "session_deleted").length > 0)
       expect(vfs.requests("dispatch", "session_deleted")).toEqual([{ action: "session_deleted", child: "other" }])
       await new Promise((resolve) => setTimeout(resolve, 20))
@@ -1342,7 +1372,7 @@ describe("interlocutor switch", () => {
   test("a restarted plugin that cannot resolve the deleted session's root still reports it", async () => {
     const vfs = await startVfs({ sessions: {}, respond: core() })
     try {
-      vfs.publish({ id: "evt-gone", created: 1, type: "session.deleted", data: { sessionID: "unknown" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-gone", created: 1, type: "session.deleted", data: { sessionID: "unknown" } })
       await until(() => vfs.requests("dispatch", "session_deleted").length > 0)
       expect(vfs.requests("dispatch", "session_deleted")).toEqual([{ action: "session_deleted", child: "unknown" }])
       expect(vfs.errors).toEqual([])
@@ -1353,7 +1383,7 @@ describe("interlocutor switch", () => {
     const vfs = await startVfs({ sessions: lent, respond: (call) => call.kind === "dispatch" && call.command === "session_deleted" ? { code: 1, err: "core down" } : call.kind === "dispatch" && call.command === "switch" ? { out: "{}" } : undefined })
     try {
       await vfs.run("dispatch_switch", request, orchestrator)
-      vfs.publish({ id: "evt-dead", created: 1, type: "session.deleted", data: { sessionID: "child" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-dead", created: 1, type: "session.deleted", data: { sessionID: "child" } })
       await until(() => vfs.errors.length > 0)
       expect(vfs.errors[0][0]).toBe("Takt session_deleted")
       expect(vfs.log.synthetics).toEqual([])
@@ -1499,7 +1529,7 @@ describe("claims and consolidation", () => {
   test("the orchestrator's context keeps an earlier root's retained claim by key and paths, promising no discard", async () => {
     const vfs = await startVfs({ claims: [claim({ key: "old-key", root_session_id: "old-root", work_unit_id: "unit-old", staged: true, scope: ["src/a.go", "src/b.go"] })] })
     try {
-      const event = { tools: Object.fromEntries([...VFS_TOOL_NAMES, "claim_assign"].map((name) => [name, {}])), sessionID: "root", agent: ORCHESTRATOR, system: [] as Array<{ type: string; text: string }> }
+      const event = { tools: Object.fromEntries([...VFS_TOOL_NAMES, "claim_assign"].map((name) => [name, {}])), sessionID: "root", agent: ORCHESTRATOR, system: systemEntries() }
       await vfs.fire(vfs.session, "context", event)
       const text = event.system.map((part) => part.text).join("\n")
       for (const fact of ["old-key", "src/a.go", "src/b.go", "author_key"]) expect(text).toContain(fact)
@@ -1524,7 +1554,7 @@ describe("claims and consolidation", () => {
     { action: "*", resource: "*", effect: "deny" },
     ...["vfs_bind", "vfs_read", "vfs_verify"].map((name) => ({ action: name, resource: name, effect: "allow" })),
   ]
-  const gateContext = () => ({ tools: Object.fromEntries(["vfs_bind", "vfs_read", "vfs_verify"].map((name) => [name, {}])), sessionID: "verify-child", agent: "verify", system: [] as Array<{ type: string; text: string }> })
+  const gateContext = () => ({ tools: Object.fromEntries(["vfs_bind", "vfs_read", "vfs_verify"].map((name) => [name, {}])), sessionID: "verify-child", agent: "verify", system: systemEntries() })
 
   test("a verifier gate arrives bound through one adoption, with each author's files and any adoption error listed", async () => {
     const vfs = await startVfs({
@@ -1662,7 +1692,7 @@ describe("claims and consolidation", () => {
         const id = `review-${generation}`
         await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id,
           input: { agent: "verify", description: "gate", author_keys: authors,...(generation===2?{sessionID:"verify-child"}:{}) } })
-        const event = { ...reviewer, system: [] as Array<{ text: string }> } // real CodeMode shape
+        const event = { ...reviewer, system: systemEntries() } // real CodeMode shape
         await vfs.fire(vfs.session, "context", event)
         for (const author of authors) expect(event.system.map(part => part.text).join("\n")).toContain(`author_key ${author}: ${author}.go`)
         for (const author of authors) {
@@ -1730,16 +1760,19 @@ describe("claims and consolidation", () => {
   })
 
   test("a moved base explains the ordinary continuation without granting an override", async () => {
-    let failure = "physical base changed on src/a.go"
+    let reply: Record<string, unknown> = { ok: false, error_code: "base_changed", error: "physical base changed on src/a.go" }
     const vfs = await startVfs({
       sessions: unitSessions,
-      respond: (call) => call.command === "consolidate" ? json({ ok: false, error: failure }) : undefined,
+      respond: (call) => call.command === "consolidate" ? json(reply) : undefined,
     })
     try {
       await vfs.run("vfs_bind", { scope: ["src/a.go"] })
       await expect(vfs.run("vfs_consolidate", { author_key: "author-1", checkpoint: "cp" }, orchestrator))
         .rejects.toThrow("physical base changed on src/a.go; inspect the named author and files; use claim_assign with author_key")
-      failure = "disk full"
+      reply = { ok: false, error_code: "recovery_required", error: "recovery required before consolidating" }
+      await expect(vfs.run("vfs_consolidate", { author_key: "author-1", checkpoint: "cp" }, orchestrator))
+        .rejects.toThrow("recovery required before consolidating; inspect the named author and files; use claim_assign with author_key")
+      reply = { ok: false, error: "disk full" }
       await expect(vfs.run("vfs_consolidate", { author_key: "author-1", checkpoint: "cp" }, orchestrator)).rejects.toThrow(/^disk full$/)
     } finally { await vfs.stop() }
   })
@@ -1757,7 +1790,7 @@ describe("claims and consolidation", () => {
     const start = (refuse: boolean) => startVfs({
       sessions: unitSessions,
       respond: (call) => call.command === "consolidate"
-        ? (refuse && call.request.accept_failing !== true ? json({ ok: false, error: failing, revision: 4, delta_hash: "h4" }) : json({ ok: true, seq: 1 }))
+        ? (refuse && call.request.accept_failing !== true ? json({ ok: false, error_code: "failing_verdict", error: failing, revision: 4, delta_hash: "h4" }) : json({ ok: true, seq: 1 }))
         : undefined,
     })
 
@@ -1809,7 +1842,7 @@ describe("shell admission", () => {
   // call's text carrying its token.
   const admit = async (vfs: Awaited<ReturnType<typeof startVfs>>, event: HookEvent) => {
     await vfs.fire(vfs.tool, "execute.before", event)
-    return String((event.input as { command: string }).command)
+    return z.object({ command: z.string() }).loose().parse(event.input).command
   }
   test("an unbound specialist is admitted read-only and delegates execution to takt-ai vfs exec", async () => {
     const vfs = await startVfs({ sessions: unitSessions, respond: (call) => (call.command === "shell-prepare" || call.command==="shell-continue") ? shellReply({ cwd: "/elsewhere", spec_path: "/private/tmp/spec-ro.json" }) : undefined })
@@ -1863,7 +1896,7 @@ describe("shell admission", () => {
       await vfs.run("vfs_bind", { scope: ["src/a.go"] })
       const marked = await admit(vfs, shellEvent())
       await vfs.fire(vfs.shell, "create.before", { command: marked })
-      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "dispatch" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "dispatch" } })
       await until(() => vfs.requests("vfs", "shell-complete").length === 1 && vfs.requests("dispatch", "finish").length === 1)
       const order = vfs.calls.map((call) => `${call.kind}:${call.command}`)
       const imported = order.indexOf("vfs:shell-complete")
@@ -1909,7 +1942,8 @@ describe("shell admission", () => {
       const [p1, p2, p3] = vfs.requests("vfs", "shell-prepare")
       const [a, b, c]: HookEvent[] = [{ command: first }, { command: second }, { command: third }]
       await Promise.all([a, b, c].map((created) => vfs.fire(vfs.shell, "create.before", created)))
-      for (const [created, prepare] of [[a, p1], [b, p2], [c, p3]] as const) {
+      const preparedPairs: Array<[HookEvent, Record<string, unknown>]> = [[a, p1], [b, p2], [c, p3]]
+      for (const [created, prepare] of preparedPairs) {
         expect(created.command).toBe(command)
         expect(readFileSync(String(created.shell), "utf8")).toContain(`spec-${prepare.call_id}.json`)
       }
@@ -1918,7 +1952,7 @@ describe("shell admission", () => {
       expect(vfs.requests("vfs", "shell-complete")).toEqual([expect.objectContaining({ caller_session: "other", call_id: p2.call_id })])
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s3" })
-      expect(vfs.requests("vfs", "shell-complete").map((request) => String((request as { call_id?: unknown }).call_id))).toEqual([p2, p1, p3].map((prepare) => String(prepare.call_id)))
+      expect(vfs.requests("vfs", "shell-complete").map((request) => String(z.object({ call_id: z.unknown().optional() }).loose().parse(request).call_id))).toEqual([p2, p1, p3].map((prepare) => String(prepare.call_id)))
     } finally { await vfs.stop() }
   })
 
@@ -1959,7 +1993,7 @@ describe("shell admission", () => {
     try {
       const failed = shellEvent()
       await expect(vfs.fire(vfs.tool, "execute.before", failed)).rejects.toThrow("response omitted shell plan")
-      const late: HookEvent = { command: String((failed.input as { command: string }).command) }
+      const late: HookEvent = { command: z.object({ command: z.string() }).loose().parse(failed.input).command }
       await vfs.fire(vfs.shell, "create.before", late)
       expect(String(late.command)).toContain("this shell command was not admitted")
       reply = shellReply()
@@ -2022,14 +2056,14 @@ describe("shell admission", () => {
       const idleCreated: HookEvent = { command: await admit(vfs, shellEvent()) }
       await vfs.fire(vfs.shell, "create.before", idleCreated)
       const [prepare] = vfs.requests("vfs", "shell-prepare")
-      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "dispatch" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "dispatch" } })
       await until(() => !existsSync(dirname(String(idleCreated.shell))) && vfs.requests("vfs", "shell-complete").length === 1)
       expect(vfs.requests("vfs", "shell-complete")).toEqual([expect.objectContaining({ call_id: prepare.call_id })])
 
       const goneCreated: HookEvent = { command: await admit(vfs, shellEvent({ id: "s2" })) }
       await vfs.fire(vfs.shell, "create.before", goneCreated)
       vfs.callStatus("root:call-r","error")
-      vfs.publish({ id: "evt-gone", created: 2, type: "session.deleted", data: { sessionID: "dispatch" } } as OpenCodeEvent)
+      vfs.publish({ id: "evt-gone", created: 2, type: "session.deleted", data: { sessionID: "dispatch" } })
       await until(() => !existsSync(dirname(String(goneCreated.shell))))
       expect(vfs.requests("vfs", "shell-complete")).toHaveLength(1)
     } finally { await vfs.stop() }
@@ -2070,7 +2104,7 @@ describe("shell admission", () => {
       respond: (call) => {
         if (call.command === "shell-prepare") return shellReply({ decision: "allow", reason: "plan-allow" })
         if (call.command !== "shell-continue") return undefined
-        const phase = (call.request as { phase?: string }).phase
+        const phase = z.object({ phase: z.string().optional() }).loose().parse(call.request).phase
         return phase === "evaluate"
           ? shellReply({ decision: evalDecision, reason: `plan-${evalDecision}` })
           : shellReply({ decision: "allow", reason: "plan-allow" })
@@ -2180,7 +2214,7 @@ describe("delegated VFS context", () => {
   ]
   const contextFor = (extra: HookEvent = {}) => ({
     tools: Object.fromEntries([...VFS_TOOL_NAMES, "read"].map((name) => [name, {}])),
-    sessionID: "dispatch", agent: "dev", system: [] as Array<{ type: string; text: string }>, ...extra,
+    sessionID: "dispatch", agent: "dev", system: systemEntries(), ...extra,
   })
   const toolNames = (event: { tools: Record<string, unknown> }) => Object.keys(event.tools)
 

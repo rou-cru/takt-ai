@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
@@ -66,14 +67,14 @@ func FooterActions(actions []FooterAction, cursor int, focused bool) string {
 	for index, action := range actions {
 		parts[index] = buttonStyle(action, index == cursor).Render(buttonLabel(action.Label, index == cursor))
 		if action.Unavailable != "" {
-			reasons = append(reasons, TextUnavailableIntro+action.Unavailable)
+			reasons = append(reasons, texts.UnavailableIntro+action.Unavailable)
 		}
 	}
 	row := strings.Join(parts, strings.Repeat(" ", buttonGap))
 	if len(reasons) == 0 {
 		return row
 	}
-	return row + "\n" + theme.Caption.Render(strings.Join(reasons, " · "))
+	return row + "\n" + theme.Caption.Render(strings.Join(reasons, texts.ListSeparator))
 }
 
 func buttonStyle(action FooterAction, focused bool) lipgloss.Style {

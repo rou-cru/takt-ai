@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
@@ -115,7 +116,7 @@ func TestPanelBackgroundSurvivesStyledSpans(t *testing.T) {
 func TestOverflowingPanelShowsItsPosition(t *testing.T) {
 	body := strings.Repeat("row\n", 80)
 	out := ansi.Strip(ui.Shell(ui.Frame{Header: "Install", Body: body, Footer: "Back", Width: 80, Height: 24}))
-	want := fmt.Sprintf(ui.TextScrollPosFmt, 1, ui.BodyHeight(24), 80)
+	want := fmt.Sprintf(texts.ScrollPosFmt, 1, ui.BodyHeight(24), 80)
 	if !strings.Contains(out, want) {
 		t.Fatalf("overflow position %q missing:\n%s", want, out)
 	}

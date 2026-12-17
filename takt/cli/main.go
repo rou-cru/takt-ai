@@ -34,6 +34,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/verify"
@@ -45,27 +46,7 @@ const cancelledExitStatus = 130
 // Takt's OpenCode plugins call (vfs, obs, gc, dispatch, dag, codegraph,
 // memory serve, memory mcp --crew, setup image) are internal and documented
 // with their callers.
-const usage = `Takt AI — meta harness for agent teams, on top of OpenCode v2.
-
-Usage:
-  takt-ai                  open the interactive setup
-  takt-ai <command> [flags]
-
-Commands:
-  setup install|sync|uninstall   apply Takt to OpenCode without the TUI
-      --plan-only                show what would change; change nothing
-      --yes                      apply the change (required unless --plan-only)
-      --input FILE               setup request JSON, or - for stdin
-                                 (default on a terminal: the recorded installation, else the recommended setup)
-      --root DIR                 home directory to act on (default: $HOME)
-      --json                     machine-readable output
-  setup default-request          print the recommended setup request
-  restore [--root DIR]           put back the files Takt replaced
-  memory start [--init]          start Takt Memory and confirm readiness
-  memory mcp [--workspace DIR]   expose the memory MCP tools over stdio
-  doctor                         check tools, configuration and capabilities
-  version                        print the version
-  help                           show this help`
+const usage = texts.CLIUsage
 
 // usageError is the help text returned as an error. It is a type, not
 // errors.New, because the help starts with the product name, not a sentence.
@@ -174,7 +155,7 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 
 func dispatchInteractive(stdin io.Reader, stdout io.Writer) error {
 	if !isInteractive(stdin, stdout) {
-		return usageError(usage + "\ninteractive TUI requires a terminal; use `takt-ai setup ...` for non-interactive use")
+		return usageError(texts.CLINonInteractiveNotice)
 	}
 	return runTUI(stdin, stdout)
 }
@@ -185,14 +166,14 @@ func dispatchCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) e
 		_, err := fmt.Fprintln(stdout, usage)
 		return err
 	case "version", "--version", "-v":
-		_, err := fmt.Fprintf(stdout, "takt-ai %s\n", resolveVersion(version))
+		_, err := fmt.Fprintf(stdout, texts.CLIVersionFmt, resolveVersion(version))
 		return err
 	case "doctor":
 		if len(args) > 1 {
 			if args[1] == "--help" || args[1] == "-h" {
 				return usageError(usage)
 			}
-			return fmt.Errorf("invalid usage: unexpected argument %q", args[1])
+			return fmt.Errorf(texts.CLIUnexpectedArgFmt, args[1])
 		}
 		if err := doctor.Run(stdout); errors.Is(err, doctor.ErrUnhealthy) {
 			// The report already says what failed; the status lets scripts act.
@@ -219,7 +200,7 @@ func dispatchCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) e
 		return runCodegraph(args[1:])
 	}
 	if !publicCommands[args[0]] {
-		if _, err := fmt.Fprintf(stderr, "unknown command %q; run `takt-ai help` to see the commands\n", args[0]); err != nil {
+		if _, err := fmt.Fprintf(stderr, texts.CLIUnknownCommandFmt, args[0]); err != nil {
 			return err
 		}
 		return exitCode(usageExitStatus)
@@ -253,7 +234,7 @@ func runSetup(args []string, stdin io.Reader, stdout, stderr io.Writer) (err err
 	defer func() { err = errors.Join(err, closeInput()) }()
 	request, err := decodeStrict[setup.PlanRequest](input)
 	if err != nil {
-		return fmt.Errorf("invalid setup request: %w (pass --input FILE, or omit it on a terminal to use the recorded installation or the recommended setup)", err)
+		return fmt.Errorf(texts.CLIInvalidSetupRequestFmt, err)
 	}
 	return continueSetup(invocation, request, stdout, stderr)
 }
@@ -268,14 +249,14 @@ func continueSetup(invocation setupInvocation, request setup.PlanRequest, stdout
 		return planSetup(invocation, request, stdout)
 	}
 	if !invocation.yes {
-		return fmt.Errorf("setup %s: refusing to change the environment without --yes (use --plan-only to preview first)", invocation.command)
+		return fmt.Errorf(texts.CLIRefuseWithoutYesFmt, invocation.command)
 	}
 	preserve, err := requireNoOpenDecisions(invocation, request)
 	if err != nil {
 		return err
 	}
 	if len(preserve) > 0 {
-		if _, err := fmt.Fprintf(invocation.notices(stdout, stderr), "Left as is (not affected by this operation, or kept earlier in the TUI): %s\n", strings.Join(preserve, ", ")); err != nil {
+		if _, err := fmt.Fprintf(invocation.notices(stdout, stderr), texts.CLILeftAsIsNoticeFmt, strings.Join(preserve, ", ")); err != nil {
 			return fmt.Errorf("write notice: %w", err)
 		}
 	}
@@ -288,7 +269,7 @@ func emitIncompleteNotice(invocation setupInvocation, stdout, stderr io.Writer) 
 		return nil
 	}
 	for _, line := range record.Notice(invocation.root) {
-		if _, err := fmt.Fprintln(invocation.notices(stdout, stderr), "Warning: "+line); err != nil {
+		if _, err := fmt.Fprintln(invocation.notices(stdout, stderr), texts.CLIWarningPrefix+line); err != nil {
 			return fmt.Errorf("write warning: %w", err)
 		}
 	}
@@ -370,7 +351,7 @@ func blockOnMemoryStore() error {
 	if len(stores) == 0 {
 		return nil
 	}
-	return fmt.Errorf("setup uninstall: the memory in %s needs a retain or discard decision the CLI cannot make; open the TUI to decide", strings.Join(stores, ", "))
+	return fmt.Errorf(texts.CLIUninstallMemoryDecisionFmt, strings.Join(stores, ", "))
 }
 
 // applySetup executes the authorized operation and emits its outcome.
@@ -437,10 +418,10 @@ func runRestore(args []string, stdout io.Writer) error {
 		if errors.Is(err, flag.ErrHelp) {
 			return usageError(usage)
 		}
-		return fmt.Errorf("invalid usage: %w", err)
+		return fmt.Errorf(texts.CLIInvalidUsageFmt, err)
 	}
 	if flags.NArg() != 0 {
-		return fmt.Errorf("invalid usage: unexpected argument %q", flags.Arg(0))
+		return fmt.Errorf(texts.CLIUnexpectedArgFmt, flags.Arg(0))
 	}
 	resolvedRoot, err := resolveRoot(*root)
 	if err != nil {
@@ -492,10 +473,10 @@ func parseSetupInvocation(args []string) (setupInvocation, error) {
 		if errors.Is(err, flag.ErrHelp) {
 			return setupInvocation{}, usageError(usage)
 		}
-		return setupInvocation{}, fmt.Errorf("invalid usage: %w", err)
+		return setupInvocation{}, fmt.Errorf(texts.CLIInvalidUsageFmt, err)
 	}
 	if flags.NArg() != 0 {
-		return setupInvocation{}, fmt.Errorf("invalid usage: unexpected argument %q", flags.Arg(0))
+		return setupInvocation{}, fmt.Errorf(texts.CLIUnexpectedArgFmt, flags.Arg(0))
 	}
 	resolvedRoot, err := resolveRoot(*root)
 	if err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/skills"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
 
@@ -218,7 +219,7 @@ func TestNativeSkillsCheckTracksArchifySelection(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	got := checkByID(t, verify.Collect(context.Background(), root).Checks, "skills:opencode:takt")
-	const missingPrefix = "Native OpenCode is missing Takt skills: "
+	missingPrefix := texts.VerifySkillsMissingPrefix
 	if got.State != verify.NotVerified || !strings.HasPrefix(got.Explanation, missingPrefix) {
 		t.Fatalf("with Archify recorded: %+v, want NotVerified listing the missing skills", got)
 	}
@@ -233,5 +234,17 @@ func TestNativeSkillsCheckTracksArchifySelection(t *testing.T) {
 	malformed := checkByID(t, verify.Collect(context.Background(), root).Checks, "skills:opencode:takt")
 	if malformed.State != verify.NotVerifiable || !strings.Contains(malformed.Explanation, "installed component selection") {
 		t.Fatalf("with a malformed installed record: %+v, want NotVerifiable naming the configuration error", malformed)
+	}
+}
+
+func TestNativeDefaultModelCheckUnresolvedUsesUserFacingCopy(t *testing.T) {
+	responses := healthyResponses(t)
+	responses["/api/model/default"] = `{"location":{},"data":null}`
+	check := checkByID(t, collectInventory(t, responses), "model:opencode:default")
+	if check.State != verify.NotVerified || check.Explanation != texts.VerifyDefaultModelUnresolved {
+		t.Fatalf("check = %+v, want NotVerified with %q", check, texts.VerifyDefaultModelUnresolved)
+	}
+	if strings.Contains(check.Explanation, "PR-SET") {
+		t.Fatalf("Explanation leaked internal PRD ID: %q", check.Explanation)
 	}
 }

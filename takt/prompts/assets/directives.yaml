@@ -54,6 +54,119 @@ entries:
     vars: [undelivered]
     text: " {{undelivered}} delivered nothing yet."
 
+  - id: directive.declared_inputs_from
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    vars: [unit]
+    text: " (from {{unit}})"
+
+  - id: directive.dispatch_abandon_already_returned
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [dispatch]
+    text: "Dispatch {{dispatch}} already returned"
+
+  - id: directive.dispatch_abandon_unstopped
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [session, error]
+    text: "; its session {{session}} could not be confirmed stopped: {{error}}"
+
+  - id: directive.dispatch_abandon_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit, dispatch, unstopped]
+    text: "Abandoned unit {{unit}} (dispatch {{dispatch}}); its staged work is kept{{unstopped}}"
+
+  - id: directive.vfs_bind_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [agent, scope, unit, attempt, invariants, version, key]
+    text: "Bound as {{agent}} to scope {{scope}}; unit {{unit}}, attempt {{attempt}}; invariants {{invariants}} at version {{version}}; author_key {{key}}"
+
+  - id: directive.vfs_bind_invariants_none
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "none"
+
+  - id: directive.vfs_write_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [path, revision, delta_hash]
+    text: "Staged {{path}} at revision {{revision}} (delta_hash {{delta_hash}})"
+
+  - id: directive.vfs_delete_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [path, revision, delta_hash]
+    text: "Staged deletion of {{path}} at revision {{revision}} (delta_hash {{delta_hash}})"
+
+  - id: directive.vfs_discard_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    text: "Discarded staged delta"
+
+  - id: directive.vfs_verify_passed
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [verifiers]
+    correlates_with:
+      - skills/takt-vfs-verification/SKILL.md
+    text: "Verdict: passed"
+
+  - id: directive.vfs_verify_rejected
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [verifiers]
+    correlates_with:
+      - skills/takt-vfs-verification/SKILL.md
+    vars: [finding]
+    text: "Verdict: rejected — {{finding}}"
+
+  - id: directive.vfs_consolidate_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    text: "Consolidated to workspace"
+
+  - id: directive.deliver_result_ok
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [result_agents]
+    correlates_with:
+      - skills/takt-result-handoff/SKILL.md
+    vars: [count]
+    text: "Delivered {{count}} result id(s)"
+
   - id: directive.deliver_result_lent_interface
     surface: tool_output_directive
     owner: plugin/takt-vfs
@@ -63,3 +176,212 @@ entries:
       - skills/takt-result-handoff/SKILL.md
     vars: [count]
     text: "Validated {{count}} result id(s); no delegation to credit them to; holding a lent interface, return them with dispatch_handoff"
+
+  - id: directive.memory.recorded
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id]
+    text: "Recorded #{{id}}"
+
+  - id: directive.memory.continue_withdrawn
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+    text: "No continuation is declared."
+
+  - id: directive.memory.continue_pending
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+    vars: [previous]
+    text: "Pending: this session continues {{previous}}; it becomes permanent with this session's first entry."
+
+  - id: directive.memory.session_closed
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [orchestrator, interlocutors]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+    vars: [session, first, last, objective, state]
+    text: "Closed session {{session}} covering entries #{{first}} to #{{last}}.\nObjective: {{objective}}\nState: {{state}}"
+
+  - id: directive.memory.read_header
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, nature, tier, title, author, session, date]
+    text: "#{{id}} | {{nature}} | {{tier}} | {{title}}\nAuthor: {{author}} | Session: {{session}} | Date: {{date}}\n"
+
+  - id: directive.memory.read_evidence
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [evidence]
+    text: "Evidence: {{evidence}}\n"
+
+  - id: directive.memory.read_user_order
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "Recorded by the user's direct order.\n"
+
+  - id: directive.memory.read_superseded
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [current_id, current_title]
+    text: "Superseded: the current version is #{{current_id}} | {{current_title}}\n"
+
+  - id: directive.memory.read_relation_outgoing
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [kind, other_id, other_title]
+    text: "Relation: {{kind}} #{{other_id}} | {{other_title}}\n"
+
+  - id: directive.memory.read_relation_incoming
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [other_id, other_title, kind]
+    text: "Relation: #{{other_id}} | {{other_title}} {{kind}} this entry\n"
+
+  - id: directive.memory.read_outline
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [budget_bytes, items, section]
+    text: "Outline (the body exceeds the read budget of {{budget_bytes}} bytes; read another section by its heading):\n{{items}}Section: {{section}}\n"
+
+  - id: directive.memory.read_outline_item
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [heading, size]
+    text: "- {{heading}} ({{size}} bytes)\n"
+
+  - id: directive.memory.read_supplement_header
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, title]
+    text: "\n\nSupplement #{{id}} | {{title}}\n"
+
+  - id: directive.memory.search_empty
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "No matching entries.\n"
+
+  - id: directive.memory.search_hit
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, nature, tier, title, author, date, markers]
+    text: "#{{id}} | {{nature}} | {{tier}} | {{title}} | {{author}} | {{date}}{{markers}}\n"
+
+  - id: directive.memory.search_marker_superseded
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id]
+    text: " [superseded by #{{id}}]"
+
+  - id: directive.memory.search_semantic_uncovered
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [count]
+    text: "Entries in scope without a semantic representation: {{count}} (lexical mode finds them by their terms)\n"
+
+  - id: directive.memory.sessions_empty
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    text: "No sessions."
+
+  - id: directive.memory.session_header
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, state, workspace]
+    text: "{{id}} [{{state}}]{{workspace}}\n"
+
+  - id: directive.memory.session_workspace
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [workspace]
+    text: " workspace {{workspace}}"
+
+  - id: directive.memory.session_close_line
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [objective, state]
+    text: "  close: {{objective}} | {{state}}\n"
+
+  - id: directive.memory.session_omitted
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [count]
+    text: "  ({{count}} earlier entries not shown)\n"
+
+  - id: directive.memory.session_entry_line
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-session-resume/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, title, nature, author, applicability]
+    text: "  #{{id}} {{title}} ({{nature}}, {{author}}, {{applicability}})\n"

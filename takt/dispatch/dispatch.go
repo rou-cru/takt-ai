@@ -23,9 +23,19 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
+
+type wrappedRefusal struct {
+	msg string
+	err error
+}
+
+func (e wrappedRefusal) Error() string { return e.msg }
+func (e wrappedRefusal) Unwrap() error { return e.err }
 
 // CauseRepetition denies a second delegation of a unit whose current attempt
 // is still in flight: it would duplicate execution rather than retry it
@@ -107,31 +117,61 @@ func decide(projection history.Projection, p AdmissionPolicy, req AdmissionReque
 		e = fmt.Errorf("harness: %w", nameErr)
 	case projection.InFlight() >= ceiling:
 		entry.Kind, entry.Cause = history.KindDenied, history.BoundConcurrency
-		e = fmt.Errorf("harness: concurrent specialist ceiling of %d reached; admission denied (bound %s); delegate again once a delegation returns; a delegation that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch; or ask the user to raise the ceiling with dispatch_exception on %s", ceiling, history.BoundConcurrency, history.BoundConcurrency)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.concurrency_ceiling", map[string]string{
+			"ceiling": strconv.Itoa(ceiling),
+			"bound":   history.BoundConcurrency,
+		}))
 	case known && unit.State == history.StateInFlight:
 		entry.Kind, entry.Cause = history.KindDenied, CauseRepetition
-		e = fmt.Errorf("harness: work unit %q is already in flight under dispatch %s; a retry starts once that delegation returns; if it will never return, ask the user and call dispatch_abandon with dispatch %s", req.Event, unit.Dispatch, unit.Dispatch)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.unit_in_flight", map[string]string{
+			"unit":     strconv.Quote(req.Event),
+			"dispatch": unit.Dispatch,
+		}))
 	case known && unit.State == history.StateWithdrawn:
 		entry.Kind, entry.Cause = history.KindDenied, CauseWithdrawn
-		e = fmt.Errorf("harness: work unit %q was withdrawn from the plan; delegate the work under a new unit name", req.Event)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.unit_withdrawn", map[string]string{
+			"unit": strconv.Quote(req.Event),
+		}))
 	case newUnit && budgets.Unplanned >= p.Budgets.UnplannedUnits+budgets.Allowance[history.BoundUnplanned]:
 		entry.Kind, entry.Cause = history.KindDenied, history.BoundUnplanned
-		e = fmt.Errorf("harness: unplanned delegation bound of %d reached; commit a plan covering this unit with dispatch_commit and delegate it under that identity, or propose dispatch_exception (the harness asks the user) on bound %s", p.Budgets.UnplannedUnits, history.BoundUnplanned)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.unplanned_bound", map[string]string{
+			"limit": strconv.Itoa(p.Budgets.UnplannedUnits),
+			"bound": history.BoundUnplanned,
+		}))
 	case qaVersion != "" && !qaRound.Started && budgets.StrengtheningUsed(qaRound.Objective) >= qaCeiling:
 		entry.Kind, entry.Cause = history.KindDenied, history.BoundQARounds
-		e = fmt.Errorf("harness: strengthening round budget of %d consumed for objective %q; Close/Report remain available: close with residual risk, or propose dispatch_exception (the harness asks the user) on %s with this objective and a finite allowance", qaCeiling, qaRound.Objective, history.BoundQARounds)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.qa_rounds_exhausted", map[string]string{
+			"limit":     strconv.Itoa(qaCeiling),
+			"objective": strconv.Quote(qaRound.Objective),
+			"bound":     history.BoundQARounds,
+		}))
 	case objective != "" && !recovery.Open:
 		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryAttempts
-		e = fmt.Errorf("harness: recovery %q is abandoned, its %s spent; %s", objective, recovery.Cause, scopeExit(objective, recovery.Cause))
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_abandoned", map[string]string{
+			"objective": strconv.Quote(objective),
+			"cause":     recovery.Cause,
+			"exit":      scopeExit(objective, recovery.Cause),
+		}))
 	case objective != "" && recovery.Unreconciled:
 		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryActions
-		e = fmt.Errorf("harness: action consumption of this recovery is unestablished; admission waits for reconciliation, which only a dispatch_exception the user agrees to on %s for objective %q provides", history.BoundRecoveryActions, objective)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_unreconciled", map[string]string{
+			"bound":     history.BoundRecoveryActions,
+			"objective": strconv.Quote(objective),
+		}))
 	case objective != "" && len(recovery.Attempted) >= attempts:
 		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryAttempts
-		e = fmt.Errorf("harness: attempt budget of %d consumed for this recovery; the admitted attempt may still finish; close the recovery with dispatch_close_recovery, stating whether its result was demonstrated; for more attempts propose dispatch_exception (the harness asks the user) on %s for objective %q", attempts, history.BoundRecoveryAttempts, objective)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_attempts_exhausted", map[string]string{
+			"attempts":  strconv.Itoa(attempts),
+			"bound":     history.BoundRecoveryAttempts,
+			"objective": strconv.Quote(objective),
+		}))
 	case objective != "" && recovery.Used >= actions:
 		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryActions
-		e = fmt.Errorf("harness: action budget of %d consumed for this recovery; for more actions propose dispatch_exception (the harness asks the user) on %s for objective %q", actions, history.BoundRecoveryActions, objective)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_actions_exhausted", map[string]string{
+			"actions":   strconv.Itoa(actions),
+			"bound":     history.BoundRecoveryActions,
+			"objective": strconv.Quote(objective),
+		}))
 	}
 	return entry, e
 }
@@ -198,7 +238,7 @@ func Launch(h *history.History, journalRef, event, session string) error {
 	case u.Launched:
 		return nil
 	case UncertainFlight(u.Flight):
-		return errors.New("harness: uncertain launch must be reconciled before it may be repeated")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.uncertain_launch", nil))
 	}
 	return Record(h, journalRef, event, session, history.KindLaunched)
 }
@@ -235,7 +275,7 @@ func Reconcile(h *history.History, journalRef, event, session string, running bo
 // prerequisites are frozen, so it can no longer be withdrawn (PR-DAG-TMP-3).
 func Withdraw(h *history.History, journalRef, event, session string) error {
 	if u, _ := h.Project().Unit(session, event); u.State != history.StatePlanned {
-		return errors.New("dispatch: only still-planned work may be withdrawn")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.withdraw_not_planned", nil))
 	}
 	return Record(h, journalRef, event, session, history.KindWithdrawn)
 }
@@ -267,13 +307,18 @@ func checkException(budgets history.Budgets, bound, objective string) error {
 	switch bound {
 	case history.BoundRecovery, history.BoundRecoveryActions, history.BoundRecoveryAttempts, history.BoundQARounds:
 		if objective == "" {
-			return fmt.Errorf("dispatch: an exception on %s names the objective it applies to", bound)
+			return errors.New(prompts.Default().MustRender("refusal.dispatch.exception_missing_objective", map[string]string{
+				"bound": bound,
+			}))
 		}
 	}
 	recovery := budgets.Recoveries[objective]
 	spentLimit := bound == history.BoundRecoveryActions || bound == history.BoundRecoveryAttempts
 	if spentLimit && recovery.Backtracked && !recovery.Restored && bound != recovery.Cause {
-		return fmt.Errorf("dispatch: recovery %q was abandoned because its %s was spent; the exception that lifts it is on %s", objective, recovery.Cause, recovery.Cause)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.exception_wrong_bound", map[string]string{
+			"objective": strconv.Quote(objective),
+			"cause":     recovery.Cause,
+		}))
 	}
 	return nil
 }

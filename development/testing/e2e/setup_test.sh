@@ -32,7 +32,7 @@ jq -e '.workspace and .socket' "$tmp/memory.json" >/dev/null
 takt-ai doctor >"$tmp/doctor.txt" || true
 grep -Eq '\[ok\] +memory:service' "$tmp/doctor.txt"
 # Post-install verification covers the memory service with semantic vectors.
-memory_verified='.verify.Checks | any(.[]; .ID == "memory:service" and .State == "verified" and (.Explanation | test("[0-9]+ of [0-9]+ entries have semantic vectors")))'
+memory_verified='.verify.Checks | any(.[]; .ID == "memory:service" and .State == "verified" and (.Explanation | test("[0-9]+ entries, all with semantic vectors")))'
 jq -e "$memory_verified" "$tmp/install.json" >/dev/null
 takt-ai setup sync --yes --json <"$tmp/request.json" >"$tmp/sync.json"
 

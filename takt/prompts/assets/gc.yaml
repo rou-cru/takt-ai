@@ -1,0 +1,180 @@
+entries:
+  - id: gc.evidence.deadcode
+    surface: tool_output_directive
+    owner: gc
+    audience: [simplify, verify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "deadcode RTA: unreachable from production main/init entry points"
+
+  - id: gc.evidence.knip_unused_file
+    surface: tool_output_directive
+    owner: gc
+    audience: [simplify, verify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "Knip production graph: unused file"
+
+  - id: gc.evidence.knip_unused_export
+    surface: tool_output_directive
+    owner: gc
+    audience: [simplify, verify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "Knip production graph: unused export"
+
+  - id: gc.evidence.jscpd_duplicate
+    surface: tool_output_directive
+    owner: gc
+    audience: [simplify, verify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    vars: [path, line, fragment]
+    text: "duplicate with {{path}}:{{line}}\n{{fragment}}"
+
+  - id: gc.gap.no_analyzer_for_file_type
+    surface: tool_output_directive
+    owner: gc
+    audience: [simplify, verify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "no analyzer declared for this file type"
+
+  - id: gc.gap.no_codegraph
+    surface: tool_output_directive
+    owner: gc
+    audience: [simplify, verify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "no code graph available"
+
+  - id: gc.coverage.deadcode_blind
+    surface: tool_output_directive
+    owner: gc
+    audience: [simplify, verify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "production main/init roots under the current build configuration; requires a main package; reflection, plugins, external library clients and other build tags need investigation; constants, variables and types are not judged; test references are not collected"
+
+  - id: refusal.gc.conflicting_investigation
+    surface: refusal_guidance
+    owner: gc
+    audience: [simplify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+    text: "gc: conflicting investigation; retained evidence cannot be replaced"
+
+  - id: refusal.gc.prepare_during_cycle
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "gc: preparation is ordinary work, not permitted during a cycle"
+
+  - id: refusal.gc.unknown_action
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [orchestrator, simplify, verify]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - agents/takt-simplify/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    vars: [action]
+    text: "gc: unknown coordination action {{action}}"
+
+  - id: refusal.gc.baseline_phase_required
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [verify]
+    correlates_with:
+      - agents/takt-verify/OPERATIONS.md
+    text: "gc: baseline phase required"
+
+  - id: refusal.gc.investigation_phase_required
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [simplify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+    text: "gc: investigation phase required"
+
+  - id: refusal.gc.baseline_proposals_only
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [simplify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+    text: "gc: failing or missing baseline permits proposals only"
+
+  - id: refusal.gc.no_authorized_findings
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [simplify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+    text: "gc: no explicitly investigated findings authorize mutation"
+
+  - id: refusal.gc.authorization_preparation_refused
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [simplify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+    vars: [error]
+    text: "gc authorization preparation refused: {{error}}; no partial lane reservation was retained; retry the authorize action"
+
+  - id: refusal.gc.collect_phase_required
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [simplify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+    text: "gc: collect phase required"
+
+  - id: refusal.gc.verify_phase_required
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [verify]
+    correlates_with:
+      - agents/takt-verify/OPERATIONS.md
+    text: "gc: verify phase required"
+
+  - id: refusal.gc.verdict_evidence_required
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [verify]
+    correlates_with:
+      - agents/takt-verify/OPERATIONS.md
+    text: "gc: verdict evidence required"
+
+  - id: refusal.gc.acceptance_phase_required
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [verify]
+    correlates_with:
+      - agents/takt-verify/OPERATIONS.md
+    text: "gc: materialized acceptance phase required"
+
+  - id: refusal.gc.no_change_before_mutation
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [simplify]
+    correlates_with:
+      - agents/takt-simplify/OPERATIONS.md
+    text: "gc: no-change is only allowed before mutation"
+
+  - id: refusal.gc.root_session_required
+    surface: refusal_guidance
+    owner: cli/gc
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "gc: root session required"

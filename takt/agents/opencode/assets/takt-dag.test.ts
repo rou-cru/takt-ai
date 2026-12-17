@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import dagPlugin, { decodeSnapshot } from "./takt-dag"
+import { setupPlugin } from "./test-support"
 
 describe("DAG snapshot wire contract", () => {
   test("accepts Go's exact unavailable response", () => {
@@ -129,7 +130,7 @@ describe("DAG plugin registration", () => {
     let navigated: unknown
     let releases = 0
 
-    const cleanup = await dagPlugin.setup({
+    const cleanup = await setupPlugin(dagPlugin.setup, {
         location: { directory: "/workspace" },
         data: { location: { default: () => ({ directory: "/workspace" }) }, session: { root: (id: string) => id } },
         theme: { text: { base: "white" } },
@@ -142,7 +143,7 @@ describe("DAG plugin registration", () => {
           slot(value: (typeof slots)[number]) { slots.push(value); return () => { releases++ } },
         },
         keymap: { layer(value: NonNullable<typeof layerFactory>) { layerFactory = value; return () => { releases++ } } },
-    } as never)
+    })
 
     expect(route?.name).toBe("takt.dag")
     expect(slots.map(({ append, prepend }) => [append, prepend])).toEqual([["app", undefined], ["sidebar.footer", undefined]])
@@ -157,7 +158,7 @@ describe("DAG plugin registration", () => {
     command?.run()
     expect(navigated).toEqual({ type: "plugin", name: "takt.dag", data: undefined })
 
-    if (typeof cleanup === "function") cleanup()
+    cleanup()
     expect(releases).toBe(3)
   })
 })

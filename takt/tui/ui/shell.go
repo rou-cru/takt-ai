@@ -7,6 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
 
@@ -77,7 +78,7 @@ func Shell(frame Frame) string {
 }
 
 func smallShell(frame Frame, inner int) string {
-	notice := fmt.Sprintf(TextShellTooSmallFmt, MinWidth, MinHeight, frame.Width, frame.Height)
+	notice := fmt.Sprintf(texts.ShellTooSmallFmt, MinWidth, MinHeight, frame.Width, frame.Height)
 	return paint(indent(ansi.Wrap(theme.Label.Render(notice), inner, ""), frame.Width), frame.Width, frame.Height)
 }
 
@@ -145,7 +146,7 @@ func footerRows(footer string) int {
 // positionRow shows which rows of an overflowing panel are visible,
 // right-aligned under the panel (PR-UX-29).
 func positionRow(start, end, total, inner, panelWidth int) string {
-	position := theme.Caption.Render(fmt.Sprintf(TextScrollPosFmt, start+1, end, total))
+	position := theme.Caption.Render(fmt.Sprintf(texts.ScrollPosFmt, start+1, end, total))
 	right := (inner-panelWidth)/centerDivisor + panelWidth
 	return strings.Repeat(" ", max(0, right-lipgloss.Width(position))) + position
 }
@@ -193,7 +194,7 @@ func centerBlock(block string, width int) string {
 
 // stepLabel isolates the step from a "Task · Step" header.
 func stepLabel(header string) string {
-	_, step, found := strings.Cut(header, " · ")
+	_, step, found := strings.Cut(header, texts.ListSeparator)
 	if !found {
 		return header
 	}
@@ -202,7 +203,7 @@ func stepLabel(header string) string {
 
 // headerRow renders the signature on the left and the step on the right.
 func headerRow(step string, width int) string {
-	sig := theme.SignatureText.Render(TextBrand)
+	sig := theme.SignatureText.Render(texts.Brand)
 	if step == "" {
 		return sig
 	}

@@ -21,6 +21,7 @@ HOST_TEST_PKGS=(
     ./takt/setup/testutil
     ./takt/skills
     ./takt/skills/testutil
+    ./takt/texts
     ./takt/tui
     ./takt/tui/diagnostics
     ./takt/tui/drift

@@ -59,3 +59,29 @@ entries:
     correlates_with:
       - skills/takt-interlocutor-exceptions/SKILL.md
     text: "Stopping the lent session failed; it may still be running."
+
+  - id: interlocutor.abort_evidence_user
+    surface: interlocutor_turn
+    owner: plugin/takt-dag
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-exceptions/SKILL.md
+      - skills/takt-interlocutor-lending/SKILL.md
+    text: "the user ran /takt-abort"
+
+  - id: interlocutor.abort_evidence_prompt_failed
+    surface: interlocutor_turn
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-exceptions/SKILL.md
+      - skills/takt-interlocutor-lending/SKILL.md
+    text: "the switched session could not be prompted"
+
+  - id: interlocutor.abort_evidence_session_ended
+    surface: interlocutor_turn
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    text: "session ended"

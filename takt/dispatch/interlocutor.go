@@ -27,6 +27,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // interlocutorRole resolves agent's catalog role, so a switch checks the
@@ -38,7 +39,9 @@ func interlocutorRole(agent string) (model.RoleClass, error) {
 	}
 	entry, ok := content[agent]
 	if !ok {
-		return "", fmt.Errorf("dispatch: %q is not a Takt crew member", agent)
+		return "", errors.New(prompts.Default().MustRender("refusal.dispatch.unknown_crew_member", map[string]string{
+			"agent": strconv.Quote(agent),
+		}))
 	}
 	return entry.Role, nil
 }
@@ -51,10 +54,15 @@ func switchRefusal(h *history.History, root, targetAgent string) (string, error)
 	role, roleErr := interlocutorRole(targetAgent)
 	switch {
 	case roleErr != nil || !role.HoldsInterface():
-		return history.CauseInterlocutorRole, fmt.Errorf("harness: %q does not resolve to the direct-interlocutor role", targetAgent)
+		return history.CauseInterlocutorRole, errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_wrong_role", map[string]string{
+			"agent": strconv.Quote(targetAgent),
+		}))
 	case h.Project().Budgets(root).InterlocutorHolder != "":
 		held := h.Project().Budgets(root)
-		return history.CauseInterlocutorHeld, fmt.Errorf("harness: the interlocutor interface is already held by %s (session %s); no chaining; to replace it, ask the user to run /takt-abort, then call dispatch_switch again", held.InterlocutorAgent, held.InterlocutorHolder)
+		return history.CauseInterlocutorHeld, errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_already_held", map[string]string{
+			"agent":   held.InterlocutorAgent,
+			"session": held.InterlocutorHolder,
+		}))
 	}
 	return "", nil
 }
@@ -90,7 +98,7 @@ func Switch(h *history.History, journalRef, root, childSession, targetAgent stri
 }
 
 // errNotHolder refuses a handoff from a session that does not hold the interface.
-var errNotHolder = errors.New("only the temporary interlocutor holder may hand off; in a delegation deliver with deliver_result, otherwise answer the user directly")
+var errNotHolder = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_not_holder", nil))
 
 // Handoff ends the current temporary holder's turn and returns the
 // interface to root. Only the session that is currently the holder may call
@@ -129,13 +137,17 @@ func Abort(h *history.History, journalRef, root, childSession, reason, origin st
 	switch {
 	case origin != "user" && origin != "harness":
 		entry.Kind, entry.Cause = history.KindDenied, history.CauseInterlocutorOrigin
-		e = fmt.Errorf("harness: an abortion may only originate from the user or the harness, not %q", origin)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_origin", map[string]string{
+			"origin": strconv.Quote(origin),
+		}))
 	case holder == "":
 		entry.Kind, entry.Cause = history.KindDenied, history.CauseInterlocutorHolder
-		e = errors.New("harness: no interlocutor switch is active for this session; nothing to abort")
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_none_active", nil))
 	case holder != childSession:
 		entry.Kind, entry.Cause = history.KindDenied, history.CauseInterlocutorHolder
-		e = fmt.Errorf("harness: session %s is not the current interlocutor holder; abort the holder session instead", childSession)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_wrong_holder", map[string]string{
+			"session": childSession,
+		}))
 	}
 	return errors.Join(h.Append(entry), e)
 }
@@ -208,14 +220,21 @@ type MemoryCheck func(ctx context.Context, ids []int64, rule memory.Rule) (memor
 // that makes a delivery valid (PR-HAR-24). Naming the call keeps the refusal
 // actionable, so a refused delivery is corrected rather than abandoned.
 func DeliveryRefusal(cause error, retry string) error {
-	return fmt.Errorf("%w; call %s again with the current IDs of Takt memory entries recorded in this session, recording with %s first only a result not yet recorded here", cause, retry, memory.PrefixedToolName(memory.ToolRecord))
+	return wrappedRefusal{
+		msg: prompts.Default().MustRender("refusal.dispatch.delivery_retry", map[string]string{
+			"cause":       cause.Error(),
+			"retry":       retry,
+			"record_tool": memory.PrefixedToolName(memory.ToolRecord),
+		}),
+		err: cause,
+	}
 }
 
 // ValidateDelivery checks the entry IDs a session delivers: written by that exact
 // session and current. A completed delivery without IDs is refused.
 func ValidateDelivery(ctx context.Context, check MemoryCheck, session string, ids []int64) error {
 	if len(ids) == 0 {
-		return errors.New("refused: a completed result delivers at least one Takt memory entry ID")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.delivery_empty", nil))
 	}
 	_, e := check(ctx, ids, memory.Rule{WrittenBy: session})
 	return e
@@ -236,11 +255,19 @@ func ValidateHandoff(ctx context.Context, h *history.History, check MemoryCheck,
 		return errNotHolder
 	}
 	if !slices.Contains(handoffResults, outcome.Result) {
-		return fmt.Errorf("harness: handoff result %q is not valid; valid values: %s; call %s again with one of them", outcome.Result, strings.Join(handoffResults, ", "), handoffRetry)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.handoff_invalid_result", map[string]string{
+			"result": strconv.Quote(outcome.Result),
+			"valid":  strings.Join(handoffResults, ", "),
+			"retry":  handoffRetry,
+		}))
 	}
 	for _, ref := range outcome.ExtraArtifacts {
 		if !validArtifactRef(ref) {
-			return fmt.Errorf("harness: extra artifact %q is not a valid reference; use #<positive Takt memory entry ID> or a non-empty path not starting with %q; call %s again with valid references", ref, entryRefPrefix, handoffRetry)
+			return errors.New(prompts.Default().MustRender("refusal.dispatch.handoff_invalid_artifact", map[string]string{
+				"ref":    strconv.Quote(ref),
+				"prefix": strconv.Quote(entryRefPrefix),
+				"retry":  handoffRetry,
+			}))
 		}
 	}
 	if outcome.Result != completedResult && len(outcome.ResultIDs) == 0 {

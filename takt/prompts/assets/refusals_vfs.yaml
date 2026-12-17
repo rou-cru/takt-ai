@@ -83,7 +83,7 @@ entries:
 
   - id: refusal.vfs.shell_out_of_scope
     surface: refusal_guidance
-    owner: vfs/sandbox
+    owner: vfs
     audience: [vfs_authors]
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
@@ -92,7 +92,7 @@ entries:
 
   - id: refusal.vfs.shell_kernel_blocked_staged
     surface: refusal_guidance
-    owner: vfs/sandbox
+    owner: vfs
     audience: [vfs_authors]
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
@@ -101,7 +101,7 @@ entries:
 
   - id: refusal.vfs.shell_git_credentials
     surface: refusal_guidance
-    owner: vfs/sandbox
+    owner: vfs
     audience: [delegated]
     correlates_with:
       - shared/BASELINE.md
@@ -109,7 +109,7 @@ entries:
 
   - id: refusal.vfs.shell_kernel_blocked_readonly
     surface: refusal_guidance
-    owner: vfs/sandbox
+    owner: vfs
     audience: [delegated]
     correlates_with:
       - shared/BASELINE.md
@@ -117,7 +117,7 @@ entries:
 
   - id: refusal.vfs.shell_sandbox_unavailable
     surface: refusal_guidance
-    owner: vfs/sandbox
+    owner: vfs
     audience: [delegated]
     correlates_with:
       - shared/BASELINE.md
@@ -203,3 +203,437 @@ entries:
     correlates_with:
       - skills/takt-result-handoff/SKILL.md
     text: "deliver_result belongs to a running delegation, and this session runs none: nothing was credited; only a result producer's delegation delivers, so report the Takt memory entry IDs you recorded in your reply to the caller"
+
+  - id: refusal.vfs.ipc_timeout
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - shared/BASELINE.md
+    vars: [label, seconds]
+    text: "{{label}} exceeded {{seconds}}s; the owned IPC process was cancelled; inspect its recorded disposition before repeating the operation"
+
+  - id: refusal.vfs.operation_orchestrator_only
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [operation]
+    text: "{{operation}} belongs to the orchestrator"
+
+  - id: refusal.vfs.root_orchestrator_only
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [delegated]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-interlocutor-lending/SKILL.md
+    vars: [operation]
+    text: "{{operation}} belongs to the root orchestrator"
+
+  - id: refusal.vfs.repair_diagnostic
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [reason, kind, id, author, paths, state]
+    text: "{{reason}}; {{kind}} {{id}}, author {{author}}, files {{paths}}, state {{state}}"
+
+  - id: refusal.vfs.unsettled_item
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [dispatch, unit, session, attempt]
+    text: "dispatch {{dispatch}} (unit {{unit}}, session {{session}}, attempt {{attempt}})"
+
+  - id: refusal.vfs.prepare_no_disposition
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [delegation]
+    text: "dispatch {{delegation}} preparation returned no disposition; retry the same subagent call"
+
+  - id: refusal.vfs.inputs_missing_unit
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+    text: "Name the unit the delegation will be named after"
+
+  - id: refusal.vfs.inspect_invalid_source
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator, analyst, verify]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - agents/takt-analyst/OPERATIONS.md
+      - agents/takt-verify/OPERATIONS.md
+    text: "source must be journal or history"
+
+  - id: refusal.vfs.native_read_no_call_id
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [tool]
+    text: "{{tool}} call has no host call id, so its read reservation could never be reconciled; issue the call again"
+
+  - id: refusal.vfs.no_held_binding
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "no VFS binding in this delegation; call vfs_bind first"
+
+  - id: refusal.vfs.several_held_bindings
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "this delegation holds several VFS bindings; name the author_key your vfs_bind returned"
+
+  - id: refusal.vfs.verdict_read_again
+    surface: refusal_guidance
+    owner: vfs
+    audience: [verifiers]
+    correlates_with:
+      - skills/takt-vfs-verification/SKILL.md
+    text: "verdict refused because staged work changed or was not read; read the author's files again with vfs_read, then call vfs_verify again"
+
+  - id: refusal.vfs.unknown_author_key
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-verification-consolidation/SKILL.md
+    text: "author_key names no staged work; list claims with claim_list and use a key it reports"
+
+  - id: refusal.vfs.orchestrator_only
+    surface: refusal_guidance
+    owner: vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    text: "only the orchestrator consolidates or discards staged work; return the author_key to the orchestrator"
+
+  - id: refusal.vfs.stale_acceptance
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    text: "the staged work changed since the user accepted it; call vfs_consolidate again and ask the user about the state it refuses"
+
+  - id: refusal.vfs.gate_key_not_author
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-verification-consolidation/SKILL.md
+    vars: [key, author]
+    text: "{{key}} is a verifier gate over author_key {{author}}; name that author_key"
+
+  - id: refusal.vfs.other_root_session
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-verification-consolidation/SKILL.md
+    vars: [key, session_id, unit, specialist, staged]
+    text: "author_key {{key}} belongs to root session {{session_id}} (unit {{unit}}, agent {{specialist}}); continue it in this session with claim_assign naming author_key {{key}} and a scope that keeps its staged paths [{{staged}}], then vfs_consolidate or vfs_discard it"
+
+  - id: refusal.vfs.key_not_held
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [key]
+    text: "author_key {{key}} is not held by this delegation; use the key your own vfs_bind returned, and when you hold none, return to the orchestrator"
+
+  - id: refusal.vfs.foreign_author_no_inputs
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+    vars: [key]
+    text: "author_key {{key}} is another unit's staged work, not an input of yours; your unit consumes no Takt memory entry: return to the orchestrator a blocker naming what you need"
+
+  - id: refusal.vfs.foreign_author_with_inputs
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-result-handoff/SKILL.md
+      - skills/takt-memory-contract/SKILL.md
+    vars: [key, entries, read_tool]
+    text: "author_key {{key}} is another unit's staged work, not an input of yours; your unit consumes Takt memory entries {{entries}}: read them with {{read_tool}}, and return to the orchestrator a blocker naming what they leave unsettled"
+
+  - id: refusal.vfs.staged_read_use_vfs
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors, verifiers]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-verification/SKILL.md
+    vars: [path]
+    text: "{{path}} holds staged work your unit reads; read it with vfs_read, and keep this native call away from that path"
+
+  - id: refusal.vfs.not_your_gate
+    surface: refusal_guidance
+    owner: vfs
+    audience: [verifiers]
+    correlates_with:
+      - skills/takt-vfs-verification/SKILL.md
+    vars: [key, gates]
+    text: "author_key {{key}} is not one of your gates: {{gates}}"
+
+  - id: refusal.vfs.unadmitted_delegation
+    surface: refusal_guidance
+    owner: vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-verification/SKILL.md
+    vars: [unit]
+    text: "work unit {{unit}} has no admitted delegation; the orchestrator delegates it before it binds"
+
+  - id: refusal.vfs.held_with_other_scope
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [key]
+    text: "this delegation already holds {{key}} with another scope; reassign it with claim_assign and that author_key"
+
+  - id: refusal.vfs.release_still_running
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit, agent, root, dispatch]
+    text: "its unit {{unit}} (agent {{agent}}, root {{root}}) is still running under dispatch {{dispatch}}; wait for its delivery or end it with dispatch_abandon dispatch {{dispatch}}, then claim_release again"
+
+  - id: refusal.vfs.caller_delegation_mismatch
+    surface: refusal_guidance
+    owner: vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-verification/SKILL.md
+    vars: [root, unit, dispatch]
+    text: "caller does not execute root {{root}} unit {{unit}} dispatch {{dispatch}}; use its current delegation"
+
+  - id: refusal.vfs.launch_preparation_incomplete
+    surface: refusal_guidance
+    owner: vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [dispatch]
+    text: "launch preparation for dispatch {{dispatch}} is incomplete; return to the orchestrator and retry the same subagent call"
+
+  - id: refusal.vfs.launch_inputs_changed
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [unit]
+    text: "launch refused: inputs for unit {{unit}} changed after claim assignment; call claim_assign with author_key and the exact scope, then retry delegation"
+
+  - id: refusal.vfs.launch_no_pending_claim
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [root, unit, agent]
+    text: "launch refused: no pending claim for root {{root}} unit {{unit}} agent {{agent}}; call claim_assign for that exact unit and scope, then retry the same subagent call"
+
+  - id: refusal.vfs.verifier_author_keys_empty
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+      - agents/takt/OPERATIONS.md
+    text: "author_keys must list unique nonempty staged author keys; retry the same subagent call with its authors"
+
+  - id: refusal.vfs.verifier_author_keys_invalid
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+      - agents/takt/OPERATIONS.md
+    text: "author_keys must list unique nonempty staged author keys"
+
+  - id: refusal.vfs.verifier_invariants_mismatch
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+      - agents/takt/OPERATIONS.md
+    text: "declare empty dispatch_inputs for the verifier unit so each gate inherits its author's invariants (or match the author's exact invariant set), then retry the same subagent call"
+
+  - id: refusal.vfs.verifier_author_continue
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-verification-consolidation/SKILL.md
+    vars: [key, root]
+    text: "call claim_assign with author_key {{key}} to continue that work under root {{root}}, then retry the same subagent call"
+
+  - id: refusal.vfs.verifier_gc_cycle_author
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    vars: [key]
+    text: "author_key {{key}} is GC cycle work, judged only within its cycle"
+
+  - id: refusal.vfs.collision
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [path, target_agent, target_instance, target_session, target_unit, owner_agent, owner_session, owner_unit]
+    text: "requested path {{path}} for target {{target_agent}} (instance {{target_instance}}, session {{target_session}}, unit {{target_unit}}) is owned by agent {{owner_agent}} (session {{owner_session}}, unit {{owner_unit}}); consult claim_list; continue the existing work with claim_assign and its author_key, wait for delivery, or narrow the scope"
+
+  - id: refusal.vfs.stale_verdict
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    text: "no verdict describes the staged work and its invariant set as they are now; re-verify the work as it is now"
+
+  - id: refusal.vfs.git_mutation_denied
+    surface: refusal_guidance
+    owner: vfs
+    audience: [delegated]
+    correlates_with:
+      - shared/BASELINE.md
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [role, subcommands]
+    text: "role {{role}} cannot issue mutating git commands; read-only git subcommands: {{subcommands}}; return any other git to the orchestrator in your result"
+
+  - id: refusal.vfs.path_outside_scope
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [path]
+    text: "{{path}} is outside this binding's scope; return that path to the orchestrator, which adds it with claim_assign and your author_key and delegates the unit again"
+
+  - id: refusal.vfs.path_in_outbox
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - shared/BASELINE.md
+    vars: [path, outbox]
+    text: "{{path}} is in {{outbox}}/ (outside VFS); inspect natively and promote approved outputs outside {{outbox}}/"
+
+  - id: refusal.vfs.path_protected
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - shared/BASELINE.md
+    vars: [path]
+    text: "{{path}} is a protected workspace-relative path"
+
+  - id: refusal.vfs.path_sensitive
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - shared/BASELINE.md
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [path]
+    text: "{{path}} is a sensitive path; use declared non-secret inputs"
+
+  - id: refusal.vfs.gc_cycle_on_ordinary_transport
+    surface: refusal_guidance
+    owner: cli/vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    text: 'gc: ordinary transport cannot declare a GC cycle; use gc coordinate --request with action "authorize" or "verdict"'
+
+  - id: refusal.vfs.claim_mutation_orchestrator_only
+    surface: refusal_guidance
+    owner: cli/vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "VFS claim mutation belongs to the root orchestrator; return to it for claim_assign or claim_release"
+
+  - id: refusal.vfs.assign_inputs_absent
+    surface: refusal_guidance
+    owner: cli/vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [root, unit]
+    text: "claim assignment refused: inputs absent for root {{root}} unit {{unit}}; call dispatch_inputs before claim_assign"
+
+  - id: refusal.vfs.repair_approval_obsolete
+    surface: refusal_guidance
+    owner: cli/vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    text: "manifest repair approval is obsolete; evaluate the normal operation again without it"
+
+  - id: refusal.vfs.repair_requires_orchestrator
+    surface: refusal_guidance
+    owner: cli/vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "incomplete consolidation requires the root orchestrator to request approval for its exact repair; return the manifest diagnostic to it"

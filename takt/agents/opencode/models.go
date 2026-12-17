@@ -13,6 +13,7 @@ import (
 	"fmt"
 
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // AvailableModels returns the models (reference and display name) exposed by the
@@ -23,7 +24,7 @@ func AvailableModels(ctx context.Context) ([]opencodeapi.Model, error) {
 		return nil, fmt.Errorf("opencode models: %w", err)
 	}
 	if len(models) == 0 {
-		return nil, errors.New("opencode reported no models")
+		return nil, errors.New(texts.PickerNoModelsReported)
 	}
 	return models, nil
 }

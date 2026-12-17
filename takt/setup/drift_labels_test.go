@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 func TestDriftLabel(t *testing.T) {
@@ -13,11 +14,12 @@ func TestDriftLabel(t *testing.T) {
 		wantSeverity    string
 		wantExplanation string
 	}{
-		{"missing", "missing/corrupt", "danger", "expected on disk but not found"},
-		{"takt-additions", "pre-existing", "warning", "still contains settings Takt added"},
-		{"user-edited", "modified", "warning", "content no longer matches what Takt deployed"},
-		{"something-unknown", "pre-existing", "warning", "unmanaged file Takt would otherwise overwrite"},
-		{"", "pre-existing", "warning", "unmanaged file Takt would otherwise overwrite"},
+		{"missing", texts.DriftLabelMissing, texts.DriftSeverityDanger, texts.DriftExplanationMissing},
+		{"takt-additions", texts.DriftLabelPreExisting, texts.DriftSeverityWarning, texts.DriftExplanationTaktAdditions},
+		{"user-edited", texts.DriftLabelModified, texts.DriftSeverityWarning, texts.DriftExplanationUserEdited},
+		{"user-content", texts.DriftLabelUserContent, texts.DriftSeverityInfo, texts.ReasonUserContent},
+		{"something-unknown", texts.DriftLabelPreExisting, texts.DriftSeverityWarning, texts.DriftExplanationPreExisting},
+		{"", texts.DriftLabelPreExisting, texts.DriftSeverityWarning, texts.DriftExplanationPreExisting},
 	}
 	for _, tc := range tests {
 		t.Run(tc.reason, func(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 const (
@@ -63,7 +65,7 @@ func analysisScope(plan Plan) (Report, map[string]bool) {
 		}
 		lang := sourceLanguage(path)
 		if lang == "" {
-			out.Gaps = append(out.Gaps, Gap{Path: path, Language: "unknown", Reason: "no analyzer declared for this file type"})
+			out.Gaps = append(out.Gaps, Gap{Path: path, Language: "unknown", Reason: prompts.Default().MustRender("gc.gap.no_analyzer_for_file_type", nil)})
 		} else {
 			langs[lang] = true
 		}

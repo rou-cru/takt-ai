@@ -65,9 +65,13 @@ var validSurfaces = []Surface{
 // ValidOwners lists the harness components permitted to own prompt entries.
 var ValidOwners = []string{
 	"opencode/layout",
+	"dispatch",
 	"cli/dispatch",
+	"cli/vfs",
+	"cli/gc",
+	"vfs",
 	"memory/mcp",
-	"vfs/sandbox",
+	"gc",
 	"plugin/takt-vfs",
 	"plugin/takt-memory",
 	"plugin/takt-dag",
@@ -337,6 +341,30 @@ func (r Registry) RenderToolDescription(name string, vars map[string]string) (st
 		return "", fmt.Errorf("tool %q has no description", name)
 	}
 	return renderTemplate("tool "+name, t.Description, extractVars(t.Description), vars)
+}
+
+// RenderToolParam renders one parameter's description on a tool spec with the
+// variables it uses, refusing unknown tools or parameters.
+func (r Registry) RenderToolParam(name, param string, vars map[string]string) (string, error) {
+	t, ok := r.byTool[name]
+	if !ok {
+		return "", fmt.Errorf("unknown tool %q", name)
+	}
+	desc, ok := t.Params[param]
+	if !ok || desc == "" {
+		return "", fmt.Errorf("tool %q has no param %q", name, param)
+	}
+	return renderTemplate("tool "+name+".param."+param, desc, extractVars(desc), vars)
+}
+
+// MustRenderToolParam is like RenderToolParam but panics on error. Use only
+// with compile-time known tool and parameter names.
+func (r Registry) MustRenderToolParam(name, param string, vars map[string]string) string {
+	out, err := r.RenderToolParam(name, param, vars)
+	if err != nil {
+		panic("render tool param " + name + "." + param + ": " + err.Error())
+	}
+	return out
 }
 
 func extractVars(text string) []string {

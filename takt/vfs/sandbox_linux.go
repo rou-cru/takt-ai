@@ -39,6 +39,8 @@ import (
 	"github.com/landlock-lsm/go-landlock/landlock"
 	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 const (
@@ -687,20 +689,20 @@ func checkSandbox(_ string) SandboxHealth {
 			OK:      false,
 			Backend: "landlock",
 			Detail:  err.Error(),
-			Remedy:  "Run on Linux kernel >= 6.2 with Landlock LSM (ABI >= 3) enabled (no root or userns required)",
+			Remedy:  texts.SandboxLandlockRequiredRemedy,
 		}
 	}
 	if smokeErr := runSmokeCheck(); smokeErr != nil {
 		return SandboxHealth{
 			OK:      false,
 			Backend: fmt.Sprintf("landlock-v%d", abi),
-			Detail:  fmt.Sprintf("Landlock smoke check failed: %v", smokeErr),
-			Remedy:  "Verify container seccomp profile permits landlock_create_ruleset/landlock_add_rule/landlock_restrict_self and PR_SET_CHILD_SUBREAPER",
+			Detail:  fmt.Sprintf(texts.SandboxLandlockSmokeFailedFmt, smokeErr),
+			Remedy:  texts.SandboxLandlockSmokeRemedy,
 		}
 	}
 	return SandboxHealth{
 		OK:      true,
 		Backend: fmt.Sprintf("landlock-v%d", abi),
-		Detail:  fmt.Sprintf("Landlock ABI v%d active", abi),
+		Detail:  fmt.Sprintf(texts.SandboxLandlockActiveFmt, abi),
 	}
 }

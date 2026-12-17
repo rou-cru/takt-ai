@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/install"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
@@ -135,7 +136,7 @@ func TestInstallProgressShowsPhasesBarAndCurrentFile(t *testing.T) {
 		m = update(t, m, runtime.ActionProgressMsg{Request: request, Progress: event})
 	}
 	shown := view(m)
-	for _, want := range []string{"✓ Checking OpenCode connection", "Applying installation files", "agents/beta.md", ui.TextActionCancel} {
+	for _, want := range []string{"✓ Checking OpenCode connection", "Applying installation files", "agents/beta.md", texts.ActionCancel} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("busy screen missing %q:\n%s", want, shown)
 		}
@@ -160,7 +161,7 @@ func TestInstallResultSurfacesIncompleteOptionalWork(t *testing.T) {
 		Incomplete: []string{"memory model: download interrupted"},
 	}})
 	shown := view(m)
-	for _, text := range []string{ui.TextIncompleteWorkTitle, "download interrupted"} {
+	for _, text := range []string{texts.IncompleteWorkTitle, "download interrupted"} {
 		if !strings.Contains(shown, text) {
 			t.Errorf("install result omitted incomplete work %q:\n%s", text, shown)
 		}
@@ -302,7 +303,7 @@ func TestUpgradeReviewsThenInstallsRecordedChoices(t *testing.T) {
 	if m.Step() != install.StepReview || m.Init() != nil || m.Run().Busy() {
 		t.Fatalf("step = %v busy = %v, want the review before anything runs", m.Step(), m.Run().Busy())
 	}
-	if !strings.HasPrefix(m.Title(), ui.TextTitleUpgrade) || testutil.Shows(view(m), ui.TextActionPersonalize) {
+	if !strings.HasPrefix(m.Title(), texts.TitleUpgrade) || testutil.Shows(view(m), texts.ActionPersonalize) {
 		t.Fatalf("title = %q, want the upgrade review without Personalize:\n%s", m.Title(), view(m))
 	}
 	next, command := m.Update(key("enter"))
@@ -315,7 +316,7 @@ func TestUpgradeReviewsThenInstallsRecordedChoices(t *testing.T) {
 		t.Fatal("confirming the review did not start the upgrade")
 	}
 	m = update(t, m, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{Action: runtime.ActionInstall}})
-	if want := fmt.Sprintf(ui.TextUpgradedFmt, ui.TextVersionUnrecorded, setup.BuildVersion); !testutil.Shows(view(m), want) {
+	if want := fmt.Sprintf(texts.UpgradedFmt, texts.VersionUnrecorded, setup.BuildVersion); !testutil.Shows(view(m), want) {
 		t.Errorf("result missing %q:\n%s", want, view(m))
 	}
 }

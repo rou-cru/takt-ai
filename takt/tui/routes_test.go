@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui"
 	"github.com/rou-cru/takt-ai/takt/tui/install"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
@@ -61,12 +62,12 @@ func installedApp(t *testing.T) tui.Model { return tui.New(installedRoot(t)) }
 
 // onMenu reports whether the home menu is on screen with no flow open.
 func onMenu(m tui.Model) bool {
-	return m.CurrentRoute() == tui.RouteMenu && strings.Contains(screenText(m), ui.TextMenuQuit)
+	return m.CurrentRoute() == tui.RouteMenu && strings.Contains(screenText(m), texts.MenuQuit)
 }
 
 func TestInstalledMenuShowsEveryOperationAndOpensEachRoute(t *testing.T) {
 	menu := screenText(installedApp(t))
-	for _, label := range []string{ui.TextMenuConfigure, ui.TextMenuAssignModels, ui.TextMenuCheckDrift, ui.TextMenuUninstall, ui.TextMenuDiagnostics, ui.TextMenuQuit} {
+	for _, label := range []string{texts.MenuConfigure, texts.MenuAssignModels, texts.MenuCheckDrift, texts.MenuUninstall, texts.MenuDiagnostics, texts.MenuQuit} {
 		if !strings.Contains(menu, label) {
 			t.Errorf("installed menu missing %q:\n%s", label, menu)
 		}
@@ -154,7 +155,7 @@ func TestMenuShowsIncompleteOperationNotice(t *testing.T) {
 func TestMenuAdaptsToTerminalSize(t *testing.T) {
 	for _, size := range []tea.WindowSizeMsg{{Width: 200, Height: 60}, {Width: minWidth, Height: minHeight}} {
 		m, _ := step(t, tui.New(t.TempDir()), size)
-		if got := screenText(m); !strings.Contains(got, ui.TextMenuInstall) || !strings.Contains(got, ui.TextMenuQuit) {
+		if got := screenText(m); !strings.Contains(got, texts.MenuInstall) || !strings.Contains(got, texts.MenuQuit) {
 			t.Errorf("menu at %dx%d lost its entries:\n%s", size.Width, size.Height, got)
 		}
 	}
@@ -184,7 +185,7 @@ func TestGuardOverlayNamesTheTaskAndNavigates(t *testing.T) {
 	}
 	got := screenText(m)
 	// The header shows the step after the task: the unapplied marker.
-	for _, want := range []string{ui.TextGuardUnappliedWord, ui.TextGuardDiscardBody, ui.TextGuardKeepEditing, ui.TextGuardDiscard} {
+	for _, want := range []string{texts.GuardUnappliedWord, texts.GuardDiscardBody, texts.GuardKeepEditing, texts.GuardDiscard} {
 		if !strings.Contains(got, want) {
 			t.Errorf("guard view missing %q:\n%s", want, got)
 		}
@@ -216,8 +217,8 @@ func TestGuardOverlayNamesTheTaskAndNavigates(t *testing.T) {
 
 func TestGuardTitleFallsBackForUntitledFlows(t *testing.T) {
 	m := step1(t, tui.WithStack(newStub(true)), ui.BackMsg{})
-	if got := screenText(m); !strings.Contains(got, ui.TextGuardUnappliedWord) {
-		t.Errorf("guard view = %q, want the %q title", got, ui.TextGuardUnappliedWord)
+	if got := screenText(m); !strings.Contains(got, texts.GuardUnappliedWord) {
+		t.Errorf("guard view = %q, want the %q title", got, texts.GuardUnappliedWord)
 	}
 }
 

@@ -24,6 +24,14 @@ entries:
 
       Archify maps this repository's structure: coupling, cycles, hotspots, layer boundaries, and drift from an authored diagram. Run it as `node ~/{{launcher}} <command>` after reading `~/{{skill}}`.{{authoring}}
 
+  - id: context.archify_authoring
+    surface: system_clause
+    owner: opencode/layout
+    audience: [takt, architect, analyst, pm, product-designer]
+    correlates_with:
+      - skills/takt-archify/SKILL.md
+    text: " When the user asks for a diagram or explainer, load the `archify` skill and run its `bin/archify.mjs` commands through the same launcher.\n\n[archify explainer: on-demand] Make Archify explainer pages only when the user asks for one."
+
   - id: context.prior_claims
     surface: context_injection
     owner: plugin/takt-vfs
@@ -159,6 +167,24 @@ entries:
       - skills/takt-vfs-coordination/SKILL.md
     vars: [reads]
     text: "Beyond its own paths, your unit reads {{reads}}; read with vfs_read what another unit left staged there."
+
+  - id: context.author_reads_all
+    surface: context_injection
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    text: "every path"
+
+  - id: context.author_reads_free
+    surface: context_injection
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    text: "every path no work in flight holds"
 
   - id: context.author_bind_failed
     surface: context_injection

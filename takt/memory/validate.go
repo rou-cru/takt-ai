@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // Rule is what one harness path demands of the entries an argument names:
@@ -27,11 +30,14 @@ func Current(ctx context.Context, a *Admin, ids []int64) (heads []int64, describ
 	if err != nil {
 		return nil, res, err
 	}
+	reg := prompts.Default()
 	var missing []string
 	var distinct []int64
 	for _, d := range res.Entries {
 		if !d.Exists {
-			missing = append(missing, fmt.Sprintf("#%d does not exist", d.ID))
+			missing = append(missing, reg.MustRender("refusal.memory.entry_missing", map[string]string{
+				"id": strconv.FormatInt(d.ID, 10),
+			}))
 			continue
 		}
 		heads = append(heads, d.CurrentVersion)
@@ -50,7 +56,9 @@ func Current(ctx context.Context, a *Admin, ids []int64) (heads []int64, describ
 	}
 	for _, d := range described.Entries {
 		if d.CurrentVersion != d.ID {
-			return nil, described, fmt.Errorf("refused Takt memory entry #%d: superseded during resolution; retry", d.ID)
+			return nil, described, errors.New(reg.MustRender("refusal.memory.entry_superseded_during_resolution", map[string]string{
+				"id": strconv.FormatInt(d.ID, 10),
+			}))
 		}
 	}
 	return heads, described, nil
@@ -64,19 +72,29 @@ func Validate(ctx context.Context, a *Admin, ids []int64, rule Rule) (DescribeRe
 	if err != nil {
 		return res, err
 	}
+	reg := prompts.Default()
 	var problems []string
 	for _, d := range res.Entries {
 		switch {
 		case !d.Exists:
-			problems = append(problems, fmt.Sprintf("#%d does not exist", d.ID))
+			problems = append(problems, reg.MustRender("refusal.memory.entry_missing", map[string]string{
+				"id": strconv.FormatInt(d.ID, 10),
+			}))
 		case rule.WrittenBy != "" && d.WriterHostSession != rule.WrittenBy:
-			problems = append(problems, fmt.Sprintf("#%d was written by another session", d.ID))
+			problems = append(problems, reg.MustRender("refusal.memory.entry_wrong_session", map[string]string{
+				"id": strconv.FormatInt(d.ID, 10),
+			}))
 		case d.CurrentVersion != d.ID:
-			problems = append(problems, fmt.Sprintf("#%d is superseded; its current version is #%d", d.ID, d.CurrentVersion))
+			problems = append(problems, reg.MustRender("refusal.memory.entry_superseded", map[string]string{
+				"id":         strconv.FormatInt(d.ID, 10),
+				"current_id": strconv.FormatInt(d.CurrentVersion, 10),
+			}))
 		}
 	}
 	if len(problems) > 0 {
-		return res, errors.New("refused Takt memory entries: " + strings.Join(problems, "; "))
+		return res, errors.New(reg.MustRender("refusal.memory.entries_refused", map[string]string{
+			"problems": strings.Join(problems, "; "),
+		}))
 	}
 	return res, nil
 }

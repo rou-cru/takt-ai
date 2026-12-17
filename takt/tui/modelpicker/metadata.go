@@ -12,6 +12,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
@@ -115,7 +116,7 @@ func (p Model) tabsView(width int) string {
 	}
 	labels := make([]string, len(tabs))
 	for index, id := range tabs {
-		labels[index] = fmt.Sprintf(ui.TextPickerTabFmt, p.providerLabel(id), len(p.modelsIn(id)))
+		labels[index] = fmt.Sprintf(texts.PickerTabFmt, p.providerLabel(id), len(p.modelsIn(id)))
 	}
 	active := max(0, slices.Index(tabs, p.activeTab()))
 	// Drop leading tabs until the active one fits.
@@ -163,12 +164,12 @@ func priceTable(tiers []opencodeapi.CostTier) []string {
 		amount func(opencodeapi.CostTier) float64
 	}
 	columns := []column{
-		{ui.TextPickerPriceInput, func(t opencodeapi.CostTier) float64 { return t.Input }},
-		{ui.TextPickerPriceOutput, func(t opencodeapi.CostTier) float64 { return t.Output }},
+		{texts.PickerPriceInput, func(t opencodeapi.CostTier) float64 { return t.Input }},
+		{texts.PickerPriceOutput, func(t opencodeapi.CostTier) float64 { return t.Output }},
 	}
 	cache := []column{
-		{ui.TextPickerCacheRead, func(t opencodeapi.CostTier) float64 { return t.CacheRead }},
-		{ui.TextPickerCacheWrite, func(t opencodeapi.CostTier) float64 { return t.CacheWrite }},
+		{texts.PickerCacheRead, func(t opencodeapi.CostTier) float64 { return t.CacheRead }},
+		{texts.PickerCacheWrite, func(t opencodeapi.CostTier) float64 { return t.CacheWrite }},
 	}
 	for _, c := range cache {
 		if slices.ContainsFunc(tiers, func(t opencodeapi.CostTier) bool { return c.amount(t) > 0 }) {
@@ -208,7 +209,7 @@ func priceTable(tiers []opencodeapi.CostTier) []string {
 	for index, c := range columns {
 		headers[index] = c.header
 	}
-	lines := []string{theme.Secondary.Render(ui.TextPickerPriceTitle), line("", headers, theme.Caption)}
+	lines := []string{theme.Secondary.Render(texts.PickerPriceTitle), line("", headers, theme.Caption)}
 	for row, tier := range tiers {
 		lines = append(lines, line(tierLabel(tiers, row, tier), cells[row], theme.Label))
 	}
@@ -222,9 +223,9 @@ func tierLabel(tiers []opencodeapi.CostTier, row int, tier opencodeapi.CostTier)
 	case len(tiers) < 2:
 		return ""
 	case tier.AboveContext > 0:
-		return fmt.Sprintf(ui.TextPickerTierAboveFmt, formatTokens(tier.AboveContext))
+		return fmt.Sprintf(texts.PickerTierAboveFmt, formatTokens(tier.AboveContext))
 	case row+1 < len(tiers) && tiers[row+1].AboveContext > 0:
-		return fmt.Sprintf(ui.TextPickerTierUpToFmt, formatTokens(tiers[row+1].AboveContext))
+		return fmt.Sprintf(texts.PickerTierUpToFmt, formatTokens(tiers[row+1].AboveContext))
 	}
 	return ""
 }
@@ -239,11 +240,11 @@ func promotionNote(promotion *opencodeapi.Promotion) string {
 	from := promotion.Until.Format(time.DateOnly)
 	switch {
 	case !promotion.Listed:
-		return fmt.Sprintf(ui.TextPickerPromoCurrentFmt, from)
+		return fmt.Sprintf(texts.PickerPromoCurrentFmt, from)
 	case promotion.InputShare == 0:
-		return fmt.Sprintf(ui.TextPickerPromoFreeFmt, from)
+		return fmt.Sprintf(texts.PickerPromoFreeFmt, from)
 	}
-	return fmt.Sprintf(ui.TextPickerPromoShareFmt, promotion.InputShare*100, from)
+	return fmt.Sprintf(texts.PickerPromoShareFmt, promotion.InputShare*100, from)
 }
 
 // detailView describes one model with the facts OpenCode states; a fact the
@@ -274,25 +275,25 @@ func (p Model) detailView(ref string, width int) string {
 	}
 	var limits []string
 	if info.ContextLimit > 0 {
-		limits = append(limits, fmt.Sprintf(ui.TextPickerContextLimitFmt, formatTokens(info.ContextLimit)))
+		limits = append(limits, fmt.Sprintf(texts.PickerContextLimitFmt, formatTokens(info.ContextLimit)))
 	}
 	if info.OutputLimit > 0 {
-		limits = append(limits, fmt.Sprintf(ui.TextPickerOutputLimitFmt, formatTokens(info.OutputLimit)))
+		limits = append(limits, fmt.Sprintf(texts.PickerOutputLimitFmt, formatTokens(info.OutputLimit)))
 	}
 	if info.InputLimit > 0 {
-		limits = append(limits, fmt.Sprintf(ui.TextPickerInputLimitFmt, formatTokens(info.InputLimit)))
+		limits = append(limits, fmt.Sprintf(texts.PickerInputLimitFmt, formatTokens(info.InputLimit)))
 	}
 	if len(limits) > 0 {
-		line(ui.TextPickerLimitsLabel, strings.Join(limits, ui.TextListSeparator))
+		line(texts.PickerLimitsLabel, strings.Join(limits, texts.ListSeparator))
 	}
 	if len(info.Input) > 0 {
-		line(ui.TextPickerInputLabel, strings.Join(info.Input, "  "))
+		line(texts.PickerInputLabel, strings.Join(info.Input, "  "))
 	}
 	if len(info.Variants) > 0 {
-		line(ui.TextPickerVariantLabel, strings.Join(info.Variants, "  "))
+		line(texts.PickerVariantLabel, strings.Join(info.Variants, "  "))
 	}
 	if !info.Released.IsZero() {
-		line(ui.TextPickerReleaseLabel, info.Released.Format("2006-01-02"))
+		line(texts.PickerReleaseLabel, info.Released.Format("2006-01-02"))
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

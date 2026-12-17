@@ -15,6 +15,16 @@ tools:
     correlates_with:
       - skills/takt-memory-contract/SKILL.md
     description: "Record one Takt memory entry: something that happened or is true now, such as an idea explored, a fact verified, a decision taken, or an artifact changed. Never record plans, next steps, pending work, or predictions of your own unless the user directly ordered it. An artifact you were assigned to author (a test plan, a work breakdown, a design) is recorded whole: it is the artifact authored. Entries are never changed or deleted; a change in understanding is a new entry whose relates_to names the affected entry. A new entry sends content. An entry that corrects or supersedes another is stored as the complete current artifact: send the complete content. Returns `Recorded #<id>`. A request larger than the transport's request cap is refused, stating the cap."
+    params:
+      nature: "What the entry is, fixed for its life: proposal (an option raised and not adopted, with its tradeoff), decision (a choice the user approved, with the approval as evidence), observation (a result verified against evidence), or hypothesis (an interpretation not yet verified). Recording or citing never upgrades a nature: a confirmed hypothesis becomes a new observation that supersedes it."
+      scope: "Tier of the entry. workspace: the active repository's architectural invariants, technical constraints, domain models, and verified facts. global: durable user preferences, communication habits, and environment quirks that hold across projects, never workspace content such as code, repository paths, proprietary business logic, or copies of workspace entries. When unsure, use workspace. A connection without a workspace refuses every workspace-scope call, naming how to provide one; global scope still works."
+      title: "Short, searchable name of what happened or is true."
+      content: "The entry body: what happened or is true, why, and the files or artifacts involved. Keep routine entries concise; record an artifact or a user-ordered Takt memory entry whole, at any length."
+      evidence: "What supports the entry, distinct from its writer: a file, command, test output, entry #<id>, or the user's approval. Required for observation and decision; add it, or choose the nature the support actually allows."
+      relates_to: "The existing entry this entry relates to, and how."
+      relates_to.id: "ID of an existing entry in the same tier, taken from Takt memory results and never guessed; any other ID is refused. corrects and supersedes must name the head of that entry's chain; otherwise the call is refused, naming the head to relate to instead."
+      relates_to.relation: "corrects: the entry was wrong. supersedes: the entry was valid and no longer governs. Both make this entry its complete new version; to revise an entry you did not write, use them only with user approval, or with verified evidence when that entry is not a decision; otherwise use disputes. supplements: a distinct artifact that adds to the entry without changing it, never a revision of the same artifact. exception-to: the entry still governs except in a stated scope. disputes: an unresolved disagreement, which neither a later entry nor a different author settles."
+      user_order: "Set only when the user directly ordered recording this entry; the user is asked to confirm it. An assigned artifact never sets it. Such an entry may record a plan, next step, or prediction, attributed to that order."
 
   - name: search
     owner: memory/mcp
@@ -22,6 +32,13 @@ tools:
     correlates_with:
       - skills/takt-memory-contract/SKILL.md
     description: "Search the Takt memory entries that currently apply, most relevant first. Each hit is one line: ID, nature, tier, title, author, date, and markers. [disputed] marks an open disagreement and [exception] a scoped exception: read the entry before relying on it. An invalid argument is refused; correct that argument."
+    params:
+      query: "Terms to match in lexical mode, or the concept to find in semantic mode."
+      mode: "lexical, the default: matches names, IDs, and exact terms. semantic: matches concepts and paraphrases, and also reports how many entries in scope have no semantic representation yet, which lexical mode still finds by their terms. semantic is refused while the semantic model is unavailable; use lexical."
+      scope: "Tier to search: workspace or global."
+      limit: "Maximum number of hits."
+      include_history: "Also return corrected and superseded entries, each marked [superseded by #<id>] with its current version. They are history, never current guidance."
+      all_workspaces: "With workspace scope, search every workspace instead of the active one."
 
   - name: read
     owner: memory/mcp
@@ -29,6 +46,9 @@ tools:
     correlates_with:
       - skills/takt-memory-contract/SKILL.md
     description: "Read one Takt memory entry by ID; a known ID needs no search first. Returns its metadata, relations, and complete original body, a pointer to its current version when it was corrected or superseded, and the current version of each entry that supplements it. When that exceeds the read budget, it returns instead an outline of section headings with sizes, the requested or first section, and the supplements by ID and title. An unknown ID or section is refused as such and never replaced by another entry: report the ID as not found rather than substituting a search result, or choose a heading from the outline."
+    params:
+      id: "ID of the entry to read."
+      section: "Heading of the one section to read, from the outline of an earlier read."
 
   - name: sessions
     owner: memory/mcp
@@ -37,6 +57,10 @@ tools:
       - skills/takt-session-resume/SKILL.md
       - skills/takt-memory-contract/SKILL.md
     description: "List the Takt memory sessions that recorded entries, closed or open, to find a previous session to resume or continue. Sessions matching the query come first; recency breaks ties. Each shows whether it is closed or open, the objective and state of each close, and a bounded chronology of its entries: ID, title, nature, author, and whether each still applies, never bodies."
+    params:
+      query: "Terms matched against close objectives and states and the titles of each session's entries: a session matches only when all terms appear together in one close or in one entry title. A term that is a whole session ID, exactly as listed, matches that session."
+      all_workspaces: "List the sessions of every workspace instead of the active one."
+      limit: "Maximum number of sessions."
 
   - name: continue_session
     owner: memory/mcp
@@ -46,6 +70,8 @@ tools:
       - skills/takt-memory-contract/SKILL.md
     vars: [root_only]
     description: "Declare that this session continues a previous closed session, which may belong to another workspace. The declaration stays pending until this session records its first entry, which makes it permanent; until then, calling again replaces it and an empty previous_session_id withdraws it. Returns the pending declaration. Refused with no effect when the named session is not closed (resume an open session without declaring it), when this session already has an entry (continue without the link), or when this connection cannot address the named session (the refusal names the valid targets). {{root_only}}"
+    params:
+      previous_session_id: "ID of the closed session, as the sessions tool lists it or the user gives it; never inferred. Empty withdraws the declaration."
 
   - name: close_session
     owner: memory/mcp
@@ -55,3 +81,6 @@ tools:
       - skills/takt-memory-contract/SKILL.md
     vars: [root_only]
     description: "Close this session's Takt memory with its objective and current state, once the requested work is reported or the user ends the conversation. The close covers the entries recorded since the previous close; their chronology is derived from them when read, so the close never restates them. A later entry reopens the session, and the next close covers only what followed. Returns the recorded close with the range it covers. Refused, recording nothing, when nothing was recorded since the previous close; no close is needed then. {{root_only}}"
+    params:
+      objective: "What the user asked for in this session, in one or two sentences."
+      state: "What is true now, in present tense: governing decisions, open disagreements, and what was delivered. Never restate, merge, or upgrade the entries, and never include next steps or future work."

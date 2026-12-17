@@ -153,7 +153,7 @@ const InstalledConfigFilename = ".takt-installed-config.json"
 <a name="NotInstalledMessage"></a>NotInstalledMessage is the full sentence shown by screens that require a prior installation, so every such screen shows the same wording.
 
 ```go
-const NotInstalledMessage = "Nothing installed yet — install first."
+const NotInstalledMessage = texts.NotInstalledMessage
 ```
 
 <a name="OperationRecordFilename"></a>OperationRecordFilename marks a mutating operation in progress on disk. Written before the first change and removed on return; a leftover means the process ended mid\-operation.

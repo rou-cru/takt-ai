@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // readBudgetBytes bounds one read at about 16k tokens, so a large body
@@ -139,7 +142,7 @@ func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (Read
 		FROM entries e WHERE e.id = ?`, id).
 		Scan(&r.Nature, &r.Tier, &r.Title, &r.Author, &r.Session, &r.Evidence, &r.UserOrder, &r.CreatedAt, &r.Body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ReadResult{}, refuse("entry #%d does not exist; report it as not found", id)
+		return ReadResult{}, refusePrompt("refusal.memory.read_not_found", map[string]string{"id": strconv.FormatInt(id, 10)})
 	}
 	if err != nil {
 		return ReadResult{}, err
@@ -155,7 +158,11 @@ func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (Read
 			}
 		}
 		if picked < 0 {
-			return ReadResult{}, refuse("entry #%d has no section %q; choose a heading from its outline: %s", id, sectionHeading, outlineHeadings(sections))
+			return ReadResult{}, refusePrompt("refusal.memory.read_section_not_found", map[string]string{
+				"id":      strconv.FormatInt(id, 10),
+				"section": strconv.Quote(sectionHeading),
+				"outline": outlineHeadings(sections),
+			})
 		}
 	}
 	head, err := chainHead(ctx, tx, id)
@@ -302,36 +309,64 @@ func loadSupplements(ctx context.Context, tx *sql.Tx, id int64) ([]SupplementVie
 // Text renders a read as the text the read tool returns, so a caller never
 // sees a raw struct and a superseded entry always points at its head.
 func (r ReadResult) Text() string {
+	reg := prompts.Default()
 	var b strings.Builder
-	fmt.Fprintf(&b, "#%d | %s | %s | %s\n", r.ID, r.Nature, r.Tier, r.Title)
-	fmt.Fprintf(&b, "Author: %s | Session: %s | Date: %s\n", r.Author, r.Session, formatDate(r.CreatedAt))
+	b.WriteString(reg.MustRender("directive.memory.read_header", map[string]string{
+		"id":      strconv.FormatInt(r.ID, 10),
+		"nature":  r.Nature,
+		"tier":    r.Tier,
+		"title":   r.Title,
+		"author":  r.Author,
+		"session": r.Session,
+		"date":    formatDate(r.CreatedAt),
+	}))
 	if r.Evidence != "" {
-		fmt.Fprintf(&b, "Evidence: %s\n", r.Evidence)
+		b.WriteString(reg.MustRender("directive.memory.read_evidence", map[string]string{
+			"evidence": r.Evidence,
+		}))
 	}
 	if r.UserOrder {
-		b.WriteString("Recorded by the user's direct order.\n")
+		b.WriteString(reg.MustRender("directive.memory.read_user_order", nil))
 	}
 	if r.CurrentID != 0 {
-		fmt.Fprintf(&b, "Superseded: the current version is #%d | %s\n", r.CurrentID, r.CurrentTitle)
+		b.WriteString(reg.MustRender("directive.memory.read_superseded", map[string]string{
+			"current_id":    strconv.FormatInt(r.CurrentID, 10),
+			"current_title": r.CurrentTitle,
+		}))
 	}
 	for _, rel := range r.Relations {
+		vars := map[string]string{
+			"kind":        rel.Kind,
+			"other_id":    strconv.FormatInt(rel.Other, 10),
+			"other_title": rel.OtherTitle,
+		}
 		if rel.Outgoing {
-			fmt.Fprintf(&b, "Relation: %s #%d | %s\n", rel.Kind, rel.Other, rel.OtherTitle)
+			b.WriteString(reg.MustRender("directive.memory.read_relation_outgoing", vars))
 		} else {
-			fmt.Fprintf(&b, "Relation: #%d | %s %s this entry\n", rel.Other, rel.OtherTitle, rel.Kind)
+			b.WriteString(reg.MustRender("directive.memory.read_relation_incoming", vars))
 		}
 	}
 	if r.Outline != nil {
-		fmt.Fprintf(&b, "Outline (the body exceeds the read budget of %d bytes; read another section by its heading):\n", readBudgetBytes)
+		var items strings.Builder
 		for _, o := range r.Outline {
-			fmt.Fprintf(&b, "- %s (%d bytes)\n", headingLabel(o.Heading), o.Size)
+			items.WriteString(reg.MustRender("directive.memory.read_outline_item", map[string]string{
+				"heading": headingLabel(o.Heading),
+				"size":    strconv.Itoa(o.Size),
+			}))
 		}
-		fmt.Fprintf(&b, "Section: %s\n", headingLabel(r.Section))
+		b.WriteString(reg.MustRender("directive.memory.read_outline", map[string]string{
+			"budget_bytes": strconv.Itoa(readBudgetBytes),
+			"items":        items.String(),
+			"section":      headingLabel(r.Section),
+		}))
 	}
 	b.WriteString("\n")
 	b.WriteString(r.Body)
 	for _, sup := range r.Supplements {
-		fmt.Fprintf(&b, "\n\nSupplement #%d | %s\n", sup.ID, sup.Title)
+		b.WriteString(reg.MustRender("directive.memory.read_supplement_header", map[string]string{
+			"id":    strconv.FormatInt(sup.ID, 10),
+			"title": sup.Title,
+		}))
 		b.WriteString(sup.Body)
 	}
 	return b.String()
