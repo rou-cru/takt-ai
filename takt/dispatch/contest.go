@@ -17,10 +17,11 @@ package dispatch
 
 import (
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // CauseNoFailure denies a contest of work with no recorded terminal failure;
@@ -50,10 +51,15 @@ func Contest(h *history.History, p AdmissionPolicy, journalRef, event, session, 
 	switch {
 	case !terminalFailure(h.Entries(), session, event, attempt):
 		entry.Author, entry.Kind, entry.Cause = history.AuthorHarness, history.KindDenied, CauseNoFailure
-		e = fmt.Errorf("harness: work unit %q has no recorded terminal failure to contest; to correct its delivery, claim_assign its author_key and delegate the unit again, or delegate a Verify of that author_key to judge it", event)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.contest_no_failure", map[string]string{
+			"unit": strconv.Quote(event),
+		}))
 	case len(budgets.Contests) >= p.Budgets.Contests+budgets.Allowance[history.BoundContests]:
 		entry.Author, entry.Kind, entry.Cause = history.AuthorHarness, history.KindDenied, history.BoundContests
-		e = fmt.Errorf("harness: contest allowance of %d consumed; propose dispatch_exception (the harness asks the user) on %s", p.Budgets.Contests, history.BoundContests)
+		e = errors.New(prompts.Default().MustRender("refusal.dispatch.contest_allowance_exhausted", map[string]string{
+			"limit": strconv.Itoa(p.Budgets.Contests),
+			"bound": history.BoundContests,
+		}))
 	}
 	return errors.Join(h.Append(entry), e)
 }

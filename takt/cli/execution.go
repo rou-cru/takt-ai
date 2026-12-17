@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +13,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -29,7 +30,7 @@ type declaredInput struct {
 // producer that has delivered nothing is recorded as such, never refused.
 func declareInputs(ctx context.Context, h *history.History, r coordinationRequest) (any, error) {
 	if strings.TrimSpace(r.Event) == "" {
-		return nil, errors.New("dispatch_inputs: name the unit the delegation will be named after")
+		return nil, errors.New(prompts.Default().MustRender("refusal.cli.dispatch.inputs_unit_required", nil))
 	}
 	p := h.Project()
 	ids := slices.Clone(r.ResultIDs)
@@ -50,10 +51,20 @@ func declareInputs(ctx context.Context, h *history.History, r coordinationReques
 	if len(ids) > 0 {
 		heads, described, err := currentMemory(ctx, ids)
 		if errors.Is(err, memory.ErrMissingEntries) {
-			return nil, fmt.Errorf("%w; call dispatch_inputs again without them", err)
+			return nil, wrappedRefusal{
+				msg: prompts.Default().MustRender("refusal.cli.dispatch.inputs_missing_entries", map[string]string{
+					"error": err.Error(),
+				}),
+				err: err,
+			}
 		}
 		if err != nil {
-			return nil, fmt.Errorf("%w; retry dispatch_inputs with the same declaration", err)
+			return nil, wrappedRefusal{
+				msg: prompts.Default().MustRender("refusal.cli.dispatch.inputs_memory_retry", map[string]string{
+					"error": err.Error(),
+				}),
+				err: err,
+			}
 		}
 		for _, d := range described.Entries {
 			current = append(current, d.ID)
@@ -84,7 +95,9 @@ func prepareExecution(ctx context.Context, fs *vfs.FS, h *history.History, entri
 	needsClaim := vfs.RequireVFSCapability(r.Agent, model.VFSCapabilityWrite) == nil
 	if prior, exists := h.Project().Executions[r.Dispatch]; exists {
 		if !slices.Equal(prior.Inputs, consumed) {
-			return nil, compensateExecutionPreparation(fs, h, entries, r, u.AttemptID, fmt.Errorf("inputs changed during interrupted preparation for unit %s; dispatch_inputs now declares a different set", r.Event))
+			return nil, compensateExecutionPreparation(fs, h, entries, r, u.AttemptID, errors.New(prompts.Default().MustRender("refusal.cli.dispatch.inputs_changed_during_prepare", map[string]string{
+				"unit": r.Event,
+			})))
 		}
 	}
 	admit := func() (string, error) {
@@ -128,29 +141,47 @@ func checkPriorExecution(p history.Projection, r coordinationRequest) (any, bool
 
 func priorExecutionMismatch(prior history.Execution, r coordinationRequest) error {
 	if prior.Root != r.Session || prior.Unit != r.Event || prior.Caller != r.Caller || prior.Agent != r.Agent {
-		return fmt.Errorf("dispatch %s already identifies root %s unit %s agent %s; retry the intended delegation with a new subagent call", r.Dispatch, prior.Root, prior.Unit, prior.Agent)
+		return errors.New(prompts.Default().MustRender("refusal.cli.dispatch.execution_identity_mismatch", map[string]string{
+			"dispatch": r.Dispatch,
+			"root":     prior.Root,
+			"unit":     prior.Unit,
+			"agent":    prior.Agent,
+		}))
 	}
 	// The seat is part of what the execution record names: a retry may not
 	// run another model or swap in a substitute under it. An execution
 	// recorded before models were recorded names none, so any model matches.
 	if (prior.Model != "" && prior.Model != r.Model) || prior.Substitute != r.Substitute {
-		return fmt.Errorf("dispatch %s is recorded with model %q and substitute %t; to run another seat, make a new subagent call", r.Dispatch, prior.Model, prior.Substitute)
+		return errors.New(prompts.Default().MustRender("refusal.cli.dispatch.execution_seat_mismatch", map[string]string{
+			"dispatch":   r.Dispatch,
+			"model":      strconv.Quote(prior.Model),
+			"substitute": strconv.FormatBool(prior.Substitute),
+		}))
 	}
 	return nil
 }
 
 func validateExecutionInputs(ctx context.Context, h *history.History, r coordinationRequest, seat protocol.Seat) ([]int64, error) {
 	if r.Dispatch == "" || r.Caller == "" || r.Agent == "" || r.Owner == "" {
-		return nil, errors.New("dispatch: exact host call identity and harness instance required; retry the same subagent call, or run takt-ai setup sync to re-deploy the plugin")
+		return nil, errors.New(prompts.Default().MustRender("refusal.cli.dispatch.missing_host_identity", nil))
 	}
 	consumed, ok := h.Project().Inputs[history.UnitKey(r.Session, r.Event)]
 	if !ok {
-		return nil, fmt.Errorf("launch refused: inputs absent for root %s unit %s; call dispatch_inputs, then retry the same subagent call", r.Session, r.Event)
+		return nil, errors.New(prompts.Default().MustRender("refusal.cli.dispatch.inputs_absent", map[string]string{
+			"root": r.Session,
+			"unit": r.Event,
+		}))
 	}
 	// One describe validates the inputs.
 	described, err := checkMemory(ctx, consumed, memory.Rule{})
 	if err != nil {
-		return nil, fmt.Errorf("%w; redeclare valid IDs with dispatch_inputs for unit %s, then retry delegation", err, r.Event)
+		return nil, wrappedRefusal{
+			msg: prompts.Default().MustRender("refusal.cli.dispatch.inputs_invalid", map[string]string{
+				"error": err.Error(),
+				"unit":  r.Event,
+			}),
+			err: err,
+		}
 	}
 	if err := refuseRecycledProductManager(r, described); err != nil {
 		return nil, err
@@ -167,11 +198,22 @@ func validateExecutionInputs(ctx context.Context, h *history.History, r coordina
 func compensateExecutionPreparation(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest, attemptID string, cause error) error {
 	cleanup := fs.CancelPreparedDelegation(r.Session, r.Event, attemptID)
 	finish := protocol.Finish(h, journalRef(entries), r.Event, r.Session)
-	continuation := "prepared gates released and attempt closed; retry this unit with a new subagent call"
+	reg := prompts.Default()
+	continuation := reg.MustRender("refusal.cli.dispatch.prepare_compensated_continuation", nil)
 	if cleanup != nil || finish != nil {
-		continuation = "preparation compensation could not complete; retry this unit after the reported store failure is resolved"
+		continuation = reg.MustRender("refusal.cli.dispatch.prepare_compensation_failed_continuation", nil)
 	}
-	return fmt.Errorf("launch preparation refused for root %s unit %s dispatch %s: %w; %s (use dispatch_inputs or claim_assign to correct a declaration if named)", r.Session, r.Event, r.Dispatch, errors.Join(cause, cleanup, finish), continuation)
+	joined := errors.Join(cause, cleanup, finish)
+	return wrappedRefusal{
+		msg: reg.MustRender("refusal.cli.dispatch.prepare_refused", map[string]string{
+			"root":         r.Session,
+			"unit":         r.Event,
+			"dispatch":     r.Dispatch,
+			"error":        joined.Error(),
+			"continuation": continuation,
+		}),
+		err: joined,
+	}
 }
 
 func admitExecutionAttempt(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest, seat protocol.Seat, u *history.Unit) (string, error) {
@@ -182,7 +224,10 @@ func admitExecutionAttempt(fs *vfs.FS, h *history.History, entries []vfs.Journal
 	}
 	*u, _ = h.Project().Unit(r.Session, r.Event)
 	if u.State != history.StateInFlight || u.Dispatch != r.Dispatch || u.Agent != r.Agent {
-		return "", fmt.Errorf("dispatch %s is not running unit %s; retry the unit with a new subagent call", r.Dispatch, r.Event)
+		return "", errors.New(prompts.Default().MustRender("refusal.cli.dispatch.not_running_unit", map[string]string{
+			"dispatch": r.Dispatch,
+			"unit":     r.Event,
+		}))
 	}
 	if _, exists := h.Project().Executions[r.Dispatch]; !exists {
 		if r.CreatedAt == 0 {
@@ -203,7 +248,7 @@ func attachExecutionChild(h *history.History, r coordinationRequest) (any, error
 	if r.Dispatch != "" {
 		prepared, ok := h.Project().Executions[r.Dispatch]
 		if !ok || (r.Attempt != "" && r.Attempt != prepared.Attempt) {
-			return nil, errors.New("native callback no longer names its prepared attempt; resume the current delegation")
+			return nil, errors.New(prompts.Default().MustRender("refusal.cli.dispatch.attach_stale_attempt", nil))
 		}
 		// A dispatch prepared without a child meets the continuation gate here.
 		r.Event = prepared.Unit
@@ -233,7 +278,7 @@ func attachExecutionChild(h *history.History, r coordinationRequest) (any, error
 			continue
 		}
 		if candidate != nil {
-			return nil, errors.New("dispatch: ambiguous native child; resume the exact sessionID in the subagent call")
+			return nil, errors.New(prompts.Default().MustRender("refusal.cli.dispatch.attach_ambiguous_child", nil))
 		}
 		copy := d
 		candidate = &copy
@@ -276,7 +321,7 @@ func observeExecutionRunning(h *history.History, d history.Execution) error {
 	}
 	u, _ := h.Project().Unit(d.Root, d.Unit)
 	if u.AttemptID != d.Attempt || u.Dispatch != d.Dispatch || u.State != history.StateInFlight {
-		return errors.New("native execution no longer holds this dispatch; resume its current delegation")
+		return errors.New(prompts.Default().MustRender("refusal.cli.dispatch.execution_stale_dispatch", nil))
 	}
 	if protocol.UncertainFlight(u.Flight) {
 		return protocol.Reconcile(h, "", d.Unit, d.Root, true)
@@ -300,7 +345,7 @@ const deliverRetry = "deliver_result"
 func deliverExecution(ctx context.Context, h *history.History, r coordinationRequest) (any, error) {
 	d, ok := h.Project().ExecutionForChild(r.Child, r.Agent)
 	if !ok || d.Cycle != "" || (r.Dispatch != "" && r.Dispatch != d.Dispatch) || (r.Attempt != "" && r.Attempt != d.Attempt) {
-		return nil, errors.New("deliver_result belongs to a running delegation; nothing credited; report the IDs in your reply")
+		return nil, errors.New(prompts.Default().MustRender("refusal.vfs.deliver_result_no_delegation", nil))
 	}
 	if err := protocol.ValidateDelivery(ctx, checkMemory, r.Child, r.ResultIDs); err != nil {
 		return nil, protocol.DeliveryRefusal(err, deliverRetry)
@@ -378,7 +423,10 @@ func refuseRecycledProductManager(r coordinationRequest, consumed memory.Describ
 	}
 	for _, e := range consumed.Entries {
 		if e.WriterHostSession == r.Child {
-			return fmt.Errorf("launch refused: pm session %s recorded consumed invariant #%d; delegate a fresh pm unit to formalize it", r.Child, e.ID)
+			return errors.New(prompts.Default().MustRender("refusal.cli.dispatch.recycled_pm", map[string]string{
+				"session": r.Child,
+				"id":      strconv.FormatInt(e.ID, 10),
+			}))
 		}
 	}
 	return nil
@@ -392,7 +440,11 @@ func refuseUnblockedContinuation(p history.Projection, r coordinationRequest) er
 	if !returned || d.Blocker {
 		return nil
 	}
-	return fmt.Errorf("launch refused: session %s returned unit %s without a blocker, so it is not continued; delegate unit %s again without sessionID to start a new session", r.Child, d.Unit, r.Event)
+	return errors.New(prompts.Default().MustRender("refusal.cli.dispatch.unblocked_continuation", map[string]string{
+		"session":       r.Child,
+		"returned_unit": d.Unit,
+		"unit":          r.Event,
+	}))
 }
 
 func isProductManager(agent string) bool {
@@ -421,13 +473,18 @@ func validateTopLevelDelivery(ctx context.Context, r coordinationRequest) error 
 // empty list is the explicit statement that nothing useful exists (CTX-6). An absent list is refused.
 func validateRequirements(ctx context.Context, requirements []int64) error {
 	if requirements == nil {
-		return errors.New("dispatch_switch: name the Takt memory entry IDs the specialist needs as requirements, or an empty list when nothing useful exists")
+		return errors.New(prompts.Default().MustRender("refusal.cli.dispatch.switch_requirements_missing", nil))
 	}
 	if len(requirements) == 0 {
 		return nil
 	}
 	if _, err := checkMemory(ctx, requirements, memory.Rule{}); err != nil {
-		return fmt.Errorf("%w; name current IDs as requirements, then call dispatch_switch again", err)
+		return wrappedRefusal{
+			msg: prompts.Default().MustRender("refusal.cli.dispatch.switch_requirements_invalid", map[string]string{
+				"error": err.Error(),
+			}),
+			err: err,
+		}
 	}
 	return nil
 }
@@ -441,12 +498,22 @@ func switchInterface(ctx context.Context, h *history.History, ref, workspace str
 	}
 	admin, err := memoryAdmin(ctx)
 	if err != nil {
-		return fmt.Errorf("switch refused: %w; nothing was recorded; call dispatch_switch again", err)
+		return wrappedRefusal{
+			msg: prompts.Default().MustRender("refusal.cli.dispatch.switch_memory_unavailable", map[string]string{
+				"error": err.Error(),
+			}),
+			err: err,
+		}
 	}
 	defer func() { err = errors.Join(err, admin.Close()) }()
 	return protocol.Switch(h, ref, r.Session, r.Child, r.Agent, func() error {
 		if err := admin.Bind(ctx, memory.BindArgs{HostSession: r.Child, Agent: r.Agent, ClaimedRoot: r.Session, Workspace: memory.WorkspaceKey(ctx, workspace)}); err != nil {
-			return fmt.Errorf("switch refused: the lent session could not be bound to its conversation: %w; nothing was recorded; call dispatch_switch again", err)
+			return wrappedRefusal{
+				msg: prompts.Default().MustRender("refusal.cli.dispatch.switch_bind_failed", map[string]string{
+					"error": err.Error(),
+				}),
+				err: err,
+			}
 		}
 		return nil
 	})

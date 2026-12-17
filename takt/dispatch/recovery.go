@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -34,7 +35,10 @@ import (
 // keeps the refusal actionable, so the orchestrator never improvises a way
 // out.
 func scopeExit(objective, bound string) string {
-	return fmt.Sprintf("ask the user: to map the real state first, the blind review pair over objective %[1]q; to continue, propose dispatch_exception on %[2]s for objective %[1]q with a finite allowance, which the harness confirms with them; to drop the scope, dispatch_restore for objective %[1]q", objective, bound)
+	return prompts.Default().MustRender("refusal.dispatch.recovery_scope_exit", map[string]string{
+		"objective": strconv.Quote(objective),
+		"bound":     bound,
+	})
 }
 
 // RecoveryDeclaration is what PR-ORQ-13 requires recorded before uncertain work
@@ -83,7 +87,7 @@ func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, s
 	owner, owned := scopeOwner(budgets, d.Scope)
 	switch {
 	case d.Objective == "" || d.Result == "" || len(d.Scope) == 0 || d.Actions <= 0 || d.Attempts <= 0:
-		deny(causeIncomplete, errors.New("harness: a recovery declares a binary result, both budgets, an objective and its scope; declare it again with every field set and both budgets above zero"))
+		deny(causeIncomplete, errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_incomplete", nil)))
 	case d.Actions > p.Recovery.MaxActions:
 		deny(history.BoundRecoveryActions, ceilingError(p))
 	case d.Attempts > p.Recovery.MaxAttempts:
@@ -91,14 +95,21 @@ func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, s
 	case owner != "":
 		deny(causeRecoveryOverlap, overlapError(owner, owned))
 	case budgets.Recoveries[d.Objective].Failures >= allowed:
-		deny(history.BoundRecovery, fmt.Errorf("harness: %d consecutive failed recoveries of this objective require escalation; present the evidence and alternatives to the user; to continue, propose dispatch_exception on %s for objective %q, which the harness confirms with them, then declare the recovery again", allowed, history.BoundRecovery, d.Objective))
+		deny(history.BoundRecovery, errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_escalation_required", map[string]string{
+			"allowed":   strconv.Itoa(allowed),
+			"bound":     history.BoundRecovery,
+			"objective": strconv.Quote(d.Objective),
+		})))
 	}
 	return errors.Join(h.Append(entry), e)
 }
 
 // ceilingError refuses declared budgets above the admissible ceiling.
 func ceilingError(p AdmissionPolicy) error {
-	return fmt.Errorf("harness: declared budgets exceed the admissible ceiling of %d actions and %d attempts; declare it again within them", p.Recovery.MaxActions, p.Recovery.MaxAttempts)
+	return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_budget_ceiling", map[string]string{
+		"max_actions":  strconv.Itoa(p.Recovery.MaxActions),
+		"max_attempts": strconv.Itoa(p.Recovery.MaxAttempts),
+	}))
 }
 
 // scopeOwner names the unresolved recovery a declared scope's work already
@@ -117,9 +128,15 @@ func scopeOwner(budgets history.Budgets, scope []string) (string, history.Recove
 // scope membership ambiguous.
 func overlapError(objective string, recovery history.Recovery) error {
 	if recovery.Open {
-		return fmt.Errorf("harness: the declared scope belongs to recovery %q, which is still open; close it with dispatch_close_recovery or declare disjoint units", objective)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_overlap_open", map[string]string{
+			"objective": strconv.Quote(objective),
+		}))
 	}
-	return fmt.Errorf("harness: the declared scope belongs to recovery %q, abandoned with its %s spent; %s", objective, recovery.Cause, scopeExit(objective, recovery.Cause))
+	return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_overlap_abandoned", map[string]string{
+		"objective": strconv.Quote(objective),
+		"cause":     recovery.Cause,
+		"exit":      scopeExit(objective, recovery.Cause),
+	}))
 }
 
 // CloseRecovery closes a declared recovery, recording whether its result was
@@ -128,12 +145,17 @@ func overlapError(objective string, recovery history.Recovery) error {
 func CloseRecovery(h *history.History, journalRef, event, session, objective, evidence string, demonstrated bool) error {
 	if recovery := h.Project().Budgets(session).Recoveries[objective]; !recovery.Open {
 		if recovery.Backtracked && !recovery.Restored {
-			return fmt.Errorf("dispatch: recovery %q was abandoned, not left open; %s", objective, scopeExit(objective, recovery.Cause))
+			return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_close_abandoned", map[string]string{
+				"objective": strconv.Quote(objective),
+				"exit":      scopeExit(objective, recovery.Cause),
+			}))
 		}
-		return fmt.Errorf("dispatch: no declared recovery %q is open; check the objective identity", objective)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_not_open", map[string]string{
+			"objective": strconv.Quote(objective),
+		}))
 	}
 	if demonstrated && evidence == "" {
-		return errors.New("harness: a demonstrated recovery result must link its evidence")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_missing_evidence", nil))
 	}
 	budgets := h.Project().Budgets(session)
 	recovery := budgets.Recoveries[objective]
@@ -288,16 +310,26 @@ func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective stri
 	recovery := projection.Budgets(session).Recoveries[objective]
 	switch {
 	case recovery.Open:
-		return fmt.Errorf("dispatch: recovery %q is still open; close it with dispatch_close_recovery before anything is restored", objective)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_still_open", map[string]string{
+			"objective": strconv.Quote(objective),
+		}))
 	case recovery.Restored:
-		return fmt.Errorf("dispatch: recovery %q is already restored; declare a new recovery to go on", objective)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_already_restored", map[string]string{
+			"objective": strconv.Quote(objective),
+		}))
 	case !recovery.Backtracked:
-		return fmt.Errorf("dispatch: no abandoned recovery %q exists; check the objective identity", objective)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_not_abandoned", map[string]string{
+			"objective": strconv.Quote(objective),
+		}))
 	case slices.ContainsFunc(recovery.Scope, func(unit string) bool {
 		u, _ := projection.Unit(session, unit)
 		return u.State == history.StateInFlight
 	}):
-		return fmt.Errorf("harness: restoration waits until the affected executions can no longer act; call dispatch_restore for %q again once the delegations of %s have returned (in flight: %s); one that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch", objective, strings.Join(recovery.Scope, ", "), strings.Join(inFlightDispatches(projection, session, recovery.Scope), ", "))
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_in_flight", map[string]string{
+			"objective": strconv.Quote(objective),
+			"scope":     strings.Join(recovery.Scope, ", "),
+			"in_flight": strings.Join(inFlightDispatches(projection, session, recovery.Scope), ", "),
+		}))
 	}
 	var restored []string
 	for _, claim := range fs.OwnershipClaims(session) {
@@ -315,12 +347,26 @@ func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective stri
 				Key: claim.Key, CallID: call, Action: vfs.OpRollback, ExpectedRevision: fs.InspectDelta(claim.Key).Revision,
 			})
 			if e != nil {
-				return fmt.Errorf("dispatch: restoring %s of recovery %q failed: %w; call dispatch_restore again to retry what remains", claim.Key, objective, e)
+				return wrappedRefusal{
+					msg: prompts.Default().MustRender("refusal.dispatch.restore_rollback_failed", map[string]string{
+						"key":       string(claim.Key),
+						"objective": strconv.Quote(objective),
+						"error":     e.Error(),
+					}),
+					err: e,
+				}
 			}
 			restored = append(restored, fmt.Sprintf("%s@%d", claim.Key, result.Revision))
 		}
 		if e := fs.RevokeOwnership(claim.Key); e != nil {
-			return fmt.Errorf("dispatch: releasing %s of recovery %q failed: %w; call dispatch_restore again to retry what remains", claim.Key, objective, e)
+			return wrappedRefusal{
+				msg: prompts.Default().MustRender("refusal.dispatch.restore_release_failed", map[string]string{
+					"key":       string(claim.Key),
+					"objective": strconv.Quote(objective),
+					"error":     e.Error(),
+				}),
+				err: e,
+			}
 		}
 	}
 	return h.Append(history.Entry{

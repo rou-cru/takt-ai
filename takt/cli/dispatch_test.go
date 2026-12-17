@@ -17,6 +17,7 @@ import (
 	protocol "github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/gc"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -868,8 +869,14 @@ func seatRestoration(t *testing.T, bin string) {
 	unproven := delegate("spec-1", "d2", "spec", "p/b", "p/c")
 	s.refused(unproven) // no seat_reason
 	unproven.SeatReason = "spec timed out twice"
-	if res := s.refused(unproven); !strings.Contains(res.stderr, "seat/unproven-model") {
-		t.Fatalf("an unproven model was not refused for the user's approval: %s", res.stderr)
+	var denied struct {
+		OK        bool   `json:"ok"`
+		Error     string `json:"error"`
+		ErrorCode string `json:"error_code"`
+	}
+	s.must(unproven).decode(t, &denied)
+	if denied.OK || denied.ErrorCode != model.IPCErrorSeatUnprovenModel || !strings.Contains(denied.Error, protocol.UnprovenModelCause) {
+		t.Fatalf("an unproven model was not refused for the user's approval: %+v", denied)
 	}
 	unproven.Confirmed = true
 	s.must(unproven)

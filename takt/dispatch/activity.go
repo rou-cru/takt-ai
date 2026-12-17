@@ -17,9 +17,10 @@ package dispatch
 
 import (
 	"errors"
-	"fmt"
+	"strconv"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // StartActivity records non-work-unit orchestrator activity. Its identity lives
@@ -28,7 +29,7 @@ import (
 // visible; empty when none captures.
 func StartActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, owner string) error {
 	if session == "" || activityID == "" {
-		return errors.New("dispatch: activity start requires session and activity_id")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_start_identity_required", nil))
 	}
 	kind, err := activityRecordKind(nodeKind, true)
 	if err != nil {
@@ -36,7 +37,9 @@ func StartActivity(h *history.History, session, activityID string, nodeKind hist
 	}
 	if prior, exists := h.Project().Activities[activityID]; exists {
 		if prior.SessionID != session || prior.NodeKind != nodeKind || prior.State != history.StateInFlight {
-			return fmt.Errorf("dispatch: activity identity %q is already recorded", activityID)
+			return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_already_recorded", map[string]string{
+				"activity_id": strconv.Quote(activityID),
+			}))
 		}
 		// A repeat from the capturing instance is a no-op; one from another
 		// instance records that it now captures the activity.
@@ -54,17 +57,22 @@ func StartActivity(h *history.History, session, activityID string, nodeKind hist
 // work-unit identity or affecting delegated admission accounting.
 func FinishActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, outcome history.Outcome) error {
 	if session == "" || activityID == "" {
-		return errors.New("dispatch: activity finish requires session and activity_id")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_finish_identity_required", nil))
 	}
 	prior, exists := h.Project().Activities[activityID]
 	if !exists || prior.SessionID != session || prior.NodeKind != nodeKind {
-		return fmt.Errorf("dispatch: activity %q is not active for this session and kind", activityID)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_not_active", map[string]string{
+			"activity_id": strconv.Quote(activityID),
+		}))
 	}
 	if prior.State == history.StateSettled {
 		if prior.Outcome == outcome {
 			return nil
 		}
-		return fmt.Errorf("dispatch: activity %q already finished with outcome %q", activityID, prior.Outcome)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_already_finished", map[string]string{
+			"activity_id": strconv.Quote(activityID),
+			"outcome":     strconv.Quote(string(prior.Outcome)),
+		}))
 	}
 	kind, err := activityRecordKind(nodeKind, false)
 	if err != nil {
@@ -82,11 +90,13 @@ func FinishActivity(h *history.History, session, activityID string, nodeKind his
 // after the activity settled, changes nothing.
 func MarkActivityUnmonitored(h *history.History, session, activityID string) error {
 	if session == "" || activityID == "" {
-		return errors.New("dispatch: activity unmonitored requires session and activity_id")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_unmonitored_identity_required", nil))
 	}
 	prior, exists := h.Project().Activities[activityID]
 	if !exists || prior.SessionID != session || prior.NodeKind != history.NodeKindOrchestrator {
-		return fmt.Errorf("dispatch: orchestrator activity %q is not active for this session", activityID)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_orchestrator_not_active", map[string]string{
+			"activity_id": strconv.Quote(activityID),
+		}))
 	}
 	if prior.State == history.StateSettled || prior.Flight == history.FlightUnmonitored {
 		return nil
@@ -104,6 +114,8 @@ func activityRecordKind(nodeKind history.NodeKind, start bool) (history.Kind, er
 	case nodeKind == history.NodeKindOrchestrator:
 		return history.KindActivityFinished, nil
 	default:
-		return "", fmt.Errorf("dispatch: node kind %q is not a non-work-unit activity", nodeKind)
+		return "", errors.New(prompts.Default().MustRender("refusal.dispatch.activity_invalid_node_kind", map[string]string{
+			"node_kind": strconv.Quote(string(nodeKind)),
+		}))
 	}
 }

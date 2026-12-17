@@ -59,3 +59,11 @@ entries:
     correlates_with:
       - skills/takt-interlocutor-exceptions/SKILL.md
     text: "Stopping the lent session failed; it may still be running."
+
+  - id: interlocutor.abort_evidence_session_ended
+    surface: interlocutor_turn
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-interlocutor-exceptions/SKILL.md
+    text: "session ended"

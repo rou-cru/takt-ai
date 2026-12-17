@@ -21,16 +21,22 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // UnprovenModelCause prefixes the refusal of an autonomous reassignment to a
 // model this session has not seen complete work; the user may approve it.
 const UnprovenModelCause = "seat/unproven-model"
+
+// ErrUnprovenModel marks a seat restoration refused because the requested model
+// has not completed work in this session and lacks user approval.
+var ErrUnprovenModel = errors.New(UnprovenModelCause)
 
 // Seat is what a delegation declares about the seat it fills (PR-CRW-13):
 // the model it runs, its effective model before any override, and, when it restores
@@ -57,7 +63,9 @@ func (s Seat) Restores() bool {
 func ValidateSeat(h *history.History, root string, s Seat) error {
 	if !s.Restores() {
 		if s.Reason != "" {
-			return fmt.Errorf("dispatch: seat_reason declares a restoration of %s but its effective model is unchanged; choose another model, or omit seat_reason for an ordinary retry", s.Agent)
+			return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_unchanged_model", map[string]string{
+				"agent": s.Agent,
+			}))
 		}
 		return nil
 	}
@@ -66,17 +74,23 @@ func ValidateSeat(h *history.History, root string, s Seat) error {
 		return e
 	}
 	if role == model.RoleOrchestrator {
-		return errors.New("dispatch: the orchestrator seat is never restored by delegation; crew execution stops and the user decides its recovery")
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_orchestrator", nil))
 	}
 	if strings.TrimSpace(s.Reason) == "" || s.Model == "" {
-		return fmt.Errorf("dispatch: restoring the %s seat names the model it runs and a seat_reason stating why the instance cannot run; retry the subagent call with both", s.Agent)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_missing_reason_or_model", map[string]string{
+			"agent": s.Agent,
+		}))
 	}
 	p := h.Project()
 	if s.Substitute && !reassignmentFailed(h.Entries(), root, s.Agent) {
-		return fmt.Errorf("dispatch: a substitute fills the %s seat only after a model reassignment of that seat is recorded and still fails; reassign its model first", s.Agent)
+		return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_substitute_before_reassignment", map[string]string{
+			"agent": s.Agent,
+		}))
 	}
 	if !s.UserConfirmed && !proven(p, root, s.Model) {
-		return fmt.Errorf("%s: model %s has completed no work in this session; with the user present, their approval admits it", UnprovenModelCause, s.Model)
+		return fmt.Errorf("%w: %s", ErrUnprovenModel, prompts.Default().MustRender("refusal.dispatch.seat_unproven_model", map[string]string{
+			"model": s.Model,
+		}))
 	}
 	return nil
 }
@@ -159,5 +173,7 @@ func SubstituteIdentity(agent string) ([]string, error) {
 		}
 		return texts, nil
 	}
-	return nil, fmt.Errorf("dispatch: %q is not a Takt crew member", agent)
+	return nil, errors.New(prompts.Default().MustRender("refusal.dispatch.unknown_crew_member", map[string]string{
+		"agent": strconv.Quote(agent),
+	}))
 }

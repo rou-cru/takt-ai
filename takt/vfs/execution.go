@@ -8,7 +8,15 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
+
+// missingClaimError preserves the rendered refusal message while letting callers
+// match both ErrMissingClaim and any wrapped sentinel via errors.Is.
+type missingClaimError struct{ err error }
+
+func (e missingClaimError) Error() string   { return e.err.Error() }
+func (e missingClaimError) Unwrap() []error { return []error{e.err, ErrMissingClaim} }
 
 // currentCallerLocked resolves identity from the execution linkage. An absent
 // link can inspect unbound context, but can never adopt, read or mutate a key.
@@ -30,11 +38,17 @@ func (f *FS) currentCallerLocked(c Caller, required bool) (Caller, error) {
 		return c, nil
 	}
 	if (c.Dispatch != "" && c.Dispatch != d.Dispatch) || (c.AttemptID != "" && c.AttemptID != d.Attempt) || c.SessionID != d.Root || (c.WorkUnitID != "" && c.WorkUnitID != d.Unit) {
-		return c, fmt.Errorf("%w: caller does not execute root %s unit %s dispatch %s; use its current delegation", ErrIdentity, d.Root, d.Unit, d.Dispatch)
+		return c, fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.caller_delegation_mismatch", map[string]string{
+			"root":     d.Root,
+			"unit":     d.Unit,
+			"dispatch": d.Dispatch,
+		}))
 	}
 	if d.Cycle == "" {
 		if !d.Ready {
-			return c, fmt.Errorf("launch preparation for dispatch %s is incomplete; return to the orchestrator and retry the same subagent call", d.Dispatch)
+			return c, errors.New(prompts.Default().MustRender("refusal.vfs.launch_preparation_incomplete", map[string]string{
+				"dispatch": d.Dispatch,
+			}))
 		}
 		u, _ := p.Unit(d.Root, d.Unit)
 		if u.State != history.StateInFlight || u.AttemptID != d.Attempt || u.Dispatch != d.Dispatch || u.Agent != d.Agent {
@@ -86,12 +100,18 @@ func (f *FS) verifyPendingClaimLocked(identity Identity) error {
 	for _, b := range f.bindings {
 		if b.Prelaunch && b.GateAuthorKey == "" && b.SessionID == identity.SessionID && b.WorkUnitID == identity.WorkUnitID && b.AgentID == identity.AgentID {
 			if !slices.Equal(b.Invariants, identity.Invariants) {
-				return fmt.Errorf("launch refused: inputs for unit %s changed after claim assignment; call claim_assign with author_key and the exact scope, then retry delegation", identity.WorkUnitID)
+				return missingClaimError{err: errors.New(prompts.Default().MustRender("refusal.vfs.launch_inputs_changed", map[string]string{
+					"unit": identity.WorkUnitID,
+				}))}
 			}
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: launch refused: no pending claim for root %s unit %s agent %s; call claim_assign for that exact unit and scope, then retry the same subagent call", ErrScopeDenied, identity.SessionID, identity.WorkUnitID, identity.AgentID)
+	return missingClaimError{err: fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.launch_no_pending_claim", map[string]string{
+		"root":  identity.SessionID,
+		"unit":  identity.WorkUnitID,
+		"agent": string(identity.AgentID),
+	}))}
 }
 
 func (f *FS) prepareDelegatedAuthorsLocked(identity Identity, authors []AgentID) (map[AgentID]Identity, error) {
@@ -100,7 +120,7 @@ func (f *FS) prepareDelegatedAuthorsLocked(identity Identity, authors []AgentID)
 		return prepared, nil
 	}
 	if len(authors) == 0 {
-		return nil, fmt.Errorf("%w: author_keys must list unique nonempty staged author keys; retry the same subagent call with its authors", ErrIdentity)
+		return nil, fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.verifier_author_keys_empty", nil))
 	}
 	if err := RequireVFSCapability(identity.Specialist, model.VFSCapabilityVerify); err != nil {
 		return nil, err
@@ -108,7 +128,7 @@ func (f *FS) prepareDelegatedAuthorsLocked(identity Identity, authors []AgentID)
 	seen := map[AgentID]bool{}
 	for _, key := range authors {
 		if strings.TrimSpace(string(key)) == "" || seen[key] {
-			return nil, fmt.Errorf("%w: author_keys must list unique nonempty staged author keys", ErrIdentity)
+			return nil, fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.verifier_author_keys_invalid", nil))
 		}
 		seen[key] = true
 		judge := identity
@@ -122,9 +142,12 @@ func (f *FS) prepareDelegatedAuthorsLocked(identity Identity, authors []AgentID)
 		}
 		if err = f.validateDelegatedAuthorLocked(judge, key); err != nil {
 			if errors.Is(err, errVerifierInvariants) {
-				return nil, fmt.Errorf("%w; declare empty dispatch_inputs for the verifier unit so each gate inherits its author's invariants (or match the author's exact invariant set), then retry the same subagent call", err)
+				return nil, fmt.Errorf("%w; %s", err, prompts.Default().MustRender("refusal.vfs.verifier_invariants_mismatch", nil))
 			}
-			return nil, fmt.Errorf("%w; call claim_assign with author_key %s to continue that work under root %s, then retry the same subagent call", err, key, identity.SessionID)
+			return nil, fmt.Errorf("%w; %s", err, prompts.Default().MustRender("refusal.vfs.verifier_author_continue", map[string]string{
+				"key":  string(key),
+				"root": identity.SessionID,
+			}))
 		}
 		prepared[key] = judge
 	}
@@ -193,7 +216,9 @@ func (f *FS) CancelPreparedDelegation(root, unit, attempt string) (err error) {
 // maintenance collector is judged only by its own cycle's verifier.
 func (f *FS) validateDelegatedAuthorLocked(judge Identity, key AgentID) error {
 	if f.bindings[key].CycleID != "" {
-		return fmt.Errorf("%w: author_key %s is GC cycle work, judged only within its cycle", ErrIdentity, key)
+		return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.verifier_gc_cycle_author", map[string]string{
+			"key": string(key),
+		}))
 	}
 	return f.validateVerifierAuthorLocked(judge, key)
 }

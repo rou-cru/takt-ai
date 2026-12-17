@@ -12,6 +12,7 @@ import (
 	protocol "github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/memory"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
@@ -175,10 +176,6 @@ func abortReturn(h *history.History, ref string, r coordinationRequest) (interlo
 	return interlocutorReturn{Envelope: envelope, Child: child, Root: r.Session}.withNotice(from)
 }
 
-// sessionDeletedEvidence is the abort evidence recorded when a holder session
-// is deleted by the host.
-const sessionDeletedEvidence = "session ended"
-
 // abortDeletedHolder aborts the root the deleted session currently holds, as a
 // harness-origin abort_switch would, and reports whether it held one.
 func abortDeletedHolder(h *history.History, ref string, r coordinationRequest) (any, error) {
@@ -187,7 +184,7 @@ func abortDeletedHolder(h *history.History, ref string, r coordinationRequest) (
 		return map[string]any{"aborted": false}, nil
 	}
 	abort := r
-	abort.Session, abort.Evidence, abort.Origin = root, sessionDeletedEvidence, "harness"
+	abort.Session, abort.Evidence, abort.Origin = root, prompts.Default().MustRender("interlocutor.abort_evidence_session_ended", nil), "harness"
 	out, e := abortReturn(h, ref, abort)
 	if e != nil {
 		return nil, e
@@ -239,7 +236,9 @@ func coordinateRoutine(fs *vfs.FS, h *history.History, entries []vfs.JournalEntr
 func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
 	d, ok := h.Project().Executions[r.Dispatch]
 	if !ok || d.Cycle != "" {
-		return nil, fmt.Errorf("dispatch: %q names no ordinary delegation; use a dispatch from the unsettled list a refusal reported", r.Dispatch)
+		return nil, errors.New(prompts.Default().MustRender("refusal.vfs.dispatch_abandon_unknown", map[string]string{
+			"dispatch": r.Dispatch,
+		}))
 	}
 	if d.Settled {
 		return acknowledged, nil
@@ -324,6 +323,9 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 		if handled, err := refuseForRecovery(stdout, fs); handled {
 			return err
 		}
+		if code := dispatchErrorCode(e); code != "" {
+			return json.NewEncoder(stdout).Encode(dispatchErrorResponse{OK: false, Error: e.Error(), ErrorCode: code})
+		}
 		return e
 	}
 	// A unit transition reports the states it moved between and the slots now
@@ -356,6 +358,26 @@ type lifecycleResponse struct {
 	InFlight  int           `json:"in_flight"`
 	FromState history.State `json:"from_state"`
 	ToState   history.State `json:"to_state"`
+}
+
+// dispatchErrorResponse carries a classified dispatch refusal so the plugin
+// routes on error_code rather than parsing prose.
+type dispatchErrorResponse struct {
+	OK        bool   `json:"ok"`
+	Error     string `json:"error"`
+	ErrorCode string `json:"error_code,omitempty"`
+}
+
+// dispatchErrorCode maps typed dispatch refusals to IPC error codes.
+func dispatchErrorCode(err error) string {
+	switch {
+	case errors.Is(err, protocol.ErrUnprovenModel):
+		return model.IPCErrorSeatUnprovenModel
+	case errors.Is(err, vfs.ErrMissingClaim):
+		return model.IPCErrorMissingClaim
+	default:
+		return ""
+	}
 }
 
 // queryActions only read the history, so no pending repair stands before them.

@@ -261,14 +261,14 @@ func TestHarnessPromptsNameOnlyPermittedToolsForAudience(t *testing.T) {
 	r := renderCatalog(t)
 	tools := pluginTools(t)
 	reg := prompts.Default()
-	checkText := func(label string, audience []string, text string, ignoreTool string) {
+	checkText := func(label string, audience []string, text string, ignoreTools []string) {
 		readers := resolveAudience(t, r, audience)
 		for _, m := range toolMention.FindAllStringSubmatch(text, -1) {
 			tool := m[1]
 			if slices.Contains(retiredTools, tool) {
 				t.Errorf("%s names retired tool %s", label, tool)
 			}
-			if tool == ignoreTool || !slices.Contains(tools, tool) {
+			if slices.Contains(ignoreTools, tool) || !slices.Contains(tools, tool) {
 				continue
 			}
 			for _, id := range readers {
@@ -278,20 +278,24 @@ func TestHarnessPromptsNameOnlyPermittedToolsForAudience(t *testing.T) {
 			}
 		}
 	}
+	// Refusals that deliberately name a tool forbidden to the caller (either to
+	// explain why the caller cannot run it or to instruct returning to the
+	// orchestrator, which owns that tool).
+	crossRoleRefusalMentions := map[string][]string{
+		"refusal.vfs.vfs_bind_verifier":                {"vfs_bind"},
+		"refusal.vfs.held_with_other_scope":            {"claim_assign"},
+		"refusal.vfs.path_outside_scope":               {"claim_assign"},
+		"refusal.vfs.claim_mutation_orchestrator_only": {"claim_assign", "claim_release"},
+	}
 	for _, entry := range reg.Entries {
-		ignore := ""
-		if entry.ID == "refusal.vfs.vfs_bind_verifier" {
-			// Names vfs_bind specifically to explain that verifiers must not call it.
-			ignore = "vfs_bind"
-		}
-		checkText("prompt "+entry.ID, entry.Audience, entry.Text, ignore)
+		checkText("prompt "+entry.ID, entry.Audience, entry.Text, crossRoleRefusalMentions[entry.ID])
 	}
 	for _, tool := range reg.Tools {
 		if tool.Description != "" {
-			checkText("tool "+tool.Name+".description", tool.Audience, tool.Description, "")
+			checkText("tool "+tool.Name+".description", tool.Audience, tool.Description, nil)
 		}
 		for param, desc := range tool.Params {
-			checkText("tool "+tool.Name+".param."+param, tool.Audience, desc, "")
+			checkText("tool "+tool.Name+".param."+param, tool.Audience, desc, nil)
 		}
 	}
 }
