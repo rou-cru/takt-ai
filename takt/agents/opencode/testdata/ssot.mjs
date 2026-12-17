@@ -91,7 +91,7 @@ for(const [i,unit] of units.entries()){
  const e=await launch(a,rootA,unit,'dev',`write-${i}`)
  const child=`dev-${i}`;sessions.set(child,{id:child,parentID:'root-a',title:unit,time:{created:Date.now()}})
  await a.context(child,'dev')
- await a.tools.vfs_bind.execute({}, {sessionID:child,agent:'dev'})
+ await a.tools.vfs_bind.execute({scope:[`${i}.txt`]}, {sessionID:child,agent:'dev'})
  await a.tools.vfs_write.execute({path:`${i}.txt`,content:`valid work ${i}`},{sessionID:child,agent:'dev'})
  await done(a,e)
  authors.push(claim.key)

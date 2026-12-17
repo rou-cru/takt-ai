@@ -102,6 +102,8 @@ func TestTaktDagPluginArtifact(t *testing.T) {
 	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-dag"))
 	want := strings.Replace(string(source), `"__TAKT_AI_BINARY__"`, `"`+binary+`"`, 1)
 	want = strings.Replace(want, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
+	uiTextsJSON, _ := json.Marshal(opencode.DefaultPluginUI().BundleForOwner("plugin/takt-dag"))
+	want = strings.Replace(want, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1)
 	if want == string(source) {
 		t.Fatal("plugin source no longer carries the takt-ai placeholders")
 	}
@@ -122,7 +124,7 @@ func TestTaktVFSPluginArtifact(t *testing.T) {
 	if !strings.Contains(content, `const ORCHESTRATOR_ID = "takt"`) || strings.Contains(content, "__TAKT_ORCHESTRATOR_ID__") {
 		t.Error("plugin missing the injected orchestrator identity")
 	}
-	if !strings.Contains(content, `const VFS_SHELL_ENFORCED: boolean = true as`) || strings.Contains(content, "__TAKT_VFS_SHELL_ENFORCED__") {
+	if !strings.Contains(content, `const VFS_SHELL_ENFORCED: boolean = requireBoolean(true, `) || strings.Contains(content, "__TAKT_VFS_SHELL_ENFORCED__") {
 		t.Error("plugin missing the injected shell enforcement switch")
 	}
 	tools, _ := json.Marshal(map[string]string{
@@ -132,7 +134,7 @@ func TestTaktVFSPluginArtifact(t *testing.T) {
 		t.Errorf("plugin lacks the memory tool names %s", tools)
 	}
 	off := string(opencode.TaktVFSPluginArtifact("/usr/local/bin/takt-ai", false).Content)
-	if !strings.Contains(off, `const VFS_SHELL_ENFORCED: boolean = false as`) {
+	if !strings.Contains(off, `const VFS_SHELL_ENFORCED: boolean = requireBoolean(false, `) {
 		t.Error("plugin rendered with enforcement off keeps shell interception on")
 	}
 	for _, toolName := range []string{

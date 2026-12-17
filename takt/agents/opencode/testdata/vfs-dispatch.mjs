@@ -133,9 +133,9 @@ assert.deepEqual(requestOf(calls.at(-1)), { action: "commit", session: "root", v
 await tools.dispatch_commit.execute({ version: "v2", base_version: "v1", plan: [{ unit: "u4", contract: "c4" }], withdraw: ["u1"] }, root)
 assert.deepEqual(requestOf(calls.at(-1)), { action: "commit", session: "root", version: "v2", base_version: "v1", plan: [{ unit: "u4", contract: "c4", prerequisites: [] }], withdrawals: ["u1"] })
 
-await tools.dispatch_declare_recovery.execute({ objective: "obj1", result: "res1", point: "p1", scope: ["u1"], actions: 5, attempts: 2 }, root)
+await tools.dispatch_declare_recovery.execute({ objective: "obj1", result: "res1", scope: ["u1"], actions: 5, attempts: 2 }, root)
 assert.equal(calls.at(-1).verb, "dispatch")
-assert.deepEqual(requestOf(calls.at(-1)), { action: "recovery", session: "root", event: "obj1", objective: "obj1", result: "res1", point: "p1", scope: ["u1"], actions: 5, attempts: 2 })
+assert.deepEqual(requestOf(calls.at(-1)), { action: "recovery", session: "root", event: "obj1", objective: "obj1", result: "res1", scope: ["u1"], actions: 5, attempts: 2 })
 
 await tools.dispatch_close_recovery.execute({ objective: "obj1", evidence: "ev1", demonstrated: true }, root)
 assert.equal(calls.at(-1).verb, "dispatch")
@@ -281,7 +281,7 @@ globalThis.assertPermission = async () => {}
 respond = (call) => call.verb === "dispatch" && requestOf(call).action === "switch"
   ? { stdout: "", stderr: "harness: the interlocutor interface is already held; no chaining", code: 1 } : undefined
 const switchAt = calls.length
-await assert.rejects(tools.dispatch_switch.execute({ target_agent: "pm", objective: "o", requirements: [] }, root), /no chaining/)
+await assert.rejects(tools.dispatch_switch.execute({ target_agent: "pm", objective: "o", requirements: [], client: "the user" }, root), /no chaining/)
 assert.deepEqual(requestOf(calls.slice(switchAt).find(c => c.verb === "dispatch" && requestOf(c).action === "switch")), { action: "switch", session: "root", child: "lent", agent: "pm", requirements: [] })
 assert.equal(promptedSessions.includes("lent"), false, "a never-registered switch child was prompted")
 assert.deepEqual(interrupted, ["lent"])
@@ -291,10 +291,10 @@ respond = () => undefined
 // A lent interface comes back to the orchestrator: an accepted handoff writes
 // the envelope into the root session and gives the holder nothing, then ends
 // its turn; a refused one tells only the holder why.
-await tools.dispatch_switch.execute({ target_agent: "pm", objective: "o", requirements: [] }, root)
+await tools.dispatch_switch.execute({ target_agent: "pm", objective: "o", requirements: [], client: "the user" }, root)
 assert.deepEqual(requestOf(calls.findLast(c => c.verb === "dispatch" && requestOf(c).action === "switch")), { action: "switch", session: "root", child: "lent", agent: "pm", requirements: [] })
 const holder = { sessionID: "lent", agent: "pm" }
-const handoff = { result: "Standard", additional_context: "ctx", extra_artifacts: [] }
+const handoff = { result: "Standard", additional_context: "ctx", extra_artifacts: [], result_ids: [] }
 respond = (call) => call.verb === "dispatch" && requestOf(call).action === "handoff"
   ? { stdout: "", stderr: "handoff denied: a completed result needs at least one entry ID", code: 1 } : undefined
 await assert.rejects(tools.dispatch_handoff.execute(handoff, holder), /needs at least one entry ID/)

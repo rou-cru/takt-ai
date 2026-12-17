@@ -95,7 +95,7 @@ const root = { sessionID: "root", agent: "takt" }
 // 1a. A successful switch registers the created child with Go before ever
 // prompting it: order, not just presence, proves the fix.
 let mark = order.length
-await tools.dispatch_switch.execute({ target_agent: "pm", objective: "obj", requirements: [] }, root)
+await tools.dispatch_switch.execute({ target_agent: "pm", objective: "obj", requirements: [], client: "the user" }, root)
 let segment = order.slice(mark)
 const createdChild = segment.find(e => e.startsWith("create:")).split(":")[1]
 assert.deepEqual(segment, ["dispatch:validate_switch", `create:${createdChild}`, "dispatch:switch", `prompt:${createdChild}`])
@@ -106,7 +106,7 @@ assert.equal(requestOf(calls.findLast(c => c.verb === "dispatch" && requestOf(c)
 respond = (call) => call.verb === "dispatch" && requestOf(call).action === "switch"
   ? { stdout: "", stderr: "harness: the interlocutor interface is already held; no chaining", code: 1 } : undefined
 mark = order.length
-await assert.rejects(tools.dispatch_switch.execute({ target_agent: "pm", objective: "obj2", requirements: [] }, root), /no chaining/)
+await assert.rejects(tools.dispatch_switch.execute({ target_agent: "pm", objective: "obj2", requirements: [], client: "the user" }, root), /no chaining/)
 segment = order.slice(mark)
 const failedChild = segment.find(e => e.startsWith("create:")).split(":")[1]
 assert.deepEqual(segment, ["dispatch:validate_switch", `create:${failedChild}`, "dispatch:switch", `interrupt:${failedChild}`])

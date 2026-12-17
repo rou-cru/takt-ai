@@ -35,7 +35,7 @@ func declareInputs(ctx context.Context, h *history.History, r coordinationReques
 	p := h.Project()
 	ids := slices.Clone(r.ResultIDs)
 	from := make([]string, len(ids))
-	var undelivered []string
+	undelivered := []string{}
 	for _, unit := range r.Units {
 		delivered, ok := p.Delivered(r.Session, unit)
 		if !ok {
@@ -383,7 +383,7 @@ func listExecutions(h *history.History, now time.Time) map[string]any {
 		if !ok {
 			caller = u.SessionID
 		}
-		p.Executions[u.Dispatch] = history.Execution{Dispatch: u.Dispatch, Root: u.SessionID, Unit: u.WorkUnitID, Attempt: u.AttemptID, Agent: u.Agent, Caller: caller}
+		p.Executions[u.Dispatch] = history.Execution{Dispatch: u.Dispatch, Root: u.SessionID, Unit: u.WorkUnitID, Attempt: u.AttemptID, Agent: u.Agent, Caller: caller, Inputs: []int64{}}
 	}
 	for dispatch, d := range p.Executions {
 		if d.Cycle != "" {

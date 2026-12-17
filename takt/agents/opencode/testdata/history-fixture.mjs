@@ -38,7 +38,7 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
   prepare(r, claims) {
    const ids=inputs.get(`${r.session}\0${r.event}`)
    if (ids === undefined) return denied(`launch refused: inputs absent for root ${r.session} unit ${r.event}; call dispatch_inputs before delegating`)
-   if (stageAgents.includes(r.agent) && !claims.some(c => c.root_session_id===r.session && c.work_unit_id===r.event && c.agent_id===r.agent && c.pending)) return denied(`launch refused: no matching pending clean claim for session ${r.session}, work unit ${r.event}; call claim_assign`)
+   if (stageAgents.includes(r.agent) && !claims.some(c => c.root_session_id===r.session && c.work_unit_id===r.event && c.agent_id===r.agent && c.pending)) return {out:JSON.stringify({ok:false,error_code:'missing_claim',error:`launch refused: no matching pending clean claim for session ${r.session}, work unit ${r.event}; call claim_assign`}),code:0}
    if (r.author_keys !== undefined && (!Array.isArray(r.author_keys) || !r.author_keys.length || r.author_keys.some(x=>typeof x!=="string" || !x.trim()) || new Set(r.author_keys).size!==r.author_keys.length)) return denied("author_keys must list unique, nonempty staged author keys")
    if (executions[r.dispatch]) return reply({execution:executions[r.dispatch],launchable:false})
    if (Object.values(executions).some(d=>!d.settled && d.root===r.session && d.unit===r.event)) return denied("unit already in flight")
