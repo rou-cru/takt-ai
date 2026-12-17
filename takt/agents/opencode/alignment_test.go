@@ -296,24 +296,60 @@ func TestHarnessPromptsNameOnlyPermittedToolsForAudience(t *testing.T) {
 	}
 }
 
+func readOwnerSources(t *testing.T, paths []string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatalf("stat owner path %s: %v", p, err)
+		}
+		if !info.IsDir() {
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatalf("read owner file %s: %v", p, err)
+			}
+			b.Write(raw)
+			b.WriteByte('\n')
+			continue
+		}
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			t.Fatalf("read owner dir %s: %v", p, err)
+		}
+		for _, de := range entries {
+			if de.IsDir() || !strings.HasSuffix(de.Name(), ".go") || strings.HasSuffix(de.Name(), "_test.go") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(p, de.Name()))
+			if err != nil {
+				t.Fatalf("read owner file %s: %v", filepath.Join(p, de.Name()), err)
+			}
+			b.Write(raw)
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
 func TestEveryHarnessPromptHasAConsumer(t *testing.T) {
 	reg := prompts.Default()
-	ownerFiles := map[string]string{
-		"opencode/layout":    "layout.go",
-		"cli/dispatch":       filepath.Join("..", "..", "cli", "dispatch.go"),
-		"memory/mcp":         filepath.Join("..", "..", "memory", "tools.go"),
-		"vfs/sandbox":        filepath.Join("..", "..", "vfs", "sandbox.go"),
-		"plugin/takt-vfs":    filepath.Join("assets", "takt-vfs.ts"),
-		"plugin/takt-memory": filepath.Join("assets", "takt-memory.ts"),
-		"plugin/takt-dag":    filepath.Join("assets", "takt-dag.tsx"),
+	ownerPaths := map[string][]string{
+		"opencode/layout":    {"layout.go"},
+		"dispatch":           {filepath.Join("..", "..", "dispatch")},
+		"cli/dispatch":       {filepath.Join("..", "..", "cli", "dispatch.go"), filepath.Join("..", "..", "cli", "execution.go")},
+		"cli/vfs":            {filepath.Join("..", "..", "cli", "vfs.go")},
+		"cli/gc":             {filepath.Join("..", "..", "cli", "gc_coordinate.go")},
+		"vfs":                {filepath.Join("..", "..", "vfs")},
+		"memory/mcp":         {filepath.Join("..", "..", "memory")},
+		"gc":                 {filepath.Join("..", "..", "gc")},
+		"plugin/takt-vfs":    {filepath.Join("assets", "takt-vfs.ts")},
+		"plugin/takt-memory": {filepath.Join("assets", "takt-memory.ts")},
+		"plugin/takt-dag":    {filepath.Join("assets", "takt-dag.tsx")},
 	}
-	sources := make(map[string]string, len(ownerFiles))
-	for owner, rel := range ownerFiles {
-		raw, err := os.ReadFile(rel)
-		if err != nil {
-			t.Fatalf("read owner %s (%s): %v", owner, rel, err)
-		}
-		sources[owner] = string(raw)
+	sources := make(map[string]string, len(ownerPaths))
+	for owner, paths := range ownerPaths {
+		sources[owner] = readOwnerSources(t, paths)
 	}
 	for _, entry := range reg.Entries {
 		src, ok := sources[entry.Owner]
@@ -322,7 +358,7 @@ func TestEveryHarnessPromptHasAConsumer(t *testing.T) {
 			continue
 		}
 		if !strings.Contains(src, `"`+entry.ID+`"`) {
-			t.Errorf("orphan prompt %s is not referenced in %s", entry.ID, ownerFiles[entry.Owner])
+			t.Errorf("orphan prompt %s is not referenced in %v", entry.ID, ownerPaths[entry.Owner])
 		}
 	}
 	for _, tool := range reg.Tools {
@@ -340,11 +376,11 @@ func TestEveryHarnessPromptHasAConsumer(t *testing.T) {
 			continue
 		}
 		if tool.Description != "" && !strings.Contains(src, `toolDesc("`+tool.Name+`"`) {
-			t.Errorf("orphan tool description %s is not referenced in %s", tool.Name, ownerFiles[tool.Owner])
+			t.Errorf("orphan tool description %s is not referenced in %v", tool.Name, ownerPaths[tool.Owner])
 		}
 		for param := range tool.Params {
 			if !strings.Contains(src, `paramDesc("`+tool.Name+`", "`+param+`"`) {
-				t.Errorf("orphan tool param %s.%s is not referenced in %s", tool.Name, param, ownerFiles[tool.Owner])
+				t.Errorf("orphan tool param %s.%s is not referenced in %v", tool.Name, param, ownerPaths[tool.Owner])
 			}
 		}
 	}
