@@ -101,7 +101,7 @@ func ParsePluginUI(raw []byte) (PluginUIRegistry, error) {
 			return PluginUIRegistry{}, err
 		}
 	}
-	return PluginUIRegistry{Entries: doc.Entries}, nil
+	return PluginUIRegistry(doc), nil
 }
 
 func validatePluginUIVars(id string, declared []string, text string) error {
