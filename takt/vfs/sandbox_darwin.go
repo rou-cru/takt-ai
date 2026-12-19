@@ -379,6 +379,25 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	}
 	b.WriteString(")\n")
 
+	// A staged shell reads the workspace through its view, as under Landlock:
+	// only the view's links into it (.git and linked trees) stay readable.
+	// Metadata stays readable, as Landlock leaves stat, so path resolution
+	// through the workspace still works. The exemptions sit inside the one
+	// deny, as require-not filters, so no rule order decides them.
+	if p.Mode == SandboxModeStaged {
+		var exempt []string
+		for _, raw := range append([]string{canonScratch, canonStage}, p.ReadOnlyPaths...) {
+			canon, cerr := canonicalPathInRoot("", raw)
+			if cerr != nil || !strings.HasPrefix(canon, canonWS+"/") {
+				continue
+			}
+			if rule := fmt.Sprintf("(require-not (subpath %s))", sbplQuote(canon)); !slices.Contains(exempt, rule) {
+				exempt = append(exempt, rule)
+			}
+		}
+		fmt.Fprintf(&b, "(deny file-read-data (require-all (subpath %s) %s))\n", sbplQuote(canonWS), strings.Join(exempt, " "))
+	}
+
 	if len(p.DenyReadPaths) > 0 {
 		b.WriteString("(deny file-read*\n")
 		for _, raw := range p.DenyReadPaths {

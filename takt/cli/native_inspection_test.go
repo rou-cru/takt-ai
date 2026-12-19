@@ -69,4 +69,14 @@ func TestNativeInspectionAndQARoundCommands(t *testing.T) {
 			t.Fatalf("QARoundFor(sibling) = %q %+v; want the v1 acceptance round", version, round)
 		}
 	})
+
+	t.Run("a QA round names its members in any spelling the plan does", func(t *testing.T) {
+		s := newSession(t, bin)
+		r := commit("v1", "QA Tests", "Author")
+		r.QARound = &history.QARound{Objective: "acceptance", Units: []string{" QA Tests", "author "}}
+		s.must(r)
+		if version, round := s.projection().Budgets(rootSession).QARoundFor("qa tests"); version != "v1" || round.Objective != "acceptance" {
+			t.Fatalf("QARoundFor(qa tests) = %q %+v; want the v1 acceptance round", version, round)
+		}
+	})
 }

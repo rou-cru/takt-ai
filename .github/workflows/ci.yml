@@ -291,6 +291,28 @@ jobs:
             --set server.env[0].name=LEAK --set server.env[0].valueFrom.secretKeyRef.name=s --set server.env[0].valueFrom.secretKeyRef.key=k
           expect_fail 'runtime.envFrom references a Secret' \
             --set runtime.envFrom[0].secretRef.name=s
+          expect_fail 'extraVolumes creds is a Secret or token volume' \
+            --set extraVolumes[0].name=creds --set extraVolumes[0].secret.secretName=s \
+            --set extraVolumeMounts[0].name=creds --set extraVolumeMounts[0].mountPath=/creds
+          # A Secret volume no crew mount names is refused all the same: an
+          # init container could copy it into a volume the crew reads.
+          expect_fail 'extraVolumes creds is a Secret or token volume' \
+            --set extraVolumes[0].name=creds --set extraVolumes[0].secret.secretName=s
+          expect_fail 'extraVolumes token is a Secret or token volume' \
+            --set extraVolumes[0].name=token --set extraVolumes[0].projected.sources[0].serviceAccountToken.path=t
+          expect_fail 'extraInitContainers seed env LEAK references a Secret' \
+            --set extraInitContainers[0].name=seed --set extraInitContainers[0].image=busybox \
+            --set extraInitContainers[0].env[0].name=LEAK --set extraInitContainers[0].env[0].valueFrom.secretKeyRef.name=s \
+            --set extraInitContainers[0].env[0].valueFrom.secretKeyRef.key=k
+          expect_fail 'extraInitContainers seed envFrom references a Secret' \
+            --set extraInitContainers[0].name=seed --set extraInitContainers[0].image=busybox \
+            --set extraInitContainers[0].envFrom[0].secretRef.name=s
+          expect_fail 'extraInitContainers seed mounts git-auth' \
+            --set workspace.repository.url=https://example.invalid/r.git --set workspace.repository.authSecret.name=git \
+            --set extraInitContainers[0].name=seed --set extraInitContainers[0].image=busybox \
+            --set extraInitContainers[0].volumeMounts[0].name=git-auth --set extraInitContainers[0].volumeMounts[0].mountPath=/g
+          expect_fail 'extraVolumeMounts workspace names no extraVolumes entry' \
+            --set extraVolumeMounts[0].name=workspace --set extraVolumeMounts[0].mountPath=/x
           expect_fail 'approvals' --set approvals=never
           expect_fail 'gateway.config.ui is not supported' \
             --set gateway.config.ui.enabled=true
@@ -439,6 +461,10 @@ jobs:
             grep -Fq 'eks.amazonaws.com/skip-containers: "opencode,clone-workspace"' "$RUNNER_TEMP/rendered/${eks_case}.yaml" \
               || { echo "::error::${eks_case} render does not skip the crew and clone containers" >&2; exit 1; }
           done
+          # Extra init containers run tools beside the crew: the identity
+          # webhook skips them as well.
+          grep -Fq 'eks.amazonaws.com/skip-containers: "opencode,clone-workspace,make"' "$RUNNER_TEMP/rendered/all-features.yaml" \
+            || { echo "::error::all-features render does not skip its extra init container" >&2; exit 1; }
           grep -Fq 'eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/takt-ai-gateway' "$RUNNER_TEMP/rendered/identity-eks-irsa.yaml" \
             || { echo "::error::identity-eks-irsa render does not annotate the ServiceAccount" >&2; exit 1; }
           irsa_sum_a=$(grep -F 'checksum/gateway-identity:' "$RUNNER_TEMP/rendered/identity-eks-irsa.yaml" || true)

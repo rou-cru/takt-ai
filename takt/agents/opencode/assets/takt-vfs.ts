@@ -145,7 +145,7 @@ type VFSResponse = {
   ok: boolean; key?: string; content?: string; revision?: number; delta_hash?: string
   error?: string; readonly error_code?: string; attempt_id?: string; invariants_version?: string
   inspections?: Array<{call_id:string;session_id:string;caller_session:string;caller_agent:string;tool_call_id?:string}>
-  shell?: VFSShellResponse; claims?: OwnershipClaim[]; outdated_paths?: string[]; gates?: AdoptedGate[]
+  shell?: VFSShellResponse; claims?: OwnershipClaim[]; outdated_paths?: string[]; reverted?: string[]; gates?: AdoptedGate[]
 }
 // The IR-22 envelope: exactly these four fields.
 type MemoryIDs = number[]
@@ -284,6 +284,7 @@ export function vfsResponse(parsed: Record<string, unknown>, ok: boolean): VFSRe
     ...(typeof parsed.invariants_version === "string" ? { invariants_version: parsed.invariants_version } : {}),
     ...(Array.isArray(parsed.claims) ? { claims: parsed.claims.flatMap(parseClaim) } : {}),
     ...(isStringArray(parsed.outdated_paths) ? { outdated_paths: parsed.outdated_paths } : {}),
+    ...(isStringArray(parsed.reverted) ? { reverted: parsed.reverted } : {}),
     ...(Array.isArray(parsed.gates) ? { gates: parsed.gates.flatMap(parseGate) } : {}),
     ...(shell ? { shell } : {}),
   }
@@ -399,6 +400,9 @@ const truthfulSubagentContent = (content: ToolContent): ToolContent =>
   typeof content === "string"
     ? content.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP)
     : content?.map(part => part.type === "text" ? { ...part, text: part.text.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP) } : part)
+// appendText adds a directive after a tool's own output.
+const appendText = (content: ToolContent, text: string): ToolContent =>
+  typeof content === "string" || content === undefined ? `${content ?? ""}${text}` : [...content, { type: "text", text }]
 
 // QUOTED_QUOTE closes a single-quoted shell word, emits a literal quote and reopens it.
 const QUOTED_QUOTE = String.raw`'\''`
@@ -995,16 +999,20 @@ export default Plugin.define({
       // The entry of an ended call is always released; armed staged or outbox calls
       // settle through shell-complete (which also retires setup-failed runs cleanly),
       // while read-only or permission-denied calls release without importing.
-      async function finishShell(token: string, admitted: AdmittedShell, sessionID: string, importDelta: boolean): Promise<void> {
+      // It answers what the command's output must add: the changes it reverted.
+      async function finishShell(token: string, admitted: AdmittedShell, sessionID: string, importDelta: boolean): Promise<string> {
         admittedShell.delete(token)
         if (admitted.wrapper) await rm(admitted.wrapper, { recursive: true, force: true })
         if (!importDelta || !admitted.wrapped || admitted.denied || (!admitted.capture && !admitted.outbox)) {
           await takt("shell-release",{sessionID:admitted.session,agent:admitted.agent},{call_id:admitted.callID})
-          return
+          return ""
         }
         // A failing command keeps its delta: it is imported, retained, and left
-        // unverified for the gate to judge.
-        mutated(await takt("shell-complete", { sessionID, agent: admitted.agent }, { call_id: admitted.callID }))
+        // unverified for the gate to judge. An unbound caller has no staged
+        // state, so its answer carries no delta hash.
+        const res = await takt("shell-complete", { sessionID, agent: admitted.agent }, { call_id: admitted.callID })
+        const reverted = res.reverted ?? []
+        return reverted.length > 0 ? renderPrompt("directive.shell_reverted", { paths: reverted.join(", ") }) : ""
       }
 
       // The command's result is admitted as one VFS transaction once it has ended,
@@ -1018,18 +1026,23 @@ export default Plugin.define({
           if (d.toolKey === toolKey) directShell.delete(token)
         }
         const ended = [...admittedShell].filter(([, a]) => a.session === event.sessionID && a.toolKey === toolKey)
-        await sequentially(ended, ([token, admitted]) => finishShell(token, admitted, event.sessionID, true))
+        let note = ""
+        await sequentially(ended, async ([token, admitted]) => { note += await finishShell(token, admitted, event.sessionID, true) })
+        if (note && event.status === "completed") event.result = { ...event.result, content: appendText(event.result.content, note) }
       })
 
       // A call whose execute.after never arrives ends with its session: an idle
       // session has no call in flight (its delta is still imported), a deleted one
-      // has no binding left to import into.
+      // has no binding left to import into. With no tool output left to carry
+      // it, what the import reverted reaches the session as a notice.
       releaseShellSession = async (sessionID, importDelta) => {
         for (const [token, d] of directShell) {
           if (d.toolKey.startsWith(`${sessionID}:`)) directShell.delete(token)
         }
         const ended = [...admittedShell].filter(([, admitted]) => admitted.session === sessionID)
-        await sequentially(ended, ([token, admitted]) => finishShell(token, admitted, sessionID, importDelta))
+        let note = ""
+        await sequentially(ended, async ([token, admitted]) => { note += await finishShell(token, admitted, sessionID, importDelta) })
+        if (note) await ctx.session.synthetic({ sessionID, text: note.trim() })
       }
     }
 
@@ -1147,9 +1160,9 @@ export default Plugin.define({
       // The delegation's description names the work unit it executes: a planned
       // unit by its committed identity, and a retry by the same name again. The
       // host call identity tells a transport repetition apart from a retry.
-      const unit = asString(input.description, "").trim()
+      const unit = asString(input.description, "")
       const specialist = asString(input.agent, "")
-      if (!unit) throw refused("missing_unit", specialist, root, new Error(renderPrompt("refusal.vfs.missing_unit")))
+      if (!unit.trim()) throw refused("missing_unit", specialist, root, new Error(renderPrompt("refusal.vfs.missing_unit")))
       if (!specialist) throw refused("missing_specialist", "", root, new Error(renderPrompt("refusal.vfs.missing_specialist")), unit)
       const delegation = `${event.sessionID}:${event.id}`
       try {
@@ -1226,7 +1239,7 @@ export default Plugin.define({
       const info = await ctx.session.get({ sessionID: session })
       if (!info.parentID) return undefined
       return delegationOf(await dispatchAction({ action: "attach_child", child: session, agent,
-        session: await rootSession(info.parentID), event: (info.title ?? "").trim(),
+        session: await rootSession(info.parentID), event: info.title ?? "",
         caller: info.parentID, created_at: info.time?.created }))
     }
 

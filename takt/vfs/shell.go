@@ -333,6 +333,15 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 		if werr := os.WriteFile(callBaselinePath(base, stageKey, index), baselineBytes, shellFileMode); werr != nil {
 			return ShellPlan{}, werr
 		}
+		// The view is the workspace: its links into the real one (.git and
+		// linked dependency trees) are the only reads granted there, so an
+		// absolute workspace path never shows a second, unstaged truth.
+		readOnlyPaths = append(readOnlyPaths, filepath.Join(canonRoot, ".git"))
+		for _, e := range baseline.Entries {
+			if e.Kind == "symlink" && strings.HasPrefix(e.Target, canonRoot+string(filepath.Separator)) {
+				readOnlyPaths = append(readOnlyPaths, e.Target)
+			}
+		}
 	} else if !readOnly && eligibleOutboxAgent(agent) {
 		outboxView := callViewDir(base, "", index)
 		if err := prepareOutboxView(canonRoot, outboxView, relExcludes); err != nil {
@@ -506,14 +515,17 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		return result, err
 	}
 	before := f.deltaHashLocked(key)
-	if err = f.captureLocked(key, callViewDir(base, key, index), callBaseDir(base, key, index), baseline); err != nil {
+	if result.Reverted, err = f.captureLocked(key, callViewDir(base, key, index), callBaseDir(base, key, index), baseline); err != nil {
 		return result, err
 	}
 	// One entry per command: input revision and delta hashes, caller identity,
-	// and command exit status (PR-VFS-JRN-4).
+	// command exit status, and what it reverted outside the scope (PR-VFS-JRN-4).
+	outcome := "status " + status + " from revision " + strconv.FormatUint(expected, 10)
+	if len(result.Reverted) > 0 {
+		outcome += ", reverted " + strings.Join(result.Reverted, ", ")
+	}
 	f.appendJournalLocked(JournalEntry{
-		Agent: key, Operation: OpShell, BeforeHash: before, AfterHash: f.deltaHashLocked(key),
-		Outcome: "status " + status + " from revision " + strconv.FormatUint(expected, 10),
+		Agent: key, Operation: OpShell, BeforeHash: before, AfterHash: f.deltaHashLocked(key), Outcome: outcome,
 	})
 	result.Revision, result.DeltaHash = f.revisionOf(key), f.deltaHashLocked(key)
 	return result, nil
@@ -533,11 +545,13 @@ func (f *FS) correlateShellLocked(start int, key AgentID, c Caller, callID strin
 	}
 }
 
-func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline) error {
+// captureLocked stages the command's changes to claimed paths and publishes
+// its outbox, returning the out-of-scope changes the discarded view reverts.
+func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline) ([]string, error) {
 	scope := f.scopeLocked(key)
 	delta, err := harvestDelta(stageDir, baseDir, scope, baseline)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	var changes []stagedChange
@@ -547,7 +561,10 @@ func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewB
 		}
 		before, existed, err := f.readMergedLocked(key, rel)
 		if err != nil {
-			return err
+			return nil, err
+		}
+		if err := refuseLinkedAncestor(stageDir, rel, baseline); err != nil {
+			return nil, err
 		}
 		target := filepath.Join(stageDir, filepath.FromSlash(rel))
 		info, lstatErr := os.Lstat(target)
@@ -558,14 +575,14 @@ func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewB
 			continue
 		}
 		if lstatErr != nil {
-			return lstatErr
+			return nil, lstatErr
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+			return nil, fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 		}
 		content, readErr := readRegularFile(target, rel)
 		if readErr != nil {
-			return readErr
+			return nil, readErr
 		}
 		if content == nil {
 			content = []byte{}
@@ -582,22 +599,22 @@ func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewB
 				capability = model.VFSCapabilityDelete
 			}
 			if err := RequireVFSCapability(specialist, capability); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
 	if err := f.publishOutboxFilesLocked(delta.OutboxFiles); err != nil {
-		return err
+		return nil, err
 	}
 	for _, ch := range changes {
 		if err := f.stageLocked(key, ch.rel, ch.content); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	// Reset stageDir/.takt-outbox once promoted so subsequent commands in this
 	// binding do not re-publish earlier outbox artifacts.
 	_ = os.RemoveAll(filepath.Join(stageDir, model.OutboxDirName))
-	return nil
+	return revertedRoots(delta.OutOfScope, scope), nil
 }
 
 func (f *FS) scopeLocked(key AgentID) []string {

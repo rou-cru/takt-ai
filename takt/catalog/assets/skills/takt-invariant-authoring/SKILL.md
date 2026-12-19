@@ -22,8 +22,10 @@ section skeleton to use.
 
 ## How many
 
-One recognized type, or this generic skeleton, covers it → one document. Content spanning
+One recognized type, or this generic skeleton, covers it → one document per subject its consumers
+decide on separately, such as each story's behavior or the shared contract apart from each module's,
+so each later lane reads only what it decides against. Content spanning
 two or more distinct types — an architecture decision and its interface contract, say — is
-one document per type, each authored and recorded on its own. Never split one type's content
-into pieces to keep it short; it stays one complete document, holding only your role's decisions, never what a later
+one document per type, each authored and recorded on its own. Never cut a document to keep it
+short; it stays complete, holding only your role's decisions, never what a later
 lane produces from them.

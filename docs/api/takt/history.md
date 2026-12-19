@@ -13,6 +13,7 @@ Package history keeps the execution history: the append\-only, totally ordered r
 - [Constants](<#constants>)
 - [func AllowanceKey\(bound, objective string\) string](<#AllowanceKey>)
 - [func LaneUnit\(cycle, role string\) \(unit, agent string\)](<#LaneUnit>)
+- [func NormalizeUnitName\(name string\) string](<#NormalizeUnitName>)
 - [func StateDir\(workspace string\) \(string, error\)](<#StateDir>)
 - [func UnitKey\(session, unit string\) string](<#UnitKey>)
 - [func ValidateUnitName\(name string\) error](<#ValidateUnitName>)
@@ -202,6 +203,15 @@ func LaneUnit(cycle, role string) (unit, agent string)
 ```
 
 LaneUnit is the work unit and catalog agent of a maintenance cycle's lane for role: the collector runs as the cycle itself, the verifier as its own unit.
+
+<a name="NormalizeUnitName"></a>
+## func NormalizeUnitName
+
+```go
+func NormalizeUnitName(name string) string
+```
+
+NormalizeUnitName is the one spelling of a unit name a request delivers: case and surrounding space never tell two units apart. Inner characters are kept, so ValidateUnitName still refuses a line break instead of hiding it.
 
 <a name="StateDir"></a>
 ## func StateDir

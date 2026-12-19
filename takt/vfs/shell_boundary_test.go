@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -163,7 +164,7 @@ func TestShellHarvestUsesPrepareTimeIgnoreRules(t *testing.T) {
 		t.Fatalf("claimed edit was not imported: %v", got)
 	}
 
-	// Not ignored at preparation, ignored live before completion: still out of scope.
+	// Not ignored at preparation, ignored live before completion: still out of scope, so reverted.
 	plan, err = f.PrepareShell(c, "ignored-late", "mkdir -p late && printf x > late/x.txt && printf again > data.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -174,8 +175,8 @@ func TestShellHarvestUsesPrepareTimeIgnoreRules(t *testing.T) {
 	if err := os.WriteFile(ignoreFile, []byte("dist/\n*.pyc\nlate/\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.CompleteShell(c, "ignored-late"); !errors.Is(err, vfs.ErrScopeDenied) {
-		t.Fatalf("CompleteShell = %v; want ErrScopeDenied for output ignored only after preparation", err)
+	if res, err := f.CompleteShell(c, "ignored-late"); err != nil || !slices.Equal(res.Reverted, []string{"late/"}) {
+		t.Fatalf("CompleteShell = %+v, %v; want late/ reverted for output ignored only after preparation", res, err)
 	}
 }
 
@@ -445,5 +446,151 @@ func TestShellCapturedCredentialIncludeStaysWithheld(t *testing.T) {
 	}
 	if got, staged := f.InspectDelta(author).Files["ci/git-creds.inc"]; staged {
 		t.Fatalf("withheld captured include was staged as %v", got)
+	}
+}
+
+// Capture reads claimed paths outside the shell's confinement: a link a command
+// plants over a claimed path's directory fails the capture instead of
+// importing the link's target.
+func TestShellCaptureRefusesLinkedClaimAncestor(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "config"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "config"), []byte("host-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "src/config")
+
+	plan, err := f.PrepareShell(c, "planted", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, plan, "0", func(stage string) {
+		if err := os.RemoveAll(filepath.Join(stage, "src")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(stage, "src")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := f.CompleteShell(c, "planted"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell through a linked ancestor = %v, want ErrInvalidPath", err)
+	}
+	if got, _, err := f.ReadMergedLocked(key, "src/config"); err != nil || string(got) != "base" {
+		t.Fatalf("src/config after refused capture = %q, %v; want the unstaged base", got, err)
+	}
+}
+
+// On a case-insensitive volume, such as macOS's default, a link named SRC is
+// the src directory: capture must not import its target there either.
+func TestShellCaptureRefusesCaseAliasedClaimAncestor(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "config"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "config"), []byte("host-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "src/config")
+
+	plan, err := f.PrepareShell(c, "aliased", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, plan, "0", func(stage string) {
+		if err := os.RemoveAll(filepath.Join(stage, "src")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(stage, "SRC")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	_, completeErr := f.CompleteShell(c, "aliased")
+	if completeErr != nil && !errors.Is(completeErr, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell through a case alias = %v, want nil or ErrInvalidPath", completeErr)
+	}
+	if got, _, err := f.ReadMergedLocked(key, "src/config"); err != nil || string(got) == "host-secret" {
+		t.Fatalf("src/config after the aliased capture = %q, %v; the link's target must not be imported", got, err)
+	}
+}
+
+// The view's read-only links into the workspace may name files: a submodule's
+// .git file and an absolute link to a workspace file still let the shell run.
+func TestShellStagedViewGrantsLinkedFiles(t *testing.T) {
+	f, root, state := newStore(t)
+	canonRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: ../elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(canonRoot, "data.txt"), filepath.Join(root, "alias.txt")); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "unit", "out.txt")
+
+	if status, out, serr := runConfined(t, f, c, "linked-files", "cat alias.txt"); status != 0 || out != "base-data" {
+		t.Fatalf("cat through a linked file = %d, %q, stderr %q", status, out, serr)
+	}
+}
+
+// A workspace that a system or PATH read grant contains is still read only
+// through the staged view.
+func TestShellStagedViewHidesWorkspaceUnderPathGrant(t *testing.T) {
+	f, root, state := newStore(t)
+	canonRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(canonRoot)+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	if status, out, _ := runConfined(t, f, c, "under-path", "cat "+filepath.Join(canonRoot, "data.txt")); status == 0 || strings.Contains(out, "base-data") {
+		t.Fatalf("absolute read under a PATH grant = %d, %q; want it refused", status, out)
+	}
+}
+
+// A staged author's shell knows the workspace only through its view: an
+// absolute workspace path is refused with the relative path to use, while
+// relative paths and read-only git work.
+func TestShellStagedViewIsTheWorkspace(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	canonRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	plan, err := f.PrepareShell(c, "absolute", "cat "+filepath.Join(canonRoot, "data.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _, serr, execErr := execPlan(t, plan)
+	if execErr != nil || status == 0 || !strings.Contains(serr, "./x for "+canonRoot+"/x") {
+		t.Fatalf("absolute workspace read = %d, %v, stderr %q; want a refusal naming the relative path", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(c, "absolute"); err != nil {
+		t.Fatal(err)
+	}
+
+	if status, out, serr := runConfined(t, f, c, "relative", "cat data.txt && git status --short"); status != 0 || !strings.Contains(out, "base-data") {
+		t.Fatalf("relative read and git status = %d, %q, stderr %q", status, out, serr)
 	}
 }
