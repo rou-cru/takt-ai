@@ -229,6 +229,36 @@ Point the client at the gateway with non-sensitive values in `runtime.env`, for 
 
 `expirationSeconds` sets the projected token's lifetime (default 3600, minimum 600). A direct cloud SDK inside the crew's container is not supported by this contract; it needs the owner decision recorded in ADR #221 on PR-HAR-10.
 
+## Extra tools
+
+The image carries a general toolchain. Add a tool your project needs, such as `make`, without rebuilding it: declare it in `extraVolumes` and mount it with `extraVolumeMounts` at a path on the crew's `PATH`, such as `/usr/local/bin`. Specialist shells read and run from the `PATH`, so a mounted tool needs no further configuration. The tool must run on the image's base (Ubuntu, glibc) and architecture; a static binary is the safest choice.
+
+On a cluster that supports [image volumes](https://kubernetes.io/docs/concepts/storage/volumes/#image), mount the tool from an OCI image:
+
+```yaml
+extraVolumes:
+  - name: make
+    image: {reference: registry.example/tools/make:4.4}
+extraVolumeMounts:
+  - {name: make, mountPath: /usr/local/bin/make, subPath: make}
+```
+
+On any cluster, an init container copies it to an `emptyDir`:
+
+```yaml
+extraVolumes:
+  - {name: tools, emptyDir: {}}
+extraInitContainers:
+  - name: make
+    image: registry.example/tools/make:4.4
+    command: [cp, /make, /tools/]
+    volumeMounts: [{name: tools, mountPath: /tools}]
+extraVolumeMounts:
+  - {name: tools, mountPath: /usr/local/bin/make, subPath: make}
+```
+
+An `extraVolumeMounts` entry must name an `extraVolumes` entry. A Secret or ServiceAccount token volume fails the render, because the crew's container must not receive Secrets. Init containers must meet the namespace's Pod Security level.
+
 ## Networking and sizing
 
 `httpRoute` is disabled by default and renders only Gateway API HTTPRoute (never Ingress). Set `parentRefs`, `hostnames`, `rules`, labels, and annotations as needed by the Gateway controller. The default route rule matches `/` and forwards to the workspace Service. OpenCode v2 serves its browser UI and API from the root path; path-prefix hosting is not guaranteed by this PoC.

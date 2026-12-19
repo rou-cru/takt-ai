@@ -291,6 +291,11 @@ jobs:
             --set server.env[0].name=LEAK --set server.env[0].valueFrom.secretKeyRef.name=s --set server.env[0].valueFrom.secretKeyRef.key=k
           expect_fail 'runtime.envFrom references a Secret' \
             --set runtime.envFrom[0].secretRef.name=s
+          expect_fail 'extraVolumeMounts creds mounts a Secret or token' \
+            --set extraVolumes[0].name=creds --set extraVolumes[0].secret.secretName=s \
+            --set extraVolumeMounts[0].name=creds --set extraVolumeMounts[0].mountPath=/creds
+          expect_fail 'extraVolumeMounts workspace names no extraVolumes entry' \
+            --set extraVolumeMounts[0].name=workspace --set extraVolumeMounts[0].mountPath=/x
           expect_fail 'approvals' --set approvals=never
           expect_fail 'gateway.config.ui is not supported' \
             --set gateway.config.ui.enabled=true

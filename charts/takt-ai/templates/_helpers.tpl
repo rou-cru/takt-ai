@@ -97,6 +97,21 @@ which uses them on the crew's behalf.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $extraVolumes := dict -}}
+{{- range .Values.extraVolumes -}}{{- $_ := set $extraVolumes (toString .name) . -}}{{- end -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- $volume := get $extraVolumes (toString .name) -}}
+{{- if not $volume -}}
+{{- fail (printf "extraVolumeMounts %s names no extraVolumes entry; the crew's container mounts only volumes declared there" .name) -}}
+{{- end -}}
+{{- $sources := list -}}
+{{- if hasKey $volume "projected" -}}{{- $sources = default list $volume.projected.sources -}}{{- end -}}
+{{- $secretSource := false -}}
+{{- range $sources -}}{{- if or (hasKey . "secret") (hasKey . "serviceAccountToken") -}}{{- $secretSource = true -}}{{- end -}}{{- end -}}
+{{- if or (hasKey $volume "secret") $secretSource -}}
+{{- fail (printf "extraVolumeMounts %s mounts a Secret or token; the crew's container must not receive Secrets: give it to the gateway and reach it through gateway.config" .name) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{/*
 Workload identity is gateway-only and owned by gateway.identity. A
