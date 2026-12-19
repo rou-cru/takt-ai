@@ -112,8 +112,9 @@ func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim 
 
 // pendingClaimLocked finds the claim reserved for identity's unit and agent
 // that its launch adopts. Without one, the claim that agent held for the unit
-// in an earlier, settled attempt is it: a retry or continuation keeps its
-// scope and staged work (PR-VFS-STG-8), and repend reserves it for adoption.
+// in an earlier, settled attempt and still holds is it: a retry or
+// continuation keeps its scope and staged work (PR-VFS-STG-8), and repend
+// reserves it for adoption.
 func (f *FS) pendingClaimLocked(identity Identity, repend bool) (AgentID, error) {
 	var retained AgentID
 	for key, b := range f.bindings {
@@ -123,11 +124,23 @@ func (f *FS) pendingClaimLocked(identity Identity, repend bool) (AgentID, error)
 		if b.Prelaunch {
 			return key, nil
 		}
-		retained = key
+		// A released claim keeps its binding but holds nothing to continue.
+		if f.stagedLocked(key) || len(f.scopeLocked(key)) > 0 {
+			retained = key
+		}
 	}
 	if retained != "" {
+		// Retaking the claim makes it live again, so it keeps the read/write
+		// mutex a new assignment keeps: its reads against writers in flight,
+		// its paths against readers in flight.
+		held := f.bindings[retained]
+		if err := f.admitReadsLocked(held); err != nil {
+			return "", err
+		}
+		if err := f.guardReadersLocked(held, f.scopeLocked(retained)); err != nil {
+			return "", err
+		}
 		if repend {
-			held := f.bindings[retained]
 			held.AttemptID, held.HostSession, held.Prelaunch = "", "", true
 			f.bindings[retained] = held
 		}

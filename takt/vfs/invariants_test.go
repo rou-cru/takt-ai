@@ -264,4 +264,34 @@ func TestPrepareDelegationReadoptsRetainedClaim(t *testing.T) {
 	if err := f.PrepareDelegation(other, nil, true, nil); !errors.Is(err, vfs.ErrMissingClaim) {
 		t.Fatalf("PrepareDelegation(unit never claimed) = %v; want ErrMissingClaim", err)
 	}
+
+	// A released claim holds nothing to continue: its unit needs a new one.
+	_, released := delegate(t, f, state, testSession, "dev", "released", "notes.txt")
+	settle(t, state, testSession, "released", history.FirstAttempt)
+	if err := f.ReleaseClaim(testSession, released, func(vfs.Identity) (string, bool) { return "", false }); err != nil {
+		t.Fatal(err)
+	}
+	again := vfs.Identity{SessionID: testSession, WorkUnitID: "released", AgentID: "dev", Specialist: "dev"}
+	if err := f.PrepareDelegation(again, nil, true, nil); !errors.Is(err, vfs.ErrMissingClaim) {
+		t.Fatalf("PrepareDelegation(released claim) = %v; want ErrMissingClaim", err)
+	}
+}
+
+// A retried writer retakes its claim only as a new assignment would: while a
+// reader in flight covers its staged paths, the retry is refused.
+func TestPrepareDelegationRetainedClaimKeepsReadMutex(t *testing.T) {
+	f, _, state := newStore(t)
+	_, key := delegate(t, f, state, testSession, "dev", "writer", "a.go")
+	if _, err := f.Apply(vfs.Operation{Key: key, CallID: "c1", Action: vfs.OpCreate, Path: "a.go", Content: []byte("staged")}); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, state, testSession, "writer", history.FirstAttempt)
+	if _, err := f.AssignScope(vfs.Identity{SessionID: testSession, WorkUnitID: "reader", AgentID: "dev", Specialist: "dev", Reads: []string{"a.go"}}, []string{"b.go"}); err != nil {
+		t.Fatalf("AssignScope(reader over settled a.go) = %v", err)
+	}
+
+	retry := vfs.Identity{SessionID: testSession, WorkUnitID: "writer", AgentID: "dev", Specialist: "dev"}
+	if err := f.PrepareDelegation(retry, nil, true, nil); !errors.Is(err, vfs.ErrCollision) {
+		t.Fatalf("PrepareDelegation(writer retry under a pending reader) = %v; want ErrCollision", err)
+	}
 }
