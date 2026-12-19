@@ -349,6 +349,36 @@ func readRegularFile(p, rel string) ([]byte, error) {
 	return io.ReadAll(file)
 }
 
+// refuseLinkedAncestor fails when a directory on rel's path under stageDir is
+// a symbolic link the baseline did not project unchanged. Capture reads
+// claimed paths outside the shell's confinement and O_NOFOLLOW guards only
+// the last component, so each ancestor is checked as the filesystem resolves
+// it, which also catches an alias differing only in case.
+func refuseLinkedAncestor(stageDir, rel string, baseline viewBaseline) error {
+	parts := strings.Split(rel, "/")
+	for i := 1; i < len(parts); i++ {
+		dir := strings.Join(parts[:i], "/")
+		p := filepath.Join(stageDir, filepath.FromSlash(dir))
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if base, ok := baseline.Entries[dir]; ok && base.Kind == "symlink" {
+			if target, rerr := os.Readlink(p); rerr == nil && target == base.Target {
+				continue
+			}
+		}
+		return fmt.Errorf("%w: claimed path %q is reached through the symbolic link %q", ErrInvalidPath, rel, dir)
+	}
+	return nil
+}
+
 // harvestOutbox validates and reads regular non-sensitive files under
 // stageDir/.takt-outbox (including nested subdirectories). Callers read it
 // only once the shell that wrote it is confirmed terminated.
@@ -603,11 +633,6 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 				if target, rerr := os.Readlink(p); rerr == nil && target == base.Target {
 					return nil
 				}
-			}
-			// Capture reads claimed paths outside the shell's confinement, so
-			// a link planted over their directory would import its target.
-			if hasScopeDescendant(rel, scope) {
-				return fmt.Errorf("%w: claimed paths under %q are reached through a symbolic link", ErrInvalidPath, rel)
 			}
 			addOutOfScope(rel)
 			return nil

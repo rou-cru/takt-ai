@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -435,8 +436,8 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 	// path is skipped, and a root holding a denied descendant is granted
 	// around it, so one protected file never costs its siblings their access.
 	var roDirs, roFiles, readDirOnly []string
-	grantRead := func(root string) {
-		if isDeniedPath(root, denySet) {
+	grantRead := func(root string, deny map[string]bool) {
+		if isDeniedPath(root, deny) {
 			return
 		}
 		// A file root, such as a submodule's .git file, takes a file rule:
@@ -445,13 +446,21 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 			roFiles = append(roFiles, root)
 			return
 		}
-		dirs, files, listOnly := allowedReadPaths(root, denySet)
+		dirs, files, listOnly := allowedReadPaths(root, deny)
 		roDirs = append(roDirs, dirs...)
 		roFiles = append(roFiles, files...)
 		readDirOnly = append(readDirOnly, listOnly...)
 	}
+	// A staged shell reads the workspace through its view: system, PATH and
+	// toolchain grants are partitioned around the workspace, and only the
+	// view's links into it, the read-only paths inside it, are granted there.
+	outside := denySet
+	if p.Mode == SandboxModeStaged {
+		outside = maps.Clone(denySet)
+		outside[canonWS] = true
+	}
 	for _, root := range systemReadRoots(p.Env) {
-		grantRead(root)
+		grantRead(root, outside)
 	}
 	for _, rawRO := range p.ReadOnlyPaths {
 		canonRO, rerr := canonicalPathInRoot("", rawRO)
@@ -461,12 +470,14 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if _, serr := os.Stat(canonRO); serr != nil {
 			continue
 		}
-		grantRead(canonRO)
+		if pathUnder(canonRO, canonWS) && canonRO != canonWS {
+			grantRead(canonRO, denySet)
+		} else {
+			grantRead(canonRO, outside)
+		}
 	}
-	// A staged shell reads the workspace through its view; the policy grants
-	// the view's links into the workspace among its read-only paths.
 	if p.Mode != SandboxModeStaged {
-		grantRead(canonWS)
+		grantRead(canonWS, denySet)
 	}
 
 	rwDirs := []string{canonScratch}

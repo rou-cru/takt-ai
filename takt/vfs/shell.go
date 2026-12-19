@@ -563,6 +563,9 @@ func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewB
 		if err != nil {
 			return nil, err
 		}
+		if err := refuseLinkedAncestor(stageDir, rel, baseline); err != nil {
+			return nil, err
+		}
 		target := filepath.Join(stageDir, filepath.FromSlash(rel))
 		info, lstatErr := os.Lstat(target)
 		if errors.Is(lstatErr, os.ErrNotExist) {
