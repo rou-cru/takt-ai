@@ -1914,6 +1914,19 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a command imported when its session goes idle still names what it reverted", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5", reverted: [".venv/"] }) : importOk(call) })
+    try {
+      await vfs.run("vfs_bind", { scope: ["src/a.go"] })
+      const marked = await admit(vfs, shellEvent())
+      await vfs.fire(vfs.shell, "create.before", { command: marked })
+      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "dispatch" } })
+      await until(() => vfs.log.synthetics.length > 0)
+      expect(vfs.log.synthetics.map((notice) => notice.sessionID)).toEqual(["dispatch"])
+      expect(vfs.log.synthetics[0].text).toStartWith("Reverted this command's changes outside your claimed paths: .venv/.")
+    } finally { await vfs.stop() }
+  })
+
   test("a child going idle imports its captured command before its delegation can finish", async () => {
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {

@@ -1033,13 +1033,16 @@ export default Plugin.define({
 
       // A call whose execute.after never arrives ends with its session: an idle
       // session has no call in flight (its delta is still imported), a deleted one
-      // has no binding left to import into.
+      // has no binding left to import into. With no tool output left to carry
+      // it, what the import reverted reaches the session as a notice.
       releaseShellSession = async (sessionID, importDelta) => {
         for (const [token, d] of directShell) {
           if (d.toolKey.startsWith(`${sessionID}:`)) directShell.delete(token)
         }
         const ended = [...admittedShell].filter(([, admitted]) => admitted.session === sessionID)
-        await sequentially(ended, ([token, admitted]) => finishShell(token, admitted, sessionID, importDelta))
+        let note = ""
+        await sequentially(ended, async ([token, admitted]) => { note += await finishShell(token, admitted, sessionID, importDelta) })
+        if (note) await ctx.session.synthetic({ sessionID, text: note.trim() })
       }
     }
 
