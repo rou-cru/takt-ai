@@ -439,6 +439,12 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if isDeniedPath(root, denySet) {
 			return
 		}
+		// A file root, such as a submodule's .git file, takes a file rule:
+		// directory access rights on it would fail the whole ruleset.
+		if info, err := os.Stat(root); err == nil && !info.IsDir() {
+			roFiles = append(roFiles, root)
+			return
+		}
 		dirs, files, listOnly := allowedReadPaths(root, denySet)
 		roDirs = append(roDirs, dirs...)
 		roFiles = append(roFiles, files...)

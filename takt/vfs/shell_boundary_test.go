@@ -449,6 +449,67 @@ func TestShellCapturedCredentialIncludeStaysWithheld(t *testing.T) {
 	}
 }
 
+// Capture reads claimed paths outside the shell's confinement: a link a command
+// plants over a claimed path's directory fails the capture instead of
+// importing the link's target.
+func TestShellCaptureRefusesLinkedClaimAncestor(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "src", "config"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "config"), []byte("host-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "src/config")
+
+	plan, err := f.PrepareShell(c, "planted", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, plan, "0", func(stage string) {
+		if err := os.RemoveAll(filepath.Join(stage, "src")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(stage, "src")); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if _, err := f.CompleteShell(c, "planted"); !errors.Is(err, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell through a linked ancestor = %v, want ErrInvalidPath", err)
+	}
+	if got, _, err := f.ReadMergedLocked(key, "src/config"); err != nil || string(got) != "base" {
+		t.Fatalf("src/config after refused capture = %q, %v; want the unstaged base", got, err)
+	}
+}
+
+// The view's read-only links into the workspace may name files: a submodule's
+// .git file and an absolute link to a workspace file still let the shell run.
+func TestShellStagedViewGrantsLinkedFiles(t *testing.T) {
+	f, root, state := newStore(t)
+	canonRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: ../elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(canonRoot, "data.txt"), filepath.Join(root, "alias.txt")); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "unit", "out.txt")
+
+	if status, out, serr := runConfined(t, f, c, "linked-files", "cat alias.txt"); status != 0 || out != "base-data" {
+		t.Fatalf("cat through a linked file = %d, %q, stderr %q", status, out, serr)
+	}
+}
+
 // A staged author's shell knows the workspace only through its view: an
 // absolute workspace path is refused with the relative path to use, while
 // relative paths and read-only git work.

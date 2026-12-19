@@ -604,6 +604,11 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 					return nil
 				}
 			}
+			// Capture reads claimed paths outside the shell's confinement, so
+			// a link planted over their directory would import its target.
+			if hasScopeDescendant(rel, scope) {
+				return fmt.Errorf("%w: claimed paths under %q are reached through a symbolic link", ErrInvalidPath, rel)
+			}
 			addOutOfScope(rel)
 			return nil
 		}
