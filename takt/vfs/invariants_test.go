@@ -295,3 +295,36 @@ func TestPrepareDelegationRetainedClaimKeepsReadMutex(t *testing.T) {
 		t.Fatalf("PrepareDelegation(writer retry under a pending reader) = %v; want ErrCollision", err)
 	}
 }
+
+// A unit whose agent holds two settled claims, after part of its work was
+// handed over within the unit, cannot tell which a retry continues: the retry
+// is refused until claim_assign names the author key.
+func TestPrepareDelegationRefusesAmbiguousRetainedClaims(t *testing.T) {
+	f, _, state := newStore(t)
+	_, key := delegate(t, f, state, testSession, "dev", "unit", "a.go", "b.go")
+	for i, path := range []string{"a.go", "b.go"} {
+		if _, err := f.Apply(vfs.Operation{Key: key, CallID: "c-" + path, ExpectedRevision: uint64(i), Action: vfs.OpCreate, Path: path, Content: []byte(path)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle(t, state, testSession, "unit", history.FirstAttempt)
+	identity := vfs.Identity{SessionID: testSession, WorkUnitID: "unit", AgentID: "dev", Specialist: "dev"}
+	next, err := f.ReassignScope(identity, key, []string{"a.go"})
+	if err != nil || next == key {
+		t.Fatalf("ReassignScope(part of the work) = %s, %v; want a new author key", next, err)
+	}
+	if err := f.PrepareDelegation(identity, nil, true, func() (string, error) {
+		admit(t, state, testSession, "unit", "2", "dev")
+		return "2", nil
+	}); err != nil {
+		t.Fatalf("PrepareDelegation(handed-over part) = %v", err)
+	}
+	if _, err := f.BindAs(callerOf(testSession, "dev", "unit"), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, state, testSession, "unit", "2")
+
+	if err := f.PrepareDelegation(identity, nil, true, nil); !errors.Is(err, vfs.ErrMissingClaim) || !strings.Contains(err.Error(), "author_key") {
+		t.Fatalf("PrepareDelegation(two retained claims) = %v; want ErrMissingClaim naming author_key", err)
+	}
+}

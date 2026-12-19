@@ -3,6 +3,7 @@ package vfs
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/history"
@@ -116,7 +117,7 @@ func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim 
 // continuation keeps its scope and staged work (PR-VFS-STG-8), and repend
 // reserves it for adoption.
 func (f *FS) pendingClaimLocked(identity Identity, repend bool) (AgentID, error) {
-	var retained AgentID
+	var retained []AgentID
 	for key, b := range f.bindings {
 		if b.GateAuthorKey != "" || b.SessionID != identity.SessionID || b.WorkUnitID != identity.WorkUnitID || b.AgentID != identity.AgentID {
 			continue
@@ -126,10 +127,26 @@ func (f *FS) pendingClaimLocked(identity Identity, repend bool) (AgentID, error)
 		}
 		// A released claim keeps its binding but holds nothing to continue.
 		if f.stagedLocked(key) || len(f.scopeLocked(key)) > 0 {
-			retained = key
+			retained = append(retained, key)
 		}
 	}
-	if retained != "" {
+	if len(retained) > 1 {
+		// Two settled claims of one unit and agent, after part of its work was
+		// handed over within the unit: only the orchestrator knows which the
+		// retry continues.
+		keys := make([]string, len(retained))
+		for i, key := range retained {
+			keys[i] = string(key)
+		}
+		slices.Sort(keys)
+		return "", missingClaimError{err: fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.launch_ambiguous_retained_claim", map[string]string{
+			"unit":  identity.WorkUnitID,
+			"agent": string(identity.AgentID),
+			"keys":  strings.Join(keys, ", "),
+		}))}
+	}
+	if len(retained) == 1 {
+		retained := retained[0]
 		// Retaking the claim makes it live again, so it keeps the read/write
 		// mutex a new assignment keeps: its reads against writers in flight,
 		// its paths against readers in flight.
