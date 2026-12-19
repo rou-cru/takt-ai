@@ -1003,8 +1003,9 @@ export default Plugin.define({
           return
         }
         // A failing command keeps its delta: it is imported, retained, and left
-        // unverified for the gate to judge.
-        mutated(await takt("shell-complete", { sessionID, agent: admitted.agent }, { call_id: admitted.callID }))
+        // unverified for the gate to judge. An unbound caller has no staged
+        // state, so its answer carries no delta hash.
+        await takt("shell-complete", { sessionID, agent: admitted.agent }, { call_id: admitted.callID })
       }
 
       // The command's result is admitted as one VFS transaction once it has ended,
@@ -1147,9 +1148,9 @@ export default Plugin.define({
       // The delegation's description names the work unit it executes: a planned
       // unit by its committed identity, and a retry by the same name again. The
       // host call identity tells a transport repetition apart from a retry.
-      const unit = asString(input.description, "").trim()
+      const unit = asString(input.description, "")
       const specialist = asString(input.agent, "")
-      if (!unit) throw refused("missing_unit", specialist, root, new Error(renderPrompt("refusal.vfs.missing_unit")))
+      if (!unit.trim()) throw refused("missing_unit", specialist, root, new Error(renderPrompt("refusal.vfs.missing_unit")))
       if (!specialist) throw refused("missing_specialist", "", root, new Error(renderPrompt("refusal.vfs.missing_specialist")), unit)
       const delegation = `${event.sessionID}:${event.id}`
       try {
@@ -1226,7 +1227,7 @@ export default Plugin.define({
       const info = await ctx.session.get({ sessionID: session })
       if (!info.parentID) return undefined
       return delegationOf(await dispatchAction({ action: "attach_child", child: session, agent,
-        session: await rootSession(info.parentID), event: (info.title ?? "").trim(),
+        session: await rootSession(info.parentID), event: info.title ?? "",
         caller: info.parentID, created_at: info.time?.created }))
     }
 

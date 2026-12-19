@@ -295,6 +295,7 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 	if !ordinaryDispatchActions[req.Action] {
 		return fmt.Errorf("dispatch: %q is a GC cycle action; use `takt-ai gc coordinate`", req.Action)
 	}
+	normalizeUnitNames(&req)
 	fs, e := vfs.Open(*workspace, *state)
 	if e != nil {
 		return e
@@ -336,6 +337,25 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 		result = lifecycleResponse{true, after.InFlight(), from, now.State}
 	}
 	return json.NewEncoder(stdout).Encode(result)
+}
+
+// normalizeUnitNames spells every unit name an ordinary request carries the
+// one way the history keys it: the unit itself, the producers its inputs
+// consume, a plan's units and prerequisites, withdrawals and a recovery scope.
+func normalizeUnitNames(r *coordinationRequest) {
+	names := func(list []string) {
+		for i := range list {
+			list[i] = history.NormalizeUnitName(list[i])
+		}
+	}
+	r.Event = history.NormalizeUnitName(r.Event)
+	names(r.Units)
+	names(r.Withdrawals)
+	names(r.Scope)
+	for i := range r.Plan {
+		r.Plan[i].Unit = history.NormalizeUnitName(r.Plan[i].Unit)
+		names(r.Plan[i].Prerequisites)
+	}
 }
 
 // staleDispatch reports whether r names a host delegation that no longer holds

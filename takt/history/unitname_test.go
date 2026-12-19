@@ -14,6 +14,17 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 )
 
+// TestNormalizeUnitName proves case and surrounding space never tell two units
+// apart, while an inner line break survives for ValidateUnitName to refuse.
+func TestNormalizeUnitName(t *testing.T) {
+	if got := history.NormalizeUnitName("  Lead Brief USER stories\t"); got != "lead brief user stories" {
+		t.Fatalf("NormalizeUnitName = %q; want %q", got, "lead brief user stories")
+	}
+	if err := history.ValidateUnitName(history.NormalizeUnitName("two\nlines")); err == nil {
+		t.Fatal("a normalized name kept no line break for ValidateUnitName to refuse")
+	}
+}
+
 // TestValidateUnitName proves the unit-name contract of PR-DAG-REP-8: one line
 // within the cell bound, measured in display cells and not in bytes or runes.
 func TestValidateUnitName(t *testing.T) {

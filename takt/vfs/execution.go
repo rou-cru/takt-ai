@@ -3,7 +3,6 @@ package vfs
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/history"
@@ -69,8 +68,12 @@ func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim 
 	if err = f.readyLocked(); err != nil {
 		return err
 	}
+	var invariantsHash string
 	if needsClaim {
-		if err = f.verifyPendingClaimLocked(identity); err != nil {
+		if _, err = f.pendingClaimLocked(identity); err != nil {
+			return err
+		}
+		if invariantsHash, err = f.invariantsVersionLocked(identity.Invariants); err != nil {
 			return err
 		}
 	}
@@ -91,23 +94,31 @@ func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim 
 			return err
 		}
 	}
+	if needsClaim {
+		// A claim holds no inputs of its own: the attempt pins the ones its
+		// launch read from the history, as every binding does.
+		key, claimErr := f.pendingClaimLocked(identity)
+		if claimErr != nil {
+			return claimErr
+		}
+		held := f.bindings[key]
+		held.Invariants, held.InvariantsHash = identity.Invariants, invariantsHash
+		f.bindings[key] = held
+	}
 	f.replaceAttemptGatesLocked(identity, authors, prepared)
 	f.finishLocked(&err)
 	return err
 }
 
-func (f *FS) verifyPendingClaimLocked(identity Identity) error {
-	for _, b := range f.bindings {
+// pendingClaimLocked finds the claim reserved for identity's unit and agent
+// that its launch adopts.
+func (f *FS) pendingClaimLocked(identity Identity) (AgentID, error) {
+	for key, b := range f.bindings {
 		if b.Prelaunch && b.GateAuthorKey == "" && b.SessionID == identity.SessionID && b.WorkUnitID == identity.WorkUnitID && b.AgentID == identity.AgentID {
-			if !slices.Equal(b.Invariants, identity.Invariants) {
-				return missingClaimError{err: errors.New(prompts.Default().MustRender("refusal.vfs.launch_inputs_changed", map[string]string{
-					"unit": identity.WorkUnitID,
-				}))}
-			}
-			return nil
+			return key, nil
 		}
 	}
-	return missingClaimError{err: fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.launch_no_pending_claim", map[string]string{
+	return "", missingClaimError{err: fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.launch_no_pending_claim", map[string]string{
 		"root":  identity.SessionID,
 		"unit":  identity.WorkUnitID,
 		"agent": string(identity.AgentID),

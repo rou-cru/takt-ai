@@ -179,7 +179,6 @@ async function startVfs(options: Options = {}) {
         const call = { kind, command: kind === "dispatch" ? String(request.action) : argv[2], request, argv, options: spawnOptions }
         calls.push(call)
         let custom=options.respond?.(call)
-        if (!custom && kind==="vfs" && call.command==="assign" && !history.inputs.has(`${request.session_id}\0${request.work_unit_id}`))custom={code:1,err:"inputs absent; call dispatch_inputs before claim_assign"}
         if (!custom && kind==="vfs" && call.command==="edit-guard") {
           const resources = z.array(z.string()).parse(request.resources)
           const held=claims.find(c=>(c.pending||c.active) && resources.some(path=>(c.scope??[]).includes(path.replace(`${WORKSPACE}/`,"").replace(/^\.\//,""))))
@@ -1537,15 +1536,13 @@ describe("claims and consolidation", () => {
     } finally { await vfs.stop() }
   })
 
-  test("a claim is assigned with the invariants declared for its unit, and not before they are", async () => {
+  test("a claim carries no invariants, so it is assigned before or after its unit's inputs", async () => {
     const vfs = await startVfs({ respond: (call) => call.kind === "dispatch" && call.command === "inputs" ? { out: "{}" } : undefined })
     try {
-      const assign = () => vfs.run("claim_assign", { work_unit_id: "unit-a", agent: "dev", scope: ["a.go"] }, orchestrator)
-      await expect(assign()).rejects.toThrow("dispatch_inputs")
-      expect(vfs.requests("vfs", "assign")).toHaveLength(1)
+      await vfs.run("claim_assign", { work_unit_id: "unit-a", agent: "dev", scope: ["a.go"] }, orchestrator)
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-a", result_ids: [7, 8] }, orchestrator)
-      await assign()
-      expect(vfs.requests("vfs", "assign")[1]).not.toHaveProperty("invariants")
+      expect(vfs.requests("vfs", "assign")).toHaveLength(1)
+      expect(vfs.requests("vfs", "assign")[0]).not.toHaveProperty("invariants")
       expect(vfs.history.inputs.get("root\0unit-a")).toEqual([7,8])
     } finally { await vfs.stop() }
   })
@@ -2159,7 +2156,8 @@ describe("shell admission", () => {
         if (call.command === "shell-prepare" || call.command === "shell-continue") {
           return shellReply({ capture: false, outbox: outboxEnabled, spec_path: `/private/tmp/spec-${String(call.request.call_id)}.json` })
         }
-        if (call.command === "shell-complete") return json({ ok: true, revision: 0, delta_hash: "" })
+        // The core's exact answer for an unbound caller: omitempty drops the empty delta hash.
+        if (call.command === "shell-complete") return json({ ok: true, revision: 0 })
         return undefined
       },
     })

@@ -24,6 +24,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
@@ -87,7 +88,7 @@ func runObs(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error
 		Source:        plane,
 		Authority:     req.Agent,
 		EventClass:    class,
-		Correlations:  obs.CorrelationIDs{SessionID: req.SessionID, WorkUnitID: req.WorkUnitID, AttemptID: req.AttemptID},
+		Correlations:  obs.CorrelationIDs{SessionID: req.SessionID, WorkUnitID: history.NormalizeUnitName(req.WorkUnitID), AttemptID: req.AttemptID},
 		Attributes:    req.Attributes,
 	}
 	// Envelope.Validate (called by AppendEvent) owns the attribute allowlist and the content ban.
