@@ -252,12 +252,15 @@ extraInitContainers:
   - name: make
     image: registry.example/tools/make:4.4
     command: [cp, /make, /tools/]
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities: {drop: [ALL]}
     volumeMounts: [{name: tools, mountPath: /tools}]
 extraVolumeMounts:
   - {name: tools, mountPath: /usr/local/bin/make, subPath: make}
 ```
 
-An `extraVolumeMounts` entry must name an `extraVolumes` entry. A Secret or ServiceAccount token in `extraVolumes` fails the render, mounted or not, because the crew's container must not receive Secrets. Extra init containers share the pod's volumes with the crew, so they follow the same rule: a Secret reference in `env` or `envFrom` fails the render, and they mount only `extraVolumes` entries and `workspace`. With `gateway.identity.mode: eks`, the chart adds every extra init container to `eks.amazonaws.com/skip-containers`. Init containers must meet the namespace's Pod Security level.
+The chart renders extra init containers as given; the `securityContext` above is what the `restricted` Pod Security level of the `takt-workspaces` namespace requires of each one. An `extraVolumeMounts` entry must name an `extraVolumes` entry. A Secret or ServiceAccount token in `extraVolumes` fails the render, mounted or not, because the crew's container must not receive Secrets. Extra init containers share the pod's volumes with the crew, so they follow the same rule: a Secret reference in `env` or `envFrom` fails the render, and they mount only `extraVolumes` entries and `workspace`. With `gateway.identity.mode: eks`, the chart adds every extra init container to `eks.amazonaws.com/skip-containers`.
 
 ## Networking and sizing
 
