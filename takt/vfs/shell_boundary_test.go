@@ -502,6 +502,7 @@ func TestShellCaptureRefusesCaseAliasedClaimAncestor(t *testing.T) {
 	}
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "src/config")
 
+	var caseInsensitive bool
 	plan, err := f.PrepareShell(c, "aliased", "true")
 	if err != nil {
 		t.Fatal(err)
@@ -513,10 +514,15 @@ func TestShellCaptureRefusesCaseAliasedClaimAncestor(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(stage, "SRC")); err != nil {
 			t.Fatal(err)
 		}
+		_, aliasErr := os.Lstat(filepath.Join(stage, "src"))
+		caseInsensitive = aliasErr == nil
 	})
 	_, completeErr := f.CompleteShell(c, "aliased")
-	if completeErr != nil && !errors.Is(completeErr, vfs.ErrInvalidPath) {
-		t.Fatalf("CompleteShell through a case alias = %v, want nil or ErrInvalidPath", completeErr)
+	// Where src and SRC are distinct names, src is simply deleted.
+	if caseInsensitive && !errors.Is(completeErr, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell through a case alias = %v, want ErrInvalidPath", completeErr)
+	} else if !caseInsensitive && completeErr != nil {
+		t.Fatalf("CompleteShell with src deleted = %v, want nil", completeErr)
 	}
 	if got, _, err := f.ReadMergedLocked(key, "src/config"); err != nil || string(got) == "host-secret" {
 		t.Fatalf("src/config after the aliased capture = %q, %v; the link's target must not be imported", got, err)
