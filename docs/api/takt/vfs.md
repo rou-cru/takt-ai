@@ -1180,6 +1180,9 @@ type OperationResult struct {
     // OutdatedPaths lists, for a gate read, the paths the gate read under an
     // earlier state of its author's staged work.
     OutdatedPaths []string
+    // Reverted lists, for a shell completion, the changes outside the
+    // author's scope that were reverted while its claimed changes were kept.
+    Reverted []string
 }
 ```
 

@@ -223,11 +223,41 @@ Point the client at the gateway with non-sensitive values in `runtime.env`, for 
 | Mode | What the chart renders | What you configure outside the chart |
 |---|---|---|
 | `none` | No workload identity. | Nothing. |
-| `eks` | The pod annotation `eks.amazonaws.com/skip-containers: "opencode,clone-workspace"`, so the EKS Pod Identity webhook injects credentials into the gateway only. With `eks.roleArn` set, the chart also annotates the ServiceAccount it creates (IRSA). | IRSA: an IAM role whose trust policy admits the cluster's OIDC provider and `system:serviceaccount:<namespace>:<serviceaccount>`. Pod Identity: leave `roleArn` empty and create the association for the ServiceAccount. `roleArn` requires `serviceAccount.create`; with an existing ServiceAccount, use Pod Identity. |
+| `eks` | The pod annotation `eks.amazonaws.com/skip-containers: "opencode,clone-workspace"`, extended with every `extraInitContainers` name, so the EKS Pod Identity webhook injects credentials into the gateway only. With `eks.roleArn` set, the chart also annotates the ServiceAccount it creates (IRSA). | IRSA: an IAM role whose trust policy admits the cluster's OIDC provider and `system:serviceaccount:<namespace>:<serviceaccount>`. Pod Identity: leave `roleArn` empty and create the association for the ServiceAccount. `roleArn` requires `serviceAccount.create`; with an existing ServiceAccount, use Pod Identity. |
 | `gke` | A ServiceAccount token projected into the gateway only, with audience `https://iam.googleapis.com/<workloadIdentityProvider>`, plus an `external_account` credential configuration that the gateway reads through `GOOGLE_APPLICATION_CREDENTIALS`. | A **dedicated** Workload Identity Federation pool and OIDC provider that trust the cluster issuer (`kubectl get --raw /.well-known/openid-configuration`). Grant IAM to that pool's principal, or to `gke.serviceAccountEmail`, which the gateway impersonates. Do not grant IAM to `PROJECT.svc.id.goog` principals: the GKE metadata server serves that identity to every container in the pod. |
 | `oidc` | A ServiceAccount token projected into the gateway only, at `/var/run/secrets/takt-ai/identity/token`, with the given `oidc.audience`. The kubelet rotates it. | A relying party that trusts the cluster issuer, such as Vault, a SPIFFE/OIDC verifier, or an on-prem STS. Reference the token in a route as `backendAuth: {key: {value: {file: /var/run/secrets/takt-ai/identity/token}}}`; the gateway reloads it when it rotates. |
 
 `expirationSeconds` sets the projected token's lifetime (default 3600, minimum 600). A direct cloud SDK inside the crew's container is not supported by this contract; it needs the owner decision recorded in ADR #221 on PR-HAR-10.
+
+## Extra tools
+
+The image carries a general toolchain. Add a tool your project needs, such as `make`, without rebuilding it: declare it in `extraVolumes` and mount it with `extraVolumeMounts` at a path on the crew's `PATH`, such as `/usr/local/bin`. Specialist shells read and run from the `PATH`, so a mounted tool needs no further configuration once the volume lets it execute. The tool must run on the image's base (Ubuntu, glibc) and architecture; a static binary is the safest choice.
+
+On a cluster that supports [image volumes](https://kubernetes.io/docs/concepts/storage/volumes/#image) and whose container runtime allows execution from them, mount the tool from an OCI image. On Linux, runtimes typically mount image volumes with execution blocked (`noexec`); there the tool fails with permission denied, a static binary included, so use the `emptyDir` pattern below:
+
+```yaml
+extraVolumes:
+  - name: make
+    image: {reference: registry.example/tools/make:4.4}
+extraVolumeMounts:
+  - {name: make, mountPath: /usr/local/bin/make, subPath: make}
+```
+
+On any cluster and runtime, an init container copies it to an `emptyDir`:
+
+```yaml
+extraVolumes:
+  - {name: tools, emptyDir: {}}
+extraInitContainers:
+  - name: make
+    image: registry.example/tools/make:4.4
+    command: [cp, /make, /tools/]
+    volumeMounts: [{name: tools, mountPath: /tools}]
+extraVolumeMounts:
+  - {name: tools, mountPath: /usr/local/bin/make, subPath: make}
+```
+
+An `extraVolumeMounts` entry must name an `extraVolumes` entry. A Secret or ServiceAccount token in `extraVolumes` fails the render, mounted or not, because the crew's container must not receive Secrets. Extra init containers share the pod's volumes with the crew, so they follow the same rule: a Secret reference in `env` or `envFrom` fails the render, and they mount only `extraVolumes` entries and `workspace`. With `gateway.identity.mode: eks`, the chart adds every extra init container to `eks.amazonaws.com/skip-containers`. Init containers must meet the namespace's Pod Security level.
 
 ## Networking and sizing
 

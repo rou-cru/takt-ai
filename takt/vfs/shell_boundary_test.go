@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -163,7 +164,7 @@ func TestShellHarvestUsesPrepareTimeIgnoreRules(t *testing.T) {
 		t.Fatalf("claimed edit was not imported: %v", got)
 	}
 
-	// Not ignored at preparation, ignored live before completion: still out of scope.
+	// Not ignored at preparation, ignored live before completion: still out of scope, so reverted.
 	plan, err = f.PrepareShell(c, "ignored-late", "mkdir -p late && printf x > late/x.txt && printf again > data.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -174,8 +175,8 @@ func TestShellHarvestUsesPrepareTimeIgnoreRules(t *testing.T) {
 	if err := os.WriteFile(ignoreFile, []byte("dist/\n*.pyc\nlate/\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.CompleteShell(c, "ignored-late"); !errors.Is(err, vfs.ErrScopeDenied) {
-		t.Fatalf("CompleteShell = %v; want ErrScopeDenied for output ignored only after preparation", err)
+	if res, err := f.CompleteShell(c, "ignored-late"); err != nil || !slices.Equal(res.Reverted, []string{"late/"}) {
+		t.Fatalf("CompleteShell = %+v, %v; want late/ reverted for output ignored only after preparation", res, err)
 	}
 }
 
@@ -445,5 +446,34 @@ func TestShellCapturedCredentialIncludeStaysWithheld(t *testing.T) {
 	}
 	if got, staged := f.InspectDelta(author).Files["ci/git-creds.inc"]; staged {
 		t.Fatalf("withheld captured include was staged as %v", got)
+	}
+}
+
+// A staged author's shell knows the workspace only through its view: an
+// absolute workspace path is refused with the relative path to use, while
+// relative paths and read-only git work.
+func TestShellStagedViewIsTheWorkspace(t *testing.T) {
+	f, root, state := newStore(t)
+	initGitWorkspace(t, root)
+	canonRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	plan, err := f.PrepareShell(c, "absolute", "cat "+filepath.Join(canonRoot, "data.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, _, serr, execErr := execPlan(t, plan)
+	if execErr != nil || status == 0 || !strings.Contains(serr, "./x for "+canonRoot+"/x") {
+		t.Fatalf("absolute workspace read = %d, %v, stderr %q; want a refusal naming the relative path", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(c, "absolute"); err != nil {
+		t.Fatal(err)
+	}
+
+	if status, out, serr := runConfined(t, f, c, "relative", "cat data.txt && git status --short"); status != 0 || !strings.Contains(out, "base-data") {
+		t.Fatalf("relative read and git status = %d, %q, stderr %q", status, out, serr)
 	}
 }

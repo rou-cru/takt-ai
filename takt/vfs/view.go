@@ -547,7 +547,8 @@ func baselineDirSet(baseline viewBaseline) map[string]bool {
 
 // harvestDelta inspects stageDir against the prepare-time baseline after a
 // command exits, extracting valid .takt-outbox files, ignoring newly created
-// compiler/test caches, and reporting any out-of-scope edits or deletions.
+// compiler/test caches, and listing out-of-scope edits or deletions, which
+// the discarded view reverts.
 func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
 	var res shellDelta
 	if info, err := os.Lstat(stageDir); err != nil {
@@ -695,11 +696,27 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 		}
 	}
 
-	if len(res.OutOfScope) > 0 {
-		slices.Sort(res.OutOfScope)
-		return shellDelta{}, fmt.Errorf("%w: %s", ErrScopeDenied, outOfScopePrompt(res.OutOfScope))
-	}
+	slices.Sort(res.OutOfScope)
 	return res, nil
+}
+
+// revertedRoots names each reverted change by its shallowest ancestor holding
+// no claimed path, so a reverted tree such as a virtualenv reads as one entry.
+func revertedRoots(paths, scope []string) []string {
+	var roots []string
+	for _, rel := range paths {
+		root, parts := rel, strings.Split(rel, "/")
+		for i := 1; i < len(parts); i++ {
+			if dir := strings.Join(parts[:i], "/"); !intersectsScope(dir, scope) {
+				root = dir + "/"
+				break
+			}
+		}
+		if !slices.Contains(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots
 }
 
 func isEphemeralOutput(rel string) bool {

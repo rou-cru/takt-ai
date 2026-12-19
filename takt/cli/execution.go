@@ -172,15 +172,30 @@ func validateExecutionInputs(ctx context.Context, h *history.History, r coordina
 			"unit": r.Event,
 		}))
 	}
-	// One describe validates the inputs.
-	described, err := checkMemory(ctx, consumed, memory.Rule{})
-	if err != nil {
-		return nil, wrappedRefusal{
-			msg: prompts.Default().MustRender("refusal.cli.dispatch.inputs_invalid", map[string]string{
-				"error": err.Error(),
-				"unit":  r.Event,
-			}),
-			err: err,
+	// The inputs launch at their current versions: an entry superseded since
+	// the declaration is carried forward, and the declaration records it.
+	var described memory.DescribeResult
+	if len(consumed) > 0 {
+		var err error
+		if _, described, err = currentMemory(ctx, consumed); err != nil {
+			return nil, wrappedRefusal{
+				msg: prompts.Default().MustRender("refusal.cli.dispatch.inputs_invalid", map[string]string{
+					"error": err.Error(),
+					"unit":  r.Event,
+				}),
+				err: err,
+			}
+		}
+		current := make([]int64, 0, len(described.Entries))
+		for _, d := range described.Entries {
+			current = append(current, d.ID)
+		}
+		if !slices.Equal(current, consumed) {
+			undelivered := h.Project().Undelivered[history.UnitKey(r.Session, r.Event)]
+			if err := h.Append(history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindInputs, SessionID: r.Session, WorkUnitID: r.Event, ResultIDs: current, Undelivered: undelivered, Cause: history.CauseNone}); err != nil {
+				return nil, err
+			}
+			consumed = current
 		}
 	}
 	if err := refuseRecycledProductManager(r, described); err != nil {

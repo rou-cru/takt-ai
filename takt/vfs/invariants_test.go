@@ -22,6 +22,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -230,5 +231,37 @@ func TestPrepareDelegationVerifierInvariantMismatchExplainsEmptyInputs(t *testin
 	}
 	if !strings.Contains(err.Error(), "claim_assign") || strings.Contains(err.Error(), "declare empty dispatch_inputs") {
 		t.Fatalf("PrepareDelegation(same agent) = %v; want claim_assign guidance without empty dispatch_inputs", err)
+	}
+}
+
+// TestPrepareDelegationReadoptsRetainedClaim covers PR-VFS-STG-8: a retry or
+// continuation of a unit adopts the claim its agent held there in the settled
+// attempt, staged work included, without a new assignment.
+func TestPrepareDelegationReadoptsRetainedClaim(t *testing.T) {
+	f, _, state := newStore(t)
+	_, key := delegate(t, f, state, testSession, "dev", "unit", "hello.txt")
+	if _, err := f.Apply(vfs.Operation{Key: key, CallID: "c1", Action: vfs.OpCreate, Path: "hello.txt", Content: []byte("kept")}); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, state, testSession, "unit", history.FirstAttempt)
+
+	identity := vfs.Identity{SessionID: testSession, WorkUnitID: "unit", AgentID: "dev", Specialist: "dev"}
+	if err := f.PrepareDelegation(identity, nil, true, func() (string, error) {
+		admit(t, state, testSession, "unit", "2", "dev")
+		return "2", nil
+	}); err != nil {
+		t.Fatalf("PrepareDelegation(retry without claim_assign) = %v", err)
+	}
+	bound, err := f.BindAs(callerOf(testSession, "dev", "unit"), nil, nil)
+	if err != nil || bound.Key != key || bound.AttemptID != "2" {
+		t.Fatalf("BindAs after retry = %+v, %v; want key %s at attempt 2", bound, err, key)
+	}
+	if got, ok := stagedContent(f, key, "hello.txt"); !ok || got != "kept" {
+		t.Fatalf("staged work after retry = %q (%v); want kept", got, ok)
+	}
+
+	other := vfs.Identity{SessionID: testSession, WorkUnitID: "never-claimed", AgentID: "dev", Specialist: "dev"}
+	if err := f.PrepareDelegation(other, nil, true, nil); !errors.Is(err, vfs.ErrMissingClaim) {
+		t.Fatalf("PrepareDelegation(unit never claimed) = %v; want ErrMissingClaim", err)
 	}
 }

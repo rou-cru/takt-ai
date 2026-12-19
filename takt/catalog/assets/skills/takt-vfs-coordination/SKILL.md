@@ -14,9 +14,10 @@ delivery ends in VFS, and before delegating further you take each returned deliv
 the plan sends it — a phase verification, consolidation, or a correction.
 
 Reserve exact implementation paths with `claim_assign`; use `claim_list` to inspect a
-collision. To retry or correct work that already has staged changes, or to give it more
-paths, call `claim_assign` again with that work's `author_key` and the new exact scope: the
-staged work stays; naming only part of it hands that part over under a new author key.
+collision. A unit delegated again to the same specialist keeps its claim and staged work. To
+correct staged work under another unit or specialist, or to give it more paths, call
+`claim_assign` again with that work's `author_key` and the new exact scope: the staged work
+stays; naming only part of it hands that part over under a new author key.
 
 A unit reads unclaimed files freely, and another unit's staged work only through `reads`. State `reads` in `claim_assign` for what it reads beyond its claim that no work in flight may write meanwhile: `all`, `free`, `dir/`, `dir/**`, `*.ext` or exact paths. Stating it lifts the claims of work no one runs anymore, which the unit then reads as staged, and the claims stay. It is refused while work it covers is in flight, and so is a claim over what a unit in flight reads; wait for that work, narrow the paths, or use `free`.
 

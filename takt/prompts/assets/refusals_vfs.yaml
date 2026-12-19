@@ -81,14 +81,14 @@ entries:
     vars: [reason]
     text: "shell plan unavailable ({{reason}}); issue the shell command again as a new tool call or continue using native read tools"
 
-  - id: refusal.vfs.shell_out_of_scope
+  - id: refusal.vfs.shell_workspace_is_cwd
     surface: refusal_guidance
     owner: vfs
     audience: [vfs_authors]
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
-    vars: [paths, outbox]
-    text: "Staged view reverted out-of-scope changes ({{paths}}). Edit claimed paths with vfs_write or shell, place VFS-incompatible binaries under {{outbox}}/, or use $TMPDIR for scratch; if those paths are required, complete your claimed work and call deliver_result with blocker true naming each path and why it is needed."
+    vars: [root]
+    text: "Your workspace is this shell's working directory, with your staged work in it; {{root}} itself is not readable here. Use relative paths: ./x for {{root}}/x."
 
   - id: refusal.vfs.shell_kernel_blocked_staged
     surface: refusal_guidance
@@ -460,16 +460,6 @@ entries:
     vars: [dispatch]
     text: "launch preparation for dispatch {{dispatch}} is incomplete; return to the orchestrator and retry the same subagent call"
 
-  - id: refusal.vfs.launch_inputs_changed
-    surface: refusal_guidance
-    owner: vfs
-    audience: [orchestrator]
-    correlates_with:
-      - skills/takt-vfs-coordination/SKILL.md
-      - agents/takt/OPERATIONS.md
-    vars: [unit]
-    text: "launch refused: inputs for unit {{unit}} changed after claim assignment; call claim_assign with author_key and the exact scope, then retry delegation"
-
   - id: refusal.vfs.launch_no_pending_claim
     surface: refusal_guidance
     owner: vfs
@@ -609,16 +599,6 @@ entries:
       - skills/takt-vfs-coordination/SKILL.md
       - skills/takt-vfs-mutation/SKILL.md
     text: "VFS claim mutation belongs to the root orchestrator; return to it for claim_assign or claim_release"
-
-  - id: refusal.vfs.assign_inputs_absent
-    surface: refusal_guidance
-    owner: cli/vfs
-    audience: [orchestrator]
-    correlates_with:
-      - skills/takt-vfs-coordination/SKILL.md
-      - agents/takt/OPERATIONS.md
-    vars: [root, unit]
-    text: "claim assignment refused: inputs absent for root {{root}} unit {{unit}}; call dispatch_inputs before claim_assign"
 
   - id: refusal.vfs.repair_approval_obsolete
     surface: refusal_guidance

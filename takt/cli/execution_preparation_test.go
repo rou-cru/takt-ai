@@ -22,6 +22,7 @@ func TestExecutionPreparation(t *testing.T) {
 		{"a readiness persistence failure is compensated", scenarioPrepareReadyPersistenceFailureCompensates},
 		{"an interrupted preparation resumes its attempt and gates", scenarioInterruptedPreparationResumesItsExactAttemptAndGates},
 		{"an interrupted preparation uses the current inputs and exact identity", scenarioInterruptedPreparationUsesCurrentInputsAndExactIdentity},
+		{"a claim needs no inputs and any spelling names one unit", scenarioClaimBeforeInputsAndUnitSpelling},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, bin) })
 	}
@@ -46,6 +47,28 @@ func scenarioPrepareInputsAbsenceDoesNotSpendAttempt(t *testing.T, bin string) {
 	}
 	if inputs, ok := got["inputs"].([]any); !ok || len(inputs) != 0 {
 		t.Fatalf("explicit none lost: %+v", got)
+	}
+}
+
+// scenarioClaimBeforeInputsAndUnitSpelling issues a claim before its unit's
+// inputs, as concurrent orchestrator calls may, and names the unit with
+// different case and surrounding space in each call: the launch takes the
+// claim and the inputs the history holds when it runs.
+func scenarioClaimBeforeInputsAndUnitSpelling(t *testing.T, bin string) {
+	fx := newVFSFixture(t, bin)
+	var claim reply
+	if err := fx.call("assign", claimReq(rootA, "Lead Brief", "dev", map[string]any{"scope": []string{"a.go"}}), &claim); err != nil || !claim.OK {
+		t.Fatalf("claim before inputs: %+v %v", claim, err)
+	}
+	if _, err := fx.exec(request{Action: "inputs", Session: rootA, Event: "lead brief"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fx.exec(request{Action: "prepare", Owner: testOwnerInstance, Session: rootA, Event: " LEAD brief ", Dispatch: "call", Caller: rootA, Agent: "dev"})
+	if err != nil || got["attempt"] != "1" || got["launchable"] != true {
+		t.Fatalf("launch: %v %v", got, err)
+	}
+	if u, known := fx.s.projection().Unit(rootA, "lead brief"); !known || u.State != history.StateInFlight {
+		t.Fatalf("unit lead brief = %+v (known %v); want it in flight", u, known)
 	}
 }
 

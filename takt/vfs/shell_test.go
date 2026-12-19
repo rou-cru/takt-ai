@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -351,7 +352,7 @@ func TestShellCaptureFailuresAndDeletions(t *testing.T) {
 	}
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "a.txt", "b.txt")
 
-	// Unclaimed output alongside a valid change is refused with no partial staging.
+	// Unclaimed output alongside a valid change is reverted; the valid change is staged.
 	p1, err := f.PrepareShell(c, "unclaimed-out", "cp a.txt summary.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -360,18 +361,15 @@ func TestShellCaptureFailuresAndDeletions(t *testing.T) {
 		writeProjected(t, "a.txt", "changed-a")(stage)
 		writeProjected(t, "summary.txt", "extra")(stage)
 	})
-	_, err = f.CompleteShell(c, "unclaimed-out")
-	if !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "summary.txt") || !strings.Contains(err.Error(), "deliver_result") {
-		t.Fatalf("CompleteShell(unclaimed) = %v; want ErrScopeDenied naming summary.txt and autonomous continuation", err)
+	res, err := f.CompleteShell(c, "unclaimed-out")
+	if err != nil || !slices.Equal(res.Reverted, []string{"summary.txt"}) {
+		t.Fatalf("CompleteShell(unclaimed) = %+v, %v; want summary.txt reverted", res, err)
 	}
-	if strings.Contains(err.Error(), "claim_assign") || strings.Contains(strings.ToLower(err.Error()), "orchestrator") {
-		t.Fatalf("CompleteShell refusal directed specialist to non-autonomous action: %v", err)
+	if got, ok := stagedContent(f, key, "a.txt"); !ok || got != "changed-a" {
+		t.Fatalf("claimed change beside reverted output = %q (%v); want changed-a", got, ok)
 	}
-	if got, ok := stagedContent(f, key, "a.txt"); ok {
-		t.Fatalf("partial staged change leaked after unclaimed failure: %q", got)
-	}
-	if _, statErr := os.Lstat(filepath.Join(p1.Cwd, "summary.txt")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("out-of-scope file survived in stageDir: %v", statErr)
+	if _, statErr := os.Lstat(filepath.Join(root, "summary.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("out-of-scope file reached the workspace: %v", statErr)
 	}
 
 	// Non-regular entry (directory) in place of claimed file must NOT stage a deletion or partial delta.
@@ -380,7 +378,7 @@ func TestShellCaptureFailuresAndDeletions(t *testing.T) {
 		t.Fatal(err)
 	}
 	shellRun(t, p2, "0", func(stage string) {
-		writeProjected(t, "a.txt", "changed-a")(stage)
+		writeProjected(t, "a.txt", "changed-again")(stage)
 		_ = os.Remove(filepath.Join(stage, "b.txt"))
 		if err := os.Mkdir(filepath.Join(stage, "b.txt"), 0o700); err != nil {
 			t.Fatal(err)
@@ -389,7 +387,7 @@ func TestShellCaptureFailuresAndDeletions(t *testing.T) {
 	if _, err := f.CompleteShell(c, "dir-err"); !errors.Is(err, vfs.ErrInvalidPath) {
 		t.Fatalf("CompleteShell(dir in place of file) = %v; want ErrInvalidPath", err)
 	}
-	if got, ok := stagedContent(f, key, "a.txt"); ok {
+	if got, _ := stagedContent(f, key, "a.txt"); got != "changed-a" {
 		t.Fatalf("partial staged change leaked after read error: %q", got)
 	}
 
@@ -425,8 +423,8 @@ func TestShellCaptureFailuresAndDeletions(t *testing.T) {
 	}
 	delta := f.InspectDelta(key)
 	gotDel, ok := delta.Files["b.txt"]
-	if !ok || gotDel != nil || len(delta.Files) != 1 {
-		t.Fatalf("delta after deletion = %+v; want explicit b.txt deletion", delta)
+	if !ok || gotDel != nil || len(delta.Files) != 2 {
+		t.Fatalf("delta after deletion = %+v; want a.txt and explicit b.txt deletion", delta)
 	}
 }
 
@@ -637,12 +635,13 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		if status == 0 {
 			t.Fatalf("%s (%q) succeeded unexpectedly; stderr=%q", callID, cmd, serr)
 		}
-		if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "isolated staged workspace view") || !strings.Contains(serr, ".takt-outbox/") || !strings.Contains(serr, "$TMPDIR") {
-			t.Fatalf("%s stderr = %q; want autonomous staged boundary guidance", callID, serr)
-		}
-		// PR-HAR-7: the denial also names the continuation when the blocked path is needed.
-		if !strings.Contains(serr, "deliver_result with blocker true") {
-			t.Fatalf("%s stderr = %q; want the blocker continuation", callID, serr)
+		// PR-HAR-7: an absolute workspace path continues at its relative path in the view.
+		if strings.Contains(cmd, canonRoot) {
+			if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "./x for "+canonRoot+"/x") {
+				t.Fatalf("%s stderr = %q; want the relative path in the view", callID, serr)
+			}
+		} else if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "isolated staged workspace view") || !strings.Contains(serr, ".takt-outbox/") || !strings.Contains(serr, "$TMPDIR") || !strings.Contains(serr, "deliver_result with blocker true") {
+			t.Fatalf("%s stderr = %q; want autonomous staged boundary guidance and the blocker continuation", callID, serr)
 		}
 		if strings.Contains(serr, "claim_assign") || strings.Contains(strings.ToLower(serr), "orchestrator") {
 			t.Fatalf("%s stderr leaked non-autonomous hint: %q", callID, serr)
@@ -704,26 +703,38 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		t.Fatalf("delta after build = %+v; want only data.txt", files)
 	}
 
-	// 6. Tracked out-of-scope file edits are reverted in stageDir and reported with guidance.
-	oosPlan, err := f.PrepareShell(scoped, "oos-edit", "printf dirty > other.go && printf tainted > data.txt")
+	// 6. Tracked out-of-scope file edits are reverted and reported; the claimed edit is kept.
+	oosPlan, err := f.PrepareShell(scoped, "oos-edit", "printf dirty > other.go && printf edited > data.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if status, _, serr, execErr := execPlan(t, oosPlan); execErr != nil || status != 0 {
 		t.Fatalf("oos-edit exec failed (%d, %v): stderr=%q", status, execErr, serr)
 	}
-	_, err = f.CompleteShell(scoped, "oos-edit")
-	if !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "other.go") || !strings.Contains(err.Error(), "deliver_result") {
-		t.Fatalf("CompleteShell(oos) = %v; want ErrScopeDenied naming other.go and autonomous guidance", err)
+	oos, err := f.CompleteShell(scoped, "oos-edit")
+	if err != nil || !slices.Equal(oos.Reverted, []string{"other.go"}) {
+		t.Fatalf("CompleteShell(oos) = %+v, %v; want other.go reverted", oos, err)
 	}
 	if _, statErr := os.Lstat(oosPlan.Cwd); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("per-call view survived failed CompleteShell: %v", statErr)
+		t.Fatalf("per-call view survived CompleteShell: %v", statErr)
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, "other.go")); string(got) != "package main\n" {
 		t.Fatalf("physical other.go = %q; want untouched baseline", got)
 	}
-	if got := stagedContentPtr(f, key, "data.txt"); got != "build-ok" {
-		t.Fatalf("tainted data.txt overwritten partial change: %q", got)
+	if got := stagedContentPtr(f, key, "data.txt"); got != "edited" {
+		t.Fatalf("claimed edit beside a reverted one = %q; want edited", got)
+	}
+
+	// 7. A tree created outside the scope, such as a virtualenv, is reverted as one entry.
+	venvPlan, err := f.PrepareShell(scoped, "venv", "mkdir -p tools/.venv/bin tools/.venv/lib && printf x > tools/.venv/bin/python && printf y > tools/.venv/lib/site.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _, serr, execErr := execPlan(t, venvPlan); execErr != nil || status != 0 {
+		t.Fatalf("venv exec failed (%d, %v): stderr=%q", status, execErr, serr)
+	}
+	if venv, err := f.CompleteShell(scoped, "venv"); err != nil || !slices.Equal(venv.Reverted, []string{"tools/"}) {
+		t.Fatalf("CompleteShell(venv) = %+v, %v; want tools/ reverted as one entry", venv, err)
 	}
 }
 
@@ -990,8 +1001,8 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 			t.Fatal(cerr)
 		}
 	})
-	if _, err := f.CompleteShell(c, "ts-tamper"); !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "other.txt") {
-		t.Fatalf("CompleteShell(same-len timestamp tamper) = %v; want ErrScopeDenied naming other.txt", err)
+	if res, err := f.CompleteShell(c, "ts-tamper"); err != nil || !slices.Equal(res.Reverted, []string{"other.txt"}) {
+		t.Fatalf("CompleteShell(same-len timestamp tamper) = %+v, %v; want other.txt reverted", res, err)
 	}
 
 	// 2. Deleted out-of-scope projected symlink.
@@ -1004,11 +1015,11 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 			t.Fatal(rerr)
 		}
 	})
-	if _, err := f.CompleteShell(c, "sym-del"); !errors.Is(err, vfs.ErrScopeDenied) || !strings.Contains(err.Error(), "sym.txt") {
-		t.Fatalf("CompleteShell(deleted symlink) = %v; want ErrScopeDenied naming sym.txt", err)
+	if res, err := f.CompleteShell(c, "sym-del"); err != nil || !slices.Equal(res.Reverted, []string{"sym.txt"}) {
+		t.Fatalf("CompleteShell(deleted symlink) = %+v, %v; want sym.txt reverted", res, err)
 	}
 
-	// 3. Non-regular entry (named pipe) in place of unclaimed regular file must fail without blocking.
+	// 3. Non-regular entry (named pipe) in place of unclaimed regular file is reverted without blocking.
 	p3, err := f.PrepareShell(c, "fifo", "mkfifo fifo-victim")
 	if err != nil {
 		t.Fatal(err)
@@ -1020,15 +1031,18 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 			t.Fatal(merr)
 		}
 	})
-	done := make(chan error, 1)
+	done := make(chan []string, 1)
 	go func() {
-		_, cerr := f.CompleteShell(c, "fifo")
-		done <- cerr
+		res, cerr := f.CompleteShell(c, "fifo")
+		if cerr != nil {
+			res.Reverted = []string{cerr.Error()}
+		}
+		done <- res.Reverted
 	}()
 	select {
-	case cerr := <-done:
-		if !errors.Is(cerr, vfs.ErrScopeDenied) || !strings.Contains(cerr.Error(), "fifo-victim") {
-			t.Fatalf("CompleteShell(fifo) = %v; want ErrScopeDenied naming fifo-victim", cerr)
+	case reverted := <-done:
+		if !slices.Equal(reverted, []string{"fifo-victim"}) {
+			t.Fatalf("CompleteShell(fifo) reverted %v; want fifo-victim", reverted)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("CompleteShell(fifo) blocked opening named pipe")
@@ -1119,14 +1133,14 @@ func TestShellHarvestGitIgnoredNewDir(t *testing.T) {
 		t.Fatalf("physical node_modules altered: %q (%v)", disk, err)
 	}
 
-	// Secret paths stay rejected even when .gitignore lists them.
+	// Secret paths stay reverted even when .gitignore lists them.
 	pEnv, err := f.PrepareShell(c, "gitignored-env", "touch .env")
 	if err != nil {
 		t.Fatal(err)
 	}
 	shellRun(t, pEnv, "0", writeProjected(t, ".env", "SECRET=1"))
-	if _, err := f.CompleteShell(c, "gitignored-env"); !errors.Is(err, vfs.ErrScopeDenied) {
-		t.Fatalf("CompleteShell(gitignored .env) = %v; want ErrScopeDenied", err)
+	if res, err := f.CompleteShell(c, "gitignored-env"); err != nil || !slices.Equal(res.Reverted, []string{".env"}) {
+		t.Fatalf("CompleteShell(gitignored .env) = %+v, %v; want .env reverted", res, err)
 	}
 }
 
