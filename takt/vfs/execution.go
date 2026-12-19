@@ -70,7 +70,7 @@ func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim 
 	}
 	var invariantsHash string
 	if needsClaim {
-		if _, err = f.pendingClaimLocked(identity); err != nil {
+		if _, err = f.pendingClaimLocked(identity, false); err != nil {
 			return err
 		}
 		if invariantsHash, err = f.invariantsVersionLocked(identity.Invariants); err != nil {
@@ -97,7 +97,7 @@ func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim 
 	if needsClaim {
 		// A claim holds no inputs of its own: the attempt pins the ones its
 		// launch read from the history, as every binding does.
-		key, claimErr := f.pendingClaimLocked(identity)
+		key, claimErr := f.pendingClaimLocked(identity, true)
 		if claimErr != nil {
 			return claimErr
 		}
@@ -111,12 +111,27 @@ func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim 
 }
 
 // pendingClaimLocked finds the claim reserved for identity's unit and agent
-// that its launch adopts.
-func (f *FS) pendingClaimLocked(identity Identity) (AgentID, error) {
+// that its launch adopts. Without one, the claim that agent held for the unit
+// in an earlier, settled attempt is it: a retry or continuation keeps its
+// scope and staged work (PR-VFS-STG-8), and repend reserves it for adoption.
+func (f *FS) pendingClaimLocked(identity Identity, repend bool) (AgentID, error) {
+	var retained AgentID
 	for key, b := range f.bindings {
-		if b.Prelaunch && b.GateAuthorKey == "" && b.SessionID == identity.SessionID && b.WorkUnitID == identity.WorkUnitID && b.AgentID == identity.AgentID {
+		if b.GateAuthorKey != "" || b.SessionID != identity.SessionID || b.WorkUnitID != identity.WorkUnitID || b.AgentID != identity.AgentID {
+			continue
+		}
+		if b.Prelaunch {
 			return key, nil
 		}
+		retained = key
+	}
+	if retained != "" {
+		if repend {
+			held := f.bindings[retained]
+			held.AttemptID, held.HostSession, held.Prelaunch = "", "", true
+			f.bindings[retained] = held
+		}
+		return retained, nil
 	}
 	return "", missingClaimError{err: fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.launch_no_pending_claim", map[string]string{
 		"root":  identity.SessionID,

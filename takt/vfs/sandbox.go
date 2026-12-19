@@ -229,6 +229,9 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 	}
 	if execErr == nil && status != 0 && sniffer.hasKernelBlock() && stderr != nil {
 		guidance := kernelBlockedPrompt(policy.Mode)
+		if policy.Mode == SandboxModeStaged && strings.Contains(sniffer.buf.String(), policy.WorkspaceRoot) {
+			guidance = prompts.Default().MustRender("refusal.vfs.shell_workspace_is_cwd", map[string]string{"root": policy.WorkspaceRoot})
+		}
 		if sniffer.hasGitConfigBlock() {
 			guidance = prompts.Default().MustRender("refusal.vfs.shell_git_credentials", nil)
 		}
@@ -278,13 +281,6 @@ var gitConfigDenied = regexp.MustCompile(`unable to access '[^']*': (Permission 
 // file, which confinement denies when it carries transport credentials.
 func (s *stderrSniffer) hasGitConfigBlock() bool {
 	return gitConfigDenied.MatchString(s.buf.String())
-}
-
-func outOfScopePrompt(paths []string) string {
-	return prompts.Default().MustRender("refusal.vfs.shell_out_of_scope", map[string]string{
-		"paths":  strings.Join(paths, ", "),
-		"outbox": model.OutboxDirName,
-	})
 }
 
 func kernelBlockedPrompt(mode string) string {

@@ -457,7 +457,11 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		}
 		grantRead(canonRO)
 	}
-	grantRead(canonWS)
+	// A staged shell reads the workspace through its view; the policy grants
+	// the view's links into the workspace among its read-only paths.
+	if p.Mode != SandboxModeStaged {
+		grantRead(canonWS)
+	}
 
 	rwDirs := []string{canonScratch}
 	if p.Mode == SandboxModeStaged && p.StageDir != "" {

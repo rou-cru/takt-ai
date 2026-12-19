@@ -18,6 +18,7 @@
 package vfs
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -73,7 +74,11 @@ func SyncAndHarvestReflinkForTest(rootDir, stageDir, baseDir string, scope []str
 			return err
 		}
 	}
-	_, err = harvestDelta(stageDir, baseDir, scope, baseline)
+	// An out-of-scope change reports as ErrScopeDenied here; completion reverts it.
+	res, err := harvestDelta(stageDir, baseDir, scope, baseline)
+	if err == nil && len(res.OutOfScope) > 0 {
+		err = fmt.Errorf("%w: %v", ErrScopeDenied, res.OutOfScope)
+	}
 	return err
 }
 

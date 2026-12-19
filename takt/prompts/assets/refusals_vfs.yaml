@@ -81,14 +81,14 @@ entries:
     vars: [reason]
     text: "shell plan unavailable ({{reason}}); issue the shell command again as a new tool call or continue using native read tools"
 
-  - id: refusal.vfs.shell_out_of_scope
+  - id: refusal.vfs.shell_workspace_is_cwd
     surface: refusal_guidance
     owner: vfs
     audience: [vfs_authors]
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
-    vars: [paths, outbox]
-    text: "Staged view reverted out-of-scope changes ({{paths}}). Edit claimed paths with vfs_write or shell, place VFS-incompatible binaries under {{outbox}}/, or use $TMPDIR for scratch; if those paths are required, complete your claimed work and call deliver_result with blocker true naming each path and why it is needed."
+    vars: [root]
+    text: "Your workspace is this shell's working directory, with your staged work in it; {{root}} itself is not readable here. Use relative paths: ./x for {{root}}/x."
 
   - id: refusal.vfs.shell_kernel_blocked_staged
     surface: refusal_guidance

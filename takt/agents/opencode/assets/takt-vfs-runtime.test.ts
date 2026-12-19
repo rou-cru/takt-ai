@@ -556,7 +556,7 @@ describe("delegation lifecycle", () => {
     const declared = await startVfs({ sessions: producerSessions, respond: acceptInputs })
     try {
       const system = await admitProducer(declared, [7, 8])
-      expect(system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7, #8. Read each with takt_memory_read; they bind as read-only and prevail over any restatement in the brief.")
+      expect(system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7, #8. Consult them with takt_memory_read as your decisions need them; they bind as read-only and prevail over any restatement in the brief.")
     } finally { await declared.stop() }
     const none = await startVfs({ sessions: producerSessions })
     try {
@@ -589,7 +589,7 @@ describe("delegation lifecycle", () => {
       await restarted.fire(restarted.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
       const context = { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: systemEntries() }
       await restarted.fire(restarted.session, "context", context)
-      expect(context.system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7. Read each with takt_memory_read; they bind as read-only and prevail over any restatement in the brief.")
+      expect(context.system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7. Consult them with takt_memory_read as your decisions need them; they bind as read-only and prevail over any restatement in the brief.")
     } finally { await restarted.stop() }
   })
 
@@ -656,6 +656,21 @@ describe("delegation lifecycle", () => {
       expect(vfs.requests("dispatch", "finish")).toHaveLength(1)
       await vfs.run("deliver_result", { result_ids: [5] }, { sessionID: "child-r", agent: RESULT_AGENT })
       expect(vfs.history.executions["root:next"].delivery).toEqual([5])
+    } finally { await vfs.stop() }
+  })
+
+  test("a continuation frees its slot when its child goes idle again", async () => {
+    const vfs = await startVfs({ sessions: producerSessions })
+    try {
+      await admitProducer(vfs)
+      await vfs.fire(vfs.tool, "execute.after", finished())
+      await vfs.run("deliver_result", { result_ids: [4], blocker: true }, { sessionID: "child-r", agent: RESULT_AGENT })
+      await idleProducer(vfs)
+      await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "next", input: { description: "unit-r", agent: RESULT_AGENT, sessionID: "child-r" } })
+      await vfs.fire(vfs.tool, "execute.after", { ...finished(), id: "next" })
+      await vfs.run("deliver_result", { result_ids: [5] }, { sessionID: "child-r", agent: RESULT_AGENT })
+      await idleProducer(vfs)
+      expect(activeDispatches(vfs)).toEqual([])
     } finally { await vfs.stop() }
   })
 
@@ -1884,6 +1899,18 @@ describe("shell admission", () => {
       expect(wrapper).toBe(`#!/bin/sh\nexec '__TAKT_AI_BINARY__' vfs exec --spec '/private/tmp/spec-${String(prepare.call_id)}.json'\n`)
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(vfs.requests("vfs", "shell-complete")).toEqual([{ ipc_version: IPC_VERSION, session_id: "root", caller_session: "dispatch", caller_agent: "dev", call_id: prepare.call_id }])
+    } finally { await vfs.stop() }
+  })
+
+  test("a captured command's output names what it reverted outside the claim", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5", reverted: [".venv/"] }) : importOk(call) })
+    try {
+      await vfs.run("vfs_bind", { scope: ["src/a.go"] })
+      const marked = await admit(vfs, shellEvent())
+      await vfs.fire(vfs.shell, "create.before", { command: marked })
+      const after = { tool: "shell", sessionID: "dispatch", id: "s1", status: "completed", result: { content: "built" } }
+      await vfs.fire(vfs.tool, "execute.after", after)
+      expect(after.result.content).toStartWith("built\n\nReverted this command's changes outside your claimed paths: .venv/.")
     } finally { await vfs.stop() }
   })
 

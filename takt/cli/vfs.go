@@ -251,9 +251,11 @@ type response struct {
 	// OutdatedPaths lists, on a gate read, the paths read under an earlier
 	// state of the author's staged work.
 	OutdatedPaths []string `json:"outdated_paths,omitempty"`
-	Seq           int      `json:"seq,omitempty"`
-	Error         string   `json:"error,omitempty"`
-	ErrorCode     string   `json:"error_code,omitempty"`
+	// Reverted lists, on a shell completion, the out-of-scope changes reverted.
+	Reverted  []string `json:"reverted,omitempty"`
+	Seq       int      `json:"seq,omitempty"`
+	Error     string   `json:"error,omitempty"`
+	ErrorCode string   `json:"error_code,omitempty"`
 	// AttemptID and InvariantsVersion report what a bind belongs to: the
 	// attempt the execution history admitted and the version of the invariant
 	// set that governs it.
@@ -508,7 +510,7 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 		// even when the command exited unsuccessfully; an unbound caller has
 		// no staged state, so its delta hash is empty.
 		result, err := fs.CompleteShell(caller, req.CallID)
-		return response{OK: true, Revision: &result.Revision, DeltaHash: result.DeltaHash}, err
+		return response{OK: true, Revision: &result.Revision, DeltaHash: result.DeltaHash, Reverted: result.Reverted}, err
 	}
 	return nil, fmt.Errorf("vfs: unsupported command %q", command)
 }
