@@ -33,7 +33,9 @@ spec:
         {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
         {{- if eq $identityMode "eks" }}
         # IRSA and Pod Identity reach the gateway only.
-        eks.amazonaws.com/skip-containers: "opencode,clone-workspace"
+        {{- $skipContainers := list "opencode" "clone-workspace" }}
+        {{- range .Values.extraInitContainers }}{{- $skipContainers = append $skipContainers (toString .name) }}{{- end }}
+        eks.amazonaws.com/skip-containers: {{ join "," $skipContainers | quote }}
         {{- if .Values.gateway.identity.eks.roleArn }}
         # A changed IRSA role ARN restarts the pod so the webhook injects the new role.
         checksum/gateway-identity: {{ .Values.gateway.identity.eks.roleArn | sha256sum }}

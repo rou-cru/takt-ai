@@ -341,7 +341,8 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 
 // normalizeUnitNames spells every unit name an ordinary request carries the
 // one way the history keys it: the unit itself, the producers its inputs
-// consume, a plan's units and prerequisites, withdrawals and a recovery scope.
+// consume, a plan's units and prerequisites, a QA round's members,
+// withdrawals and a recovery scope.
 func normalizeUnitNames(r *coordinationRequest) {
 	names := func(list []string) {
 		for i := range list {
@@ -355,6 +356,9 @@ func normalizeUnitNames(r *coordinationRequest) {
 	for i := range r.Plan {
 		r.Plan[i].Unit = history.NormalizeUnitName(r.Plan[i].Unit)
 		names(r.Plan[i].Prerequisites)
+	}
+	if r.QARound != nil {
+		names(r.QARound.Units)
 	}
 }
 

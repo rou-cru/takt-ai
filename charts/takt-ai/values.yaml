@@ -47,8 +47,10 @@ runtime:
 
 # Extra tools without a larger image: declare a volume, fill it from an image
 # volume or an init container, and mount the tool on the crew's PATH (for
-# example /usr/local/bin/make). extraVolumeMounts reach the crew's container,
-# name only extraVolumes entries, and take no Secret or token volumes.
+# example /usr/local/bin/make). extraVolumeMounts reach the crew's container
+# and name only extraVolumes entries. extraVolumes take no Secret or token
+# volumes, and extraInitContainers take no Secrets and mount only extraVolumes
+# entries and workspace: they share the pod's volumes with the crew.
 extraVolumes: []
 extraVolumeMounts: []
 extraInitContainers: []

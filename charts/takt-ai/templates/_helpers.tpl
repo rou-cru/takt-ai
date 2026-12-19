@@ -45,7 +45,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{/*
 The crew's container never receives Secret material: every process in it,
 specialist shells included, could read it. Secrets go to the gateway sidecar,
-which uses them on the crew's behalf.
+which uses them on the crew's behalf. Extra volumes and extra init containers
+share the pod's volumes with the crew, so they take no Secrets either.
 */}}
 {{- define "takt-ai.crewEnvGuard" -}}
 {{- if and (or .Values.gateway.env .Values.gateway.envFrom) (not (or .Values.gateway.config .Values.gateway.providers)) -}}
@@ -98,18 +99,36 @@ which uses them on the crew's behalf.
 {{- end -}}
 {{- end -}}
 {{- $extraVolumes := dict -}}
-{{- range .Values.extraVolumes -}}{{- $_ := set $extraVolumes (toString .name) . -}}{{- end -}}
-{{- range .Values.extraVolumeMounts -}}
-{{- $volume := get $extraVolumes (toString .name) -}}
-{{- if not $volume -}}
-{{- fail (printf "extraVolumeMounts %s names no extraVolumes entry; the crew's container mounts only volumes declared there" .name) -}}
-{{- end -}}
+{{- range .Values.extraVolumes -}}
+{{- $_ := set $extraVolumes (toString .name) . -}}
 {{- $sources := list -}}
-{{- if hasKey $volume "projected" -}}{{- $sources = default list $volume.projected.sources -}}{{- end -}}
+{{- if hasKey . "projected" -}}{{- $sources = default list .projected.sources -}}{{- end -}}
 {{- $secretSource := false -}}
 {{- range $sources -}}{{- if or (hasKey . "secret") (hasKey . "serviceAccountToken") -}}{{- $secretSource = true -}}{{- end -}}{{- end -}}
-{{- if or (hasKey $volume "secret") $secretSource -}}
-{{- fail (printf "extraVolumeMounts %s mounts a Secret or token; the crew's container must not receive Secrets: give it to the gateway and reach it through gateway.config" .name) -}}
+{{- if or (hasKey . "secret") $secretSource -}}
+{{- fail (printf "extraVolumes %s is a Secret or token volume; every extra volume can reach the crew's workspace, so it takes no Secrets: give them to the gateway and reach them through gateway.config" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- if not (hasKey $extraVolumes (toString .name)) -}}
+{{- fail (printf "extraVolumeMounts %s names no extraVolumes entry; the crew's container mounts only volumes declared there" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- range $init := .Values.extraInitContainers -}}
+{{- range $init.env -}}
+{{- if and (kindIs "map" .valueFrom) (hasKey .valueFrom "secretKeyRef") -}}
+{{- fail (printf "extraInitContainers %s env %s references a Secret; an init container shares volumes with the crew, so it takes no Secrets: give them to the gateway and reach them through gateway.config" $init.name .name) -}}
+{{- end -}}
+{{- end -}}
+{{- range $init.envFrom -}}
+{{- if hasKey . "secretRef" -}}
+{{- fail (printf "extraInitContainers %s envFrom references a Secret; an init container shares volumes with the crew, so it takes no Secrets: give them to the gateway and reach them through gateway.config" $init.name) -}}
+{{- end -}}
+{{- end -}}
+{{- range $init.volumeMounts -}}
+{{- if not (or (hasKey $extraVolumes (toString .name)) (eq (toString .name) "workspace")) -}}
+{{- fail (printf "extraInitContainers %s mounts %s; an extra init container mounts only extraVolumes entries and workspace" $init.name .name) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
