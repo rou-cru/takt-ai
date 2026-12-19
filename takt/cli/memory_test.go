@@ -169,8 +169,8 @@ func topLevelDelivery(t *testing.T, bin string) {
 }
 
 // inputsAreCurrent covers PR-HAR-37 and the pm rule: a superseded input is carried to its current
-// version, a missing one is refused, and the pm session that wrote a consumed entry cannot be
-// resumed to consume it.
+// version, at declaration and again at launch, a missing one is refused, and the pm session that
+// wrote a consumed entry cannot be resumed to consume it.
 func inputsAreCurrent(t *testing.T, bin string) {
 	s := newSession(t, bin)
 	draft := s.record("writer", "draft", 0)
@@ -194,6 +194,12 @@ func inputsAreCurrent(t *testing.T, bin string) {
 	s.must(request{Action: "inputs", Session: rootSession, Event: "other-docs", ResultIDs: []int64{story}})
 	other := request{Action: "prepare", Owner: testOwnerInstance, Session: rootSession, Event: "other-docs", Dispatch: "other-call", Caller: rootSession, Agent: "pm", Child: "pm-docs"}
 	s.must(other)
+	revised := s.record("writer", "revised", final)
+	var admitted history.Execution
+	s.must(request{Action: "prepare", Owner: testOwnerInstance, Session: rootSession, Event: "brief", Dispatch: "brief-call", Caller: rootSession, Agent: "architect"}).decode(t, &admitted)
+	if !slices.Equal(admitted.Inputs, []int64{revised}) {
+		t.Fatalf("input superseded after its declaration launched as %v, want its current version %v", admitted.Inputs, revised)
+	}
 }
 
 // producerUnitInputs covers PR-HAR-37 for producer units: a consumer declared by unit receives what

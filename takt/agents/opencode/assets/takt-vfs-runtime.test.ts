@@ -179,7 +179,6 @@ async function startVfs(options: Options = {}) {
         const call = { kind, command: kind === "dispatch" ? String(request.action) : argv[2], request, argv, options: spawnOptions }
         calls.push(call)
         let custom=options.respond?.(call)
-        if (!custom && kind==="vfs" && call.command==="assign" && !history.inputs.has(`${request.session_id}\0${request.work_unit_id}`))custom={code:1,err:"inputs absent; call dispatch_inputs before claim_assign"}
         if (!custom && kind==="vfs" && call.command==="edit-guard") {
           const resources = z.array(z.string()).parse(request.resources)
           const held=claims.find(c=>(c.pending||c.active) && resources.some(path=>(c.scope??[]).includes(path.replace(`${WORKSPACE}/`,"").replace(/^\.\//,""))))
@@ -557,7 +556,7 @@ describe("delegation lifecycle", () => {
     const declared = await startVfs({ sessions: producerSessions, respond: acceptInputs })
     try {
       const system = await admitProducer(declared, [7, 8])
-      expect(system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7, #8. Read each with takt_memory_read; they bind as read-only and prevail over any restatement in the brief.")
+      expect(system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7, #8. Consult them with takt_memory_read as your decisions need them; they bind as read-only and prevail over any restatement in the brief.")
     } finally { await declared.stop() }
     const none = await startVfs({ sessions: producerSessions })
     try {
@@ -590,7 +589,7 @@ describe("delegation lifecycle", () => {
       await restarted.fire(restarted.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
       const context = { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: systemEntries() }
       await restarted.fire(restarted.session, "context", context)
-      expect(context.system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7. Read each with takt_memory_read; they bind as read-only and prevail over any restatement in the brief.")
+      expect(context.system.map((entry) => entry.text)).toContain("Work unit unit-r consumes these invariants: #7. Consult them with takt_memory_read as your decisions need them; they bind as read-only and prevail over any restatement in the brief.")
     } finally { await restarted.stop() }
   })
 
@@ -657,6 +656,21 @@ describe("delegation lifecycle", () => {
       expect(vfs.requests("dispatch", "finish")).toHaveLength(1)
       await vfs.run("deliver_result", { result_ids: [5] }, { sessionID: "child-r", agent: RESULT_AGENT })
       expect(vfs.history.executions["root:next"].delivery).toEqual([5])
+    } finally { await vfs.stop() }
+  })
+
+  test("a continuation frees its slot when its child goes idle again", async () => {
+    const vfs = await startVfs({ sessions: producerSessions })
+    try {
+      await admitProducer(vfs)
+      await vfs.fire(vfs.tool, "execute.after", finished())
+      await vfs.run("deliver_result", { result_ids: [4], blocker: true }, { sessionID: "child-r", agent: RESULT_AGENT })
+      await idleProducer(vfs)
+      await vfs.fire(vfs.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "next", input: { description: "unit-r", agent: RESULT_AGENT, sessionID: "child-r" } })
+      await vfs.fire(vfs.tool, "execute.after", { ...finished(), id: "next" })
+      await vfs.run("deliver_result", { result_ids: [5] }, { sessionID: "child-r", agent: RESULT_AGENT })
+      await idleProducer(vfs)
+      expect(activeDispatches(vfs)).toEqual([])
     } finally { await vfs.stop() }
   })
 
@@ -1537,15 +1551,13 @@ describe("claims and consolidation", () => {
     } finally { await vfs.stop() }
   })
 
-  test("a claim is assigned with the invariants declared for its unit, and not before they are", async () => {
+  test("a claim carries no invariants, so it is assigned before or after its unit's inputs", async () => {
     const vfs = await startVfs({ respond: (call) => call.kind === "dispatch" && call.command === "inputs" ? { out: "{}" } : undefined })
     try {
-      const assign = () => vfs.run("claim_assign", { work_unit_id: "unit-a", agent: "dev", scope: ["a.go"] }, orchestrator)
-      await expect(assign()).rejects.toThrow("dispatch_inputs")
-      expect(vfs.requests("vfs", "assign")).toHaveLength(1)
+      await vfs.run("claim_assign", { work_unit_id: "unit-a", agent: "dev", scope: ["a.go"] }, orchestrator)
       await vfs.run("dispatch_inputs", { work_unit_id: "unit-a", result_ids: [7, 8] }, orchestrator)
-      await assign()
-      expect(vfs.requests("vfs", "assign")[1]).not.toHaveProperty("invariants")
+      expect(vfs.requests("vfs", "assign")).toHaveLength(1)
+      expect(vfs.requests("vfs", "assign")[0]).not.toHaveProperty("invariants")
       expect(vfs.history.inputs.get("root\0unit-a")).toEqual([7,8])
     } finally { await vfs.stop() }
   })
@@ -1890,6 +1902,31 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a captured command's output names what it reverted outside the claim", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5", reverted: [".venv/"] }) : importOk(call) })
+    try {
+      await vfs.run("vfs_bind", { scope: ["src/a.go"] })
+      const marked = await admit(vfs, shellEvent())
+      await vfs.fire(vfs.shell, "create.before", { command: marked })
+      const after = { tool: "shell", sessionID: "dispatch", id: "s1", status: "completed", result: { content: "built" } }
+      await vfs.fire(vfs.tool, "execute.after", after)
+      expect(after.result.content).toStartWith("built\n\nReverted this command's changes outside your claimed paths: .venv/.")
+    } finally { await vfs.stop() }
+  })
+
+  test("a command imported when its session goes idle still names what it reverted", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5", reverted: [".venv/"] }) : importOk(call) })
+    try {
+      await vfs.run("vfs_bind", { scope: ["src/a.go"] })
+      const marked = await admit(vfs, shellEvent())
+      await vfs.fire(vfs.shell, "create.before", { command: marked })
+      vfs.publish({ id: "evt-idle", created: 1, type: "session.idle", data: { sessionID: "dispatch" } })
+      await until(() => vfs.log.synthetics.length > 0)
+      expect(vfs.log.synthetics.map((notice) => notice.sessionID)).toEqual(["dispatch"])
+      expect(vfs.log.synthetics[0].text).toStartWith("Reverted this command's changes outside your claimed paths: .venv/.")
+    } finally { await vfs.stop() }
+  })
+
   test("a child going idle imports its captured command before its delegation can finish", async () => {
     const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
     try {
@@ -2159,7 +2196,8 @@ describe("shell admission", () => {
         if (call.command === "shell-prepare" || call.command === "shell-continue") {
           return shellReply({ capture: false, outbox: outboxEnabled, spec_path: `/private/tmp/spec-${String(call.request.call_id)}.json` })
         }
-        if (call.command === "shell-complete") return json({ ok: true, revision: 0, delta_hash: "" })
+        // The core's exact answer for an unbound caller: omitempty drops the empty delta hash.
+        if (call.command === "shell-complete") return json({ ok: true, revision: 0 })
         return undefined
       },
     })

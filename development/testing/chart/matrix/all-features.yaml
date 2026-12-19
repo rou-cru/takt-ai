@@ -1,6 +1,6 @@
 # Render-matrix case: clone with authSecret, raw gateway config, a static-key
-# provider, an AWS-auth provider, an opt-in CiliumNetworkPolicy, EKS identity
-# and an extra object.
+# provider, an AWS-auth provider, an opt-in CiliumNetworkPolicy, EKS identity,
+# an extra object and an extra tool.
 image:
   repository: example.invalid/takt-ai
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
@@ -67,3 +67,24 @@ extraObjects:
       namespace: '{{ .Release.Namespace }}'
     data:
       purpose: render-matrix
+extraVolumes:
+  - name: tools
+    emptyDir: {}
+extraInitContainers:
+  - name: make
+    image: example.invalid/tools/make@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    command: [cp, /make, /tools/]
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {memory: 16Mi}
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: {drop: [ALL]}
+    volumeMounts:
+      - name: tools
+        mountPath: /tools
+extraVolumeMounts:
+  - name: tools
+    mountPath: /usr/local/bin/make
+    subPath: make

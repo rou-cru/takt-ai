@@ -19,6 +19,13 @@ import (
 // view sizes every box to it, so a name is never cut to fit.
 const MaxUnitNameCells = 26
 
+// NormalizeUnitName is the one spelling of a unit name a request delivers:
+// case and surrounding space never tell two units apart. Inner characters are
+// kept, so ValidateUnitName still refuses a line break instead of hiding it.
+func NormalizeUnitName(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
 // ValidateUnitName is the contract a unit name keeps in a plan declaration and
 // in the admission of work without a plan (PR-DAG-REP-8): one line of at most
 // MaxUnitNameCells display cells, without control characters or Unicode line and

@@ -349,6 +349,36 @@ func readRegularFile(p, rel string) ([]byte, error) {
 	return io.ReadAll(file)
 }
 
+// refuseLinkedAncestor fails when a directory on rel's path under stageDir is
+// a symbolic link the baseline did not project unchanged. Capture reads
+// claimed paths outside the shell's confinement and O_NOFOLLOW guards only
+// the last component, so each ancestor is checked as the filesystem resolves
+// it, which also catches an alias differing only in case.
+func refuseLinkedAncestor(stageDir, rel string, baseline viewBaseline) error {
+	parts := strings.Split(rel, "/")
+	for i := 1; i < len(parts); i++ {
+		dir := strings.Join(parts[:i], "/")
+		p := filepath.Join(stageDir, filepath.FromSlash(dir))
+		info, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if base, ok := baseline.Entries[dir]; ok && base.Kind == "symlink" {
+			if target, rerr := os.Readlink(p); rerr == nil && target == base.Target {
+				continue
+			}
+		}
+		return fmt.Errorf("%w: claimed path %q is reached through the symbolic link %q", ErrInvalidPath, rel, dir)
+	}
+	return nil
+}
+
 // harvestOutbox validates and reads regular non-sensitive files under
 // stageDir/.takt-outbox (including nested subdirectories). Callers read it
 // only once the shell that wrote it is confirmed terminated.
@@ -547,7 +577,8 @@ func baselineDirSet(baseline viewBaseline) map[string]bool {
 
 // harvestDelta inspects stageDir against the prepare-time baseline after a
 // command exits, extracting valid .takt-outbox files, ignoring newly created
-// compiler/test caches, and reporting any out-of-scope edits or deletions.
+// compiler/test caches, and listing out-of-scope edits or deletions, which
+// the discarded view reverts.
 func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
 	var res shellDelta
 	if info, err := os.Lstat(stageDir); err != nil {
@@ -695,11 +726,27 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 		}
 	}
 
-	if len(res.OutOfScope) > 0 {
-		slices.Sort(res.OutOfScope)
-		return shellDelta{}, fmt.Errorf("%w: %s", ErrScopeDenied, outOfScopePrompt(res.OutOfScope))
-	}
+	slices.Sort(res.OutOfScope)
 	return res, nil
+}
+
+// revertedRoots names each reverted change by its shallowest ancestor holding
+// no claimed path, so a reverted tree such as a virtualenv reads as one entry.
+func revertedRoots(paths, scope []string) []string {
+	var roots []string
+	for _, rel := range paths {
+		root, parts := rel, strings.Split(rel, "/")
+		for i := 1; i < len(parts); i++ {
+			if dir := strings.Join(parts[:i], "/"); !intersectsScope(dir, scope) {
+				root = dir + "/"
+				break
+			}
+		}
+		if !slices.Contains(roots, root) {
+			roots = append(roots, root)
+		}
+	}
+	return roots
 }
 
 func isEphemeralOutput(rel string) bool {

@@ -185,7 +185,9 @@ respond = (call) => call.argv[2] === "claims" ? { stdout: JSON.stringify({ ok: t
 await delegate("execute.before", "  u1  ")
 await delegate("execute.after", "  u1  ")
 const lifecycle = dispatched().slice(mark).filter(r => ["prepare", "finish"].includes(r.action))
-assert.deepEqual(lifecycle.map(r => [r.action, r.event]), [["prepare", "u1"], ["finish", "u1"]])
+// The plugin forwards the description as written; the core keys it as "u1",
+// and the end of the call names the unit the history recorded.
+assert.deepEqual(lifecycle.map(r => [r.action, r.event]), [["prepare", "  u1  "], ["finish", "u1"]])
 assert.equal(lifecycle[0].dispatch, "root:call-1")
 assert.equal(lifecycle[1].dispatch, "root:call-1")
 await assert.rejects(() => delegate("execute.before", "   ", "call-2"), /work unit/)

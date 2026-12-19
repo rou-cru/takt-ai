@@ -17,6 +17,15 @@ entries:
     vars: [paths]
     text: "The author's staged work changed after you read: {{paths}}. What you read there may be outdated; read those files again before attaching the verdict.\n\n"
 
+  - id: directive.shell_reverted
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [paths]
+    text: "\n\nReverted this command's changes outside your claimed paths: {{paths}}. Its output and its changes to claimed paths are kept. Use $TMPDIR for scratch and .takt-outbox/ for VFS-incompatible binaries; if those paths are required, complete your claimed work and call deliver_result with blocker true naming each path and why it is needed."
+
   - id: directive.memory_contract_pointer
     surface: tool_output_directive
     owner: plugin/takt-memory

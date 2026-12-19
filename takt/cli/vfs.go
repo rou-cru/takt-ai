@@ -108,6 +108,7 @@ func parseVFSOffline(args []string, stderr io.Writer) (vfsOffline, error) {
 	if err := validateVFSOffline(o, flags.NArg()); err != nil {
 		return o, err
 	}
+	o.unitID = history.NormalizeUnitName(o.unitID)
 	state, err := resolveStateDir(o.workspace, o.state)
 	o.state = state
 	return o, err
@@ -250,9 +251,11 @@ type response struct {
 	// OutdatedPaths lists, on a gate read, the paths read under an earlier
 	// state of the author's staged work.
 	OutdatedPaths []string `json:"outdated_paths,omitempty"`
-	Seq           int      `json:"seq,omitempty"`
-	Error         string   `json:"error,omitempty"`
-	ErrorCode     string   `json:"error_code,omitempty"`
+	// Reverted lists, on a shell completion, the out-of-scope changes reverted.
+	Reverted  []string `json:"reverted,omitempty"`
+	Seq       int      `json:"seq,omitempty"`
+	Error     string   `json:"error,omitempty"`
+	ErrorCode string   `json:"error_code,omitempty"`
 	// AttemptID and InvariantsVersion report what a bind belongs to: the
 	// attempt the execution history admitted and the version of the invariant
 	// set that governs it.
@@ -418,25 +421,12 @@ func runVFSClaimControl(workspace, state, command string, req request, stdout io
 }
 
 // assignClaim reserves a scope for its target, or, given an author key,
-// hands that existing work to the target with a new scope.
+// hands that existing work to the target with a new scope. The unit's inputs
+// stay with the history; its launch pins them, so assignment needs none yet.
 func assignClaim(fs *vfs.FS, req request, stdout io.Writer) error {
-	p, err := history.ReadProjection(fs.StateDirectory())
-	if err != nil {
-		return err
-	}
-	consumed, declared := p.Inputs[history.UnitKey(req.SessionID, req.WorkUnitID)]
-	if !declared {
-		return errors.New(prompts.Default().MustRender("refusal.vfs.assign_inputs_absent", map[string]string{
-			"root": req.SessionID,
-			"unit": req.WorkUnitID,
-		}))
-	}
 	// The target's identity is the harness's; it carries no attempt until the
 	// execution history issues one when the target binds.
-	identity := vfs.Identity{SessionID: req.SessionID, WorkUnitID: req.WorkUnitID, AgentID: vfs.AgentID(req.AgentID), Specialist: req.Specialist, Reads: req.Reads}
-	for _, id := range consumed {
-		identity.Invariants = append(identity.Invariants, vfs.MemoryInvariant(id))
-	}
+	identity := vfs.Identity{SessionID: req.SessionID, WorkUnitID: history.NormalizeUnitName(req.WorkUnitID), AgentID: vfs.AgentID(req.AgentID), Specialist: req.Specialist, Reads: req.Reads}
 	key := vfs.AgentID(req.AuthorKey)
 	var assignErr error
 	if key != "" {
@@ -516,10 +506,11 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 		plan, err := fs.PrepareShell(caller, req.CallID, req.Command, req.ToolCallID)
 		return response{OK: true, Shell: &plan}, err
 	case "shell-complete":
-		// Success reports the resulting revision and delta hash even when the
-		// command exited unsuccessfully.
+		// Success reports a bound author's resulting revision and delta hash
+		// even when the command exited unsuccessfully; an unbound caller has
+		// no staged state, so its delta hash is empty.
 		result, err := fs.CompleteShell(caller, req.CallID)
-		return response{OK: true, Revision: &result.Revision, DeltaHash: result.DeltaHash}, err
+		return response{OK: true, Revision: &result.Revision, DeltaHash: result.DeltaHash, Reverted: result.Reverted}, err
 	}
 	return nil, fmt.Errorf("vfs: unsupported command %q", command)
 }

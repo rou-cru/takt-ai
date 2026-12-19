@@ -77,9 +77,19 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
   handoff: dropHolder,
   abort_switch: dropHolder,
  }
+ // takt-ai dispatch spells every unit name a request carries one way before
+ // any handler reads it (normalizeUnitNames): the plugin forwards them as is.
+ const unitName = name => typeof name === "string" ? name.trim().toLowerCase() : name
+ const unitNames = list => Array.isArray(list) ? list.map(unitName) : list
+ function normalized(r) {
+  if (!r || typeof r !== "object") return r
+  return { ...r, event: unitName(r.event), units: unitNames(r.units), withdrawals: unitNames(r.withdrawals), scope: unitNames(r.scope),
+   ...(Array.isArray(r.plan) ? { plan: r.plan.map(u => ({ ...u, unit: unitName(u.unit), prerequisites: unitNames(u.prerequisites) })) } : {}),
+   ...(r.qa_round ? { qa_round: { ...r.qa_round, units: unitNames(r.qa_round.units) } } : {}) }
+ }
  function answer(kind, command, r, claims = []) {
   if (kind !== "dispatch") return undefined
-  return handlers[command]?.(r, claims)
+  return handlers[command]?.(normalized(r), claims)
  }
  return {inputs,executions,activities,holders,answer,activeChild,reply,denied}
 }

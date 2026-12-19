@@ -33,7 +33,9 @@ spec:
         {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
         {{- if eq $identityMode "eks" }}
         # IRSA and Pod Identity reach the gateway only.
-        eks.amazonaws.com/skip-containers: "opencode,clone-workspace"
+        {{- $skipContainers := list "opencode" "clone-workspace" }}
+        {{- range .Values.extraInitContainers }}{{- $skipContainers = append $skipContainers (toString .name) }}{{- end }}
+        eks.amazonaws.com/skip-containers: {{ join "," $skipContainers | quote }}
         {{- if .Values.gateway.identity.eks.roleArn }}
         # A changed IRSA role ARN restarts the pod so the webhook injects the new role.
         checksum/gateway-identity: {{ .Values.gateway.identity.eks.roleArn | sha256sum }}
@@ -57,8 +59,10 @@ spec:
       imagePullSecrets: {{ toYaml . | nindent 8 }}
       {{- end }}
       securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- if .Values.workspace.repository.url }}
+      {{- if or .Values.workspace.repository.url .Values.extraInitContainers }}
       initContainers:
+      {{- end }}
+      {{- if .Values.workspace.repository.url }}
         - name: clone-workspace
           image: {{ include "takt-ai.cloneImage" . | quote }}
           imagePullPolicy: IfNotPresent
@@ -134,6 +138,7 @@ spec:
               readOnly: true
             {{- end }}
       {{- end }}
+      {{- with .Values.extraInitContainers }}{{ toYaml . | nindent 8 }}{{- end }}
       containers:
         - name: opencode
           image: {{ include "takt-ai.image" . | quote }}
@@ -254,6 +259,7 @@ spec:
             - name: workspace
               mountPath: /tmp
               subPath: tmp
+            {{- with .Values.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{- end }}
         {{- if or .Values.gateway.config .Values.gateway.providers }}
         # The only container that receives Secrets. It shares the pod's network,
         # never its processes or volumes, so the crew reaches credentials only
@@ -352,6 +358,7 @@ spec:
                   expirationSeconds: {{ (index .Values.gateway.identity $identityMode).expirationSeconds }}
                   path: token
         {{- end }}
+        {{- with .Values.extraVolumes }}{{ toYaml . | nindent 8 }}{{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{ toYaml . | nindent 8 }}
       {{- end }}

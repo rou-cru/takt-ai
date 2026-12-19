@@ -10,7 +10,7 @@ entries:
     text: |
       ## Memory
 
-      The memory entries an assignment consumes are its inputs: read each before deciding; they prevail over any restatement in the brief. Before recording or searching memory, read `~/{{contract_skill}}`; before recording, also `~/{{memory_skill}}`. They are the only memory rules that apply to you.
+      The memory entries an assignment consumes are its inputs: consult them as your decisions need them; they prevail over any restatement in the brief. Before recording or searching memory, read `~/{{contract_skill}}`; before recording, also `~/{{memory_skill}}`. They are the only memory rules that apply to you.
 
   - id: context.archify_clause
     surface: system_clause
@@ -50,7 +50,7 @@ entries:
       - shared/BASELINE.md
       - skills/takt-memory-contract/SKILL.md
     vars: [unit, entries, read_tool]
-    text: "Work unit {{unit}} consumes these invariants: {{entries}}. Read each with {{read_tool}}; they bind as read-only and prevail over any restatement in the brief."
+    text: "Work unit {{unit}} consumes these invariants: {{entries}}. Consult them with {{read_tool}} as your decisions need them; they bind as read-only and prevail over any restatement in the brief."
 
   - id: context.invariants_none
     surface: context_injection
@@ -132,7 +132,7 @@ entries:
       - skills/takt-vfs-mutation/SKILL.md
       - agents/takt-dev/OPERATIONS.md
     vars: [unit, scope, unbound, conduct]
-    text: "Work unit {{unit}} owns exactly these workspace-relative paths: {{scope}}.{{unbound}} {{conduct}} Shell runs in your isolated staged view (.git read-only, $TMPDIR writable); only claimed paths and .takt-outbox/ persist."
+    text: "Work unit {{unit}} owns exactly these workspace-relative paths: {{scope}}.{{unbound}} {{conduct}} Shell runs in your isolated staged view of the workspace, its working directory, so use relative paths (.git read-only, $TMPDIR writable); only claimed paths and .takt-outbox/ persist."
 
   - id: context.author_conduct_write
     surface: context_injection
