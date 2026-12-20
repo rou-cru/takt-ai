@@ -11,18 +11,14 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 ## Index
 
 - [Constants](<#constants>)
-- [Variables](<#variables>)
 - [func ArchifyBinaryPath\(root string\) string](<#ArchifyBinaryPath>)
 - [func ArchifySkillDir\(root string\) string](<#ArchifySkillDir>)
 - [func CodegraphManagedPrefix\(root string\) string](<#CodegraphManagedPrefix>)
-- [func GitWritingOptions\(subcommand string\) \[\]string](<#GitWritingOptions>)
-- [func HomeSecretGlobs\(\) \[\]string](<#HomeSecretGlobs>)
 - [func HomeSecretPaths\(\) \[\]string](<#HomeSecretPaths>)
-- [func MatchesHomeSecretGlob\(basename string\) bool](<#MatchesHomeSecretGlob>)
+- [func HomeSecretResourceGlobs\(\) \[\]string](<#HomeSecretResourceGlobs>)
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
-- [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
 - [func StateRoot\(\) \(string, error\)](<#StateRoot>)
 - [func VFSErrorCodes\(\) map\[string\]string](<#VFSErrorCodes>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
@@ -213,37 +209,6 @@ const StateDirName = ".takt-ai"
 const WorkspacesDirName = "workspaces"
 ```
 
-## Variables
-
-<a name="SensitivePathGlobs"></a>SensitivePathGlobs lists secret\-bearing paths every target must block from agent reads and writes.
-
-```go
-var SensitivePathGlobs = []string{
-    ".env",
-    ".env.*",
-    ".ssh/**",
-    ".credentials/**",
-    "Library/Keychains/**",
-    ".aws/**",
-    ".kube/**",
-    ".config/gcloud/**",
-    ".azure/**",
-    ".pulumi/**",
-    ".docker/config.json",
-    ".config/helm/registry/**",
-    ".config/helm/repositories.yaml",
-    "Library/Preferences/helm/registry/**",
-    "Library/Preferences/helm/repositories.yaml",
-    ".config/gh/hosts.yml",
-    ".git-credentials",
-    ".config/git/credentials",
-    "*.pem",
-    "*.key",
-    "secrets/**",
-    "credentials.json",
-}
-```
-
 <a name="ArchifyBinaryPath"></a>
 ## func ArchifyBinaryPath
 
@@ -271,24 +236,6 @@ func CodegraphManagedPrefix(root string) string
 
 CodegraphManagedPrefix is where Takt installs its own CodeGraph copy: \<root\>/.takt\-ai/codegraph.
 
-<a name="GitWritingOptions"></a>
-## func GitWritingOptions
-
-```go
-func GitWritingOptions(subcommand string) []string
-```
-
-GitWritingOptions returns the writing options for a read\-only git subcommand.
-
-<a name="HomeSecretGlobs"></a>
-## func HomeSecretGlobs
-
-```go
-func HomeSecretGlobs() []string
-```
-
-HomeSecretGlobs returns sorted, deduplicated wildcard patterns from SensitivePathGlobs that protect credential files under a user's home directory.
-
 <a name="HomeSecretPaths"></a>
 ## func HomeSecretPaths
 
@@ -296,16 +243,16 @@ HomeSecretGlobs returns sorted, deduplicated wildcard patterns from SensitivePat
 func HomeSecretPaths() []string
 ```
 
-HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths derived from SensitivePathGlobs plus home\-only secret files.
+HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths derived from homeSecretPatterns.
 
-<a name="MatchesHomeSecretGlob"></a>
-## func MatchesHomeSecretGlob
+<a name="HomeSecretResourceGlobs"></a>
+## func HomeSecretResourceGlobs
 
 ```go
-func MatchesHomeSecretGlob(basename string) bool
+func HomeSecretResourceGlobs() []string
 ```
 
-MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
+HomeSecretResourceGlobs returns sorted, deduplicated home\-relative permission patterns \(retaining "/\*\*" on directory stores\) for host edit\-deny rules.
 
 <a name="MemoryPrefixedToolName"></a>
 ## func MemoryPrefixedToolName
@@ -333,15 +280,6 @@ func OpenCodePluginPath(home, file string) string
 ```
 
 OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it, so deployment and loading agree.
-
-<a name="ReadOnlyGitSubcommands"></a>
-## func ReadOnlyGitSubcommands
-
-```go
-func ReadOnlyGitSubcommands() []string
-```
-
-ReadOnlyGitSubcommands returns the read\-only git subcommands.
 
 <a name="StateRoot"></a>
 ## func StateRoot
@@ -431,7 +369,7 @@ type GitPermissionRule struct {
 func GitPermissionRules(role RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Every role but the orchestrator denies git and re\-allows read\-only subcommands, except those carrying a writing option; forms the patterns cannot tell from a mutation keep the deny. The orchestrator allows git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\).
+GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Every role allows "git \*": non\-orchestrator roles deny push in all four forms \(local .git mutations remain blocked by kernel confinement\), while the orchestrator asks only for orchestratorGatedGit, an amended commit, and a hard reset \(PR\-VFS\-GIT\-5\).
 
 <a name="InjectionResult"></a>
 ## type InjectionResult
