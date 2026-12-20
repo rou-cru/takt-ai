@@ -152,15 +152,15 @@ try {
  await fire('execute.after',{...root,id:'probe',tool:'subagent',status:'error',result:{content:'cancelled'}})
 
  // One that will never return although its caller lives is ended on the
- // user's decision; the unit can then be delegated again.
+ // orchestrator's decision without user confirmation; the unit can then be delegated again.
  await tools.dispatch_inputs.execute({work_unit_id:'stuck',result_ids:[]},root)
  call(['dispatch'],{action:'prepare',event:'stuck',session:'root',agent:'spec',dispatch:'root:stuck-call',caller:'root',owner:'dead'})
  call(['dispatch'],{action:'attach_child',dispatch:'root:stuck-call',child:'stuck-child',agent:'spec'})
  sessions.set('stuck-child',{parentID:'root',title:'stuck',running:true})
  await assert.rejects(()=>fire('execute.before',{...root,id:'stuck-retry',tool:'subagent',input:{description:'stuck',agent:'spec'}}),/root:stuck-call/)
  const before=approvalCount
- await tools.dispatch_abandon.execute({dispatch:'root:stuck-call'},root)
- assert.equal(approvalCount,before+1)
+ await tools.dispatch_abandon.execute({unit:'stuck'},root)
+ assert.equal(approvalCount,before)
  assert.equal(call(['dispatch'],{action:'execution',dispatch:'root:stuck-call'}).settled,true)
  await fire('execute.before',{...root,id:'stuck-retry-2',tool:'subagent',input:{description:'stuck',agent:'spec'}})
  assert.equal(call(['dispatch'],{action:'execution',dispatch:'root:stuck-retry-2'}).ready,true)

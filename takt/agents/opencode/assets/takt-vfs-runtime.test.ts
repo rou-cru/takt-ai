@@ -113,6 +113,7 @@ function defaultReply({ kind, command, request }: Call, claims: unknown[]): Repl
   if (kind === "obs") return { out: "{}" }
   if (kind === "dispatch" && command.startsWith("validate_")) return json(null)
   if (kind === "dispatch") return json({ ok: true })
+  if (command === "scan-secrets") return json({ ok: true, paths: [] })
   if (command === "claims") return json({ ok: true, claims })
   if (command === "bind") return json({ ok: true, key: "author-1", attempt_id: "attempt-1", invariants_version: "inv-1", revision: 0, delta_hash: "d0" })
   // Each call's spec_path names its call, so a wrapper shows which plan it runs.
@@ -179,7 +180,7 @@ async function startVfs(options: Options = {}) {
         const call = { kind, command: kind === "dispatch" ? String(request.action) : argv[2], request, argv, options: spawnOptions }
         calls.push(call)
         let custom=options.respond?.(call)
-        if (!custom && kind==="vfs" && call.command==="edit-guard") {
+        if (!custom && kind === "vfs" && call.command === "path-guard" && request.action === "edit") {
           const resources = z.array(z.string()).parse(request.resources)
           const held=claims.find(c=>(c.pending||c.active) && resources.some(path=>(c.scope??[]).includes(path.replace(`${WORKSPACE}/`,"").replace(/^\.\//,""))))
           if(held)custom={code:1,err:`edit refused: ${(held.scope ?? [])[0] ?? ""} is held by work unit ${held.work_unit_id} (agent ${held.agent_id}); wait for its consolidation or use vfs_discard`}
@@ -305,12 +306,30 @@ describe("setup guards", () => {
     } finally { await vfs.stop() }
   })
 
-  test("opened in the home directory, CodeGraph stays off and its tools refuse", async () => {
+  test("opened in the home directory, CodeGraph and startup secret scan stay off", async () => {
     const vfs = await startVfs({ home: true })
     try {
       expect(String(vfs.warnings[0][0])).toContain(`open in the home directory (${homedir()})`)
       expect(vfs.actions("codegraph")).toEqual([])
+      expect(vfs.actions("vfs")).not.toContain("scan-secrets")
     } finally { await vfs.stop() }
+  })
+
+  test("startup scans workspace secrets synchronously and retains protection hooks on failure", async () => {
+    const vfs = await startVfs()
+    try {
+      const scanCall = vfs.calls.find((call) => call.kind === "vfs" && call.command === "scan-secrets")
+      expect(scanCall?.argv).toEqual(["__TAKT_AI_BINARY__", "vfs", "scan-secrets", "--workspace", WORKSPACE])
+      expect(scanCall?.options).toMatchObject({ cwd: WORKSPACE, stdin: "ignore" })
+    } finally { await vfs.stop() }
+
+    for (const reply of [{ code: 1, err: "gitleaks unavailable" }, { code: 1, out: "partial output" }, { code: 2 }]) {
+      const failed = await startVfs({ respond: (call) => call.kind === "vfs" && call.command === "scan-secrets" ? reply : undefined })
+      try {
+        expect(failed.errors.some(error => String(error[0]).includes("startup secret scan unavailable"))).toBe(true)
+        expect(must(failed.permission.get("evaluate"), "evaluate hooks").length).toBeGreaterThan(0)
+      } finally { await failed.stop() }
+    }
   })
 
   test("failed CodeGraph preparation retains the protection hooks and diagnostics", async () => {
@@ -443,8 +462,8 @@ describe("stateless VFS caller", () => {
       expect(vfs.requests("vfs", "consolidate")).toEqual([{ ...caller(orchestrator), author_key: "old-key" }])
       expect(vfs.requests("vfs", "discard")).toEqual([{ ...caller(orchestrator), author_key: "other-key" }])
 
-      // Every VFS request carries the caller block and none of the removed fields.
-      const sent = vfs.calls.filter(call => call.kind === "vfs")
+      // Every caller-scoped VFS request carries the caller block and none of the removed fields.
+      const sent = vfs.calls.filter(call => call.kind === "vfs" && call.command !== "scan-secrets")
       for (const { command, request } of sent) {
         for (const field of CALLER_FIELDS) expect(request).toHaveProperty(field)
         for (const field of REMOVED_FIELDS) if (!CLAIM_COMMANDS.includes(command) || !["agent_id", "specialist"].includes(field)) expect(request).not.toHaveProperty(field)
@@ -626,7 +645,7 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
-  test("the orchestrator reads that a delegation takes no follow-up and continues only after a blocker", async () => {
+  test("execute.after preserves native background subagent content unmodified", async () => {
     const vfs = await startVfs({ sessions: producerSessions })
     try {
       await admitProducer(vfs)
@@ -634,9 +653,35 @@ describe("delegation lifecycle", () => {
       const event = { ...finished(), result: { content: [{ type: "text", text: native }], metadata: { sessionID: "child-r", status: "running" } } }
       await vfs.fire(vfs.tool, "execute.after", event)
       const text = z.array(z.object({ text: z.string() }).loose()).parse(event.result.content)[0].text
-      expect(text).not.toContain("To send it follow-ups")
-      expect(text).toContain("It takes no follow-up while it runs: wait for its return.")
-      expect(text).toContain("continue this session only after it delivers a blocker")
+      expect(text).toBe(native)
+    } finally { await vfs.stop() }
+  })
+
+  test("dispatch_abandon resolves by unit name without user confirmation", async () => {
+    const created: Array<Record<string, unknown>> = []
+    assertPermission = answering(created, () => "deny")
+    const vfs = await startVfs({
+      sessions: { "child-active": { parentID: "root", title: "unit-active" }, "child-done": { parentID: "root", title: "unit-done" } },
+      history: {
+        executions: saved({
+          "root:c-active": { root: "root", unit: "unit-active", agent: "dev", child: "child-active" },
+          "root:c-done": { root: "root", unit: "unit-done", agent: "dev", child: "child-done", settled: true },
+          "other:c-other": { root: "other", unit: "unit-other", agent: "dev", child: "child-other" },
+        }),
+      },
+    })
+    try {
+      const ok = await vfs.run("dispatch_abandon", { unit: "unit-active" }, orchestrator)
+      expect(ok.content).toContain("Abandoned unit unit-active (dispatch root:c-active)")
+      expect(created).toEqual([])
+      expect(vfs.log.interrupts).toContain("child-active")
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:c-active", event: "unit-active" }])
+
+      const already = await vfs.run("dispatch_abandon", { unit: "unit-done" }, orchestrator)
+      expect(already.content).toContain("Dispatch root:c-done already returned")
+
+      await expect(vfs.run("dispatch_abandon", { unit: "unit-other" }, orchestrator)).rejects.toThrow("unit unit-other names no ordinary delegation")
+      await expect(vfs.run("dispatch_abandon", { unit: "unknown-unit" }, orchestrator)).rejects.toThrow("unit unknown-unit names no ordinary delegation")
     } finally { await vfs.stop() }
   })
 
@@ -1407,19 +1452,26 @@ describe("interlocutor switch", () => {
 
 describe("path ownership", () => {
   const edit = (resources: string[]): HookEvent => ({ action: "edit", effect: "allow", resources, sessionID: "dispatch", agent: "dev" })
+  const read = (resources: string[]): HookEvent => ({ action: "read", effect: "allow", resources, sessionID: "dispatch", agent: "dev" })
 
-  test("an unreadable ownership store denies the edit", async () => {
-    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "edit-guard" ? { code: 1, err: "store offline" } : undefined })
+  test("an unreadable ownership store denies both edits and reads", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "path-guard" ? { code: 1, err: "store offline" } : undefined })
     try {
-      const event = edit([`${WORKSPACE}/src/a.ts`])
-      await vfs.fire(vfs.permission, "evaluate", event)
-      expect(event.effect).toBe("deny")
-      expect(event.message).toContain("store offline")
-      expect(event.message).toContain("retry the edit")
+      const editEvent = edit([`${WORKSPACE}/src/a.ts`])
+      await vfs.fire(vfs.permission, "evaluate", editEvent)
+      expect(editEvent.effect).toBe("deny")
+      expect(editEvent.message).toContain("store offline")
+      expect(editEvent.message).toContain("retry the edit")
+
+      const readEvent = read([`${WORKSPACE}/.env`])
+      await vfs.fire(vfs.permission, "evaluate", readEvent)
+      expect(readEvent.effect).toBe("deny")
+      expect(readEvent.message).toContain("store offline")
+      expect(readEvent.message).not.toContain("retry the edit")
     } finally { await vfs.stop() }
   })
 
-  test("a held path is denied however it is spelled, and settled claims hold nothing", async () => {
+  test("a held path is denied on edit however it is spelled, and settled claims hold nothing", async () => {
     const vfs = await startVfs({
       sessions: unitSessions,
       claims: [claim({ key: "idle", scope: ["src/free.ts"] }), claim({ key: "live", work_unit_id: "unit-b", active: true, scope: ["src/held.ts"] })],
@@ -1438,7 +1490,29 @@ describe("path ownership", () => {
       const blank = edit([""])
       await vfs.fire(vfs.permission, "evaluate", blank)
       expect(blank.effect).toBe("allow")
-      expect(vfs.actions("vfs").filter((command) => command === "edit-guard")).toHaveLength(2)
+      expect(vfs.actions("vfs").filter((command) => command === "path-guard")).toHaveLength(2)
+      expect(vfs.requests("vfs", "path-guard").every((request) => request.action === "edit")).toBe(true)
+    } finally { await vfs.stop() }
+  })
+
+  test("path-guard evaluates reads and denies sensitive paths with the core refusal", async () => {
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      respond: (call) => call.command === "path-guard" && call.request.action === "read" && z.array(z.string()).parse(call.request.resources).some((p) => p.endsWith(".env"))
+        ? { code: 1, err: 'scope denied: ".env" is a sensitive path; use declared non-secret inputs' }
+        : undefined,
+    })
+    try {
+      const secret = read([`${WORKSPACE}/.env`])
+      await vfs.fire(vfs.permission, "evaluate", secret)
+      expect(secret.effect).toBe("deny")
+      expect(secret.message).toContain('".env" is a sensitive path')
+
+      const plain = read([`${WORKSPACE}/README.md`])
+      await vfs.fire(vfs.permission, "evaluate", plain)
+      expect(plain.effect).toBe("allow")
+      expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
+      expect(vfs.requests("vfs", "path-guard").every((request) => request.action === "read")).toBe(true)
     } finally { await vfs.stop() }
   })
 })
@@ -1462,7 +1536,7 @@ describe("claims and consolidation", () => {
       ended = true
       await vfs.run("claim_release", { claim_key: "k-active" }, orchestrator)
       await expect(vfs.run("claim_release", { claim_key: "k-active" }, dev)).rejects.toThrow("belongs to the orchestrator")
-      expect(vfs.actions("vfs")).toEqual(["release", "release"])
+      expect(vfs.actions("vfs")).toEqual(["scan-secrets", "release", "release"])
       expect(vfs.requests("vfs", "release")).toEqual([1, 2].map(() => ({
         ipc_version: IPC_VERSION, session_id: "root", caller_session: "root", caller_agent: ORCHESTRATOR, key: "k-active",
       })))
@@ -1876,9 +1950,13 @@ describe("shell admission", () => {
       const approval: HookEvent = { action: "shell", effect: "allow", sessionID: "dispatch", agent: "dev", source: toolSource("s1") }
       await vfs.fire(vfs.permission, "evaluate", approval)
       expect([approval.effect, approval.message]).toEqual(["ask", "review each run"])
+      // Compound commands invoke permission.evaluate once per sub-command with the same toolKey;
+      // the hook is idempotent and reuses the single shell-continue decision.
       const repeat: HookEvent = { action: "shell", effect: "allow", sessionID: "dispatch", agent: "dev", source: toolSource("s1") }
       await vfs.fire(vfs.permission, "evaluate", repeat)
-      expect(repeat.effect).toBe("deny")
+      expect([repeat.effect, repeat.message]).toEqual(["ask", "review each run"])
+      const evalContinuations = vfs.requests("vfs", "shell-continue").filter((request) => request.phase === "evaluate")
+      expect(evalContinuations).toHaveLength(1)
 
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(existsSync(dirname(String(created.shell)))).toBe(false)
@@ -2217,7 +2295,8 @@ describe("shell admission", () => {
       expect(existsSync(wrapperDir)).toBe(false)
       expect(vfs.requests("vfs", "shell-release")).toHaveLength(1)
 
-      // Unbound outbox-eligible call settles via shell-complete so outbox artifacts publish; static deny releases without import.
+      // Unbound outbox-eligible calls settle via shell-complete so outbox artifacts publish
+      // and never-invoked (statically denied) calls retire cleanly in the core.
       outboxEnabled = true
       const outboxCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-outbox", input: { command: "cp a .takt-outbox/b" } })) }
       await vfs.fire(vfs.shell, "create.before", outboxCreated)
@@ -2226,12 +2305,11 @@ describe("shell admission", () => {
 
       const deniedCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-denied", input: { command: "git push" } })) }
       await vfs.fire(vfs.shell, "create.before", deniedCreated)
-      const staticDeny: HookEvent = { action: "shell", effect: "deny", sessionID: "dispatch", agent: RESULT_AGENT, source: toolSource("ra-denied") }
-      await vfs.fire(vfs.permission, "evaluate", staticDeny)
-      expect(staticDeny.effect).toBe("deny")
+      // OpenCode does not invoke permission.evaluate for an explicit static deny;
+      // execute.after still retires the prepared view through shell-complete.
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-denied" })
-      expect(vfs.requests("vfs", "shell-release")).toHaveLength(2)
-      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(1)
+      expect(vfs.requests("vfs", "shell-release")).toHaveLength(1)
+      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(2)
 
       const orchCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: ORCHESTRATOR, sessionID: "root", id: "orch-env", input: { command: "echo direct" } })) }
       await vfs.fire(vfs.shell, "create.before", orchCreated)
@@ -2330,7 +2408,7 @@ describe("delegated VFS context", () => {
       await vfs.fire(vfs.session, "context", root)
       expect(toolNames(root)).toHaveLength(VFS_TOOL_NAMES.length + 1)
       await vfs.fire(vfs.session, "context", { sessionID: "dispatch", agent: "dev", system: [] })
-      expect(vfs.actions("vfs")).toEqual(["claims"])
+      expect(vfs.actions("vfs")).toEqual(["scan-secrets", "claims"])
     } finally { await vfs.stop() }
   })
 })

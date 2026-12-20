@@ -389,17 +389,8 @@ export const orchestratorOnly = (c: { agent?: string }, operation: string) => {
   if (c.agent !== ORCHESTRATOR_ID) throw new Error(renderPrompt("refusal.vfs.operation_orchestrator_only", { operation }))
 }
 
-// The native subagent result invites follow-ups by sessionID; a Takt
-// delegation takes none, and a returned session continues only after it
-// delivered a blocker (PR-ORQ-39, PR-HAR-38).
-const NATIVE_SUBAGENT_FOLLOW_UP = "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
-const SUBAGENT_FOLLOW_UP = renderPrompt("directive.subagent_follow_up")
 const SUBAGENT_SESSION_DESCRIPTION = paramDesc("subagent", "sessionID")
 type ToolContent = string | ReadonlyArray<{ readonly type: "text"; readonly text: string } | { readonly type: "file"; readonly uri: string; readonly mime: string; readonly name?: string }> | undefined
-const truthfulSubagentContent = (content: ToolContent): ToolContent =>
-  typeof content === "string"
-    ? content.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP)
-    : content?.map(part => part.type === "text" ? { ...part, text: part.text.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP) } : part)
 // appendText adds a directive after a tool's own output.
 const appendText = (content: ToolContent, text: string): ToolContent =>
   typeof content === "string" || content === undefined ? `${content ?? ""}${text}` : [...content, { type: "text", text }]
@@ -496,6 +487,15 @@ export default Plugin.define({
       } catch (error) {
         console.error("Takt CodeGraph preparation unavailable; protection hooks remain active", error)
       }
+      // Persist detected secret-bearing paths before permission hooks evaluate
+      // any read or edit against this workspace.
+      try {
+        const secrets = Bun.spawn([TAKT_AI, "vfs", "scan-secrets", "--workspace", workspace], { detached: true, cwd: workspace, stdin: "ignore", stdout: "pipe", stderr: "pipe" })
+        const [out, err, code] = await ipcOutput(secrets, "secret scan")
+        if (code !== 0) throw new Error(err.trim() || out.trim() || `exit ${code}`)
+      } catch (error) {
+        console.error("Takt startup secret scan unavailable; protection hooks remain active", error)
+      }
     }
 
     // Execution facts live in history. The plugin retains only outstanding host
@@ -510,17 +510,22 @@ export default Plugin.define({
     const invocations = new Map<string,Pick<Delegation,"dispatch"|"root"|"attempt">>()
     const execution = async (dispatch: string) => delegationOf(await dispatchAction({ action: "execution", dispatch }))
     const executionFor = async (child: string, agent?: string) => delegationOf(await dispatchAction({ action: "resolve", child, agent }))
+    async function allExecutions(): Promise<{ executions: Delegation[]; orphaned: string[] }> {
+      const result = responseObject(await dispatchAction({ action: "executions" }), "dispatch executions")
+      if (!isResponseObject(result.executions)) return { executions: [], orphaned: [] }
+      const orphaned = isStringArray(result.orphaned) ? result.orphaned : []
+      const executions = Object.values(result.executions).flatMap(d => {
+        const parsed = delegationOf(d)
+        return parsed ? [parsed] : []
+      })
+      return { executions, orphaned }
+    }
     // unsettledExecutions lists the unsettled executions, each marked mine when
     // this instance may act on it: its own, or one the core reports orphaned
     // because its owner's lease lapsed.
     async function unsettledExecutions(): Promise<Array<Delegation & { mine: boolean }>> {
-      const result = responseObject(await dispatchAction({ action: "executions" }), "dispatch executions")
-      if (!result || !isResponseObject(result) || !isResponseObject(result.executions)) return []
-      const orphaned = isStringArray(result.orphaned) ? result.orphaned : []
-      return Object.values(result.executions).flatMap(d => {
-        const parsed = delegationOf(d)
-        return parsed && !parsed.settled ? [{ ...parsed, mine: parsed.owner === INSTANCE || orphaned.includes(parsed.dispatch) }] : []
-      })
+      const { executions, orphaned } = await allExecutions()
+      return executions.flatMap(d => !d.settled ? [{ ...d, mine: d.owner === INSTANCE || orphaned.includes(d.dispatch) }] : [])
     }
     // unsettledActivities lists the direct orchestrator activities in flight,
     // each with whether this instance captures it and whether the core reports
@@ -845,9 +850,10 @@ export default Plugin.define({
     }
     // ready is false while the transport request is still running.
     // started claims the call for create.before; wrapped says the confined shell is armed.
+    type ShellEvaluation = { decision: "allow" | "ask" | "deny"; reason: string }
     type AdmittedShell = {
       ready?: boolean; callID: string; session: string; agent?: string; toolKey: string
-      started: boolean; wrapped: boolean; evaluated: boolean; denied?: boolean; capture: boolean; outbox: boolean; wrapper?: string
+      started: boolean; wrapped: boolean; evaluation?: Promise<ShellEvaluation>; capture: boolean; outbox: boolean; wrapper?: string
     }
     type DirectShell = { toolKey: string; started: boolean }
     // Admission is one synchronous critical section per call token: the entry is
@@ -903,7 +909,7 @@ export default Plugin.define({
           return
         }
         const callID = randomUUID()
-        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, evaluated: false, capture: false, outbox: false }
+        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, capture: false, outbox: false }
         admittedShell.set(token, entry)
         try {
           // The core resolves kernel confinement policy and staged view from the caller's role and binding.
@@ -959,51 +965,51 @@ export default Plugin.define({
         }
       })
 
+      const evaluateShell = async (mine: AdmittedShell): Promise<ShellEvaluation> => {
+        try {
+          const res = await takt("shell-continue", { sessionID: mine.session, agent: mine.agent }, { call_id: mine.callID, phase: "evaluate" })
+          const plan = shellPlanOf(res.shell, mine.agent, mine.session)
+          return { decision: plan.decision, reason: plan.reason }
+        } catch (error) {
+          return {
+            decision: "deny",
+            reason: renderPrompt("refusal.vfs.shell_eval_error", { reason: error instanceof Error ? error.message : String(error) }),
+          }
+        }
+      }
+
       await ctx.permission.hook("evaluate", async (event) => {
         if (!SHELL_ACTIONS.has(event.action) || event.agent === ORCHESTRATOR_ID) return
-        // OpenCode asks over the commands it parsed out of the call, not the call
-        // itself, so the admission is found by the tool call the request names.
-        // The decision is resolved again for every execution, so a persistent
-        // approval cannot silently broaden the command, the resource or the
-        // role: an approval-gated command is asked once per run (PR-HAR-9).
+        // OpenCode asks over each sub-command it parsed out of the call, so the
+        // admission is found by the tool call the request names and evaluated
+        // once per call: repeated sub-commands of a compound command reuse the
+        // same decision without re-entering shell-continue.
         const key = event.source ? toolKeyOf({ sessionID: event.sessionID, id: event.source.id }) : undefined
-        const mine = key ? [...admittedShell.values()].find((a) => a.wrapped && !a.evaluated && a.toolKey === key && a.ready) : undefined
-        // A configured denial is never weakened: mark the call denied so finishShell
-        // releases its prepared view without attempting an import.
-        if (event.effect === "deny") {
-          if (mine) mine.denied = true
-          return
-        }
+        const mine = key ? [...admittedShell.values()].find((a) => a.wrapped && a.toolKey === key && a.ready) : undefined
         if (!mine) {
           event.effect = "deny"
           event.message = renderPrompt("refusal.vfs.shell_not_admitted_permission")
           return
         }
-        mine.evaluated = true
-        try {
-          const plan = shellPlanOf((await takt("shell-continue",{sessionID:mine.session,agent:mine.agent},{call_id:mine.callID,phase:"evaluate"})).shell,mine.agent,mine.session)
-          // Monotonic tightening only: never weaken an existing `ask` or `deny` ruleset decision.
-          const rank = new Map<string, number>([["allow", 0], ["ask", 1], ["deny", 2]])
-          const currentRank = rank.get(event.effect) ?? 0
-          if ((rank.get(plan.decision) ?? 0) > currentRank) {
-            event.effect = plan.decision
-            event.message = plan.reason
-          }
-        } catch (error) {
-          mine.denied = true
-          event.effect = "deny"
-          event.message = renderPrompt("refusal.vfs.shell_eval_error", { reason: error instanceof Error ? error.message : String(error) })
+        mine.evaluation ??= evaluateShell(mine)
+        const { decision, reason } = await mine.evaluation
+        // Monotonic tightening only: never weaken an existing `ask` or `deny` ruleset decision.
+        const rank = new Map<string, number>([["allow", 0], ["ask", 1], ["deny", 2]])
+        const currentRank = rank.get(event.effect) ?? 0
+        if ((rank.get(decision) ?? 0) > currentRank) {
+          event.effect = decision
+          event.message = reason
         }
       })
 
       // The entry of an ended call is always released; armed staged or outbox calls
-      // settle through shell-complete (which also retires setup-failed runs cleanly),
-      // while read-only or permission-denied calls release without importing.
+      // settle through shell-complete (which also retires setup-failed and
+      // never-invoked runs cleanly), while read-only calls release without importing.
       // It answers what the command's output must add: the changes it reverted.
       async function finishShell(token: string, admitted: AdmittedShell, sessionID: string, importDelta: boolean): Promise<string> {
         admittedShell.delete(token)
         if (admitted.wrapper) await rm(admitted.wrapper, { recursive: true, force: true })
-        if (!importDelta || !admitted.wrapped || admitted.denied || (!admitted.capture && !admitted.outbox)) {
+        if (!importDelta || !admitted.wrapped || (!admitted.capture && !admitted.outbox)) {
           await takt("shell-release",{sessionID:admitted.session,agent:admitted.agent},{call_id:admitted.callID})
           return ""
         }
@@ -1203,7 +1209,6 @@ export default Plugin.define({
     // observes the child's eventual idle/deletion using the existing owner.
     await ctx.tool.hook("execute.after", async (event) => {
       if (event.tool === "subagent") {
-        if (event.status === "completed") event.result = { ...event.result, content: truthfulSubagentContent(event.result.content) }
         const delegation = `${event.sessionID}:${event.id}`
         try {
           const d = await execution(delegation)
@@ -1249,16 +1254,17 @@ export default Plugin.define({
       await dispatchAction(request)
     }
 
-    // A native edit never lands on a path a VFS claim holds: that path belongs
-    // to the staged work of its unit until it is consolidated or discarded, so
-    // editing it natively would race the gate. Only ever tightens a decision.
+    // Sensitive paths are denied for both reads and edits; native edits also
+    // stay off VFS-claimed paths and VFS authors. Only ever tightens a decision.
     await ctx.permission.hook("evaluate", async (event) => {
-      if (event.action !== "edit" || event.effect === "deny" || !event.resources.some(resource => resource.length > 0)) return
-      try { await takt("edit-guard",event,{resources:event.resources}) }
+      if ((event.action !== "read" && event.action !== "edit") || event.effect === "deny" || !event.resources.some(resource => resource.length > 0)) return
+      const caller = event.source ? { sessionID: event.sessionID, agent: event.agent, id: event.source.id, messageID: event.source.messageID } : event
+      try { await takt("path-guard", caller, { action: event.action, resources: event.resources }) }
       catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
         event.effect = "deny"
-        event.message = renderPrompt("refusal.vfs.edit_claimed_path", { reason: error instanceof Error ? error.message : String(error) })
-        refused("claimed_path", event.agent ?? "", event.sessionID,new Error(event.message))
+        event.message = event.action === "edit" ? renderPrompt("refusal.vfs.edit_claimed_path", { reason }) : reason
+        refused(event.action === "edit" ? "claimed_path" : "sensitive_path", event.agent ?? "", event.sessionID, new Error(event.message))
       }
     })
 
@@ -1618,18 +1624,22 @@ export default Plugin.define({
       editor.add({
         name: "dispatch_abandon",
         description: toolDesc("dispatch_abandon"),
-        input: obj({ dispatch: str(paramDesc("dispatch_abandon", "dispatch")) }, ["dispatch"]),
+        input: obj({ unit: str(paramDesc("dispatch_abandon", "unit")) }, ["unit"]),
         async execute(value: unknown, c) {
           const args = toolInput(value)
           orchestratorOnly(c, "dispatch_abandon")
-          if (c.sessionID !== await rootSession(c.sessionID)) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
-          const dispatchID = stringArg(args, "dispatch")
-          const d = await execution(dispatchID)
-          if (!d) throw new Error(renderPrompt("refusal.vfs.dispatch_abandon_unknown", { dispatch: dispatchID }))
-          if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
+          const session = await rootSession(c.sessionID)
+          if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
+          const unit = stringArg(args, "unit").trim()
+          const matching = (await allExecutions()).executions.filter(d => d.root === session && d.unit === unit)
+          const d = matching.find(item => !item.settled)
+          if (!d) {
+            const settled = matching.reduce<Delegation | undefined>((latest, item) => (!latest || item.admitted_at >= latest.admitted_at ? item : latest), undefined)
+            if (settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: settled.dispatch }) }
+            throw new Error(renderPrompt("refusal.vfs.dispatch_abandon_unknown", { unit }))
+          }
           const request = { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit }
-          await confirmWithUser("dispatch_abandon", d.dispatch, { unit: d.unit, agent: d.agent, root: d.root, session: d.child ?? d.caller }, c)
-          // The user's decision stands even when the host cannot confirm the stop.
+          // The orchestrator's decision stands even when the host cannot confirm the stop.
           const child = d.child
           const unstopped = child ? await stopChild(child).then(() => "", error => renderPrompt("directive.dispatch_abandon_unstopped", { session: child, error: error instanceof Error ? error.message : String(error) })) : ""
           await governed(c, request)
