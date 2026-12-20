@@ -132,7 +132,7 @@ entries:
       - skills/takt-failure-handling/SKILL.md
       - agents/takt/OPERATIONS.md
     vars: [named]
-    text: "; unsettled delegations: {{named}}. The next admission checks their termination again; one that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch, and its staged work is kept"
+    text: "; unsettled delegations: {{named}}. The next admission checks their termination again; one that no longer serves the objective or will never return is ended by dispatch_abandon on its unit, and its staged work is kept"
 
   - id: refusal.vfs.missing_unit
     surface: refusal_guidance
@@ -176,8 +176,8 @@ entries:
     audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
-    vars: [dispatch]
-    text: "dispatch {{dispatch}} names no ordinary delegation; use a dispatch exactly as a refusal reported it"
+    vars: [unit]
+    text: "unit {{unit}} names no ordinary delegation; use a work unit name as delegated or reported"
 
   - id: refusal.vfs.vfs_bind_verifier
     surface: refusal_guidance
@@ -438,7 +438,7 @@ entries:
       - skills/takt-vfs-coordination/SKILL.md
       - skills/takt-failure-handling/SKILL.md
     vars: [unit, agent, root, dispatch]
-    text: "its unit {{unit}} (agent {{agent}}, root {{root}}) is still running under dispatch {{dispatch}}; wait for its delivery or end it with dispatch_abandon dispatch {{dispatch}}, then claim_release again"
+    text: "its unit {{unit}} (agent {{agent}}, root {{root}}) is still running under dispatch {{dispatch}}; wait for its delivery or end it with dispatch_abandon unit {{unit}}, then claim_release again"
 
   - id: refusal.vfs.caller_delegation_mismatch
     surface: refusal_guidance

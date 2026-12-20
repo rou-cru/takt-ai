@@ -369,7 +369,7 @@ func scenarioVFSClaimControlCommands(t *testing.T, bin string) {
 	claims, err = fx.mutate("claims", orchReq(rootA, nil))
 	assertVFSActiveClaim(t, claims, err)
 	_, err = fx.mutate("release", orchReq(rootA, map[string]any{"key": assigned.Key}))
-	refusedWith(t, "release of a claim whose unit is running", err, "dispatch_abandon dispatch ", "claim_release")
+	refusedWith(t, "release of a claim whose unit is running", err, "dispatch_abandon unit ", "claim_release")
 	fx.dispatch("abandon", rootA, "u1", "dev")
 	fx.must("release", orchReq(rootB, map[string]any{"key": assigned.Key}))
 	if claims = fx.must("claims", orchReq(rootA, nil)); len(claims.Claims) != 0 {

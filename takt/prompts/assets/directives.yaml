@@ -1,13 +1,4 @@
 entries:
-  - id: directive.subagent_follow_up
-    surface: tool_output_directive
-    owner: plugin/takt-vfs
-    audience: [orchestrator]
-    correlates_with:
-      - agents/takt/OPERATIONS.md
-      - skills/takt-failure-handling/SKILL.md
-    text: "It takes no follow-up while it runs: wait for its return. A retry is a new delegation without sessionID; continue this session only after it delivers a blocker, to give it the datum that unblocks it."
-
   - id: directive.vfs_read_outdated
     surface: tool_output_directive
     owner: plugin/takt-vfs

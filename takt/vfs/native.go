@@ -302,7 +302,7 @@ func (f *FS) releaseExitLocked(session string, key AgentID, b Identity) string {
 	case f.stagedLocked(key):
 		return fmt.Sprintf("it holds staged work: vfs_consolidate or vfs_discard author_key %s once its unit returns", key)
 	default:
-		return fmt.Sprintf("it holds no staged work: claim_release claim_key %s once its unit has ended; a running unit ends first with dispatch_abandon", key)
+		return fmt.Sprintf("it holds no staged work: claim_release claim_key %s once its unit has ended; a running unit ends first with dispatch_abandon unit %s", key, b.WorkUnitID)
 	}
 }
 
