@@ -96,7 +96,8 @@ var safeEnvKeys = map[string]bool{
 	"USER": true, "LOGNAME": true, "SHELL": true,
 	"UV_TOOL_BIN_DIR": true, "UV_TOOL_DIR": true, "UV_PYTHON_INSTALL_DIR": true,
 	"GOPATH": true, "RUSTUP_HOME": true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
-	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
+	"PLAYWRIGHT_BROWSERS_PATH": true,
+	"HTTP_PROXY":               true, "HTTPS_PROXY": true, "NO_PROXY": true,
 	"http_proxy": true, "https_proxy": true, "no_proxy": true,
 }
 
@@ -168,6 +169,21 @@ func proxyHasCredentials(raw string) bool {
 	return u.User != nil
 }
 
+func invokedPath(specPath string) string {
+	if specPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(specPath), "invoked")
+}
+
+func recordInvoked(specPath string) error {
+	p := invokedPath(specPath)
+	if p == "" {
+		return fmt.Errorf("%w: missing sandbox spec path", ErrIdentity)
+	}
+	return os.WriteFile(p, nil, shellFileMode)
+}
+
 func setupFailPath(specPath string) string {
 	if specPath == "" {
 		return ""
@@ -202,8 +218,15 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 	if specPath == "" {
 		return ShellNotAdmitted, fmt.Errorf("%w: missing sandbox spec path", ErrIdentity)
 	}
+	// Mark supervisor invocation before reading the spec so settlement can
+	// distinguish a never-invoked tool call from an invoked call that exited
+	// without confirming descendant termination.
+	if err := recordInvoked(specPath); err != nil {
+		return ShellNotAdmitted, err
+	}
 	data, err := os.ReadFile(specPath)
 	if err != nil {
+		recordSetupFailure(specPath, err)
 		return ShellNotAdmitted, err
 	}
 	var policy SandboxPolicy
@@ -467,7 +490,7 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 	return paths, relExcludes
 }
 
-func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir string, sensitiveWS, readOnlyPaths []string, denyCodegraph bool) []string {
+func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, ownShellDirs, sensitiveWS, readOnlyPaths []string, denyCodegraph bool) []string {
 	seen := make(map[string]bool)
 	var out []string
 	add := func(raw string) {
@@ -517,19 +540,45 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir s
 	if denyCodegraph {
 		add(filepath.Join(rootDir, model.CodegraphDirName))
 	}
-	// Hide sibling agents' staged views and scratches from other specialists.
+	// Hide sibling agents' staged views, calls, and session scratches from
+	// other specialists. Strict ancestors of ownShellDirs are descended so
+	// sibling sessions or calls under unbound/ stay denied on Seatbelt as well
+	// as Landlock; owned directories themselves are never walked.
 	if shellBase != "" {
-		if entries, err := os.ReadDir(shellBase); err == nil {
-			ownCanon, _ := canonicalPathInRoot("", ownAuthorDir)
+		ownCanons := make([]string, 0, len(ownShellDirs))
+		for _, own := range ownShellDirs {
+			if own == "" {
+				continue
+			}
+			canon, err := canonicalPathInRoot("", own)
+			if err != nil {
+				canon = filepath.Clean(own)
+			}
+			ownCanons = append(ownCanons, canon)
+		}
+		var denySiblings func(dir string)
+		denySiblings = func(dir string) {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return
+			}
 			for _, e := range entries {
-				candidate := filepath.Join(shellBase, e.Name())
-				candCanon, _ := canonicalPathInRoot("", candidate)
-				if ownCanon != "" && pathUnder(ownCanon, candCanon) {
+				candidate := filepath.Join(dir, e.Name())
+				candCanon, err := canonicalPathInRoot("", candidate)
+				if err != nil {
+					candCanon = filepath.Clean(candidate)
+				}
+				if slices.ContainsFunc(ownCanons, func(own string) bool { return pathUnder(candCanon, own) }) {
 					continue
 				}
-				add(candidate)
+				if slices.ContainsFunc(ownCanons, func(own string) bool { return own != candCanon && pathUnder(own, candCanon) }) {
+					denySiblings(candidate)
+					continue
+				}
+				add(candCanon)
 			}
 		}
+		denySiblings(shellBase)
 	}
 	slices.Sort(out)
 	return out

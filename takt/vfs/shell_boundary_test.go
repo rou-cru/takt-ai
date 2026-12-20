@@ -69,6 +69,7 @@ func TestShellOutboxImportWaitsForConfirmedTermination(t *testing.T) {
 		if !plan.Outbox {
 			t.Fatalf("%s: plan %+v has no outbox", tc.callID, plan)
 		}
+		markShellInvoked(t, plan)
 		if tc.write {
 			writeProjected(t, model.OutboxDirName+"/art.bin", "survivor output")(plan.Cwd)
 		}
@@ -81,6 +82,22 @@ func TestShellOutboxImportWaitsForConfirmedTermination(t *testing.T) {
 		if _, err := os.Stat(published); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: unconfirmed outbox was published: %v", tc.callID, err)
 		}
+	}
+
+	// An outbox call that was never invoked by the supervisor retires cleanly
+	// without ErrShellDescendants or publishing anything.
+	neverInvoked, err := f.PrepareShell(c, "unlaunched-outbox", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CompleteShell(c, "unlaunched-outbox"); err != nil {
+		t.Fatalf("CompleteShell(unlaunched-outbox) = %v; want clean retirement", err)
+	}
+	if _, err := os.Stat(filepath.Dir(neverInvoked.SpecPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unlaunched outbox call dir still exists: %v", err)
+	}
+	if _, err := os.Stat(published); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unlaunched outbox was published: %v", err)
 	}
 
 	plan, err := f.PrepareShell(c, "confirmed", "true")
@@ -599,4 +616,46 @@ func TestShellStagedViewIsTheWorkspace(t *testing.T) {
 	if status, out, serr := runConfined(t, f, c, "relative", "cat data.txt && git status --short"); status != 0 || !strings.Contains(out, "base-data") {
 		t.Fatalf("relative read and git status = %d, %q, stderr %q", status, out, serr)
 	}
+}
+
+func TestShellSiblingSessionScratchIsolated(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sessA := vfs.Caller{SessionID: testSession, HostSession: "session-a", Agent: "analyst"}
+	sessB := vfs.Caller{SessionID: testSession, HostSession: "session-b", Agent: "analyst"}
+	author, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	planA, err := f.PrepareShell(sessA, "a-write", `printf session-a-secret > "$TMPDIR/note.txt"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _, serr, execErr := execPlan(t, planA); execErr != nil || status != 0 {
+		t.Fatalf("session A write = (%d, %v): %q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(sessA, "a-write"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Same session still sees its persisted scratch on a later command.
+	if status, out, serr := runConfined(t, f, sessA, "a-read", `cat "$TMPDIR/note.txt"`); status != 0 || out != "session-a-secret" {
+		t.Fatalf("session A second call lost scratch (%d): out=%q stderr=%q", status, out, serr)
+	}
+
+	secretPath := filepath.Join(planA.Scratch, "note.txt")
+	// Sibling unbound session cannot read session A's scratch.
+	if status, out, _ := runConfined(t, f, sessB, "b-snoop", "cat "+secretPath); status == 0 || strings.Contains(out, "session-a-secret") {
+		t.Fatalf("sibling session read session A scratch (%d): out=%q", status, out)
+	}
+	// Bound author cannot read session A's scratch either.
+	if status, out, _ := runConfined(t, f, author, "author-snoop", "cat "+secretPath); status == 0 || strings.Contains(out, "session-a-secret") {
+		t.Fatalf("bound author read unbound session A scratch (%d): out=%q", status, out)
+	}
+
+	f.DropSessionScratch(sessA.HostSession)
+	if _, err := os.Stat(planA.Scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session A scratch after DropSessionScratch: %v; want removed", err)
+	}
+	f.DropSessionScratch(sessB.HostSession)
 }

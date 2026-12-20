@@ -48,6 +48,15 @@ func shellRun(t *testing.T, plan vfs.ShellPlan, status string, mutate func(stage
 	}
 }
 
+// markShellInvoked stands in for ExecShell's pre-spec invocation marker when a
+// test simulates a launched command that exited without confirming descendants.
+func markShellInvoked(t *testing.T, plan vfs.ShellPlan) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(filepath.Dir(plan.SpecPath), "invoked"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func execPlan(t *testing.T, plan vfs.ShellPlan) (status int, stdout, stderr string, err error) {
 	t.Helper()
 	var outBuf, errBuf bytes.Buffer
@@ -199,12 +208,30 @@ func TestShellImportRefusesUnconfirmedDescendants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	markShellInvoked(t, plan)
 	writeProjected(t, "data.txt", "x")(plan.Cwd)
 	if _, err := f.CompleteShell(c, "shell-escape"); !errors.Is(err, vfs.ErrShellDescendants) {
 		t.Fatalf("CompleteShell = %v; want ErrShellDescendants", err)
 	}
 	if len(f.InspectDelta(key).Files) != 0 {
 		t.Fatal("imported while descendants were unconfirmed")
+	}
+
+	// A call whose supervisor was never invoked (neither invoked nor confirm
+	// exists) retires cleanly without ErrShellDescendants or delta import.
+	unlaunched, err := f.PrepareShell(c, "shell-never-invoked", "printf y > data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callDir := filepath.Dir(unlaunched.SpecPath)
+	if _, err := f.CompleteShell(c, "shell-never-invoked"); err != nil {
+		t.Fatalf("CompleteShell(never invoked) = %v; want clean retirement", err)
+	}
+	if _, statErr := os.Stat(callDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unlaunched call dir %s still exists: %v", callDir, statErr)
+	}
+	if len(f.InspectDelta(key).Files) != 0 {
+		t.Fatal("unlaunched call imported delta")
 	}
 }
 
@@ -304,17 +331,49 @@ func TestShellScratchAndViewLastUntilWorkEnds(t *testing.T) {
 		t.Fatalf("staged view after discard: %v; want removed", err)
 	}
 
-	unbound, err := f.PrepareShell(orchestrator(testSession), "unbound", "ls")
+	unbound1, err := f.PrepareShell(orchestrator(testSession), "unbound-1", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
-	shellRun(t, unbound, "0", nil)
-	if _, err := f.CompleteShell(orchestrator(testSession), "unbound"); err != nil {
+	sessionKept := filepath.Join(unbound1.Scratch, "session.tmp")
+	if err := os.WriteFile(sessionKept, []byte("persisted"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(unbound.Scratch); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unbound scratch after call: %v; want removed", err)
+	unboundCallDir := filepath.Dir(unbound1.SpecPath)
+	shellRun(t, unbound1, "0", nil)
+	if _, err := f.CompleteShell(orchestrator(testSession), "unbound-1"); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := os.Stat(unboundCallDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unbound call dir after CompleteShell: %v; want removed", err)
+	}
+	if _, err := os.Stat(sessionKept); err != nil {
+		t.Fatalf("unbound session scratch gone after CompleteShell: %v", err)
+	}
+	unbound2, err := f.PrepareShell(orchestrator(testSession), "unbound-2", "ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unbound2.Scratch != unbound1.Scratch {
+		t.Fatalf("same-session unbound scratch = %s -> %s; want shared session scratch", unbound1.Scratch, unbound2.Scratch)
+	}
+	otherSession := vfs.Caller{SessionID: "other-root", HostSession: "other-host", Agent: vfs.OrchestratorInstance}
+	otherUnbound, err := f.PrepareShell(otherSession, "unbound-other", "ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherUnbound.Scratch == unbound1.Scratch {
+		t.Fatalf("distinct host sessions shared unbound scratch %s", otherUnbound.Scratch)
+	}
+	f.DropSessionScratch("")
+	f.DropSessionScratch(testSession)
+	if _, err := os.Stat(unbound1.Scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unbound scratch after DropSessionScratch: %v; want removed", err)
+	}
+	if _, err := os.Stat(otherUnbound.Scratch); err != nil {
+		t.Fatalf("sibling session scratch removed by DropSessionScratch(%s): %v", testSession, err)
+	}
+	f.DropSessionScratch(otherSession.HostSession)
 }
 
 func TestShellStagedInputToOutboxPersistsAfterCompletion(t *testing.T) {
@@ -1547,6 +1606,7 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 		"https_proxy=://bad",
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
+		"PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
 		"MALFORMED",
 	}
 	env := vfs.BuildSafeEnv(baseEnv, "/tmp/home", "/tmp/scratch")
@@ -1559,6 +1619,7 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 		"GOMODCACHE=" + filepath.Join("/tmp/scratch", "go-mod-cache"),
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
+		"PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("BuildSafeEnv missing %q in:\n%s", want, joined)
@@ -1775,6 +1836,9 @@ func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
 	}
 	if st, eerr := vfs.ExecShell(context.Background(), pSetupFail.SpecPath, nil, nil, nil); st != vfs.ShellNotAdmitted || eerr == nil {
 		t.Fatalf("ExecShell(corrupt spec) = (%d, %v); want ShellNotAdmitted + error", st, eerr)
+	}
+	if _, statErr := os.Stat(filepath.Join(callDir, "invoked")); statErr != nil {
+		t.Fatalf("invoked marker missing after ExecShell ran: %v", statErr)
 	}
 	if _, err := f.CompleteShell(c, "setup-fail"); err != nil {
 		t.Fatalf("CompleteShell(setup-fail) = %v; want clean retirement without ErrShellDescendants", err)

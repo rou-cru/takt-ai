@@ -465,6 +465,7 @@ func TestDispatchCommand(t *testing.T) {
 		{"a returned session continues only after it delivered a blocker", continuationNeedsBlocker},
 		{"a switch that cannot bind its lent session records nothing", failedSwitchBind},
 		{"a maintenance cycle never touches an admission", admissionIgnoresCycle},
+		{"closing a session drops its unbound shell scratch", sessionCloseDropsScratch},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, bin) })
 	}
@@ -1500,6 +1501,64 @@ func staleDispatchIgnored(t *testing.T, bin string) {
 	s.must(live)
 	if u := s.unit("unit"); u.Flight != history.FlightUncertain {
 		t.Fatalf("the live delegation's uncertainty was not recorded: %+v", u)
+	}
+}
+
+func sessionCloseDropsScratch(t *testing.T, bin string) {
+	s := newSession(t, bin)
+	createScratch := func(session, hostSession, agent, callID string) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"ipc_version": vfsIPCVersion, "session_id": session, "caller_session": hostSession, "caller_agent": agent,
+			"call_id": callID, "command": "ls",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := s.runIn(string(body), "vfs", "shell-prepare", "--workspace", s.root, "--state", s.state)
+		if res.code != 0 {
+			t.Fatalf("vfs shell-prepare failed (%d): %s", res.code, res.stderr)
+		}
+		var reply struct {
+			Shell *vfs.ShellPlan `json:"shell"`
+		}
+		res.decode(t, &reply)
+		if reply.Shell == nil || reply.Shell.Scratch == "" {
+			t.Fatalf("vfs shell-prepare returned no scratch: %s", res.stdout)
+		}
+		rel := s.runIn(string(body), "vfs", "shell-release", "--workspace", s.root, "--state", s.state)
+		if rel.code != 0 {
+			t.Fatalf("vfs shell-release failed (%d): %s", rel.code, rel.stderr)
+		}
+		if _, err := os.Stat(reply.Shell.Scratch); err != nil {
+			t.Fatalf("expected session scratch %s to exist: %v", reply.Shell.Scratch, err)
+		}
+		return reply.Shell.Scratch
+	}
+
+	// 1. finish drops the execution child's session scratch.
+	s.must(request{Action: "inputs", Session: rootSession, Event: "unit-finish"})
+	s.must(request{Action: "prepare", Session: rootSession, Event: "unit-finish", Dispatch: "d-finish", Caller: rootSession, Agent: "pm", Child: "child-finish", Owner: "instance"})
+	finishScratch := createScratch(rootSession, "child-finish", "pm", "call-finish")
+	s.must(request{Action: "finish", Session: rootSession, Event: "unit-finish", Dispatch: "d-finish"})
+	if _, err := os.Stat(finishScratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("finish left child session scratch %s: %v", finishScratch, err)
+	}
+
+	// 2. abandon drops the execution child's session scratch.
+	s.must(request{Action: "inputs", Session: rootSession, Event: "unit-abandon"})
+	s.must(request{Action: "prepare", Session: rootSession, Event: "unit-abandon", Dispatch: "d-abandon", Caller: rootSession, Agent: "pm", Child: "child-abandon", Owner: "instance"})
+	abandonScratch := createScratch(rootSession, "child-abandon", "pm", "call-abandon")
+	s.must(request{Action: "abandon", Session: rootSession, Dispatch: "d-abandon"})
+	if _, err := os.Stat(abandonScratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandon left child session scratch %s: %v", abandonScratch, err)
+	}
+
+	// 3. session_deleted drops the deleted session's scratch.
+	deletedScratch := createScratch(rootSession, "child-deleted", "analyst", "call-deleted")
+	s.must(request{Action: "session_deleted", Child: "child-deleted"})
+	if _, err := os.Stat(deletedScratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session_deleted left session scratch %s: %v", deletedScratch, err)
 	}
 }
 

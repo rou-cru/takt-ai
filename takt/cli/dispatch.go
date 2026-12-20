@@ -199,7 +199,8 @@ var acknowledged = struct {
 
 // coordinateRoutine admits and finishes ordinary work.
 func coordinateRoutine(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
-	unit, _ := h.Project().Unit(r.Session, r.Event)
+	p := h.Project()
+	unit, _ := p.Unit(r.Session, r.Event)
 	switch r.Action {
 	case "admit":
 		// A repeated host call yields its recorded disposition; a new dispatch
@@ -224,20 +225,30 @@ func coordinateRoutine(fs *vfs.FS, h *history.History, entries []vfs.JournalEntr
 		if err := fs.CancelPreparedDelegation(r.Session, r.Event, unit.AttemptID); err != nil {
 			return nil, err
 		}
-		return acknowledged, protocol.Finish(h, journalRef(entries), r.Event, r.Session)
+		if err := protocol.Finish(h, journalRef(entries), r.Event, r.Session); err != nil {
+			return nil, err
+		}
+		if d, ok := p.Executions[unit.Dispatch]; ok {
+			fs.DropSessionScratch(d.Child)
+		}
+		return acknowledged, nil
 	}
 	return acknowledged, nil
 }
 
 // abandonExecution ends an ordinary delegation the host can no longer prove
-// terminated, on the user's decision or once its caller session is gone: its
+// terminated, on the orchestrator's decision or once its caller session is gone: its
 // unit's attempt ends interrupted and its slot is released; staged work stays.
 // A repeat is a no-op.
 func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
 	d, ok := h.Project().Executions[r.Dispatch]
 	if !ok || d.Cycle != "" {
+		name := r.Dispatch
+		if ok && d.Unit != "" {
+			name = d.Unit
+		}
 		return nil, errors.New(prompts.Default().MustRender("refusal.vfs.dispatch_abandon_unknown", map[string]string{
-			"dispatch": r.Dispatch,
+			"unit": name,
 		}))
 	}
 	if d.Settled {
@@ -245,7 +256,11 @@ func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry
 	}
 	u, _ := h.Project().Unit(d.Root, d.Unit)
 	if u.State != history.StateInFlight || u.Dispatch != d.Dispatch || u.AttemptID != d.Attempt {
-		return acknowledged, h.ExecutionFact(d, history.KindExecutionEnded, "", "", nil)
+		if err := h.ExecutionFact(d, history.KindExecutionEnded, "", "", nil); err != nil {
+			return nil, err
+		}
+		fs.DropSessionScratch(d.Child)
+		return acknowledged, nil
 	}
 	if e := protocol.Record(h, journalRef(entries), d.Unit, d.Root, history.KindCancelRequested); e != nil {
 		return nil, e
@@ -511,7 +526,13 @@ func coordinate(ctx context.Context, fs *vfs.FS, h *history.History, workspace s
 		"abort_switch":     func() (any, error) { return abortReturn(h, ref, r) },
 		// A deleted session that holds a root is aborted in this same locked
 		// unit; one that holds nothing writes nothing.
-		"session_deleted": func() (any, error) { return abortDeletedHolder(h, ref, r) },
+		"session_deleted": func() (any, error) {
+			out, err := abortDeletedHolder(h, ref, r)
+			if err == nil {
+				fs.DropSessionScratch(r.Child)
+			}
+			return out, err
+		},
 		"contest": func() (any, error) {
 			p, e := protocol.LoadAdmissionPolicy()
 			if e != nil {

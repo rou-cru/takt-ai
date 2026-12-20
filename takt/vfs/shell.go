@@ -98,6 +98,10 @@ func authorRoot(base string, key AgentID) string {
 	return filepath.Join(base, shortHash(string(key)))
 }
 
+func sessionRoot(base, hostSession string) string {
+	return filepath.Join(authorRoot(base, ""), "sessions", shortHash(hostSession))
+}
+
 // callRoot is the per-call directory for the session-qualified call index
 // (shellCallKey), so concurrent sessions that reuse a host call ID never share
 // or remove each other's call state.
@@ -124,6 +128,19 @@ func shortHash(s string) string { return hashOf([]byte(s), true)[:shellRootHashL
 func (f *FS) dropAuthorRootLocked(key AgentID) {
 	if base, err := f.shellBase(); err == nil {
 		_ = os.RemoveAll(authorRoot(base, key))
+	}
+}
+
+// DropSessionScratch deletes hostSession's unbound shell scratch root once the
+// host session ends.
+func (f *FS) DropSessionScratch(hostSession string) {
+	if hostSession == "" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if base, err := f.shellBase(); err == nil {
+		_ = os.RemoveAll(sessionRoot(base, hostSession))
 	}
 }
 
@@ -178,7 +195,7 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 	if _, exists := f.shellCalls[index]; exists {
 		return ShellPlan{}, fmt.Errorf("%w: shell call already prepared; issue a new tool call", ErrDuplicateCall)
 	}
-	plan, err = f.prepareShellLocked(c.Agent, key, index, command, codegraphErr != nil, codegraphQuery)
+	plan, err = f.prepareShellLocked(c.Agent, key, c.HostSession, index, command, codegraphErr != nil, codegraphQuery)
 	if err == nil && plan.Decision != ShellDeny {
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
 		if len(hostCallID) > 0 {
@@ -216,7 +233,7 @@ func linkInstalledSkills(home, skillsDir string) error {
 	return os.Symlink(skillsDir, dst)
 }
 
-func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
+func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
 	base, err := f.shellBase()
 	if err != nil {
 		return ShellPlan{}, err
@@ -227,15 +244,19 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 	}
 	call := callRoot(base, stageKey, index)
 	scratch := filepath.Join(call, "scratch")
-	ownAuthorDir := call
+	ownShellDirs := []string{call}
 	if stageKey != "" {
 		scratch = filepath.Join(authorRoot(base, stageKey), "scratch")
-		ownAuthorDir = authorRoot(base, stageKey)
+		ownShellDirs = []string{authorRoot(base, stageKey)}
+	} else if hostSession != "" {
+		sessRoot := sessionRoot(base, hostSession)
+		scratch = filepath.Join(sessRoot, "scratch")
+		ownShellDirs = []string{sessRoot, call}
 	}
 	// Every call starts from a directory the harness creates now, so host-side
 	// preparation never operates on entries an earlier shell could have
-	// written. The shared author scratch is outside call and is never removed
-	// here; the harness only names it, never walks or edits it.
+	// written. The shared author or session scratch is outside call and is
+	// never removed here; the harness only names it, never walks or edits it.
 	ok := false
 	defer func() {
 		if !ok {
@@ -270,7 +291,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 			readOnlyPaths = append(readOnlyPaths, skillsDir)
 		}
 	}
-	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownAuthorDir, sensitiveWS, readOnlyPaths, denyCodegraph)
+	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownShellDirs, sensitiveWS, readOnlyPaths, denyCodegraph)
 
 	mode := SandboxModeReadOnly
 	capture := false
@@ -395,15 +416,17 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 	}, nil
 }
 
-// errShellNotLaunched marks a call whose backend proved that setup failed
-// before the command launched: nothing ran, so nothing can be imported.
+// errShellNotLaunched marks a call that never reached launch — either the
+// supervisor was never invoked or setup failed before the command started:
+// nothing ran, so nothing can be imported.
 var errShellNotLaunched = errors.New("vfs: shell command was not launched")
 
 // shellSettlement is the single gate between a shell run and any import of
 // its effects. It returns the supervisor's recorded exit status once every
-// descendant was confirmed terminated, errShellNotLaunched when setup failed
-// before launch, and ErrShellDescendants otherwise: until then a survivor
-// could still be writing, so nothing shell-writable may be read.
+// descendant was confirmed terminated, errShellNotLaunched when the supervisor
+// was never invoked or setup failed before launch, and ErrShellDescendants
+// otherwise: until then a survivor could still be writing, so nothing
+// shell-writable may be read.
 func shellSettlement(plan ShellPlan) (string, error) {
 	status, err := os.ReadFile(plan.Confirm)
 	if err == nil {
@@ -411,6 +434,11 @@ func shellSettlement(plan ShellPlan) (string, error) {
 	}
 	if _, setupErr := os.Stat(setupFailPath(plan.SpecPath)); setupErr == nil {
 		return "", errShellNotLaunched
+	}
+	if inv := invokedPath(plan.SpecPath); inv != "" {
+		if _, invErr := os.Stat(inv); errors.Is(invErr, os.ErrNotExist) {
+			return "", errShellNotLaunched
+		}
 	}
 	return "", fmt.Errorf("%w: %v", ErrShellDescendants, err)
 }
