@@ -11,7 +11,7 @@ metadata:
 
 ## Records
 
-- `observation` (`workspace`): the mutation report — per must-not-fail matrix row, the mutants
+- `observation` (`workspace`): the mutation report — per row the test plan assigns to mutation, the mutants
   generated, killed and surviving; each survivor's file, line, change and the required
   behavior left unchecked; each equivalent mutant discarded and why; what could not be run.
 - A later report on the same suite is a complete new entry that `supersedes` your earlier one.
