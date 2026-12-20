@@ -276,7 +276,11 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 	if err != nil {
 		return ShellPlan{}, err
 	}
-	sensitiveWS, relExcludes := collectSensitiveWorkspacePaths(canonRoot)
+	classifier, err := f.sensitiveClassifier()
+	if err != nil {
+		return ShellPlan{}, err
+	}
+	sensitiveWS, relExcludes := collectSensitiveWorkspacePaths(canonRoot, classifier)
 	if denyCodegraph {
 		relExcludes[model.CodegraphDirName] = true
 	}
@@ -291,7 +295,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 			readOnlyPaths = append(readOnlyPaths, skillsDir)
 		}
 	}
-	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownShellDirs, sensitiveWS, readOnlyPaths, denyCodegraph)
+	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownShellDirs, sensitiveWS, denyCodegraph)
 
 	mode := SandboxModeReadOnly
 	capture := false
@@ -343,7 +347,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 				overlay[rel] = nil
 			}
 		}
-		baseline, syncErr := syncWorkspaceView(canonRoot, stageDir, baseDir, relExcludes, scope, overlay)
+		baseline, syncErr := syncWorkspaceView(canonRoot, stageDir, baseDir, relExcludes, scope, overlay, classifier)
 		if syncErr != nil {
 			return ShellPlan{}, syncErr
 		}
@@ -365,7 +369,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 		}
 	} else if !readOnly && eligibleOutboxAgent(agent) {
 		outboxView := callViewDir(base, "", index)
-		if err := prepareOutboxView(canonRoot, outboxView, relExcludes); err != nil {
+		if err := prepareOutboxView(canonRoot, outboxView, relExcludes, classifier); err != nil {
 			return ShellPlan{}, err
 		}
 		if err := isolateHome(); err != nil {
@@ -380,19 +384,18 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 	confirmPath := filepath.Join(call, "confirm")
 	specPath := filepath.Join(call, "spec.json")
 	policy := SandboxPolicy{
-		Mode:            mode,
-		WorkspaceRoot:   canonRoot,
-		StageDir:        stageDir,
-		ScratchDir:      scratch,
-		ConfirmPath:     confirmPath,
-		HomeDir:         homeDir,
-		Cwd:             cwd,
-		ReadOnlyPaths:   readOnlyPaths,
-		WritablePaths:   writablePaths,
-		DenyReadPaths:   denyReadPaths,
-		SecretGlobRoots: secretGlobRoots(realHome),
-		Env:             BuildSafeEnv(baseEnv, homeDir, scratch),
-		Command:         command,
+		Mode:          mode,
+		WorkspaceRoot: canonRoot,
+		StageDir:      stageDir,
+		ScratchDir:    scratch,
+		ConfirmPath:   confirmPath,
+		HomeDir:       homeDir,
+		Cwd:           cwd,
+		ReadOnlyPaths: readOnlyPaths,
+		WritablePaths: writablePaths,
+		DenyReadPaths: denyReadPaths,
+		Env:           BuildSafeEnv(baseEnv, homeDir, scratch),
+		Command:       command,
 	}
 	specBytes, err := json.Marshal(policy)
 	if err != nil {
@@ -512,8 +515,12 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		f.correlateShellLocked(start, key, c, callID)
 		f.finishLocked(&err)
 	}()
+	classifier, err := f.sensitiveClassifier()
+	if err != nil {
+		return result, err
+	}
 	if !plan.Capture {
-		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", index))
+		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", index), classifier)
 		if harvestErr != nil {
 			return result, harvestErr
 		}
@@ -543,7 +550,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		return result, err
 	}
 	before := f.deltaHashLocked(key)
-	if result.Reverted, err = f.captureLocked(key, callViewDir(base, key, index), callBaseDir(base, key, index), baseline); err != nil {
+	if result.Reverted, err = f.captureLocked(key, callViewDir(base, key, index), callBaseDir(base, key, index), baseline, classifier); err != nil {
 		return result, err
 	}
 	// One entry per command: input revision and delta hashes, caller identity,
@@ -575,9 +582,9 @@ func (f *FS) correlateShellLocked(start int, key AgentID, c Caller, callID strin
 
 // captureLocked stages the command's changes to claimed paths and publishes
 // its outbox, returning the out-of-scope changes the discarded view reverts.
-func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline) ([]string, error) {
+func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline, classifier sensitiveClassifier) ([]string, error) {
 	scope := f.scopeLocked(key)
-	delta, err := harvestDelta(stageDir, baseDir, scope, baseline)
+	delta, err := harvestDelta(stageDir, baseDir, scope, baseline, classifier)
 	if err != nil {
 		return nil, err
 	}
@@ -739,12 +746,4 @@ func (f *FS) ReleaseShell(c Caller, callID string) (err error) {
 		callKey = ""
 	}
 	return os.RemoveAll(callRoot(base, callKey, index))
-}
-
-// secretGlobRoots scopes home credential patterns to the real home directory.
-func secretGlobRoots(realHome string) []string {
-	if realHome == "" {
-		return nil
-	}
-	return []string{realHome}
 }

@@ -633,8 +633,8 @@ func hasDeniedDescendant(dir string, denySet map[string]bool) bool {
 	return false
 }
 
-func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
-	return syncWorkspaceViewWith(rootDir, stageDir, baseDir, excludes, scope, overlay, cloneFileFICLONE)
+func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte, classifier sensitiveClassifier) (viewBaseline, error) {
+	return syncWorkspaceViewWith(rootDir, stageDir, baseDir, excludes, scope, overlay, classifier, cloneFileFICLONE)
 }
 
 func syncWorkspaceViewWith(
@@ -642,10 +642,11 @@ func syncWorkspaceViewWith(
 	excludes map[string]bool,
 	scope []string,
 	overlay map[string][]byte,
+	classifier sensitiveClassifier,
 	cloneFn func(src, dst string, mode fs.FileMode, modTime time.Time) error,
 ) (viewBaseline, error) {
 	reflinkOK := true
-	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
+	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, classifier, func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
 		if reflinkOK {
 			err := cloneFn(src, dst, mode, modTime)
 			if err == nil {

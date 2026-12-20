@@ -136,8 +136,8 @@ func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 		{"shell", "git reset --hard *", "ask"},
 		{"shell", "git clean *", "ask"},
 		{"shell", "git restore *", "ask"},
-		{"read", "**/.env", "deny"},
-		{"read", "**/.ssh/**", "deny"},
+		{"read", "*", "allow"},
+		{"edit", "**/.ssh/**", "deny"},
 	} {
 		if got := effectOf(config.Permissions, tc.action, tc.resource); got != tc.want {
 			t.Errorf("%s %s = %q, want %q", tc.action, tc.resource, got, tc.want)

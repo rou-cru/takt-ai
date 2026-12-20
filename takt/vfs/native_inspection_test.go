@@ -114,23 +114,30 @@ func TestNativeInspectionScopesAndAliases(t *testing.T) {
 }
 
 func TestNativeInspectionRefusesSecretsAndNonCanonicalPaths(t *testing.T) {
-	f, root, state := newStore(t)
-	for _, dir := range []string{".ssh", "secrets"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.WriteFile(filepath.Join(root, ".ssh", "id_rsa"), []byte("key"), 0600); err != nil {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".ssh"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(fakeHome, ".ssh", "id_rsa"), []byte("key"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "secrets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secrets", "token"), []byte(syntheticGitHubToken()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scanWorkspaceSecrets(t, root, state)
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
 	for _, tt := range []struct {
 		tool, path string
 		want       error
 	}{
-		{"grep", ".ssh", vfs.ErrScopeDenied},
-		{"read", ".ssh/id_rsa", vfs.ErrScopeDenied},
-		{"read", "secrets/missing.txt", vfs.ErrScopeDenied},
+		{"grep", "~/.ssh", vfs.ErrScopeDenied},
+		{"read", "~/.ssh/id_rsa", vfs.ErrScopeDenied},
+		{"read", "secrets/token", vfs.ErrScopeDenied},
 		{"read", ".takt-ai/shell-0123456789abcdef/projection/tests.go", vfs.ErrScopeDenied},
 		{"grep", ".takt-ai", vfs.ErrScopeDenied},
 		{"read", "cafe\u0301.go", vfs.ErrInvalidPath},
@@ -253,14 +260,37 @@ func TestCodeGraphShellQueryDefersWhileForeignAuthorsHoldFiles(t *testing.T) {
 	}
 }
 
-// TestVFSPathsRefuseSecrets checks that the secrets native tools deny cannot be
-// claimed, so no specialist reads or stages them through the VFS either.
+// TestVFSPathsRefuseSecrets checks that startup-scanned preexisting secrets
+// cannot be claimed, while non-secret files (even with .env/.pem names) stay claimable.
 func TestVFSPathsRefuseSecrets(t *testing.T) {
-	f, _, _ := newStore(t)
-	for _, rel := range []string{".env", "cmd/.env.local", "deploy/tls.key", "secrets/token", ".ssh/id_rsa"} {
+	f, root, state := newStore(t)
+	preexisting := map[string]string{
+		".env":           syntheticGitHubToken(),
+		"cmd/.env.local": syntheticGitHubToken(),
+		"deploy/tls.key": syntheticPrivateKey(),
+		"secrets/token":  syntheticGitHubToken(),
+	}
+	for rel, content := range preexisting {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scanWorkspaceSecrets(t, root, state)
+	for rel := range preexisting {
 		_, err := f.AssignScope(vfs.Identity{SessionID: testSession, WorkUnitID: "u", AgentID: "dev", Specialist: "dev"}, []string{rel})
 		if !errors.Is(err, vfs.ErrScopeDenied) {
 			t.Errorf("AssignScope(%q) = %v, want %v", rel, err, vfs.ErrScopeDenied)
+		}
+	}
+	// Non-secret files and paths created after startup scan stay claimable.
+	for i, rel := range []string{".env.example", "certifi/cacert.pem", "credentials.json"} {
+		unit := "allowed-" + string(rune('a'+i))
+		if _, err := f.AssignScope(vfs.Identity{SessionID: testSession, WorkUnitID: unit, AgentID: "dev", Specialist: "dev"}, []string{rel}); err != nil {
+			t.Errorf("AssignScope(%q) = %v, want nil", rel, err)
 		}
 	}
 }

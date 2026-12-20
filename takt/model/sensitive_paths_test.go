@@ -75,23 +75,25 @@ func TestHomeSecretPaths(t *testing.T) {
 		t.Fatal("HomeSecretPaths() returned shared backing slice")
 	}
 
-	globs := model.HomeSecretGlobs()
-	for _, want := range []string{"*.key", "*.pem", ".env.*"} {
-		if !slices.Contains(globs, want) {
-			t.Errorf("HomeSecretGlobs() missing %q: %v", want, globs)
-		}
+	globs := model.HomeSecretResourceGlobs()
+	if len(globs) != len(paths) {
+		t.Fatalf("len(HomeSecretResourceGlobs()) = %d, want %d", len(globs), len(paths))
 	}
 	if !slices.IsSorted(globs) {
-		t.Errorf("HomeSecretGlobs() is not sorted: %v", globs)
+		t.Errorf("HomeSecretResourceGlobs() is not sorted: %v", globs)
 	}
-	for _, match := range []string{"release.pem", "signing.key", ".env.production"} {
-		if !model.MatchesHomeSecretGlob(match) {
-			t.Errorf("MatchesHomeSecretGlob(%q) = false; want true", match)
+	for _, want := range []string{".ssh/**", ".aws/**", ".docker/config.json", ".gitconfig", "Library/Keychains/**"} {
+		if !slices.Contains(globs, want) {
+			t.Errorf("HomeSecretResourceGlobs() missing %q: %v", want, globs)
 		}
 	}
-	for _, nonMatch := range []string{"", "a/release.pem", "README.md", ".env", "credentials.json"} {
-		if model.MatchesHomeSecretGlob(nonMatch) {
-			t.Errorf("MatchesHomeSecretGlob(%q) = true; want false", nonMatch)
+	for _, absent := range []string{".env", ".env.*", "*.pem", "*.key", "secrets/**", "credentials.json"} {
+		if slices.Contains(globs, absent) {
+			t.Errorf("HomeSecretResourceGlobs() should not include workspace glob %q", absent)
 		}
+	}
+	globs[0] = "mutated"
+	if model.HomeSecretResourceGlobs()[0] == "mutated" {
+		t.Fatal("HomeSecretResourceGlobs() returned shared backing slice")
 	}
 }

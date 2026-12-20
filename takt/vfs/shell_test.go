@@ -612,8 +612,8 @@ func initGitWorkspace(t *testing.T, root string) {
 		"data.txt":      "base-data\n",
 		"other.go":      "package main\n",
 		".gitignore":    "dist/\n*.pyc\n",
-		".env":          "SECRET_TOKEN=topsecret\n",
-		"secrets/token": "api-secret-xyz\n",
+		".env":          syntheticGitHubToken(),
+		"secrets/token": syntheticPrivateKey(),
 	}
 	for rel, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -645,6 +645,7 @@ func initGitWorkspace(t *testing.T, root string) {
 func TestShellKernelConfinementStagedView(t *testing.T) {
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
+	scanWorkspaceSecrets(t, root, state)
 	canonRoot := canonical(t, root)
 	scoped, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 
@@ -739,7 +740,7 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		if execErr != nil || status == 0 {
 			t.Fatalf("sensitive read %q succeeded (%d, %v): out=%q", cmd, status, execErr, out)
 		}
-		if strings.Contains(out, "topsecret") || strings.Contains(out, "api-secret-xyz") {
+		if strings.Contains(out, "ghp_") || strings.Contains(out, "PRIVATE KEY") {
 			t.Fatalf("sensitive bytes leaked in stdout for %q: %q", cmd, out)
 		}
 		if _, err := f.CompleteShell(scoped, callID); err != nil {
@@ -812,6 +813,7 @@ func TestShellKernelConfinementReadOnlyRole(t *testing.T) {
 
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
+	scanWorkspaceSecrets(t, root, state)
 	_, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
@@ -855,7 +857,7 @@ func TestShellKernelConfinementReadOnlyRole(t *testing.T) {
 		if execErr != nil || status == 0 {
 			t.Fatalf("readonly blocked command %q succeeded (%d, %v): out=%q", cmd, status, execErr, out)
 		}
-		if strings.Contains(out, "topsecret") {
+		if strings.Contains(out, "ghp_") {
 			t.Fatalf("secret leaked on readonly read: %q", out)
 		}
 		if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "$TMPDIR") {
@@ -1107,7 +1109,14 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 		t.Fatal("CompleteShell(fifo) blocked opening named pipe")
 	}
 
-	// 4. Outbox secret file is rejected with ErrScopeDenied; outbox/scope FIFOs and scope symlinks with ErrInvalidPath.
+	// 4. Preexisting secret in outbox is rejected with ErrScopeDenied; outbox/scope FIFOs and scope symlinks with ErrInvalidPath.
+	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".takt-outbox", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scanWorkspaceSecrets(t, root, state)
 	p4, err := f.PrepareShell(c, "outbox-env", "touch .takt-outbox/.env")
 	if err != nil {
 		t.Fatal(err)
@@ -1163,6 +1172,7 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 func TestShellHarvestGitIgnoredNewDir(t *testing.T) {
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
+	scanWorkspaceSecrets(t, root, state)
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("dist/\nnode_modules/\n.env\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1419,8 +1429,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.WriteFile(skillGuide, []byte("guide-ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	nestedSecrets := []string{"private/release.pem", "work/deploy/tls.key", "projects/app/.env.staging"}
-	for _, secretRel := range append([]string{".azure/accessTokens.json", ".git-credentials", ".gitconfig", ".ssh/id_rsa", "release.pem", "signing.key", ".env.production"}, nestedSecrets...) {
+	for _, secretRel := range []string{".azure/accessTokens.json", ".aws/credentials", ".kube/config", ".git-credentials", ".gitconfig", ".ssh/id_rsa", ".netrc"} {
 		sp := filepath.Join(fakeHome, filepath.FromSlash(secretRel))
 		if err := os.MkdirAll(filepath.Dir(sp), 0o700); err != nil {
 			t.Fatal(err)
@@ -1452,11 +1461,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
-	vendorEnv := filepath.Join(root, "vendor", ".env")
-	if err := os.MkdirAll(filepath.Dir(vendorEnv), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(vendorEnv, []byte("VENDOR_SECRET=1\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "vendor"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "vendor", "lib.go"), []byte("package lib\n"), 0o600); err != nil {
@@ -1466,14 +1471,15 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(outboxSecret), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(outboxSecret, []byte("OUTBOX_SECRET=1\n"), 0o600); err != nil {
+	if err := os.WriteFile(outboxSecret, []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	scanWorkspaceSecrets(t, root, state)
 
 	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
-	// Read-only role: ~/.opencode/skills/... is readable; truncate, home secrets (literal & glob), .takt-outbox/.env, vendor/.env, and host caches are blocked.
+	// Read-only role: ~/.opencode/skills/... is readable; truncate, home credential stores, scanned workspace secrets, and host caches are blocked.
 	roPlan, err := f.PrepareShell(verifier, "ro-skill", "cat ~/.opencode/skills/takt-archify/scripts/archify.mjs")
 	if err != nil {
 		t.Fatal(err)
@@ -1491,18 +1497,14 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 
 	blockedRO := []string{
 		"truncate -s 0 data.txt",
-		"cat " + vendorEnv,
 		"cat " + outboxSecret,
 		"cat " + filepath.Join(fakeHome, ".azure", "accessTokens.json"),
+		"cat " + filepath.Join(fakeHome, ".aws", "credentials"),
+		"cat " + filepath.Join(fakeHome, ".kube", "config"),
 		"cat " + filepath.Join(fakeHome, ".git-credentials"),
 		"cat " + filepath.Join(fakeHome, ".gitconfig"),
-		"cat " + filepath.Join(fakeHome, "release.pem"),
-		"cat " + filepath.Join(fakeHome, "signing.key"),
-		"cat " + filepath.Join(fakeHome, ".env.production"),
+		"cat " + filepath.Join(fakeHome, ".netrc"),
 		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
-		"cat " + filepath.Join(fakeHome, "private", "release.pem"),
-		"cat " + filepath.Join(fakeHome, "work", "deploy", "tls.key"),
-		"cat " + filepath.Join(fakeHome, "projects", "app", ".env.staging"),
 		"printf evil > " + filepath.Join(skillsScript),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 	}
@@ -1516,7 +1518,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		if execErr != nil || status == 0 {
 			t.Fatalf("readonly %q succeeded unexpectedly (%d, %v): out=%q", cmd, status, execErr, out)
 		}
-		if strings.Contains(out, "home-secret") || strings.Contains(out, "VENDOR_SECRET") || strings.Contains(out, "OUTBOX_SECRET") {
+		if strings.Contains(out, "home-secret") || strings.Contains(out, "ghp_") {
 			t.Fatalf("secret leaked on %q: %q", cmd, out)
 		}
 		if _, err := f.CompleteShell(verifier, callID); err != nil {
@@ -1565,16 +1567,16 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	for i, cmd := range []string{
 		"printf evil > ~/.opencode/skills/takt-archify/scripts/archify.mjs",
 		"printf evil > ~/.opencode/skills/takt-archify/references/guide.md",
-		"cat " + filepath.Join(fakeHome, "private", "release.pem"),
-		"cat " + filepath.Join(fakeHome, "projects", "app", ".env.staging"),
+		"cat " + filepath.Join(fakeHome, ".aws", "credentials"),
+		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
 		"printf evil > " + filepath.Join(cargoHome, "registry", "poison"),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 		"printf evil > " + filepath.Join(rustupHome, "evil"),
 		"printf evil > " + filepath.Join(uvToolBin, "evil"),
 		"printf evil > " + filepath.Join(goCache, "poison"),
-		"cat " + filepath.Join(fakeHome, "release.pem"),
+		"cat " + filepath.Join(fakeHome, ".gitconfig"),
 		"cat " + outboxSecret,
-		"cat vendor/.env",
+		"cat .env",
 	} {
 		callID := fmt.Sprintf("st-blk-%d", i)
 		plan, err := f.PrepareShell(c, callID, cmd)
@@ -1582,7 +1584,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 			t.Fatal(err)
 		}
 		status, out, _, execErr := execPlan(t, plan)
-		if execErr != nil || status == 0 || strings.Contains(out, "VENDOR_SECRET") || strings.Contains(out, "OUTBOX_SECRET") || strings.Contains(out, "home-secret") {
+		if execErr != nil || status == 0 || strings.Contains(out, "ghp_") || strings.Contains(out, "home-secret") {
 			t.Fatalf("staged %q unexpectedly succeeded/leaked (%d, %v): out=%q", cmd, status, execErr, out)
 		}
 		if _, err := f.CompleteShell(c, callID); err != nil {
@@ -1734,12 +1736,13 @@ func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "cfg"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "cfg", ".env"), []byte("CFG_SECRET=1"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "cfg", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "cfg", "app.yaml"), []byte("port: 8080\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	scanWorkspaceSecrets(t, root, state)
 
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "sub/claimed.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", key)

@@ -469,8 +469,8 @@ func TestLinuxReflinkBaselineAndOutboxEdgeCases(t *testing.T) {
 		t.Fatalf("SyncAndHarvestReflinkForTest(non-dir stage) = %v; want ErrInvalidPath", err)
 	}
 
-	// 4. Unbound outbox view projects directory symlinks and partial excluded subtrees, while rejecting symlinks or secrets in .takt-outbox.
-	store, outboxWS, _ := newStore(t)
+	// 4. Unbound outbox view projects directory symlinks and partial excluded subtrees, while rejecting symlinks or preexisting secrets in .takt-outbox.
+	store, outboxWS, outboxState := newStore(t)
 	if err := os.MkdirAll(filepath.Join(outboxWS, "real-dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -486,9 +486,16 @@ func TestLinuxReflinkBaselineAndOutboxEdgeCases(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outboxWS, "mixed", "public.txt"), []byte("pub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(outboxWS, "mixed", ".env"), []byte("SECRET=1"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(outboxWS, "mixed", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(outboxWS, ".takt-outbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outboxWS, ".takt-outbox", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scanWorkspaceSecrets(t, outboxWS, outboxState)
 
 	caller := vfs.Caller{
 		SessionID:   testSession,

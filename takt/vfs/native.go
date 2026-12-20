@@ -20,10 +20,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // nativeInspection is the reservation a native call holds over a file or
@@ -126,20 +128,27 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 	default:
 		return n, fmt.Errorf("%w: unsupported native inspection tool", ErrIdentity)
 	}
-	resolved, err := f.canonicalPath(resource)
+	classifier, err := f.sensitiveClassifier()
 	if err != nil {
 		return n, err
 	}
+	resolved, err := classifier.resolveResource(resource)
+	if err != nil {
+		return n, err
+	}
+	info, e := os.Stat(resolved)
+	isDir := e == nil && info.IsDir()
 	rel, err := filepath.Rel(f.rootDir, resolved)
 	if err != nil {
 		return n, err
 	}
 	if rel != "." && !filepath.IsLocal(rel) {
+		if classifier.sensitiveAbsolute(resolved, isDir) {
+			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
+		}
 		n.External = true
 		return n, nil
 	}
-	info, e := os.Stat(resolved)
-	isDir := e == nil && info.IsDir()
 	if isDir {
 		n.Tree = true
 	}
@@ -148,7 +157,7 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 		if err := f.validateInspectionPath(n.Path); err != nil {
 			return n, err
 		}
-		if sensitiveInspection(n.Path, isDir) {
+		if classifier.sensitiveInspection(n.Path, isDir) {
 			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
 		}
 	}
@@ -246,20 +255,57 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error {
 	return f.guardNativeEditLocked(session, resources)
 }
 
-// GuardNativeEditFor decides whether caller may edit resources natively:
-// VFS authors cannot use native edit anywhere (including OutboxDirName) because
-// host native opens happen outside VFS's anchored writers; all other allowed
-// roles follow the claim-ownership guard.
-func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
+// GuardPath decides whether caller may perform a native "read" or "edit" on
+// resources. Both actions consult the single sensitive-path classifier
+// (persisted startup scan + home credential stores); "edit" additionally
+// enforces VFS author boundaries and active ownership claims.
+func (f *FS) GuardPath(caller Caller, action string, resources []string) error {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	if err := f.readyLocked(); err != nil {
 		return err
 	}
-	if isVFSAuthor(caller.Agent) {
-		return fmt.Errorf("edit refused: VFS authors cannot use native edit; use vfs_write/vfs_delete in scope, or shell under %s/ for non-VFS assets", model.OutboxDirName)
+	switch action {
+	case "read":
+		return f.guardSensitiveResourcesLocked("read", resources)
+	case "edit":
+		if isVFSAuthor(caller.Agent) {
+			return fmt.Errorf("edit refused: VFS authors cannot use native edit; use vfs_write/vfs_delete in scope, or shell under %s/ for non-VFS assets", model.OutboxDirName)
+		}
+		if err := f.guardSensitiveResourcesLocked("edit", resources); err != nil {
+			return err
+		}
+		return f.guardNativeEditLocked(caller.SessionID, resources)
+	default:
+		return fmt.Errorf("%w: unsupported path-guard action %q (want \"read\" or \"edit\")", ErrIdentity, action)
 	}
-	return f.guardNativeEditLocked(caller.SessionID, resources)
+}
+
+// GuardNativeEditFor decides whether caller may edit resources natively.
+func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
+	return f.GuardPath(caller, "edit", resources)
+}
+
+func (f *FS) guardSensitiveResourcesLocked(action string, resources []string) error {
+	classifier, err := f.sensitiveClassifier()
+	if err != nil {
+		return err
+	}
+	for _, resource := range resources {
+		if strings.TrimSpace(resource) == "" {
+			continue
+		}
+		sensitive, err := classifier.sensitiveResource(resource)
+		if err != nil {
+			return fmt.Errorf("%s refused: cannot resolve %s to check sensitivity: %w; fix the path or its permissions, then retry", action, resource, err)
+		}
+		if sensitive {
+			return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_sensitive", map[string]string{
+				"path": strconv.Quote(resource),
+			}))
+		}
+	}
+	return nil
 }
 
 func (f *FS) guardNativeEditLocked(session string, resources []string) error {

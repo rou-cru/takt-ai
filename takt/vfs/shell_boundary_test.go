@@ -235,6 +235,16 @@ func TestShellRepositoryCredentialsStayOutOfConfinedGit(t *testing.T) {
 }
 
 func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	homeSecret := filepath.Join(fakeHome, ".ssh", "id_rsa")
+	if err := os.MkdirAll(filepath.Dir(homeSecret), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(homeSecret, []byte("home-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	toolDir := t.TempDir()
 	interpreter := filepath.Join(toolDir, "cpython", "bin", "python3")
 	if err := os.MkdirAll(filepath.Dir(interpreter), 0o700); err != nil {
@@ -243,8 +253,11 @@ func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
 	if err := os.WriteFile(interpreter, []byte("interpreter-ok\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	protected := filepath.Join(toolDir, "cpython", "release.key")
-	if err := os.WriteFile(protected, []byte("tool-secret\n"), 0o600); err != nil {
+	caBundle := filepath.Join(toolDir, "cpython", "lib", "certifi", "cacert.pem")
+	if err := os.MkdirAll(filepath.Dir(caBundle), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(caBundle, []byte("ca-bundle-ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("UV_PYTHON_INSTALL_DIR", toolDir)
@@ -257,10 +270,13 @@ func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
 	if status, out, serr := runConfined(t, f, verifier, "interp", "cat "+interpreter); status != 0 || !strings.Contains(out, "interpreter-ok") {
-		t.Fatalf("toolchain sibling of a denied file is unreadable (%d): out=%q stderr=%q", status, out, serr)
+		t.Fatalf("toolchain interpreter is unreadable (%d): out=%q stderr=%q", status, out, serr)
 	}
-	if status, out, _ := runConfined(t, f, verifier, "key", "cat "+protected); status == 0 || strings.Contains(out, "tool-secret") {
-		t.Fatalf("denied toolchain file was readable (%d): %q", status, out)
+	if status, out, serr := runConfined(t, f, verifier, "ca", "cat "+caBundle); status != 0 || !strings.Contains(out, "ca-bundle-ok") {
+		t.Fatalf("toolchain CA bundle was unexpectedly denied (%d): out=%q stderr=%q", status, out, serr)
+	}
+	if status, out, _ := runConfined(t, f, verifier, "home-key", "cat "+homeSecret); status == 0 || strings.Contains(out, "home-secret") {
+		t.Fatalf("home credential store was readable (%d): %q", status, out)
 	}
 }
 
@@ -268,7 +284,7 @@ func TestShellCommandOwnsCredentialNamedScratchFiles(t *testing.T) {
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("XDG_CACHE_HOME", "")
-	userKey := filepath.Join(fakeHome, "work", "server.key")
+	userKey := filepath.Join(fakeHome, ".ssh", "id_rsa")
 	if err := os.MkdirAll(filepath.Dir(userKey), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -408,12 +424,15 @@ func TestShellHardlinkAliasOfProtectedFileStaysOutOfViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitIn(t, root, "config", "include.path", "../ci/git-creds.inc")
-	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=c2VjcmV0\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "shared.txt"), []byte("ordinary\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Scan before creating the hardlink so we verify both startup detection on
+	// .env and runtime hardlink-alias protection on settings.txt.
+	scanWorkspaceSecrets(t, root, state)
 	for src, alias := range map[string]string{
 		"ci/git-creds.inc": "ci/template.inc",
 		".env":             "settings.txt",
@@ -432,7 +451,7 @@ func TestShellHardlinkAliasOfProtectedFileStaysOutOfViews(t *testing.T) {
 		c    vfs.Caller
 	}{{"staged", c}, {"readonly", verifier}, {"outbox", analyst}} {
 		for _, alias := range []string{"ci/template.inc", "settings.txt"} {
-			if status, out, _ := runConfined(t, f, who.c, who.name+"-"+alias, "cat "+alias); status == 0 || strings.Contains(out, "c2VjcmV0") {
+			if status, out, _ := runConfined(t, f, who.c, who.name+"-"+alias, "cat "+alias); status == 0 || strings.Contains(out, "c2VjcmV0") || strings.Contains(out, "ghp_") {
 				t.Fatalf("%s view exposed %s, an alias of a protected file (%d): %q", who.name, alias, status, out)
 			}
 		}

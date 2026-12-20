@@ -16,105 +16,59 @@
 package model
 
 import (
-	"path"
 	"slices"
 	"strings"
 )
 
-// SensitivePathGlobs lists secret-bearing paths every target must block from agent reads and writes.
-var SensitivePathGlobs = []string{
-	".env",
-	".env.*",
-	".ssh/**",
-	".credentials/**",
-	"Library/Keychains/**",
+// homeSecretPatterns lists the home-relative credential stores every target
+// must block from agent reads and writes. Directory stores carry a trailing
+// "/**" so both path-prefix checks and host permission globs derive from one
+// canonical source.
+var homeSecretPatterns = []string{
 	".aws/**",
-	".kube/**",
-	".config/gcloud/**",
 	".azure/**",
-	".pulumi/**",
-	".docker/config.json",
+	".config/gcloud/**",
+	".config/gh/hosts.yml",
+	".config/git/config",
+	".config/git/credentials",
 	".config/helm/registry/**",
 	".config/helm/repositories.yaml",
-	"Library/Preferences/helm/registry/**",
-	"Library/Preferences/helm/repositories.yaml",
-	".config/gh/hosts.yml",
+	".credentials/**",
+	".docker/config.json",
 	".git-credentials",
-	".config/git/credentials",
-	"*.pem",
-	"*.key",
-	"secrets/**",
-	"credentials.json",
-}
-
-var workspaceOnlySensitiveNames = map[string]bool{
-	".env":             true,
-	"secrets":          true,
-	"credentials.json": true,
-}
-
-var homeOnlySecretPaths = []string{
-	".config/git/config",
 	".gitconfig",
+	".kube/**",
 	".netrc",
 	".npmrc",
+	".pulumi/**",
 	".pypirc",
+	".ssh/**",
+	"Library/Keychains/**",
+	"Library/Preferences/helm/registry/**",
+	"Library/Preferences/helm/repositories.yaml",
 }
 
 // HomeSecretPaths returns sorted, deduplicated literal home-relative credential
-// paths derived from SensitivePathGlobs plus home-only secret files.
+// paths derived from homeSecretPatterns.
 func HomeSecretPaths() []string {
-	seen := make(map[string]bool, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
-	out := make([]string, 0, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
-	add := func(rel string) {
+	seen := make(map[string]bool, len(homeSecretPatterns))
+	out := make([]string, 0, len(homeSecretPatterns))
+	for _, pattern := range homeSecretPatterns {
+		rel := strings.TrimSuffix(pattern, "/**")
 		if rel == "" || seen[rel] {
-			return
+			continue
 		}
 		seen[rel] = true
 		out = append(out, rel)
 	}
-	for _, glob := range SensitivePathGlobs {
-		candidate := strings.TrimSuffix(glob, "/**")
-		if strings.ContainsAny(candidate, "*?[") || workspaceOnlySensitiveNames[candidate] {
-			continue
-		}
-		add(candidate)
-	}
-	for _, rel := range homeOnlySecretPaths {
-		add(rel)
-	}
 	slices.Sort(out)
 	return out
 }
 
-// HomeSecretGlobs returns sorted, deduplicated wildcard patterns from
-// SensitivePathGlobs that protect credential files under a user's home directory.
-func HomeSecretGlobs() []string {
-	seen := make(map[string]bool, len(SensitivePathGlobs))
-	var out []string
-	for _, glob := range SensitivePathGlobs {
-		candidate := strings.TrimSuffix(glob, "/**")
-		if !strings.ContainsAny(candidate, "*?[") || workspaceOnlySensitiveNames[candidate] {
-			continue
-		}
-		if !seen[candidate] {
-			seen[candidate] = true
-			out = append(out, candidate)
-		}
-	}
+// HomeSecretResourceGlobs returns sorted, deduplicated home-relative permission
+// patterns (retaining "/**" on directory stores) for host edit-deny rules.
+func HomeSecretResourceGlobs() []string {
+	out := slices.Clone(homeSecretPatterns)
 	slices.Sort(out)
-	return out
-}
-
-// MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
-func MatchesHomeSecretGlob(basename string) bool {
-	if basename == "" || strings.ContainsRune(basename, '/') {
-		return false
-	}
-	for _, glob := range HomeSecretGlobs() {
-		if ok, _ := path.Match(glob, basename); ok {
-			return true
-		}
-	}
-	return false
+	return slices.Compact(out)
 }

@@ -107,7 +107,7 @@ func TestNoEditAllowReopensASecret(t *testing.T) {
 		if effectOf(rules, "edit", "*") != "allow" {
 			continue
 		}
-		for _, glob := range model.SensitivePathGlobs {
+		for _, glob := range model.HomeSecretResourceGlobs() {
 			if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
 				t.Errorf("%s may edit %s: effect %q", spec.ID, glob, got)
 			}

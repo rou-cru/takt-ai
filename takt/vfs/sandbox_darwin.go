@@ -29,7 +29,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,7 +39,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
@@ -418,57 +416,7 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 		}
 		b.WriteString(")\n")
 	}
-	writable := append([]string{canonScratch}, allowedWrite...)
-	if canonStage != "" {
-		writable = append(writable, canonStage)
-	}
-	secretRules, err := seatbeltSecretGlobRules(p.SecretGlobRoots, writable)
-	if err != nil {
-		return "", err
-	}
-	b.WriteString(secretRules)
 	return b.String(), nil
-}
-
-// seatbeltSecretGlobRules denies reads and writes of credential-named files at
-// any depth under each root. Seatbelt allows reads by default, so enumerating
-// literal paths cannot cover keys stored in arbitrary home subdirectories.
-// The rule protects existing user files, so it excludes the writable roots:
-// what the command creates there is its own, as under Landlock, whose
-// read-write grants carry no name patterns.
-func seatbeltSecretGlobRules(roots, writable []string) (string, error) {
-	globs := model.HomeSecretGlobs()
-	if len(roots) == 0 || len(globs) == 0 {
-		return "", nil
-	}
-	var names []string
-	for _, g := range globs {
-		if strings.ContainsAny(g, "[]") {
-			return "", fmt.Errorf("vfs: unsupported secret glob %q", g)
-		}
-		re := regexp.QuoteMeta(g)
-		re = strings.ReplaceAll(re, `\*`, `[^/]*`)
-		re = strings.ReplaceAll(re, `\?`, `[^/]`)
-		names = append(names, re)
-	}
-	var exempt []string
-	for _, w := range writable {
-		exempt = append(exempt, fmt.Sprintf("(require-not (subpath %s))", sbplQuote(w)))
-	}
-	var rules []string
-	for _, root := range roots {
-		canon, err := canonicalPathInRoot("", root)
-		if err != nil || canon == "" {
-			canon = filepath.Clean(root)
-		}
-		if strings.ContainsAny(canon, `"`) {
-			return "", fmt.Errorf("vfs: secret glob root %q cannot be expressed in a Seatbelt profile", canon)
-		}
-		match := fmt.Sprintf(`(regex #"^%s/(.*/)?(%s)$")`, regexp.QuoteMeta(canon), strings.Join(names, "|"))
-		rules = append(rules, "  (require-all "+match+" "+strings.Join(exempt, " ")+")")
-	}
-	body := strings.Join(rules, "\n")
-	return "(deny file-read*\n" + body + "\n)\n(deny file-write*\n" + body + "\n)\n", nil
 }
 
 func isDarwinDenied(p string, denySet map[string]bool) bool {
@@ -495,8 +443,8 @@ func sbplQuote(s string) string {
 	return `"` + escaped + `"`
 }
 
-func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
-	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, copyAPFSOrFallback)
+func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte, classifier sensitiveClassifier) (viewBaseline, error) {
+	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, classifier, copyAPFSOrFallback)
 }
 
 func copyAPFSOrFallback(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {

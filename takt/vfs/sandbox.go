@@ -73,13 +73,8 @@ type SandboxPolicy struct {
 	ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
 	WritablePaths []string `json:"writable_paths,omitempty"`
 	DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-	// SecretGlobRoots are directories under which every file matching
-	// model.HomeSecretGlobs is denied at any depth. Backends that allow reads
-	// by default (Seatbelt) enforce them as path patterns; allow-list
-	// backends (Landlock) already deny paths outside their grants.
-	SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
-	Env             []string `json:"env"`
-	Command         string   `json:"command"`
+	Env           []string `json:"env"`
+	Command       string   `json:"command"`
 }
 
 // SandboxHealth summarizes runtime availability of kernel confinement for
@@ -393,7 +388,7 @@ func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 // credentials is among them; views never copy .git, so it has no exclude.
 // Kernel rules and views both match by path, so a hardlink alias of a
 // protected file is protected under its own path too.
-func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes map[string]bool) {
+func collectSensitiveWorkspacePaths(rootDir string, classifier sensitiveClassifier) (paths []string, relExcludes map[string]bool) {
 	relExcludes = make(map[string]bool)
 	type linkedFile struct {
 		path, rel string
@@ -425,18 +420,17 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 			if target, statErr := os.Stat(p); statErr == nil && target.IsDir() {
 				isDir = true
 			}
-			// A symlink inside rootDir pointing to a sensitive file must also be hidden.
+			// A symlink inside rootDir pointing to a sensitive file (scanned
+			// workspace secret or home credential store) must also be hidden.
 			if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
-				if r, err := filepath.Rel(rootDir, resolved); err == nil && filepath.IsLocal(r) {
-					if sensitiveInspection(filepath.ToSlash(r), isDir) {
-						relExcludes[rel] = true
-						paths = append(paths, p)
-						return nil
-					}
+				if classifier.sensitiveAbsolute(resolved, isDir) {
+					relExcludes[rel] = true
+					paths = append(paths, p)
+					return nil
 				}
 			}
 		}
-		sensitive := sensitiveInspection(rel, isDir)
+		sensitive := classifier.sensitiveInspection(rel, isDir)
 		if sensitive {
 			relExcludes[rel] = true
 			paths = append(paths, p)
@@ -490,7 +484,7 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 	return paths, relExcludes
 }
 
-func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, ownShellDirs, sensitiveWS, readOnlyPaths []string, denyCodegraph bool) []string {
+func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, ownShellDirs, sensitiveWS []string, denyCodegraph bool) []string {
 	seen := make(map[string]bool)
 	var out []string
 	add := func(raw string) {
@@ -513,28 +507,6 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, ownShel
 	if realHome != "" {
 		for _, rel := range model.HomeSecretPaths() {
 			add(filepath.Join(realHome, filepath.FromSlash(rel)))
-		}
-		// Match home-level secret globs (*.pem, *.key, .env.*) without walking TCC-protected user folders.
-		if entries, err := os.ReadDir(realHome); err == nil {
-			for _, e := range entries {
-				if model.MatchesHomeSecretGlob(e.Name()) {
-					add(filepath.Join(realHome, e.Name()))
-				}
-			}
-		}
-		for _, sub := range append([]string{filepath.Join(realHome, ".config")}, readOnlyPaths...) {
-			if sub == "" {
-				continue
-			}
-			_ = filepath.WalkDir(sub, func(p string, d fs.DirEntry, err error) error {
-				if err != nil || p == sub {
-					return nil
-				}
-				if model.MatchesHomeSecretGlob(d.Name()) {
-					add(p)
-				}
-				return nil
-			})
 		}
 	}
 	if denyCodegraph {

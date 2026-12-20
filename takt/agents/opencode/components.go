@@ -59,14 +59,10 @@ func permissionsConfig() []permissionRule {
 		{"shell", "git restore *", "ask"},
 	}
 	rules = append(rules, harnessCLIShellDenies()...)
-	rules = append(rules,
-		permissionRule{"read", allResources, "allow"},
-		permissionRule{"read", "*.env", "deny"},
-		permissionRule{"read", "*.env.*", "deny"},
-	)
-	for _, glob := range model.SensitivePathGlobs {
-		rules = append(rules, permissionRule{"read", "**/" + glob, "deny"})
-	}
+	// Sensitive reads are evaluated dynamically through the plugin's path-guard
+	// hook (persisted startup secret scan + HomeSecretPaths), so read stays
+	// allowed globally and always reaches permission.evaluate.
+	rules = append(rules, permissionRule{"read", allResources, "allow"})
 	// Native write tools stay denied globally so VFS authors cannot bypass VFS
 	// or perform unanchored native opens in .takt-outbox/; orchestrator and
 	// direct-edit roles receive explicit edit rules in agentPermissionRules().
