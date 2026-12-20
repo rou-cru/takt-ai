@@ -153,21 +153,18 @@ func urlCarriesCredentials(raw string) bool {
 // each .gitignore the staged view projects, by slash path, and the
 // repository's info/exclude. Harvest classifies a command's new paths against
 // this snapshot, never against the live checkout, so a rule edited while the
-// command ran cannot reclassify its output. A nil snapshot means the
-// workspace is not a git checkout and nothing is ignored.
+// command ran cannot reclassify its output.
 type ignoreRules struct {
 	Files   map[string]string `json:"files,omitempty"`
 	Exclude string            `json:"exclude,omitempty"`
 }
 
 func newIgnoreRules(root string) *ignoreRules {
-	common := gitCommonDir(root)
-	if common == "" {
-		return nil
-	}
 	rules := &ignoreRules{Files: make(map[string]string)}
-	if data, err := os.ReadFile(filepath.Join(common, "info", "exclude")); err == nil {
-		rules.Exclude = string(data)
+	if common := gitCommonDir(root); common != "" {
+		if data, err := os.ReadFile(filepath.Join(common, "info", "exclude")); err == nil {
+			rules.Exclude = string(data)
+		}
 	}
 	return rules
 }
@@ -187,7 +184,7 @@ type ignoreClassifier struct {
 // out of scope rather than dropped.
 func (c *ignoreClassifier) ignored(rels []string) map[string]bool {
 	ignored := make(map[string]bool)
-	if c.rules == nil || len(rels) == 0 || c.failed {
+	if c.rules == nil || (len(c.rules.Files) == 0 && c.rules.Exclude == "") || len(rels) == 0 || c.failed {
 		return ignored
 	}
 	if c.repo == "" {

@@ -189,7 +189,7 @@ func syncViewTree(
 		if !d.Type().IsRegular() || scopeSet[rel] {
 			return nil
 		}
-		if baseline.Ignore != nil && d.Name() == ".gitignore" {
+		if d.Name() == ".gitignore" {
 			rules, readErr := os.ReadFile(p)
 			if readErr != nil {
 				return readErr
@@ -246,7 +246,7 @@ func syncViewTree(
 		if content == nil {
 			continue
 		}
-		if baseline.Ignore != nil && path.Base(rel) == ".gitignore" {
+		if path.Base(rel) == ".gitignore" {
 			baseline.Ignore.Files[rel] = string(content)
 		}
 		relNative := filepath.FromSlash(rel)
@@ -751,6 +751,11 @@ func revertedRoots(paths, scope []string) []string {
 
 func isEphemeralOutput(rel string) bool {
 	parts := strings.Split(rel, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		if heavyIgnoredDirs[parts[i]] {
+			return true
+		}
+	}
 	for _, raw := range defaultEphemeralPatterns {
 		dirOnly := strings.HasSuffix(raw, "/")
 		pat := strings.TrimSuffix(raw, "/")

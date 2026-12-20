@@ -24,6 +24,7 @@ package vfs_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -32,8 +33,12 @@ import (
 
 func TestGuardGitMutation_ExecutionDenied(t *testing.T) {
 	// Execution specialists must not mutate git.
-	if err := vfs.GuardGitMutation(model.RoleExecution); !errors.Is(err, vfs.ErrGitMutationDenied) {
+	err := vfs.GuardGitMutation(model.RoleExecution)
+	if !errors.Is(err, vfs.ErrGitMutationDenied) {
 		t.Errorf("GuardGitMutation(execution) = %v; want ErrGitMutationDenied", err)
+	}
+	if strings.Contains(err.Error(), "read-only git subcommands:") {
+		t.Errorf("GuardGitMutation(execution) unexpectedly listed read-only subcommands: %v", err)
 	}
 }
 

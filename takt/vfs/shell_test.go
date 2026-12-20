@@ -725,16 +725,16 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		t.Fatalf("claimed edit beside a reverted one = %q; want edited", got)
 	}
 
-	// 7. A tree created outside the scope, such as a virtualenv, is reverted as one entry.
-	venvPlan, err := f.PrepareShell(scoped, "venv", "mkdir -p tools/.venv/bin tools/.venv/lib && printf x > tools/.venv/bin/python && printf y > tools/.venv/lib/site.py")
+	// 7. A non-ephemeral tree created outside the scope is reverted as one entry.
+	treePlan, err := f.PrepareShell(scoped, "oos-tree", "mkdir -p tools/scratch/bin tools/scratch/lib && printf x > tools/scratch/bin/run && printf y > tools/scratch/lib/helper.py")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, _, serr, execErr := execPlan(t, venvPlan); execErr != nil || status != 0 {
-		t.Fatalf("venv exec failed (%d, %v): stderr=%q", status, execErr, serr)
+	if status, _, serr, execErr := execPlan(t, treePlan); execErr != nil || status != 0 {
+		t.Fatalf("oos-tree exec failed (%d, %v): stderr=%q", status, execErr, serr)
 	}
-	if venv, err := f.CompleteShell(scoped, "venv"); err != nil || !slices.Equal(venv.Reverted, []string{"tools/"}) {
-		t.Fatalf("CompleteShell(venv) = %+v, %v; want tools/ reverted as one entry", venv, err)
+	if tree, err := f.CompleteShell(scoped, "oos-tree"); err != nil || !slices.Equal(tree.Reverted, []string{"tools/"}) {
+		t.Fatalf("CompleteShell(oos-tree) = %+v, %v; want tools/ reverted as one entry", tree, err)
 	}
 }
 
@@ -1141,6 +1141,89 @@ func TestShellHarvestGitIgnoredNewDir(t *testing.T) {
 	shellRun(t, pEnv, "0", writeProjected(t, ".env", "SECRET=1"))
 	if res, err := f.CompleteShell(c, "gitignored-env"); err != nil || !slices.Equal(res.Reverted, []string{".env"}) {
 		t.Fatalf("CompleteShell(gitignored .env) = %+v, %v; want .env reverted", res, err)
+	}
+}
+
+func TestShellHarvestNestedGitIgnoreWithoutRootGit(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "subrepo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "subrepo", ".gitignore"), []byte("dist/\n*.log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "subrepo", "app.ts"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "subrepo/app.ts")
+	plan, err := f.PrepareShell(c, "nested-build", "mkdir -p subrepo/dist && printf bundle > subrepo/dist/index.js && printf log > subrepo/build.log && printf new > subrepo/app.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, plan, "0", func(stage string) {
+		writeProjected(t, "subrepo/dist/index.js", "bundle")(stage)
+		writeProjected(t, "subrepo/build.log", "log")(stage)
+		writeProjected(t, "subrepo/app.ts", "new")(stage)
+	})
+	res, err := f.CompleteShell(c, "nested-build")
+	if err != nil {
+		t.Fatalf("CompleteShell(nested-build) = %v", err)
+	}
+	if len(res.Reverted) != 0 {
+		t.Fatalf("CompleteShell(nested-build) reverted %v; want nested .gitignore outputs ignored", res.Reverted)
+	}
+	if got, ok := stagedContent(f, key, "subrepo/app.ts"); !ok || got != "new" {
+		t.Fatalf("staged subrepo/app.ts = %q (%v); want new", got, ok)
+	}
+
+	// Non-ignored out-of-scope files in the nested directory are still reverted.
+	pExtra, err := f.PrepareShell(c, "nested-oos", "printf extra > subrepo/extra.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pExtra, "0", writeProjected(t, "subrepo/extra.ts", "extra"))
+	if res, err := f.CompleteShell(c, "nested-oos"); err != nil || !slices.Equal(res.Reverted, []string{"subrepo/extra.ts"}) {
+		t.Fatalf("CompleteShell(nested-oos) = %+v, %v; want subrepo/extra.ts reverted", res, err)
+	}
+}
+
+func TestShellHarvestHeavyIgnoredDirsEphemeral(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	plan, err := f.PrepareShell(c, "heavy-ephemeral", "mkdir -p node_modules/pkg sub/.venv/bin target/debug && printf a > node_modules/pkg/index.js && printf b > sub/.venv/bin/python && printf c > target/debug/app && printf updated > data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, plan, "0", func(stage string) {
+		writeProjected(t, "node_modules/pkg/index.js", "a")(stage)
+		writeProjected(t, "sub/.venv/bin/python", "b")(stage)
+		writeProjected(t, "target/debug/app", "c")(stage)
+		writeProjected(t, "data.txt", "updated")(stage)
+	})
+	res, err := f.CompleteShell(c, "heavy-ephemeral")
+	if err != nil {
+		t.Fatalf("CompleteShell(heavy-ephemeral) = %v", err)
+	}
+	if len(res.Reverted) != 0 {
+		t.Fatalf("CompleteShell(heavy-ephemeral) reverted %v; want heavyIgnoredDirs treated as ephemeral", res.Reverted)
+	}
+	if got, ok := stagedContent(f, key, "data.txt"); !ok || got != "updated" {
+		t.Fatalf("staged data.txt = %q (%v); want updated", got, ok)
+	}
+
+	// A regular file sharing a heavyIgnoredDirs name is not treated as a directory.
+	pFile, err := f.PrepareShell(c, "heavy-file", "printf x > target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pFile, "0", writeProjected(t, "target", "x"))
+	if res, err := f.CompleteShell(c, "heavy-file"); err != nil || !slices.Equal(res.Reverted, []string{"target"}) {
+		t.Fatalf("CompleteShell(heavy-file) = %+v, %v; want regular file target reverted", res, err)
 	}
 }
 

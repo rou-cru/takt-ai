@@ -24,18 +24,27 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// gitMutations hold representative mutating git invocations across role policy rules.
-var gitMutations = []string{
-	"git commit -m wip",
-	"git -C sub commit -m x",
-	"git -c core.pager=true log",
-	"git diff --output=patch.txt",
-	"TAKT_MILESTONE=1 git commit -m x",
-	"git frobnicate",
+// gitPushCommands hold representative push invocations denied for every
+// non-orchestrator role, both directly and behind leading options.
+var gitPushCommands = []string{
+	"git push",
+	"git push origin trunk",
+	"git push --force origin trunk",
+	"git -C sub push",
+	"git -C sub push origin trunk",
+	"git --no-pager push --tags",
 }
 
-// gitReadOnly are read-only inspections every role keeps.
-var gitReadOnly = []string{"git status", "git diff --stat HEAD"}
+// gitInfoCommands are representative read-only git inspections allowed for
+// every role (including subcommands and leading flags that do not mutate .git).
+var gitInfoCommands = []string{
+	"git status",
+	"git diff --stat HEAD",
+	"git branch --show-current",
+	"git tag --list",
+	"git -c core.pager=true log -n 5",
+	"git -C sub rev-parse --abbrev-ref HEAD",
+}
 
 // gitSpecialists are every role class but the orchestrator, plus a caller
 // with no role.
@@ -57,22 +66,17 @@ func gitEffect(rules []vfs.GitPermissionRule, command string) string {
 	return effect
 }
 
-// Specialists' native rules deny every Git mutation and allow
-// read-only inspection.
-func TestNativeRulesProjectTheDecision(t *testing.T) {
+// Specialists' native rules allow git inspection commands and deny git push in
+// all forms; kernel confinement keeps .git read-only for local mutations.
+func TestNativeGitRulesProjectTheDecision(t *testing.T) {
 	for _, role := range gitSpecialists {
 		rules := vfs.GitPermissionRules(role)
-		for _, command := range gitMutations {
-			// Native patterns match the command text; an environment prefix is
-			// the guard's to see through, not the pattern's.
-			if !strings.HasPrefix(command, "git ") {
-				continue
-			}
+		for _, command := range gitPushCommands {
 			if got := gitEffect(rules, command); got != vfs.ShellDeny {
 				t.Errorf("role %q, %q: native effect = %q; want deny", role, command, got)
 			}
 		}
-		for _, command := range gitReadOnly {
+		for _, command := range gitInfoCommands {
 			if got := gitEffect(rules, command); got != vfs.ShellAllow {
 				t.Errorf("role %q, %q: native effect = %q; want allow", role, command, got)
 			}

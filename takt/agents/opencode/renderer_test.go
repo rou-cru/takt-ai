@@ -380,10 +380,9 @@ func TestRenderConfigValidation(t *testing.T) {
 	}
 }
 
-// TestRenderConfigAppliesGitShellPermissionForNonOrchestratorRole checks a
-// specialist's Git rules carry the canonical classification: mutations are
-// denied, read-only subcommands allowed, and a writing option on a read-like
-// form denied again instead of inheriting the read-only allow.
+// TestRenderConfigAppliesGitShellPermissionForNonOrchestratorRole checks that
+// non-orchestrator roles allow git inspection via "git *" and deny push in all
+// four forms so last-match-wins keeps push denied.
 func TestRenderConfigAppliesGitShellPermissionForNonOrchestratorRole(t *testing.T) {
 	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{
 		Agents: []opencode.AgentSpec{
@@ -394,24 +393,16 @@ func TestRenderConfigAppliesGitShellPermissionForNonOrchestratorRole(t *testing.
 		t.Fatal(err)
 	}
 	rules := decodeConfig(t, artifact.Content).Agents["dev"].Permissions
-	if effectOf(rules, "shell", "git *") != "deny" || effectOf(rules, "shell", "git diff") != "allow" || effectOf(rules, "shell", "git diff *") != "allow" ||
-		effectOf(rules, "shell", "git ls-files *") != "allow" {
-		t.Errorf("dev shell rules = %v", rules)
+	if effectOf(rules, "shell", "git *") != "allow" {
+		t.Errorf("dev shell rules = %v, want git * allowed", rules)
 	}
-	// A writing option makes a read-only subcommand write a file or run a
-	// program, so it returns to the broad deny instead of inheriting the
-	// read-only allow.
-	for _, resource := range []string{"git diff *--output*", "git log *--output*", "git show *--output*", "git grep *-O*", "git grep *--open-files-in-pager*"} {
+	for _, resource := range []string{"git push", "git push *", "git * push", "git * push *"} {
 		if got := effectOf(rules, "shell", resource); got != "deny" {
-			t.Errorf("%s = %q, want deny: a writing option must not inherit the read-only allow", resource, got)
+			t.Errorf("%s = %q, want deny", resource, got)
 		}
-	}
-	// The broad deny comes first so the read-only allows win as the last
-	// match, and every writing-option rule follows its subcommand's allow so
-	// it wins the decision back.
-	if slices.IndexFunc(rules, func(r rule) bool { return r.Resource == "git *" }) > slices.IndexFunc(rules, func(r rule) bool { return r.Resource == "git diff" }) ||
-		slices.IndexFunc(rules, func(r rule) bool { return r.Resource == "git diff *" }) > slices.IndexFunc(rules, func(r rule) bool { return r.Resource == "git diff *--output*" }) {
-		t.Errorf("git rule order must keep the last match the effective one: %v", rules)
+		if slices.IndexFunc(rules, func(r rule) bool { return r.Resource == "git *" }) > slices.IndexFunc(rules, func(r rule) bool { return r.Resource == resource }) {
+			t.Errorf("git * must precede %s so last match denies push: %v", resource, rules)
+		}
 	}
 	if effectOf(rules, "read", eventStoreGlob) != "deny" {
 		t.Errorf("dev may read the workspace event store: %v", rules)
@@ -452,12 +443,15 @@ func TestRenderConfigProjectsCanonicalGitRules(t *testing.T) {
 				t.Errorf("role %s: git rule %d = %+v, want the canonical %+v", role, i, got[i], rule{"shell", canonical.Pattern, canonical.Effect})
 			}
 		}
-		mutation := "deny"
-		if role == model.RoleOrchestrator {
-			mutation = "allow"
+		if got := effectOf(rules, "shell", "git *"); got != "allow" {
+			t.Errorf("role %s: git * = %q, want allow", role, got)
 		}
-		if got := effectOf(rules, "shell", "git *"); got != mutation {
-			t.Errorf("role %s: git * = %q, want %q", role, got, mutation)
+		pushEffect := "deny"
+		if role == model.RoleOrchestrator {
+			pushEffect = "ask"
+		}
+		if got := effectOf(rules, "shell", "git push"); got != pushEffect {
+			t.Errorf("role %s: git push = %q, want %q", role, got, pushEffect)
 		}
 	}
 }
@@ -896,8 +890,8 @@ func TestRenderConfigQualityAssuranceNeverEditsTheProject(t *testing.T) {
 	if got := effectOf(rules, "edit", "*"); got != "deny" {
 		t.Errorf("explorer edit = %q, want deny", got)
 	}
-	if effectOf(rules, "shell", "git *") != "deny" || effectOf(rules, "shell", "git diff") != "allow" {
-		t.Errorf("explorer git rules = %v, want read-only git", rules)
+	if effectOf(rules, "shell", "git *") != "allow" || effectOf(rules, "shell", "git push") != "deny" {
+		t.Errorf("explorer git rules = %v, want git * allowed and git push denied", rules)
 	}
 	if got := effectOf(rules, "vfs_verify", "*"); got != "deny" {
 		t.Errorf("explorer vfs_verify = %q, want deny", got)
@@ -922,10 +916,10 @@ func TestRenderConfigGatesUnsandboxedShellsOnApproval(t *testing.T) {
 	agents := decodeConfig(t, artifact.Content).Agents
 	for _, id := range []string{"pm", "spec"} {
 		rules := agents[id].Permissions
-		if effectOf(rules, "shell", "*") != "ask" || effectOf(rules, "shell", "git log") != "allow" ||
-			effectOf(rules, "shell", "git *") != "deny" || effectOf(rules, "shell", "*takt-ai dispatch*") != "deny" ||
+		if effectOf(rules, "shell", "*") != "ask" || effectOf(rules, "shell", "git *") != "allow" ||
+			effectOf(rules, "shell", "git push") != "deny" || effectOf(rules, "shell", "*takt-ai dispatch*") != "deny" ||
 			effectOf(rules, "shell", "*takt-ai vfs*") != "deny" {
-			t.Errorf("%s shell rules = %v; want ask with read-only Git and harness CLI denies after it", id, rules)
+			t.Errorf("%s shell rules = %v; want ask with git * allow, git push deny, and harness CLI denies after it", id, rules)
 		}
 	}
 	if effect := effectOf(agents["verify"].Permissions, "shell", "*"); effect != "" {

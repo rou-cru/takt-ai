@@ -15,8 +15,6 @@
 
 package model
 
-import "slices"
-
 // Native shell permission effects projected from role-based Git policy.
 const (
 	GitEffectAllow = "allow"
@@ -37,59 +35,35 @@ type GitPermissionRule struct {
 // commit and a hard reset are gated by option, not here.
 var orchestratorGatedGit = []string{"push", "rebase", "clean", "restore"}
 
-// readOnlyGitSubcommands never write to the repository, whatever their
-// arguments; subcommands that list or mutate by argument (branch, tag, stash,
-// reflog, config, remote, worktree) stay out.
-var readOnlyGitSubcommands = []string{
-	"diff", "log", "show", "blame", "status", "ls-tree", "ls-files", "rev-parse", "cat-file", "grep",
-	"shortlog", "describe", "merge-base", "rev-list", "for-each-ref", "check-ignore", "name-rev",
-}
-
-// gitWritingOptions are the options that make a read-only subcommand write a
-// file or run a program, so they do not inherit its read-only exemption.
-var gitWritingOptions = map[string][]string{
-	"diff": {"--output"},
-	"log":  {"--output"},
-	"show": {"--output"},
-	"grep": {"-O", "--open-files-in-pager"},
+// gitSubcommandRules builds the four patterns matching sub both directly and
+// behind leading options such as -C or --no-pager.
+func gitSubcommandRules(sub, effect string) []GitPermissionRule {
+	return []GitPermissionRule{
+		{Pattern: "git " + sub, Effect: effect},
+		{Pattern: "git " + sub + " *", Effect: effect},
+		{Pattern: "git * " + sub, Effect: effect},
+		{Pattern: "git * " + sub + " *", Effect: effect},
+	}
 }
 
 // GitPermissionRules is role's Git policy as native shell permission patterns,
-// ordered for a host where the last matching rule wins. Every role but the
-// orchestrator denies git and re-allows read-only subcommands, except those
-// carrying a writing option; forms the patterns cannot tell from a mutation
-// keep the deny. The orchestrator allows git and asks only for
-// orchestratorGatedGit, an amended commit and a hard reset (PR-VFS-GIT-5).
+// ordered for a host where the last matching rule wins. Every role allows
+// "git *": non-orchestrator roles deny push in all four forms (local .git
+// mutations remain blocked by kernel confinement), while the orchestrator asks
+// only for orchestratorGatedGit, an amended commit, and a hard reset
+// (PR-VFS-GIT-5).
 func GitPermissionRules(role RoleClass) []GitPermissionRule {
+	rules := []GitPermissionRule{{Pattern: "git *", Effect: GitEffectAllow}}
 	if role == RoleOrchestrator {
-		rules := []GitPermissionRule{{"git *", GitEffectAllow}}
 		for _, sub := range orchestratorGatedGit {
-			// "git * <sub>" also catches the subcommand behind leading options
-			// such as -C or --no-pager.
-			rules = append(rules, GitPermissionRule{"git " + sub, GitEffectAsk}, GitPermissionRule{"git " + sub + " *", GitEffectAsk},
-				GitPermissionRule{"git * " + sub, GitEffectAsk}, GitPermissionRule{"git * " + sub + " *", GitEffectAsk})
+			rules = append(rules, gitSubcommandRules(sub, GitEffectAsk)...)
 		}
-		return append(rules, GitPermissionRule{"git commit *--amend*", GitEffectAsk}, GitPermissionRule{"git * commit *--amend*", GitEffectAsk},
-			GitPermissionRule{"git reset *--hard*", GitEffectAsk}, GitPermissionRule{"git *reset *--hard*", GitEffectAsk})
+		return append(rules,
+			GitPermissionRule{Pattern: "git commit *--amend*", Effect: GitEffectAsk},
+			GitPermissionRule{Pattern: "git * commit *--amend*", Effect: GitEffectAsk},
+			GitPermissionRule{Pattern: "git reset *--hard*", Effect: GitEffectAsk},
+			GitPermissionRule{Pattern: "git *reset *--hard*", Effect: GitEffectAsk},
+		)
 	}
-	rules := []GitPermissionRule{{"git *", GitEffectDeny}}
-	for _, sub := range readOnlyGitSubcommands {
-		rules = append(rules, GitPermissionRule{"git " + sub, GitEffectAllow}, GitPermissionRule{"git " + sub + " *", GitEffectAllow})
-	}
-	for _, sub := range readOnlyGitSubcommands {
-		for _, option := range gitWritingOptions[sub] {
-			rules = append(rules, GitPermissionRule{"git " + sub + " *" + option + "*", GitEffectDeny})
-		}
-	}
-	return rules
-}
-
-// ReadOnlyGitSubcommands returns the read-only git subcommands.
-func ReadOnlyGitSubcommands() []string {
-	return slices.Clone(readOnlyGitSubcommands)
-}
-
-// GitWritingOptions returns the writing options for a read-only git subcommand.
-func GitWritingOptions(subcommand string) []string {
-	return slices.Clone(gitWritingOptions[subcommand])
+	return append(rules, gitSubcommandRules("push", GitEffectDeny)...)
 }
