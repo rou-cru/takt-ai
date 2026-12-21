@@ -89,7 +89,8 @@ RUN set -eux; \
     # first: the copy bundled with Node lags behind its own dependency fixes.
     npm install -g --no-fund --no-audit --ignore-scripts npm@12.2.3; \
     npm install -g --no-fund --no-audit --ignore-scripts \
-      pnpm@12.29.0 vitest@5.1.2 @vitest/coverage-v8@5.1.2 eslint@10.17.0 prettier@3.10.2 typedoc@0.28.20 playwright@1.66.1; \
+      pnpm@12.29.0 vitest@5.1.2 @vitest/coverage-v8@5.1.2 eslint@10.17.0 \
+      prettier@3.10.2 typedoc@0.28.20 playwright@1.66.1; \
     # Pre-install Chromium and its Ubuntu deps into PLAYWRIGHT_BROWSERS_PATH
     # before apt lists are purged, and ensure non-root stages can traverse and
     # execute the binaries.
