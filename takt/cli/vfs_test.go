@@ -252,8 +252,19 @@ func (fx *vfsFixture) dispatch(action, root, unit, agent string) {
 	if action == "admit" {
 		fx.dispatches[root+"/"+unit]++
 	}
-	fx.s.must(request{Action: action, Event: unit, Session: root, Agent: agent,
-		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit])})
+	req := request{Action: action, Event: unit, Session: root, Agent: agent,
+		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit])}
+	if action == "abandon" {
+		fx.s.idleHost()
+		active, _ := fx.s.projection().Unit(root, unit)
+		req.Attempt = active.AttemptID
+		req.Action = "cancel"
+		fx.s.must(req)
+		req.Action = action
+		req.Outcome = "idle"
+		req.Child = vfsHost(agent, unit)
+	}
+	fx.s.must(req)
 	if action != "admit" {
 		return
 	}
@@ -369,7 +380,7 @@ func scenarioVFSClaimControlCommands(t *testing.T, bin string) {
 	claims, err = fx.mutate("claims", orchReq(rootA, nil))
 	assertVFSActiveClaim(t, claims, err)
 	_, err = fx.mutate("release", orchReq(rootA, map[string]any{"key": assigned.Key}))
-	refusedWith(t, "release of a claim whose unit is running", err, "dispatch_abandon dispatch ", "claim_release")
+	refusedWith(t, "release of a claim whose unit is running", err, "dispatch_abandon unit ", "claim_release")
 	fx.dispatch("abandon", rootA, "u1", "dev")
 	fx.must("release", orchReq(rootB, map[string]any{"key": assigned.Key}))
 	if claims = fx.must("claims", orchReq(rootA, nil)); len(claims.Claims) != 0 {

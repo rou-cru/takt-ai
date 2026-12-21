@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { request } from 'node:http'
 import plugin from './takt-vfs.ts'
 const workspace=resolve('workspace'),stateRoot=resolve('takt-state'),bin=process.argv[2]
+process.env.HOST_PID=String(process.pid)
 process.env.TAKT_STATE_DIR=stateRoot
 await mkdir(workspace,{recursive:true}); await mkdir(process.env.HOME,{recursive:true})
 globalThis.Bun={spawn(argv,opts){

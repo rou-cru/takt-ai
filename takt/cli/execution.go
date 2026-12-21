@@ -274,11 +274,11 @@ func attachExecutionChild(h *history.History, r coordinationRequest) (any, error
 		if err == nil {
 			err = observeExecutionRunning(h, d)
 		}
-		return attached(d, err)
+		return attached(h, d, err)
 	}
 	p := h.Project()
 	if d, ok := p.ExecutionForChild(r.Child, r.Agent); ok {
-		return attached(d, observeExecutionRunning(h, d))
+		return attached(h, d, observeExecutionRunning(h, d))
 	}
 	// The host proposes the first link using native parent/title/time. Neither
 	// titles nor timestamps authorize any operation after this association.
@@ -305,21 +305,14 @@ func attachExecutionChild(h *history.History, r coordinationRequest) (any, error
 	if err == nil {
 		err = observeExecutionRunning(h, d)
 	}
-	return attached(d, err)
+	return attached(h, d, err)
 }
 
-// attachedExecution is a linked execution; a substitute's carries the
-// identity texts its composed prompt leaves out (PR-CRW-13).
-type attachedExecution struct {
-	history.Execution
-	Identity []string `json:"identity,omitempty"`
-}
-
-func attached(d history.Execution, err error) (any, error) {
+func attached(h *history.History, d history.Execution, err error) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := attachedExecution{Execution: d}
+	out := statusOf(executionProjection(h), d)
 	if d.Substitute {
 		if out.Identity, err = protocol.SubstituteIdentity(d.Agent); err != nil {
 			return nil, err
@@ -345,10 +338,11 @@ func observeExecutionRunning(h *history.History, d history.Execution) error {
 }
 
 func resolveExecution(h *history.History, child, agent string) (any, error) {
-	if d, ok := h.Project().ExecutionForChild(child, agent); ok && d.Cycle == "" {
-		return d, nil
+	p := executionProjection(h)
+	if d, ok := p.ExecutionForChild(child, agent); ok && d.Cycle == "" {
+		return statusOf(p, d), nil
 	}
-	if root, held := h.Project().HeldRoot(child); held {
+	if root, held := p.HeldRoot(child); held {
 		return map[string]any{"root": root}, nil
 	}
 	return nil, nil
@@ -379,11 +373,9 @@ func renewLease(h *history.History, owner string, now time.Time) error {
 	return h.Append(history.Entry{Author: history.AuthorHarness, Kind: history.KindLease, Owner: owner, CreatedAt: now.UnixMilli(), Cause: history.CauseNone})
 }
 
-// listExecutions answers every execution with the dispatches whose owner's
-// lease lapsed, which any harness instance may reconcile, and likewise the
-// in-flight activities whose capturing instance's lease lapsed: their capture
-// is lost (PR-OBS-BUS-6).
-func listExecutions(h *history.History, now time.Time) map[string]any {
+// executionProjection includes partial admissions for both recovery and
+// exact cancellation. It never authorizes a native launch.
+func executionProjection(h *history.History) history.Projection {
 	p := h.Project()
 	// Admission can survive a crash before KindExecution. Expose that exact
 	// attempt for host reconciliation without manufacturing a launchable record.
@@ -400,13 +392,22 @@ func listExecutions(h *history.History, now time.Time) map[string]any {
 		}
 		p.Executions[u.Dispatch] = history.Execution{Dispatch: u.Dispatch, Root: u.SessionID, Unit: u.WorkUnitID, Attempt: u.AttemptID, Agent: u.Agent, Caller: caller, Inputs: []int64{}}
 	}
-	for dispatch, d := range p.Executions {
-		if d.Cycle != "" {
-			delete(p.Executions, dispatch)
-		}
-	}
+	return p
+}
+
+// listExecutions answers every execution with the dispatches whose owner's
+// lease lapsed, which any harness instance may reconcile, and likewise the
+// in-flight activities whose capturing instance's lease lapsed: their capture
+// is lost (PR-OBS-BUS-6).
+func listExecutions(h *history.History, now time.Time) map[string]any {
+	p := executionProjection(h)
+	executions := map[string]executionStatus{}
 	orphaned := []string{}
 	for dispatch, d := range p.Executions {
+		if d.Cycle != "" {
+			continue
+		}
+		executions[dispatch] = statusOf(p, d)
 		if !d.Settled && p.Orphaned(d, now) {
 			orphaned = append(orphaned, dispatch)
 		}
@@ -423,7 +424,7 @@ func listExecutions(h *history.History, now time.Time) map[string]any {
 		}
 	}
 	slices.Sort(orphanedActivities)
-	return map[string]any{"executions": p.Executions, "orphaned": orphaned, "activities": activities, "orphaned_activities": orphanedActivities}
+	return map[string]any{"executions": executions, "orphaned": orphaned, "activities": activities, "orphaned_activities": orphanedActivities}
 }
 
 // productManagerID names the catalog definition whose sessions author user

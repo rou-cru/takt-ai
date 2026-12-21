@@ -16,13 +16,17 @@
 package vfs_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -69,6 +73,7 @@ func TestShellOutboxImportWaitsForConfirmedTermination(t *testing.T) {
 		if !plan.Outbox {
 			t.Fatalf("%s: plan %+v has no outbox", tc.callID, plan)
 		}
+		markShellInvoked(t, plan)
 		if tc.write {
 			writeProjected(t, model.OutboxDirName+"/art.bin", "survivor output")(plan.Cwd)
 		}
@@ -81,6 +86,22 @@ func TestShellOutboxImportWaitsForConfirmedTermination(t *testing.T) {
 		if _, err := os.Stat(published); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s: unconfirmed outbox was published: %v", tc.callID, err)
 		}
+	}
+
+	// An outbox call that was never invoked by the supervisor retires cleanly
+	// without ErrShellDescendants or publishing anything.
+	neverInvoked, err := f.PrepareShell(c, "unlaunched-outbox", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CompleteShell(c, "unlaunched-outbox"); err != nil {
+		t.Fatalf("CompleteShell(unlaunched-outbox) = %v; want clean retirement", err)
+	}
+	if _, err := os.Stat(filepath.Dir(neverInvoked.SpecPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unlaunched outbox call dir still exists: %v", err)
+	}
+	if _, err := os.Stat(published); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unlaunched outbox was published: %v", err)
 	}
 
 	plan, err := f.PrepareShell(c, "confirmed", "true")
@@ -180,6 +201,41 @@ func TestShellHarvestUsesPrepareTimeIgnoreRules(t *testing.T) {
 	}
 }
 
+func TestShellHarvestIgnoresOnlyProjectRules(t *testing.T) {
+	for _, source := range []string{"empty", "configured", "default"} {
+		t.Run(source, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", home)
+			f, root, state := newStore(t)
+			if source != "empty" {
+				initGitWorkspace(t, root)
+				writeProjected(t, ".git/info/exclude", "local.txt\n")(root)
+			}
+			if source == "configured" {
+				writeProjected(t, ".gitconfig", "[core]\n excludesFile = ~/global\n")(home)
+				writeProjected(t, "global", "host.txt\n")(home)
+			} else {
+				writeProjected(t, "git/ignore", "host.txt\n")(home)
+			}
+			c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+			plan, err := f.PrepareShell(c, "build", "true")
+			if err != nil {
+				t.Fatal(err)
+			}
+			shellRun(t, plan, "0", func(dir string) {
+				writeProjected(t, "host.txt", "generated")(dir)
+				if source != "empty" {
+					writeProjected(t, "local.txt", "generated")(dir)
+				}
+			})
+			if res, err := f.CompleteShell(c, "build"); err != nil || !slices.Equal(res.Reverted, []string{"host.txt"}) {
+				t.Fatalf("CompleteShell = %+v, %v; only host.txt should be reverted", res, err)
+			}
+		})
+	}
+}
+
 func TestShellRepositoryCredentialsStayOutOfConfinedGit(t *testing.T) {
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
@@ -218,6 +274,41 @@ func TestShellRepositoryCredentialsStayOutOfConfinedGit(t *testing.T) {
 }
 
 func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
+	checkToolchainHome(t, t.TempDir())
+}
+
+func checkToolchainHome(t *testing.T, fakeHome string) {
+	t.Helper()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("PATH", strings.Join([]string{fakeHome, filepath.Join(fakeHome, "nested"), os.Getenv("PATH")}, string(filepath.ListSeparator)))
+	writeProjected(t, "production.key", "home-secret")(fakeHome)
+	writeProjected(t, "nested/.env.example", "template")(fakeHome)
+	writeProjected(t, "nested/.env.local", "home-secret")(fakeHome)
+	writeProjected(t, "nested/token.env.example", "template")(fakeHome)
+	writeProjected(t, "nested/.aws/token.env.example", "home-secret")(fakeHome)
+	writeProjected(t, "nested/.config/gh/hosts.yml", "home-secret")(fakeHome)
+	writeProjected(t, "nested/not.config/gh/hosts.yml", "ordinary")(fakeHome)
+	writeProjected(t, "settings.env.d/readme", "ordinary")(fakeHome)
+	writeProjected(t, "settings.env.d/production.key", "home-secret")(fakeHome)
+	writeProjected(t, "dotfiles/gh-hosts.yml", "home-secret")(fakeHome)
+	writeProjected(t, "dotfiles/readme.txt", "ordinary")(fakeHome)
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".config", "gh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(fakeHome, "dotfiles", "gh-hosts.yml"), filepath.Join(fakeHome, ".config", "gh", "hosts.yml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("settings.env.d", filepath.Join(fakeHome, "settings-link")); err != nil {
+		t.Fatal(err)
+	}
+	homeSecret := filepath.Join(fakeHome, ".ssh", "id_rsa")
+	if err := os.MkdirAll(filepath.Dir(homeSecret), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(homeSecret, []byte("home-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	toolDir := t.TempDir()
 	interpreter := filepath.Join(toolDir, "cpython", "bin", "python3")
 	if err := os.MkdirAll(filepath.Dir(interpreter), 0o700); err != nil {
@@ -226,8 +317,11 @@ func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
 	if err := os.WriteFile(interpreter, []byte("interpreter-ok\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	protected := filepath.Join(toolDir, "cpython", "release.key")
-	if err := os.WriteFile(protected, []byte("tool-secret\n"), 0o600); err != nil {
+	caBundle := filepath.Join(toolDir, "cpython", "lib", "certifi", "cacert.pem")
+	if err := os.MkdirAll(filepath.Dir(caBundle), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(caBundle, []byte("ca-bundle-ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("UV_PYTHON_INSTALL_DIR", toolDir)
@@ -240,10 +334,29 @@ func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
 	if status, out, serr := runConfined(t, f, verifier, "interp", "cat "+interpreter); status != 0 || !strings.Contains(out, "interpreter-ok") {
-		t.Fatalf("toolchain sibling of a denied file is unreadable (%d): out=%q stderr=%q", status, out, serr)
+		t.Fatalf("toolchain interpreter is unreadable (%d): out=%q stderr=%q", status, out, serr)
 	}
-	if status, out, _ := runConfined(t, f, verifier, "key", "cat "+protected); status == 0 || strings.Contains(out, "tool-secret") {
-		t.Fatalf("denied toolchain file was readable (%d): %q", status, out)
+	if status, out, serr := runConfined(t, f, verifier, "ca", "cat "+caBundle); status != 0 || !strings.Contains(out, "ca-bundle-ok") {
+		t.Fatalf("toolchain CA bundle was unexpectedly denied (%d): out=%q stderr=%q", status, out, serr)
+	}
+	if status, out, _ := runConfined(t, f, verifier, "home-key", "cat "+homeSecret); status == 0 || strings.Contains(out, "home-secret") {
+		t.Fatalf("home credential store was readable (%d): %q", status, out)
+	}
+	for _, rel := range []string{"production.key", "nested/.env.local", "nested/.aws/token.env.example", "nested/.config/gh/hosts.yml", "settings-link/production.key", ".config/gh/hosts.yml", "dotfiles/gh-hosts.yml"} {
+		if status, out, _ := runConfined(t, f, verifier, "path-"+strings.ReplaceAll(rel, "/", "-"), "cat "+filepath.Join(fakeHome, rel)); status == 0 || strings.Contains(out, "home-secret") {
+			t.Fatalf("PATH grant exposed %s (%d): %q", rel, status, out)
+		}
+	}
+	for _, tc := range []struct{ id, cmd, want string }{
+		{"templates", "cat nested/.env.example nested/token.env.example", "templatetemplate"},
+		{"literal", "cat nested/not.config/gh/hosts.yml", "ordinary"},
+		{"directory", "ls settings.env.d/ >/dev/null && cat settings.env.d/readme", "ordinary"},
+		{"alias", "ls settings-link/ >/dev/null && cat settings-link/readme", "ordinary"},
+		{"dotfiles-sibling", "cat dotfiles/readme.txt", "ordinary"},
+	} {
+		if status, out, serr := runConfined(t, f, verifier, tc.id, "cd "+fakeHome+" && "+tc.cmd); status != 0 || out != tc.want {
+			t.Fatalf("%s (%d): %q, %q", tc.cmd, status, out, serr)
+		}
 	}
 }
 
@@ -251,7 +364,7 @@ func TestShellCommandOwnsCredentialNamedScratchFiles(t *testing.T) {
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("XDG_CACHE_HOME", "")
-	userKey := filepath.Join(fakeHome, "work", "server.key")
+	userKey := filepath.Join(fakeHome, ".ssh", "id_rsa")
 	if err := os.MkdirAll(filepath.Dir(userKey), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -391,12 +504,14 @@ func TestShellHardlinkAliasOfProtectedFileStaysOutOfViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitIn(t, root, "config", "include.path", "../ci/git-creds.inc")
-	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=c2VjcmV0\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "shared.txt"), []byte("ordinary\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Scan before creating the hardlink so we verify both startup detection on
+	// .env and runtime hardlink-alias protection on settings.txt.
 	for src, alias := range map[string]string{
 		"ci/git-creds.inc": "ci/template.inc",
 		".env":             "settings.txt",
@@ -415,7 +530,7 @@ func TestShellHardlinkAliasOfProtectedFileStaysOutOfViews(t *testing.T) {
 		c    vfs.Caller
 	}{{"staged", c}, {"readonly", verifier}, {"outbox", analyst}} {
 		for _, alias := range []string{"ci/template.inc", "settings.txt"} {
-			if status, out, _ := runConfined(t, f, who.c, who.name+"-"+alias, "cat "+alias); status == 0 || strings.Contains(out, "c2VjcmV0") {
+			if status, out, _ := runConfined(t, f, who.c, who.name+"-"+alias, "cat "+alias); status == 0 || strings.Contains(out, "c2VjcmV0") || strings.Contains(out, "ghp_") {
 				t.Fatalf("%s view exposed %s, an alias of a protected file (%d): %q", who.name, alias, status, out)
 			}
 		}
@@ -502,6 +617,7 @@ func TestShellCaptureRefusesCaseAliasedClaimAncestor(t *testing.T) {
 	}
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "src/config")
 
+	var caseInsensitive bool
 	plan, err := f.PrepareShell(c, "aliased", "true")
 	if err != nil {
 		t.Fatal(err)
@@ -513,10 +629,15 @@ func TestShellCaptureRefusesCaseAliasedClaimAncestor(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(stage, "SRC")); err != nil {
 			t.Fatal(err)
 		}
+		_, aliasErr := os.Lstat(filepath.Join(stage, "src"))
+		caseInsensitive = aliasErr == nil
 	})
 	_, completeErr := f.CompleteShell(c, "aliased")
-	if completeErr != nil && !errors.Is(completeErr, vfs.ErrInvalidPath) {
-		t.Fatalf("CompleteShell through a case alias = %v, want nil or ErrInvalidPath", completeErr)
+	// Where src and SRC are distinct names, src is simply deleted.
+	if caseInsensitive && !errors.Is(completeErr, vfs.ErrInvalidPath) {
+		t.Fatalf("CompleteShell through a case alias = %v, want ErrInvalidPath", completeErr)
+	} else if !caseInsensitive && completeErr != nil {
+		t.Fatalf("CompleteShell with src deleted = %v, want nil", completeErr)
 	}
 	if got, _, err := f.ReadMergedLocked(key, "src/config"); err != nil || string(got) == "host-secret" {
 		t.Fatalf("src/config after the aliased capture = %q, %v; the link's target must not be imported", got, err)
@@ -592,5 +713,150 @@ func TestShellStagedViewIsTheWorkspace(t *testing.T) {
 
 	if status, out, serr := runConfined(t, f, c, "relative", "cat data.txt && git status --short"); status != 0 || !strings.Contains(out, "base-data") {
 		t.Fatalf("relative read and git status = %d, %q, stderr %q", status, out, serr)
+	}
+}
+
+func TestShellSiblingSessionScratchIsolated(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sessA := vfs.Caller{SessionID: testSession, HostSession: "session-a", Agent: "analyst"}
+	sessB := vfs.Caller{SessionID: testSession, HostSession: "session-b", Agent: "analyst"}
+	author, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+
+	planA, err := f.PrepareShell(sessA, "a-write", `printf session-a-secret > "$TMPDIR/note.txt"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _, serr, execErr := execPlan(t, planA); execErr != nil || status != 0 {
+		t.Fatalf("session A write = (%d, %v): %q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(sessA, "a-write"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Same session still sees its persisted scratch on a later command.
+	if status, out, serr := runConfined(t, f, sessA, "a-read", `cat "$TMPDIR/note.txt"`); status != 0 || out != "session-a-secret" {
+		t.Fatalf("session A second call lost scratch (%d): out=%q stderr=%q", status, out, serr)
+	}
+
+	secretPath := filepath.Join(planA.Scratch, "note.txt")
+	// Sibling unbound session cannot read session A's scratch.
+	if status, out, _ := runConfined(t, f, sessB, "b-snoop", "cat "+secretPath); status == 0 || strings.Contains(out, "session-a-secret") {
+		t.Fatalf("sibling session read session A scratch (%d): out=%q", status, out)
+	}
+	// Bound author cannot read session A's scratch either.
+	if status, out, _ := runConfined(t, f, author, "author-snoop", "cat "+secretPath); status == 0 || strings.Contains(out, "session-a-secret") {
+		t.Fatalf("bound author read unbound session A scratch (%d): out=%q", status, out)
+	}
+
+	if err := f.DropSessionScratch(sessA.HostSession); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(planA.Scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session A scratch after DropSessionScratch: %v; want removed", err)
+	}
+	if err := f.DropSessionScratch(sessB.HostSession); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestShellConfinedDeniesLaterSessionScratchUnderPathGrant(t *testing.T) {
+	home := t.TempDir()
+	cache := filepath.Join(home, ".cache")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("PATH", strings.Join([]string{home, cache, os.Getenv("PATH")}, string(filepath.ListSeparator)))
+
+	f, _, _ := newStore(t)
+	first := vfs.Caller{SessionID: testSession, HostSession: "later-first", Agent: "analyst"}
+	second := vfs.Caller{SessionID: testSession, HostSession: "later-second", Agent: "analyst"}
+	plan, err := f.PrepareShell(first, "read", `printf ready; IFS= read -r target && cat "$target"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, send, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = in.Close(); _ = send.Close() }()
+	recv, out := io.Pipe()
+	defer func() { _ = recv.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	type runOut struct {
+		status int
+		err    error
+	}
+	done := make(chan runOut, 1)
+	go func() {
+		st, execErr := vfs.ExecShell(ctx, plan.SpecPath, in, out, &stderr)
+		_ = out.Close()
+		done <- runOut{status: st, err: execErr}
+	}()
+	ready := make([]byte, 5)
+	if _, err := io.ReadFull(recv, ready); err != nil || string(ready) != "ready" {
+		t.Fatalf("shell startup: %q, %v", ready, err)
+	}
+	later, err := f.PrepareShell(second, "write", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeProjected(t, "note", "private")(later.Scratch)
+	if _, err := io.WriteString(send, filepath.Join(later.Scratch, "note")+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(recv)
+	res := <-done
+	denied := strings.Contains(stderr.String(), "Operation not permitted") || strings.Contains(stderr.String(), "Permission denied")
+	if res.status == 0 || res.err != nil || err != nil || len(data) != 0 || !denied {
+		t.Fatalf("later sibling read under PATH grant: status=%d out=%q readErr=%v execErr=%v stderr=%q", res.status, data, err, res.err, stderr.String())
+	}
+}
+
+func TestShellConfinedDeniesWorkspaceContainedSiblingScratch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	f, root, state := newStore(t)
+	cache := filepath.Join(root, ".cache")
+	t.Setenv("XDG_CACHE_HOME", cache)
+	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("workspace-public\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sessA := vfs.Caller{SessionID: testSession, HostSession: "ws-cache-a", Agent: "analyst"}
+	sessB := vfs.Caller{SessionID: testSession, HostSession: "ws-cache-b", Agent: "analyst"}
+	verifier := vfs.Caller{SessionID: testSession, HostSession: "ws-cache-ro", Agent: "verify"}
+	author, _ := delegate(t, f, state, testSession, "dev", "unit-ws-cache", "readme.txt")
+
+	if status, _, serr := runConfined(t, f, sessA, "seed-a", `printf secret-from-a > "$TMPDIR/a.txt"`); status != 0 {
+		t.Fatalf("seed-a failed (%d): %q", status, serr)
+	}
+	planA, err := f.PrepareShell(sessA, "loc-a", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CompleteShell(sessA, "loc-a"); err != nil {
+		t.Fatal(err)
+	}
+	targetA := filepath.Join(planA.Scratch, "a.txt")
+
+	for _, tc := range []struct {
+		name   string
+		caller vfs.Caller
+	}{
+		{"readonly-verify", verifier},
+		{"outbox-sibling", sessB},
+		{"staged-author", author},
+	} {
+		// Workspace file and own scratch stay usable while sibling scratch inside the workspace is blocked.
+		if status, out, serr := runConfined(t, f, tc.caller, tc.name+"-ok", `cat readme.txt && printf ok > "$TMPDIR/own.txt" && cat "$TMPDIR/own.txt"`); status != 0 || !strings.Contains(out, "workspace-public") {
+			t.Fatalf("%s own workspace/scratch failed (%d): out=%q stderr=%q", tc.name, status, out, serr)
+		}
+		if status, out, _ := runConfined(t, f, tc.caller, tc.name+"-snoop", "cat "+targetA); status == 0 || strings.Contains(out, "secret-from-a") {
+			t.Fatalf("%s read workspace-contained sibling scratch (%d): out=%q", tc.name, status, out)
+		}
 	}
 }

@@ -2,7 +2,6 @@ package opencode_test
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
@@ -113,8 +112,12 @@ func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 			t.Errorf("%s permission = %q", action, effectOf(agent.Permissions, action, "*"))
 		}
 	}
-	if slices.ContainsFunc(agent.Permissions, func(r rule) bool { return r.Action == "read" }) {
-		t.Errorf("orchestrator overrides inherited read protections")
+	// Its only read overrides turn the sensitive-path denies into approvals,
+	// keeping only allows that the global rules already grant.
+	for _, r := range agent.Permissions {
+		if r.Action == "read" && r.Effect != "ask" && (r.Effect != "allow" || effectOf(config.Permissions, "read", r.Resource) != "allow") {
+			t.Errorf("orchestrator overrides inherited read protection %+v", r)
+		}
 	}
 	// Crew dispatch, GC and Git are the orchestrator's only shell overrides:
 	// dispatch asks the user, GC is denied, and Git carries the canonical
@@ -136,8 +139,10 @@ func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 		{"shell", "git reset --hard *", "ask"},
 		{"shell", "git clean *", "ask"},
 		{"shell", "git restore *", "ask"},
-		{"read", "**/.env", "deny"},
+		{"read", "*", "allow"},
 		{"read", "**/.ssh/**", "deny"},
+		{"read", "**/*.env", "deny"},
+		{"edit", "*", "deny"},
 	} {
 		if got := effectOf(config.Permissions, tc.action, tc.resource); got != tc.want {
 			t.Errorf("%s %s = %q, want %q", tc.action, tc.resource, got, tc.want)

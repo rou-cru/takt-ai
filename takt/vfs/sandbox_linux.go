@@ -41,6 +41,7 @@ import (
 	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
@@ -425,9 +426,18 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 	if err != nil {
 		return landlockPlan{}, err
 	}
+	canonCall, err := canonicalPathInRoot("", filepath.Dir(p.ConfirmPath))
+	if err != nil {
+		return landlockPlan{}, err
+	}
+	var shells []string
 	denySet := make(map[string]bool, len(p.DenyReadPaths))
 	for _, raw := range p.DenyReadPaths {
 		if canon, cerr := canonicalPathInRoot("", raw); cerr == nil && canon != "" {
+			if pathUnder(canonCall, canon) && pathUnder(canonScratch, canon) {
+				shells = append(shells, canon)
+				continue
+			}
 			denySet[canon] = true
 		}
 	}
@@ -451,17 +461,16 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		roFiles = append(roFiles, files...)
 		readDirOnly = append(readDirOnly, listOnly...)
 	}
-	// A staged shell reads the workspace through its view: system, PATH and
-	// toolchain grants are partitioned around the workspace, and only the
-	// view's links into it, the read-only paths inside it, are granted there.
-	outside := denySet
-	if p.Mode == SandboxModeStaged {
-		outside = maps.Clone(denySet)
-		outside[canonWS] = true
+	// The workspace and the shared shell cache have their own grants, even
+	// when a PATH or toolchain entry is an ancestor of them; a workspace-contained
+	// shell cache is excluded from workspace read grants as well.
+	wsDeny := maps.Clone(denySet)
+	for _, tree := range shells {
+		wsDeny[tree] = true
 	}
-	for _, root := range systemReadRoots(p.Env) {
-		grantRead(root, outside)
-	}
+	outside := maps.Clone(wsDeny)
+	outside[canonWS] = true
+	sysRoots, roots := systemReadRoots(p.Env)
 	for _, rawRO := range p.ReadOnlyPaths {
 		canonRO, rerr := canonicalPathInRoot("", rawRO)
 		if rerr != nil || canonRO == "" {
@@ -470,14 +479,47 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if _, serr := os.Stat(canonRO); serr != nil {
 			continue
 		}
-		if pathUnder(canonRO, canonWS) && canonRO != canonWS {
+		if pathUnder(canonRO, canonCall) {
 			grantRead(canonRO, denySet)
+		} else if pathUnder(canonRO, canonWS) && canonRO != canonWS {
+			grantRead(canonRO, wsDeny)
 		} else {
-			grantRead(canonRO, outside)
+			roots = append(roots, canonRO)
 		}
 	}
+	// System roots normally need no scan. If one grants the user's home,
+	// partition that grant around secrets in the home, not the entire OS.
+	underSystemRoot := func(path string) bool {
+		return slices.ContainsFunc(sysRoots, func(sys string) bool { return pathUnder(path, sys) })
+	}
+	for _, raw := range p.SecretGlobRoots {
+		home, err := canonicalPathInRoot("", raw)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return landlockPlan{}, err
+		}
+		if underSystemRoot(home) && !isDeniedPath(home, outside) {
+			classifyExternalTree(home, outside)
+		}
+	}
+	// Classify each external tree before granting it. A second grant for
+	// a nested PATH entry must not reopen a denied descendant.
+	slices.Sort(roots)
+	var covered []string
+	for _, root := range roots {
+		if root == "/" || isDeniedPath(root, outside) || slices.ContainsFunc(covered, func(parent string) bool { return pathUnder(root, parent) }) {
+			continue
+		}
+		covered = append(covered, root)
+		if !underSystemRoot(root) {
+			classifyExternalTree(root, outside)
+		}
+		grantRead(root, outside)
+	}
 	if p.Mode != SandboxModeStaged {
-		grantRead(canonWS, denySet)
+		grantRead(canonWS, wsDeny)
 	}
 
 	rwDirs := []string{canonScratch}
@@ -513,6 +555,30 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 	}, nil
 }
 
+// classifyExternalTree excludes credentials before any enclosing read grant
+// can make them accessible. Workspace and session trees have separate grants.
+func classifyExternalTree(root string, outside map[string]bool) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		isDir := d != nil && d.IsDir()
+		sensitiveTarget := false
+		if d != nil && d.Type()&os.ModeSymlink != 0 {
+			if target, serr := os.Stat(p); serr == nil && target.IsDir() {
+				isDir = true
+			}
+			if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
+				sensitiveTarget = model.MatchesSensitiveEntry(filepath.ToSlash(resolved), isDir)
+			}
+		}
+		if err != nil || outside[p] || sensitiveTarget || model.MatchesSensitiveEntry(filepath.ToSlash(p), isDir) {
+			outside[p] = true
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+		}
+		return nil
+	})
+}
+
 func landlockRules(plan landlockPlan) []landlock.Rule {
 	var rules []landlock.Rule
 	if len(plan.RODirs) > 0 {
@@ -533,18 +599,18 @@ func landlockRules(plan landlockPlan) []landlock.Rule {
 	return rules
 }
 
-// systemReadRoots returns the canonical, existing system and PATH
-// directories every confined shell may read.
-func systemReadRoots(env []string) []string {
+// systemReadRoots returns the canonical, existing base OS trees and the full
+// set of system and PATH directories every confined shell may read.
+func systemReadRoots(env []string) (sysRoots, out []string) {
 	baseDirs := []string{"/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/sys", "/dev", "/run/systemd/resolve"}
+	sysCount := len(baseDirs)
 	for _, entry := range env {
 		if k, v, ok := strings.Cut(entry, "="); ok && k == "PATH" {
 			baseDirs = append(baseDirs, filepath.SplitList(v)...)
 		}
 	}
 	seen := make(map[string]bool)
-	var out []string
-	for _, raw := range baseDirs {
+	for i, raw := range baseDirs {
 		if raw == "" {
 			continue
 		}
@@ -556,10 +622,12 @@ func systemReadRoots(env []string) []string {
 			continue
 		}
 		seen[canon] = true
+		if i < sysCount {
+			sysRoots = append(sysRoots, canon)
+		}
 		out = append(out, canon)
 	}
-	slices.Sort(out)
-	return out
+	return sysRoots, out
 }
 
 // allowedReadPaths splits root into readable directories, readable files,
@@ -578,15 +646,11 @@ func allowedReadPaths(root string, denySet map[string]bool) (roDirs, roFiles, di
 		}
 		for _, entry := range entries {
 			child := filepath.Join(dir, entry.Name())
-			canonChild, err := canonicalPathInRoot("", child)
-			if err != nil {
-				canonChild = child
-			}
-			if isDeniedPath(child, denySet) || isDeniedPath(canonChild, denySet) {
+			if isDeniedPath(child, denySet) {
 				continue
 			}
 			if entry.IsDir() {
-				if hasDeniedDescendant(child, denySet) || hasDeniedDescendant(canonChild, denySet) {
+				if hasDeniedDescendant(child, denySet) {
 					walk(child)
 				} else {
 					roDirs = append(roDirs, child)
@@ -594,8 +658,14 @@ func allowedReadPaths(root string, denySet map[string]bool) (roDirs, roFiles, di
 				continue
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
-				info, serr := os.Stat(child)
-				if serr != nil || !pathUnder(canonChild, root) || isDeniedPath(canonChild, denySet) {
+				// Only grant a verified target. Magic links such as /dev/stderr
+				// may stat successfully without resolving to a grantable path.
+				canonChild, err := filepath.EvalSymlinks(child)
+				if err != nil || !pathUnder(canonChild, root) || isDeniedPath(canonChild, denySet) {
+					continue
+				}
+				info, serr := os.Stat(canonChild)
+				if serr != nil {
 					continue
 				}
 				if info.IsDir() {
@@ -633,8 +703,8 @@ func hasDeniedDescendant(dir string, denySet map[string]bool) bool {
 	return false
 }
 
-func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
-	return syncWorkspaceViewWith(rootDir, stageDir, baseDir, excludes, scope, overlay, cloneFileFICLONE)
+func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte, classifier sensitiveClassifier) (viewBaseline, error) {
+	return syncWorkspaceViewWith(rootDir, stageDir, baseDir, excludes, scope, overlay, classifier, cloneFileFICLONE)
 }
 
 func syncWorkspaceViewWith(
@@ -642,10 +712,11 @@ func syncWorkspaceViewWith(
 	excludes map[string]bool,
 	scope []string,
 	overlay map[string][]byte,
+	classifier sensitiveClassifier,
 	cloneFn func(src, dst string, mode fs.FileMode, modTime time.Time) error,
 ) (viewBaseline, error) {
 	reflinkOK := true
-	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
+	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, classifier, func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
 		if reflinkOK {
 			err := cloneFn(src, dst, mode, modTime)
 			if err == nil {

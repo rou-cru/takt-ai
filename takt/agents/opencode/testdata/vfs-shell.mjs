@@ -160,11 +160,16 @@ const unadmitted = await create("printf sneaky > data.txt")
 assert.match(unadmitted.command, /exit 122$/)
 assert.equal((await evaluate("printf sneaky > data.txt")).effect, "deny")
 
-// 6. A denial the ruleset already resolved is never weakened.
+// 6. A denial the ruleset already resolved is never weakened, and repeated
+//    sub-commands of a compound command reuse the same evaluation decision.
 plan = capturing
-await before("printf staged > blocked.txt")
-await create("printf staged > blocked.txt")
+await before("printf staged > blocked.txt && echo done")
+await create("printf staged > blocked.txt && echo done")
+const evalBefore = messages.filter((m) => m.command === "shell-continue" && m.request.phase === "evaluate").length
+assert.equal((await evaluate("printf staged > blocked.txt", author, "allow")).effect, "allow")
+assert.equal((await evaluate("echo done", author, "allow")).effect, "allow")
 assert.equal((await evaluate("printf staged > blocked.txt", author, "deny")).effect, "deny")
+assert.equal(messages.filter((m) => m.command === "shell-continue" && m.request.phase === "evaluate").length, evalBefore + 1, "compound sub-commands must reuse one shell-continue evaluate")
 await finish()
 
 // 7. A coordinator failure refuses rather than falling back to the host.

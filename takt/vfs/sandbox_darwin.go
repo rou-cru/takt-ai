@@ -330,12 +330,25 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	canonCall, err := canonicalPathInRoot("", filepath.Dir(p.ConfirmPath))
+	if err != nil {
+		return "", err
+	}
+	var shells []string
+	var denied []string
 	denySet := make(map[string]bool, len(p.DenyReadPaths))
 	for _, raw := range p.DenyReadPaths {
-		if canon, cerr := canonicalPathInRoot("", raw); cerr == nil && canon != "" {
+		canon, cerr := canonicalPathInRoot("", raw)
+		if cerr != nil {
+			canon = filepath.Clean(raw)
+		}
+		if pathUnder(canonCall, canon) && pathUnder(canonScratch, canon) {
+			shells = append(shells, canon)
+			continue
+		}
+		if !denySet[canon] {
 			denySet[canon] = true
-		} else {
-			denySet[filepath.Clean(raw)] = true
+			denied = append(denied, canon)
 		}
 	}
 
@@ -398,31 +411,22 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 		fmt.Fprintf(&b, "(deny file-read-data (require-all (subpath %s) %s))\n", sbplQuote(canonWS), strings.Join(exempt, " "))
 	}
 
-	if len(p.DenyReadPaths) > 0 {
-		b.WriteString("(deny file-read*\n")
-		for _, raw := range p.DenyReadPaths {
-			canon, cerr := canonicalPathInRoot("", raw)
-			if cerr != nil {
-				canon = filepath.Clean(raw)
-			}
-			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canon))
-		}
-		b.WriteString(")\n")
-		b.WriteString("(deny file-write*\n")
-		for _, raw := range p.DenyReadPaths {
-			canon, cerr := canonicalPathInRoot("", raw)
-			if cerr != nil {
-				canon = filepath.Clean(raw)
-			}
-			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canon))
-		}
-		b.WriteString(")\n")
+	// A sibling may start after the profile is installed. Exempt only this
+	// call (view and isolated home) and its persistent scratch, never a
+	// shared parent such as unbound/sessions.
+	// Leave ancestor metadata visible for path resolution (e.g. git status).
+	for _, tree := range shells {
+		fmt.Fprintf(&b, "(deny file-read-data file-write* (require-all (subpath %s) (require-not (subpath %s)) (require-not (subpath %s))))\n",
+			sbplQuote(tree), sbplQuote(canonCall), sbplQuote(canonScratch))
+	}
+	for _, path := range denied {
+		fmt.Fprintf(&b, "(deny file-read* file-write* (subpath %s))\n", sbplQuote(path))
 	}
 	writable := append([]string{canonScratch}, allowedWrite...)
 	if canonStage != "" {
 		writable = append(writable, canonStage)
 	}
-	secretRules, err := seatbeltSecretGlobRules(p.SecretGlobRoots, writable)
+	secretRules, err := seatbeltSecretNameRules(p.SecretGlobRoots, writable)
 	if err != nil {
 		return "", err
 	}
@@ -430,42 +434,73 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	return b.String(), nil
 }
 
-// seatbeltSecretGlobRules denies reads and writes of credential-named files at
-// any depth under each root. Seatbelt allows reads by default, so enumerating
-// literal paths cannot cover keys stored in arbitrary home subdirectories.
-// The rule protects existing user files, so it excludes the writable roots:
-// what the command creates there is its own, as under Landlock, whose
-// read-write grants carry no name patterns.
-func seatbeltSecretGlobRules(roots, writable []string) (string, error) {
-	globs := model.HomeSecretGlobs()
-	if len(roots) == 0 || len(globs) == 0 {
-		return "", nil
-	}
-	var names []string
-	for _, g := range globs {
-		if strings.ContainsAny(g, "[]") {
-			return "", fmt.Errorf("vfs: unsupported secret glob %q", g)
+func seatbeltRuleCategories() (trees, literals, names, templates []string, err error) {
+	for _, rule := range model.SensitivePathRules() {
+		glob, tree := strings.CutSuffix(rule.Glob, "/**")
+		if strings.ContainsAny(glob, "[]") {
+			return nil, nil, nil, nil, fmt.Errorf("vfs: unsupported secret glob %q", glob)
 		}
-		re := regexp.QuoteMeta(g)
+		// Seatbelt SBPL has no recursive glob filter; regex is its only arbitrary-depth path matcher.
+		re := regexp.QuoteMeta(glob)
 		re = strings.ReplaceAll(re, `\*`, `[^/]*`)
 		re = strings.ReplaceAll(re, `\?`, `[^/]`)
-		names = append(names, re)
+		switch {
+		case tree:
+			trees = append(trees, re)
+		case rule.Exempt:
+			templates = append(templates, re)
+		case !strings.ContainsAny(glob, "*?"):
+			literals = append(literals, re)
+		default:
+			names = append(names, re)
+		}
 	}
-	var exempt []string
+	return trees, literals, names, templates, nil
+}
+
+// seatbeltSecretNameRules protects credential stores and files at any depth.
+// Template exemptions apply only to filename globs. The rule protects existing
+// user files, so it excludes the writable roots: what the command creates
+// there is its own, as under Landlock, whose grants carry no name patterns.
+func seatbeltSecretNameRules(roots, writable []string) (string, error) {
+	if len(roots) == 0 {
+		return "", nil
+	}
+	trees, literals, names, templates, err := seatbeltRuleCategories()
+	if err != nil {
+		return "", err
+	}
+	var notWritable []string
 	for _, w := range writable {
-		exempt = append(exempt, fmt.Sprintf("(require-not (subpath %s))", sbplQuote(w)))
+		notWritable = append(notWritable, fmt.Sprintf("(require-not (subpath %s))", sbplQuote(w)))
 	}
 	var rules []string
 	for _, root := range roots {
-		canon, err := canonicalPathInRoot("", root)
-		if err != nil || canon == "" {
+		canon, cerr := canonicalPathInRoot("", root)
+		if cerr != nil || canon == "" {
 			canon = filepath.Clean(root)
 		}
 		if strings.ContainsAny(canon, `"`) {
-			return "", fmt.Errorf("vfs: secret glob root %q cannot be expressed in a Seatbelt profile", canon)
+			return "", fmt.Errorf("vfs: secret name root %q cannot be expressed in a Seatbelt profile", canon)
 		}
-		match := fmt.Sprintf(`(regex #"^%s/(.*/)?(%s)$")`, regexp.QuoteMeta(canon), strings.Join(names, "|"))
-		rules = append(rules, "  (require-all "+match+" "+strings.Join(exempt, " ")+")")
+		prefix := "^" + regexp.QuoteMeta(strings.TrimSuffix(canon, "/")) + "/(.*/)?("
+		match := func(patterns []string, suffix string) string {
+			return fmt.Sprintf(`(regex #"%s%s)%s$")`, prefix, strings.Join(patterns, "|"), suffix)
+		}
+		nameClause := match(names, "")
+		if len(templates) > 0 {
+			nameClause = fmt.Sprintf("(require-all %s (require-not %s))", nameClause, match(templates, ""))
+		}
+		fileClause := nameClause
+		if len(literals) > 0 {
+			fileClause = fmt.Sprintf("(require-any %s %s)", match(literals, ""), nameClause)
+		}
+		files := fmt.Sprintf("(require-all (require-not (vnode-type DIRECTORY)) %s)", fileClause)
+		target := files
+		if len(trees) > 0 {
+			target = fmt.Sprintf("(require-any %s %s)", match(trees, "(/.*)?"), files)
+		}
+		rules = append(rules, fmt.Sprintf("  (require-all %s %s)", target, strings.Join(notWritable, " ")))
 	}
 	body := strings.Join(rules, "\n")
 	return "(deny file-read*\n" + body + "\n)\n(deny file-write*\n" + body + "\n)\n", nil
@@ -495,8 +530,8 @@ func sbplQuote(s string) string {
 	return `"` + escaped + `"`
 }
 
-func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
-	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, copyAPFSOrFallback)
+func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte, classifier sensitiveClassifier) (viewBaseline, error) {
+	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, classifier, copyAPFSOrFallback)
 }
 
 func copyAPFSOrFallback(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {

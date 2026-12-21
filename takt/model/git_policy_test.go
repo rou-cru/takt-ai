@@ -27,38 +27,19 @@ func TestGitPermissionRules(t *testing.T) {
 	if len(orch) == 0 || orch[0] != (model.GitPermissionRule{Pattern: "git *", Effect: model.GitEffectAllow}) {
 		t.Fatalf("orchestrator first rule = %+v, want git * allow", orch)
 	}
-	if !slices.Contains(orch, model.GitPermissionRule{Pattern: "git push", Effect: model.GitEffectAsk}) {
-		t.Fatalf("orchestrator rules missing gated push: %+v", orch)
+	for _, want := range []model.GitPermissionRule{
+		{Pattern: "git push", Effect: model.GitEffectAsk},
+		{Pattern: "git push *", Effect: model.GitEffectAsk},
+		{Pattern: "git * push", Effect: model.GitEffectAsk},
+		{Pattern: "git * push *", Effect: model.GitEffectAsk},
+		{Pattern: "git commit *--amend*", Effect: model.GitEffectAsk},
+		{Pattern: "git reset *--hard*", Effect: model.GitEffectAsk},
+	} {
+		if !slices.Contains(orch, want) {
+			t.Fatalf("orchestrator rules missing %+v: %+v", want, orch)
+		}
 	}
 
-	exec := model.GitPermissionRules(model.RoleExecution)
-	if len(exec) == 0 || exec[0] != (model.GitPermissionRule{Pattern: "git *", Effect: model.GitEffectDeny}) {
-		t.Fatalf("execution first rule = %+v, want git * deny", exec)
-	}
-	if !slices.Contains(exec, model.GitPermissionRule{Pattern: "git status", Effect: model.GitEffectAllow}) {
-		t.Fatalf("execution rules missing read-only status allow: %+v", exec)
-	}
-	if !slices.Contains(exec, model.GitPermissionRule{Pattern: "git diff *--output*", Effect: model.GitEffectDeny}) {
-		t.Fatalf("execution rules missing writing-option deny: %+v", exec)
-	}
-}
-
-func TestReadOnlyGitSubcommandsAndWritingOptionsReturnsCopies(t *testing.T) {
-	subs := model.ReadOnlyGitSubcommands()
-	if !slices.Contains(subs, "status") {
-		t.Fatalf("ReadOnlyGitSubcommands missing status: %v", subs)
-	}
-	subs[0] = "mutated"
-	if model.ReadOnlyGitSubcommands()[0] == "mutated" {
-		t.Fatal("ReadOnlyGitSubcommands returned backing slice instead of a clone")
-	}
-
-	opts := model.GitWritingOptions("diff")
-	if !slices.Contains(opts, "--output") {
-		t.Fatalf("GitWritingOptions(diff) = %v, want --output", opts)
-	}
-	opts[0] = "mutated"
-	if model.GitWritingOptions("diff")[0] == "mutated" {
-		t.Fatal("GitWritingOptions returned backing slice instead of a clone")
-	}
+	// Per-role effects are asserted against host matching in
+	// takt/vfs/git_permissions_test.go.
 }

@@ -24,18 +24,33 @@ import (
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// gitMutations hold representative mutating git invocations across role policy rules.
+// gitMutations hold representative Git invocations that mutate, publish, or
+// run a program, including forms a leading option turns into a push.
 var gitMutations = []string{
+	"git push",
+	"git push origin trunk",
+	"git -C sub push origin trunk",
+	"git --no-pager push --tags",
+	"git -c alias.publish=push publish git://receiver/repo HEAD:refs/heads/export",
+	"git --config-env=alias.publish=PUSH publish origin",
+	"git send-pack git://receiver/repo HEAD",
 	"git commit -m wip",
 	"git -C sub commit -m x",
 	"git -c core.pager=true log",
 	"git diff --output=patch.txt",
-	"TAKT_MILESTONE=1 git commit -m x",
+	"git branch -D main",
+	"git reset --hard HEAD",
 	"git frobnicate",
 }
 
-// gitReadOnly are read-only inspections every role keeps.
-var gitReadOnly = []string{"git status", "git diff --stat HEAD"}
+// gitReadOnly are read-only inspections every role keeps, including ones
+// whose arguments merely name a mutating subcommand.
+var gitReadOnly = []string{
+	"git status",
+	"git diff --stat HEAD",
+	"git log --all --grep push",
+	"git log --all --grep push --oneline",
+}
 
 // gitSpecialists are every role class but the orchestrator, plus a caller
 // with no role.
@@ -57,17 +72,12 @@ func gitEffect(rules []vfs.GitPermissionRule, command string) string {
 	return effect
 }
 
-// Specialists' native rules deny every Git mutation and allow
-// read-only inspection.
-func TestNativeRulesProjectTheDecision(t *testing.T) {
+// Every non-orchestrator role denies Git mutation in every form, whatever
+// its shell's confinement, and keeps read-only inspection.
+func TestNativeGitRulesProjectTheDecision(t *testing.T) {
 	for _, role := range gitSpecialists {
 		rules := vfs.GitPermissionRules(role)
 		for _, command := range gitMutations {
-			// Native patterns match the command text; an environment prefix is
-			// the guard's to see through, not the pattern's.
-			if !strings.HasPrefix(command, "git ") {
-				continue
-			}
 			if got := gitEffect(rules, command); got != vfs.ShellDeny {
 				t.Errorf("role %q, %q: native effect = %q; want deny", role, command, got)
 			}

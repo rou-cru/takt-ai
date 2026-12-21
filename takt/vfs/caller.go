@@ -560,6 +560,7 @@ func (f *FS) ReleaseClaim(session string, key AgentID, inFlight func(Identity) (
 			"agent":    string(b.AgentID),
 			"root":     b.SessionID,
 			"dispatch": dispatch,
+			"exit":     runningUnitExit(session, b),
 		}))
 	}
 	return f.revokeLocked(key)

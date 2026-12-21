@@ -107,12 +107,66 @@ func TestNoEditAllowReopensASecret(t *testing.T) {
 		if effectOf(rules, "edit", "*") != "allow" {
 			continue
 		}
-		for _, glob := range model.SensitivePathGlobs {
-			if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
-				t.Errorf("%s may edit %s: effect %q", spec.ID, glob, got)
+		for _, rule := range model.SensitivePathRules() {
+			if got := effectOf(rules, "edit", "**/"+rule.Glob); !rule.Exempt && got != "deny" {
+				t.Errorf("%s may edit %s: effect %q", spec.ID, rule.Glob, got)
+			}
+		}
+		for _, p := range []string{"/w/.env", "/w/app/.env.production", "/w/docs/settings.env.d/.env", "/w/docs/settings.env.d/prod.key", "/w/repo/.aws/token.env.example"} {
+			if got := pathEffect(rules, "edit", p); got != "deny" {
+				t.Errorf("%s may edit %s: effect %q", spec.ID, p, got)
+			}
+		}
+		for _, p := range []string{"/w/docs/settings.env.d/readme.md", "/w/config.env.example"} {
+			if got := pathEffect(rules, "edit", p); got != "allow" {
+				t.Errorf("%s cannot edit ordinary path %s: effect %q", spec.ID, p, got)
 			}
 		}
 	}
+}
+
+// Only the orchestrator may ask to read a sensitive path. Templates stay
+// readable for everyone outside credential stores.
+func TestSensitiveReadsFollowTheRole(t *testing.T) {
+	r := renderCatalog(t)
+	global := r.config.Permissions
+	for _, spec := range r.specs {
+		rules := append(slices.Clone(global), r.config.Agents[spec.ID].Permissions...)
+		want := "deny"
+		if spec.Role == model.RoleOrchestrator {
+			want = "ask"
+		}
+		for _, rule := range model.SensitivePathRules() {
+			ruleWant := want
+			if rule.Exempt {
+				ruleWant = "allow"
+			}
+			if got := effectOf(rules, "read", "**/"+rule.Glob); got != ruleWant {
+				t.Errorf("%s (%s) read %s: effect %q, want %q", spec.ID, spec.Role, rule.Glob, got, ruleWant)
+			}
+		}
+		// The rendered rules decide a concrete path as the model's matcher
+		// does, a template inside a credential store included.
+		for _, p := range []string{"/w/.env", "/w/config.env.example", "/w/docs/settings.env.d/readme.md", "/w/docs/settings.env.d/.env", "/w/repo/.aws/token.env.example", "/w/certs/cacert.pem", "/home/u/.ssh/id_rsa"} {
+			got := pathEffect(rules, "read", p)
+			if model.MatchesSensitivePath(p) != (got == want) || (got != want && got != "allow") {
+				t.Errorf("%s (%s) read %s: effect %q, model sensitive %v", spec.ID, spec.Role, p, got, model.MatchesSensitivePath(p))
+			}
+		}
+	}
+}
+
+// pathEffect evaluates rules against a concrete resource with last-match-wins
+// wildcard matching, "*" spanning any characters as in OpenCode's patterns.
+func pathEffect(rules []rule, action, resource string) string {
+	effect := ""
+	for _, r := range rules {
+		pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(r.Resource), regexp.QuoteMeta("*"), ".*") + "$"
+		if r.Action == action && regexp.MustCompile(pattern).MatchString(resource) {
+			effect = r.Effect
+		}
+	}
+	return effect
 }
 
 var toolMention = regexp.MustCompile(`\b([a-z]+_[a-z_]+)\b`)

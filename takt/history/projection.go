@@ -527,6 +527,9 @@ func applyUnitTransition(u Unit, e Entry) Unit {
 		u.State, u.Flight = StateInFlight, flightOf[e.Kind]
 		u.Launched = u.Launched || e.Kind == KindLaunched
 		u.CancelRequested = u.CancelRequested || e.Kind == KindCancelRequested
+		if u.CancelRequested && e.Kind == KindLaunched {
+			u.Flight = FlightCancelling
+		}
 	}
 	return u
 }

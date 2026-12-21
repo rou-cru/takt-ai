@@ -65,7 +65,7 @@ func SyncAndHarvestReflinkForTest(rootDir, stageDir, baseDir string, scope []str
 		_, err := copyRegularFile(src, dst, mode, modTime)
 		return err
 	}
-	baseline, err := syncWorkspaceViewWith(rootDir, stageDir, baseDir, nil, scope, overlay, cloneFn)
+	baseline, err := syncWorkspaceViewWith(rootDir, stageDir, baseDir, nil, scope, overlay, sensitiveClassifier{}, cloneFn)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func SyncAndHarvestReflinkForTest(rootDir, stageDir, baseDir string, scope []str
 		}
 	}
 	// An out-of-scope change reports as ErrScopeDenied here; completion reverts it.
-	res, err := harvestDelta(stageDir, baseDir, scope, baseline)
+	res, err := harvestDelta(stageDir, baseDir, scope, baseline, sensitiveClassifier{})
 	if err == nil && len(res.OutOfScope) > 0 {
 		err = fmt.Errorf("%w: %v", ErrScopeDenied, res.OutOfScope)
 	}

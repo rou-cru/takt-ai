@@ -21,99 +21,118 @@ import (
 	"strings"
 )
 
-// SensitivePathGlobs lists secret-bearing paths every target must block from agent reads and writes.
-var SensitivePathGlobs = []string{
-	".env",
-	".env.*",
-	".ssh/**",
-	".credentials/**",
-	"Library/Keychains/**",
+// credentialStores are the credential stores protected wherever they appear:
+// under the user's home and at any depth of a path. Directory stores carry a
+// trailing "/**" so path checks and host permission globs derive from one
+// canonical source.
+var credentialStores = []string{
 	".aws/**",
-	".kube/**",
-	".config/gcloud/**",
 	".azure/**",
-	".pulumi/**",
-	".docker/config.json",
+	".config/gcloud/**",
+	".config/gh/hosts.yml",
+	".config/git/credentials",
 	".config/helm/registry/**",
 	".config/helm/repositories.yaml",
+	".credentials/**",
+	".docker/config.json",
+	".git-credentials",
+	".kube/**",
+	".pulumi/**",
+	".ssh/**",
+	"Library/Keychains/**",
 	"Library/Preferences/helm/registry/**",
 	"Library/Preferences/helm/repositories.yaml",
-	".config/gh/hosts.yml",
-	".git-credentials",
-	".config/git/credentials",
-	"*.pem",
-	"*.key",
-	"secrets/**",
-	"credentials.json",
 }
 
-var workspaceOnlySensitiveNames = map[string]bool{
-	".env":             true,
-	"secrets":          true,
-	"credentials.json": true,
-}
+// homeOnlySecretFiles carry credentials only as the user's own home files; a
+// project's copy is ordinary configuration (a workspace .npmrc or .gitconfig),
+// so they are protected under the home directory alone.
+var homeOnlySecretFiles = []string{".config/git/config", ".gitconfig", ".netrc", ".npmrc", ".pypirc"}
 
-var homeOnlySecretPaths = []string{
-	".config/git/config",
-	".gitconfig",
-	".netrc",
-	".npmrc",
-	".pypirc",
-}
+// secretFileNames are credential-bearing file names protected at any depth,
+// inside the workspace and outside it; the dotenv globs are OpenCode's own
+// defaults. Only names that are credentials by definition belong here; a name
+// ordinary work also uses (certificates, CA bundles) never does (PR-HAR-39).
+var secretFileNames = []string{"*.env.*", "*.env", "*.key"}
+
+// secretFileExemptions match secretFileNames but are templates that carry no
+// secret, so agents read them like any other file.
+var secretFileExemptions = []string{"*.env.example"}
 
 // HomeSecretPaths returns sorted, deduplicated literal home-relative credential
-// paths derived from SensitivePathGlobs plus home-only secret files.
+// paths: every credential store plus the home-only secret files.
 func HomeSecretPaths() []string {
-	seen := make(map[string]bool, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
-	out := make([]string, 0, len(SensitivePathGlobs)+len(homeOnlySecretPaths))
-	add := func(rel string) {
-		if rel == "" || seen[rel] {
-			return
-		}
-		seen[rel] = true
-		out = append(out, rel)
+	out := make([]string, 0, len(credentialStores)+len(homeOnlySecretFiles))
+	for _, pattern := range credentialStores {
+		out = append(out, strings.TrimSuffix(pattern, "/**"))
 	}
-	for _, glob := range SensitivePathGlobs {
-		candidate := strings.TrimSuffix(glob, "/**")
-		if strings.ContainsAny(candidate, "*?[") || workspaceOnlySensitiveNames[candidate] {
-			continue
-		}
-		add(candidate)
-	}
-	for _, rel := range homeOnlySecretPaths {
-		add(rel)
-	}
+	out = append(out, homeOnlySecretFiles...)
 	slices.Sort(out)
-	return out
+	return slices.Compact(out)
 }
 
-// HomeSecretGlobs returns sorted, deduplicated wildcard patterns from
-// SensitivePathGlobs that protect credential files under a user's home directory.
-func HomeSecretGlobs() []string {
-	seen := make(map[string]bool, len(SensitivePathGlobs))
-	var out []string
-	for _, glob := range SensitivePathGlobs {
-		candidate := strings.TrimSuffix(glob, "/**")
-		if !strings.ContainsAny(candidate, "*?[") || workspaceOnlySensitiveNames[candidate] {
-			continue
-		}
-		if !seen[candidate] {
-			seen[candidate] = true
-			out = append(out, candidate)
-		}
-	}
-	slices.Sort(out)
-	return out
+// SensitivePathRule is one sensitive-path permission pattern, relative to
+// any directory: Exempt marks a template that stays readable.
+type SensitivePathRule struct {
+	Glob   string
+	Exempt bool
 }
 
-// MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
-func MatchesHomeSecretGlob(basename string) bool {
-	if basename == "" || strings.ContainsRune(basename, '/') {
-		return false
+// SensitivePathRules returns the sensitive-path patterns ordered for a host
+// where the last matching rule wins: credential-bearing file names, then their
+// exempt templates, then the credential stores, so a template name never
+// reopens a file inside a store.
+func SensitivePathRules() []SensitivePathRule {
+	return slices.Clone(sensitivePathRules)
+}
+
+var sensitivePathRules = func() []SensitivePathRule {
+	rules := make([]SensitivePathRule, 0, len(secretFileNames)+len(secretFileExemptions)+len(credentialStores))
+	for _, glob := range secretFileNames {
+		rules = append(rules, SensitivePathRule{Glob: glob})
 	}
-	for _, glob := range HomeSecretGlobs() {
-		if ok, _ := path.Match(glob, basename); ok {
-			return true
+	for _, glob := range secretFileExemptions {
+		rules = append(rules, SensitivePathRule{Glob: glob, Exempt: true})
+	}
+	for _, glob := range credentialStores {
+		rules = append(rules, SensitivePathRule{Glob: glob})
+	}
+	return rules
+}()
+
+// MatchesSensitivePath reports whether slash path p (relative or absolute) is
+// sensitive at any depth: SensitivePathRules evaluated with the host
+// permission rules' "**/<glob>" semantics, the last match deciding.
+func MatchesSensitivePath(p string) bool {
+	return MatchesSensitiveEntry(p, false)
+}
+
+// MatchesSensitiveEntry classifies slash path p as a directory or file:
+// credential-store trees ("/**") classify both the store directory and every
+// entry inside it, while filename rules classify files alone so an ordinary
+// directory such as "docs/settings.env.d" stays traversable.
+func MatchesSensitiveEntry(p string, isDir bool) bool {
+	// Stores are literal paths. Match at component boundaries without
+	// splitting and rejoining every ancestor for each file in a read grant.
+	clean := "/" + strings.Trim(path.Clean(p), "/")
+	base := path.Base(clean)
+	for _, rule := range slices.Backward(sensitivePathRules) {
+		name, tree := strings.CutSuffix(rule.Glob, "/**")
+		if tree {
+			if strings.HasSuffix(clean, "/"+name) || strings.Contains(clean, "/"+name+"/") {
+				return !rule.Exempt
+			}
+			continue
+		}
+		if isDir {
+			continue
+		}
+		if strings.Contains(rule.Glob, "/") {
+			if strings.HasSuffix(clean, "/"+rule.Glob) {
+				return !rule.Exempt
+			}
+		} else if ok, _ := path.Match(rule.Glob, base); ok {
+			return !rule.Exempt
 		}
 	}
 	return false

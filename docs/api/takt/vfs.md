@@ -51,9 +51,11 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) DiscardAs\(c Caller, author AgentID\) \(err error\)](<#FS.DiscardAs>)
   - [func \(f \*FS\) DiscardCycle\(cycleID string\) \(restored \[\]string, err error\)](<#FS.DiscardCycle>)
   - [func \(f \*FS\) DropCycleStaging\(cycle string\) \(err error\)](<#FS.DropCycleStaging>)
+  - [func \(f \*FS\) DropSessionScratch\(hostSession string\) error](<#FS.DropSessionScratch>)
   - [func \(f \*FS\) EndNativeInspection\(c Caller, callID string\) \(err error\)](<#FS.EndNativeInspection>)
   - [func \(f \*FS\) GuardNativeEdit\(session string, resources \[\]string\) error](<#FS.GuardNativeEdit>)
   - [func \(f \*FS\) GuardNativeEditFor\(caller Caller, resources \[\]string\) error](<#FS.GuardNativeEditFor>)
+  - [func \(f \*FS\) GuardPath\(caller Caller, action string, resources \[\]string\) error](<#FS.GuardPath>)
   - [func \(f \*FS\) InspectDelta\(key AgentID\) StagedView](<#FS.InspectDelta>)
   - [func \(f \*FS\) JournalPage\(sessionID, unitID string, after, limit int\) \[\]JournalEntry](<#FS.JournalPage>)
   - [func \(f \*FS\) JudgeDelta\(gate, author AgentID\) \(view StagedView, err error\)](<#FS.JudgeDelta>)
@@ -682,6 +684,15 @@ func (f *FS) DropCycleStaging(cycle string) (err error)
 
 DropCycleStaging discards only bindings owned by the specified cycle. Consolidated content must separately pass DiscardCycle's divergence checks.
 
+<a name="FS.DropSessionScratch"></a>
+### func \(\*FS\) DropSessionScratch
+
+```go
+func (f *FS) DropSessionScratch(hostSession string) error
+```
+
+DropSessionScratch deletes hostSession's unbound shell scratch root once the host session ends.
+
 <a name="FS.EndNativeInspection"></a>
 ### func \(\*FS\) EndNativeInspection
 
@@ -707,7 +718,16 @@ GuardNativeEdit decides against current ownership, including prior roots. The pl
 func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error
 ```
 
-GuardNativeEditFor decides whether caller may edit resources natively: VFS authors cannot use native edit anywhere \(including OutboxDirName\) because host native opens happen outside VFS's anchored writers; all other allowed roles follow the claim\-ownership guard.
+GuardNativeEditFor decides whether caller may edit resources natively.
+
+<a name="FS.GuardPath"></a>
+### func \(\*FS\) GuardPath
+
+```go
+func (f *FS) GuardPath(caller Caller, action string, resources []string) error
+```
+
+GuardPath decides whether caller may perform a native "read" or "edit" on resources. Both actions consult the single sensitive\-path classifier \(persisted startup scan \+ home credential stores\); "edit" additionally enforces VFS author boundaries and active ownership claims.
 
 <a name="FS.InspectDelta"></a>
 ### func \(\*FS\) InspectDelta
@@ -1323,10 +1343,9 @@ type SandboxPolicy struct {
     ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
     WritablePaths []string `json:"writable_paths,omitempty"`
     DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-    // SecretGlobRoots are directories under which every file matching
-    // model.HomeSecretGlobs is denied at any depth. Backends that allow reads
-    // by default (Seatbelt) enforce them as path patterns; allow-list
-    // backends (Landlock) already deny paths outside their grants.
+    // SecretGlobRoots are directories under which model.SensitivePathRules are
+    // enforced at any depth: as Seatbelt path rules on macOS, and to partition
+    // enclosing system-root read grants under Landlock on Linux.
     SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
     Env             []string `json:"env"`
     Command         string   `json:"command"`

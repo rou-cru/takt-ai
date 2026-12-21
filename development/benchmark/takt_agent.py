@@ -91,7 +91,7 @@ class TaktOpenCode(OpenCode):
         try:
             await self.exec_as_agent(
                 environment,
-                f"opencode run --standalone --format=json --thinking --auto --agent takt "
+                f"opencode run --format=json --thinking --auto --agent takt "
                 f"-m {shlex.quote(self.model_name or '')} -- {shlex.quote(instruction)} "
                 f"2>&1 </dev/null | stdbuf -oL tee {shlex.quote((logs / self._OUTPUT_FILENAME).as_posix())}",
                 env=env,

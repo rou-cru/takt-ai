@@ -317,26 +317,49 @@ respond = () => undefined
 // A finished direct activity names one of the three outcomes the record accepts.
 assert.deepEqual(tools.dispatch_activity_finish.input.properties.outcome.enum, ["completed", "failed", "interrupted"])
 
-// A native edit never lands on a path a VFS claim holds; any other path keeps
-// the decision the ruleset already took, and a deny is never weakened.
+// Sensitive paths are denied for reads and edits; a native edit never lands on
+// a path a VFS claim holds. Any other path keeps the decision the ruleset
+// already took, and a deny is never weakened.
 const editEvaluate = async (resource, effect = "allow", agent = "takt") => {
   const event = { sessionID: "root", agent, action: "edit", resources: [resource], effect }
   for (const hook of permissionHooks.evaluate) await hook(event)
   return event
 }
-respond = (call) => call.argv[2] === "claims" ? { stdout: JSON.stringify({ ok: true, claims: [claim, { ...priorClaim, active: false }] }), stderr: "", code: 0 } : undefined
-respond=(call)=>call.argv[2]==="edit-guard" && call.stdin.resources.some(r=>r.replace(/^\/workspace\/|^\.\//,"")==="a.txt")?{stdout:JSON.stringify({ok:false,error:"a.txt is held by work unit u1 (agent dev)"}),stderr:"",code:0}:undefined
+const readEvaluate = async (resource, effect = "allow", agent = "takt") => {
+  const event = { sessionID: "root", agent, action: "read", resources: [resource], effect }
+  for (const hook of permissionHooks.evaluate) await hook(event)
+  return event
+}
+respond = (call) => call.argv[2] === "path-guard" && call.stdin.action === "edit" && call.stdin.resources.some(r => r.replace(/^\/workspace\/|^\.\//, "") === "a.txt")
+  ? { stdout: JSON.stringify({ ok: false, error: "a.txt is held by work unit u1 (agent dev)" }), stderr: "", code: 0 } : undefined
 const heldEdit = await editEvaluate("/workspace/a.txt")
 assert.equal(heldEdit.effect, "deny")
 assert.match(heldEdit.message, /a\.txt is held by work unit u1 \(agent dev\)/)
 assert.equal((await editEvaluate("./a.txt", "allow", "pm")).effect, "deny")
 assert.equal((await editEvaluate("docs/brief.md")).effect, "allow")
 assert.equal((await editEvaluate("docs/brief.md", "ask")).effect, "ask")
+// Sensitive reads go through the same unified path-guard hook: the root
+// orchestrator receives a structured sensitive_path refusal (escalated to ask),
+// while every non-orchestrator caller is denied outright.
+respond = (call) => {
+  if (call.argv[2] !== "path-guard" || call.stdin.action !== "read" || !call.stdin.resources.some(r => r.endsWith(".env"))) return undefined
+  const err = 'scope denied: ".env" is a sensitive path; use declared non-secret inputs'
+  return call.stdin.caller_agent === "takt" && call.stdin.caller_session === call.stdin.session_id
+    ? { stdout: JSON.stringify({ ok: false, error: err, error_code: "sensitive_path" }), stderr: "", code: 0 }
+    : { stdout: "", stderr: err, code: 1 }
+}
+const secretRead = await readEvaluate("/workspace/.env")
+assert.equal(secretRead.effect, "ask")
+assert.match(secretRead.message, /\.env.*sensitive path/)
+const specialistSecretRead = await readEvaluate("/workspace/.env", "allow", "pm")
+assert.equal(specialistSecretRead.effect, "deny")
+assert.match(specialistSecretRead.message, /\.env.*sensitive path/)
+assert.equal((await readEvaluate("docs/brief.md")).effect, "allow")
 // Only claims still pending or active hold a path.
 respond = (call) => call.argv[2] === "claims" ? { stdout: JSON.stringify({ ok: true, claims: [{ ...claim, pending: false }] }), stderr: "", code: 0 } : undefined
 assert.equal((await editEvaluate("a.txt")).effect, "allow")
 // Ownership that cannot be read is not free to take.
-respond = (call) => call.argv[2] === "edit-guard" ? { stdout: "", stderr: "store locked", code: 1 } : undefined
+respond = (call) => call.argv[2] === "path-guard" ? { stdout: "", stderr: "store locked", code: 1 } : undefined
 assert.equal((await editEvaluate("docs/brief.md")).effect, "deny")
 respond = () => undefined
 // Shell decisions are not this hook's.

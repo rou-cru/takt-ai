@@ -1,6 +1,6 @@
 context:
   operations: OPERATIONS.md
-description: Judge whether acceptance tests detect targeted faults behind must-not-fail requirements.
+description: Judge whether acceptance tests detect targeted faults behind mutation-assigned rows or critical behaviors.
 id: takt-mutation
 label: mutation
 group: testing

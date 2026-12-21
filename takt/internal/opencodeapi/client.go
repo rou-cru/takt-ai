@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -139,6 +140,21 @@ func execRunner(binary string, env []string, dir string) runner {
 	}
 }
 
+// serverURLEnv points opencode api at an explicit local server (such as the
+// container entrypoint's opencode serve instance) instead of autostarting a
+// separate background service.
+const serverURLEnv = "TAKT_OPENCODE_URL"
+
+func (c *Client) serverURL() string {
+	prefix := serverURLEnv + "="
+	for i := len(c.env) - 1; i >= 0; i-- {
+		if strings.HasPrefix(c.env[i], prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(c.env[i], prefix))
+		}
+	}
+	return strings.TrimSpace(os.Getenv(serverURLEnv))
+}
+
 // do executes one "opencode api" invocation and returns its raw body. A
 // non-zero exit or timeout means no answer and collapses into ErrUnavailable;
 // a missing binary stays distinct because it describes a different
@@ -149,6 +165,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]by
 	// so no OpenAPI operation lookup is involved.
 	args := make([]string, 0, opencodeArgumentCapacity)
 	args = append(args, "api")
+	if server := c.serverURL(); server != "" {
+		args = append(args, "--server", server)
+	}
 	if body != nil {
 		args = append(args, "--data", string(body))
 	}

@@ -73,10 +73,9 @@ type SandboxPolicy struct {
 	ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
 	WritablePaths []string `json:"writable_paths,omitempty"`
 	DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-	// SecretGlobRoots are directories under which every file matching
-	// model.HomeSecretGlobs is denied at any depth. Backends that allow reads
-	// by default (Seatbelt) enforce them as path patterns; allow-list
-	// backends (Landlock) already deny paths outside their grants.
+	// SecretGlobRoots are directories under which model.SensitivePathRules are
+	// enforced at any depth: as Seatbelt path rules on macOS, and to partition
+	// enclosing system-root read grants under Landlock on Linux.
 	SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
 	Env             []string `json:"env"`
 	Command         string   `json:"command"`
@@ -96,7 +95,8 @@ var safeEnvKeys = map[string]bool{
 	"USER": true, "LOGNAME": true, "SHELL": true,
 	"UV_TOOL_BIN_DIR": true, "UV_TOOL_DIR": true, "UV_PYTHON_INSTALL_DIR": true,
 	"GOPATH": true, "RUSTUP_HOME": true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
-	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
+	"PLAYWRIGHT_BROWSERS_PATH": true,
+	"HTTP_PROXY":               true, "HTTPS_PROXY": true, "NO_PROXY": true,
 	"http_proxy": true, "https_proxy": true, "no_proxy": true,
 }
 
@@ -168,6 +168,21 @@ func proxyHasCredentials(raw string) bool {
 	return u.User != nil
 }
 
+func invokedPath(specPath string) string {
+	if specPath == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(specPath), "invoked")
+}
+
+func recordInvoked(specPath string) error {
+	p := invokedPath(specPath)
+	if p == "" {
+		return fmt.Errorf("%w: missing sandbox spec path", ErrIdentity)
+	}
+	return os.WriteFile(p, nil, shellFileMode)
+}
+
 func setupFailPath(specPath string) string {
 	if specPath == "" {
 		return ""
@@ -202,8 +217,15 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 	if specPath == "" {
 		return ShellNotAdmitted, fmt.Errorf("%w: missing sandbox spec path", ErrIdentity)
 	}
+	// Mark supervisor invocation before reading the spec so settlement can
+	// distinguish a never-invoked tool call from an invoked call that exited
+	// without confirming descendant termination.
+	if err := recordInvoked(specPath); err != nil {
+		return ShellNotAdmitted, err
+	}
 	data, err := os.ReadFile(specPath)
 	if err != nil {
+		recordSetupFailure(specPath, err)
 		return ShellNotAdmitted, err
 	}
 	var policy SandboxPolicy
@@ -370,7 +392,7 @@ func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 // credentials is among them; views never copy .git, so it has no exclude.
 // Kernel rules and views both match by path, so a hardlink alias of a
 // protected file is protected under its own path too.
-func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes map[string]bool) {
+func collectSensitiveWorkspacePaths(rootDir string, classifier sensitiveClassifier) (paths []string, relExcludes map[string]bool) {
 	relExcludes = make(map[string]bool)
 	type linkedFile struct {
 		path, rel string
@@ -402,18 +424,17 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 			if target, statErr := os.Stat(p); statErr == nil && target.IsDir() {
 				isDir = true
 			}
-			// A symlink inside rootDir pointing to a sensitive file must also be hidden.
+			// A symlink inside rootDir pointing to a sensitive path must also
+			// be hidden.
 			if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
-				if r, err := filepath.Rel(rootDir, resolved); err == nil && filepath.IsLocal(r) {
-					if sensitiveInspection(filepath.ToSlash(r), isDir) {
-						relExcludes[rel] = true
-						paths = append(paths, p)
-						return nil
-					}
+				if classifier.sensitiveAbsolute(resolved, isDir) {
+					relExcludes[rel] = true
+					paths = append(paths, p)
+					return nil
 				}
 			}
 		}
-		sensitive := sensitiveInspection(rel, isDir)
+		sensitive := classifier.sensitiveInspection(rel, isDir)
 		if sensitive {
 			relExcludes[rel] = true
 			paths = append(paths, p)
@@ -467,7 +488,7 @@ func collectSensitiveWorkspacePaths(rootDir string) (paths []string, relExcludes
 	return paths, relExcludes
 }
 
-func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir string, sensitiveWS, readOnlyPaths []string, denyCodegraph bool) []string {
+func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensitiveWS []string, denyCodegraph bool) []string {
 	seen := make(map[string]bool)
 	var out []string
 	add := func(raw string) {
@@ -489,50 +510,39 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase, ownAuthorDir s
 	}
 	if realHome != "" {
 		for _, rel := range model.HomeSecretPaths() {
-			add(filepath.Join(realHome, filepath.FromSlash(rel)))
-		}
-		// Match home-level secret globs (*.pem, *.key, .env.*) without walking TCC-protected user folders.
-		if entries, err := os.ReadDir(realHome); err == nil {
-			for _, e := range entries {
-				if model.MatchesHomeSecretGlob(e.Name()) {
-					add(filepath.Join(realHome, e.Name()))
-				}
-			}
-		}
-		for _, sub := range append([]string{filepath.Join(realHome, ".config")}, readOnlyPaths...) {
-			if sub == "" {
-				continue
-			}
-			_ = filepath.WalkDir(sub, func(p string, d fs.DirEntry, err error) error {
-				if err != nil || p == sub {
-					return nil
-				}
-				if model.MatchesHomeSecretGlob(d.Name()) {
-					add(p)
-				}
-				return nil
-			})
+			store := filepath.Join(realHome, filepath.FromSlash(rel))
+			add(store)
+			addSymlinkTargetsInStore(store, add)
 		}
 	}
 	if denyCodegraph {
 		add(filepath.Join(rootDir, model.CodegraphDirName))
 	}
-	// Hide sibling agents' staged views and scratches from other specialists.
+	// Both Seatbelt and Landlock withhold the entire shell tree, including
+	// sibling sessions started after this profile is prepared, and carve out
+	// only this call and its scratch.
 	if shellBase != "" {
-		if entries, err := os.ReadDir(shellBase); err == nil {
-			ownCanon, _ := canonicalPathInRoot("", ownAuthorDir)
-			for _, e := range entries {
-				candidate := filepath.Join(shellBase, e.Name())
-				candCanon, _ := canonicalPathInRoot("", candidate)
-				if ownCanon != "" && pathUnder(ownCanon, candCanon) {
-					continue
-				}
-				add(candidate)
-			}
-		}
+		add(filepath.Dir(shellBase))
 	}
 	slices.Sort(out)
 	return out
+}
+
+func addSymlinkTargetsInStore(store string, add func(string)) {
+	resolved, err := canonicalPathInRoot("", store)
+	if err != nil || resolved == "" {
+		return
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	_ = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr == nil && d != nil && d.Type()&os.ModeSymlink != 0 {
+			add(p)
+		}
+		return nil
+	})
 }
 
 func pathUnder(path, root string) bool {

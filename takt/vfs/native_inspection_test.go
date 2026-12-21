@@ -114,13 +114,31 @@ func TestNativeInspectionScopesAndAliases(t *testing.T) {
 }
 
 func TestNativeInspectionRefusesSecretsAndNonCanonicalPaths(t *testing.T) {
-	f, root, state := newStore(t)
-	for _, dir := range []string{".ssh", "secrets"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
-			t.Fatal(err)
-		}
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".ssh"), 0700); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".ssh", "id_rsa"), []byte("key"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(fakeHome, ".ssh", "id_rsa"), []byte("key"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "secrets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secrets", "deploy.key"), []byte(syntheticGitHubToken()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "docs", "settings.env.d"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "settings.env.d", "readme.md"), []byte("guide\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "settings.env.d", ".env.local"), []byte(syntheticGitHubToken()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "docs", ".ssh"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
@@ -128,15 +146,29 @@ func TestNativeInspectionRefusesSecretsAndNonCanonicalPaths(t *testing.T) {
 		tool, path string
 		want       error
 	}{
-		{"grep", ".ssh", vfs.ErrScopeDenied},
-		{"read", ".ssh/id_rsa", vfs.ErrScopeDenied},
-		{"read", "secrets/missing.txt", vfs.ErrScopeDenied},
+		{"grep", "~/.ssh", vfs.ErrScopeDenied},
+		{"read", "~/.ssh/id_rsa", vfs.ErrScopeDenied},
+		{"read", "secrets/deploy.key", vfs.ErrScopeDenied},
+		{"read", "docs/settings.env.d/.env.local", vfs.ErrScopeDenied},
+		{"grep", "docs/.ssh", vfs.ErrScopeDenied},
 		{"read", ".takt-ai/shell-0123456789abcdef/projection/tests.go", vfs.ErrScopeDenied},
 		{"grep", ".takt-ai", vfs.ErrScopeDenied},
 		{"read", "cafe\u0301.go", vfs.ErrInvalidPath},
 	} {
 		if err := f.StartNativeInspection(author, "secret", tt.tool, tt.path); !errors.Is(err, tt.want) {
 			t.Fatalf("%s %q = %v, want %v", tt.tool, tt.path, err, tt.want)
+		}
+	}
+	for _, tt := range []struct{ call, tool, path string }{
+		{"env-dir-grep", "grep", "docs/settings.env.d"},
+		{"env-dir-glob", "glob", "docs/settings.env.d"},
+		{"env-dir-read", "read", "docs/settings.env.d/readme.md"},
+	} {
+		if err := f.StartNativeInspection(author, tt.call, tt.tool, tt.path); err != nil {
+			t.Fatalf("%s %q = %v, want nil", tt.tool, tt.path, err)
+		}
+		if err := f.EndNativeInspection(author, tt.call); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
@@ -253,14 +285,38 @@ func TestCodeGraphShellQueryDefersWhileForeignAuthorsHoldFiles(t *testing.T) {
 	}
 }
 
-// TestVFSPathsRefuseSecrets checks that the secrets native tools deny cannot be
-// claimed, so no specialist reads or stages them through the VFS either.
+// TestVFSPathsRefuseSecrets checks that secret-named paths cannot be claimed,
+// while templates and non-secret files with historically blocked names stay claimable.
 func TestVFSPathsRefuseSecrets(t *testing.T) {
-	f, _, _ := newStore(t)
-	for _, rel := range []string{".env", "cmd/.env.local", "deploy/tls.key", "secrets/token", ".ssh/id_rsa"} {
+	f, root, _ := newStore(t)
+	preexisting := map[string]string{
+		".env":             syntheticGitHubToken(),
+		"cmd/.env.local":   syntheticGitHubToken(),
+		"deploy/tls.key":   syntheticPrivateKey(),
+		"secrets/prod.key": syntheticGitHubToken(),
+		// A template name does not reopen a file inside a credential store.
+		"repo/.aws/token.env.example": syntheticGitHubToken(),
+	}
+	for rel, content := range preexisting {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for rel := range preexisting {
 		_, err := f.AssignScope(vfs.Identity{SessionID: testSession, WorkUnitID: "u", AgentID: "dev", Specialist: "dev"}, []string{rel})
 		if !errors.Is(err, vfs.ErrScopeDenied) {
 			t.Errorf("AssignScope(%q) = %v, want %v", rel, err, vfs.ErrScopeDenied)
+		}
+	}
+	// Templates and non-secret files stay claimable.
+	for i, rel := range []string{".env.example", "config.env.example", "certifi/cacert.pem", "credentials.json"} {
+		unit := "allowed-" + string(rune('a'+i))
+		if _, err := f.AssignScope(vfs.Identity{SessionID: testSession, WorkUnitID: unit, AgentID: "dev", Specialist: "dev"}, []string{rel}); err != nil {
+			t.Errorf("AssignScope(%q) = %v, want nil", rel, err)
 		}
 	}
 }

@@ -4,6 +4,7 @@ set -Eeuo pipefail
 workspace_dir=${TAKT_WORKSPACE_DIR:-/workspace}
 server_port=${TAKT_OPENCODE_PORT:-4096}
 server_url="http://127.0.0.1:${server_port}"
+export TAKT_OPENCODE_URL="$server_url"
 
 cd "$workspace_dir"
 

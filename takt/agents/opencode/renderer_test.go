@@ -56,10 +56,19 @@ func TestAnalystDocumentEditsKeepSensitiveDenies(t *testing.T) {
 	if allowIndex < 0 {
 		t.Fatal("analyst lacks native document edit permission")
 	}
-	for _, glob := range model.SensitivePathGlobs {
-		resource := "**/" + glob
+	for _, rule := range model.SensitivePathRules() {
+		if rule.Exempt {
+			continue
+		}
+		resource := "**/" + rule.Glob
 		if got := effectOf(rules[allowIndex+1:], "edit", resource); got != "deny" {
 			t.Errorf("sensitive path %s must be denied after the edit allow, got %q", resource, got)
+		}
+	}
+	for _, ordinary := range []string{"*.pem", "secrets/**", "credentials.json", ".env.example"} {
+		resource := "**/" + ordinary
+		if got := effectOf(rules[allowIndex+1:], "edit", resource); got == "deny" {
+			t.Errorf("non-secret glob %s must not be denied after edit allow", resource)
 		}
 	}
 	for _, tool := range []string{"vfs_bind", "vfs_write", "vfs_delete", "subagent"} {

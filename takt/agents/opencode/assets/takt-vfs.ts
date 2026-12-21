@@ -155,7 +155,7 @@ type HandoffEnvelope = { result: string; additional_context: string; extra_artif
 type InterlocutorReturn = { envelope: HandoffEnvelope; child?: string; root?: string; notice: string }
 type NotHeld = { aborted: false }
 type Inspection = NonNullable<VFSResponse["inspections"]>[number]
-type Delegation = { dispatch: string; unit: string; root: string; attempt: string; agent: string; caller: string; child?: string; admitted_at: number; inputs: number[]; undelivered?: string[]; delivery?: number[]; terminated?: boolean; settled?: boolean; owner?: string; model?: string; substitute?: boolean; identity?: string[] }
+type Delegation = { dispatch: string; unit: string; root: string; attempt: string; agent: string; caller: string; child?: string; admitted_at: number; inputs: number[]; undelivered?: string[]; delivery?: number[]; terminated?: boolean; cancelling?: boolean; pending_launch?: boolean; ready?: boolean; settled?: boolean; owner?: string; model?: string; substitute?: boolean; identity?: string[] }
 // modelName is the native model reference, including a selected variant.
 export function modelName(value: unknown): string | undefined {
   if (typeof value === "string" && value) return value
@@ -178,6 +178,9 @@ const delegationOf = (value: unknown): Delegation | undefined => {
   if (value.delivery !== undefined && !isNumberArray(value.delivery)) return undefined
   if (value.child !== undefined && !isString(value.child)) return undefined
   if (value.terminated !== undefined && !isBoolean(value.terminated)) return undefined
+  if (value.cancelling !== undefined && !isBoolean(value.cancelling)) return undefined
+  if (value.pending_launch !== undefined && !isBoolean(value.pending_launch)) return undefined
+  if (value.ready !== undefined && !isBoolean(value.ready)) return undefined
   if (value.settled !== undefined && !isBoolean(value.settled)) return undefined
   if (value.owner !== undefined && !isString(value.owner)) return undefined
   if (value.model !== undefined && !isString(value.model)) return undefined
@@ -190,6 +193,9 @@ const delegationOf = (value: unknown): Delegation | undefined => {
     ...(value.undelivered === undefined ? {} : { undelivered: value.undelivered }),
     ...(value.delivery === undefined ? {} : { delivery: value.delivery }),
     ...(value.terminated === undefined ? {} : { terminated: value.terminated }),
+    ...(value.cancelling === undefined ? {} : { cancelling: value.cancelling }),
+    ...(value.pending_launch === undefined ? {} : { pending_launch: value.pending_launch }),
+    ...(value.ready === undefined ? {} : { ready: value.ready }),
     ...(value.settled === undefined ? {} : { settled: value.settled }),
     ...(value.owner === undefined ? {} : { owner: value.owner }),
     ...(value.model === undefined ? {} : { model: value.model }),
@@ -389,17 +395,8 @@ export const orchestratorOnly = (c: { agent?: string }, operation: string) => {
   if (c.agent !== ORCHESTRATOR_ID) throw new Error(renderPrompt("refusal.vfs.operation_orchestrator_only", { operation }))
 }
 
-// The native subagent result invites follow-ups by sessionID; a Takt
-// delegation takes none, and a returned session continues only after it
-// delivered a blocker (PR-ORQ-39, PR-HAR-38).
-const NATIVE_SUBAGENT_FOLLOW_UP = "To send it follow-ups or change its instructions while it runs, call subagent again with this sessionID."
-const SUBAGENT_FOLLOW_UP = renderPrompt("directive.subagent_follow_up")
 const SUBAGENT_SESSION_DESCRIPTION = paramDesc("subagent", "sessionID")
 type ToolContent = string | ReadonlyArray<{ readonly type: "text"; readonly text: string } | { readonly type: "file"; readonly uri: string; readonly mime: string; readonly name?: string }> | undefined
-const truthfulSubagentContent = (content: ToolContent): ToolContent =>
-  typeof content === "string"
-    ? content.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP)
-    : content?.map(part => part.type === "text" ? { ...part, text: part.text.replaceAll(NATIVE_SUBAGENT_FOLLOW_UP, SUBAGENT_FOLLOW_UP) } : part)
 // appendText adds a directive after a tool's own output.
 const appendText = (content: ToolContent, text: string): ToolContent =>
   typeof content === "string" || content === undefined ? `${content ?? ""}${text}` : [...content, { type: "text", text }]
@@ -500,7 +497,8 @@ export default Plugin.define({
 
     // Execution facts live in history. The plugin retains only outstanding host
     // wait promises: transport correlation with no power to authorize a call.
-    const watching = new Set<string>()
+    const watching = new Map<string, number>()
+    const watchFailures = new Map<string, string>()
     // INSTANCE names this harness instance in the execution history, which
     // records the executions it owns; the lease it renews keeps them its own.
     const INSTANCE = randomUUID()
@@ -510,17 +508,22 @@ export default Plugin.define({
     const invocations = new Map<string,Pick<Delegation,"dispatch"|"root"|"attempt">>()
     const execution = async (dispatch: string) => delegationOf(await dispatchAction({ action: "execution", dispatch }))
     const executionFor = async (child: string, agent?: string) => delegationOf(await dispatchAction({ action: "resolve", child, agent }))
+    async function allExecutions(): Promise<{ executions: Delegation[]; orphaned: string[] }> {
+      const result = responseObject(await dispatchAction({ action: "executions" }), "dispatch executions")
+      if (!isResponseObject(result.executions)) return { executions: [], orphaned: [] }
+      const orphaned = isStringArray(result.orphaned) ? result.orphaned : []
+      const executions = Object.values(result.executions).flatMap(d => {
+        const parsed = delegationOf(d)
+        return parsed ? [parsed] : []
+      })
+      return { executions, orphaned }
+    }
     // unsettledExecutions lists the unsettled executions, each marked mine when
     // this instance may act on it: its own, or one the core reports orphaned
     // because its owner's lease lapsed.
     async function unsettledExecutions(): Promise<Array<Delegation & { mine: boolean }>> {
-      const result = responseObject(await dispatchAction({ action: "executions" }), "dispatch executions")
-      if (!result || !isResponseObject(result) || !isResponseObject(result.executions)) return []
-      const orphaned = isStringArray(result.orphaned) ? result.orphaned : []
-      return Object.values(result.executions).flatMap(d => {
-        const parsed = delegationOf(d)
-        return parsed && !parsed.settled ? [{ ...parsed, mine: parsed.owner === INSTANCE || orphaned.includes(parsed.dispatch) }] : []
-      })
+      const { executions, orphaned } = await allExecutions()
+      return executions.flatMap(d => !d.settled ? [{ ...d, mine: d.owner === INSTANCE || orphaned.includes(d.dispatch) }] : [])
     }
     // unsettledActivities lists the direct orchestrator activities in flight,
     // each with whether this instance captures it and whether the core reports
@@ -550,27 +553,22 @@ export default Plugin.define({
         .find(part => part.type === "tool" && part.name === "subagent" && part.id === callID)
     }
     const notFound = (error: unknown) => isResponseObject(error) && error._tag === "SessionNotFoundError"
-    // callState reads d's exact native call: "gone" once its caller session no
-    // longer exists, so the call can never complete.
-    async function callState(d: Delegation): Promise<"gone" | "error" | "completed" | "open"> {
+    type Launch = { state: "gone" | "error" | "completed" | "open"; child?: string }
+    async function observedLaunch(d: Delegation): Promise<Launch> {
       try {
         const call = await nativeCall(d)
-        // A compaction drops older calls from the caller's context. An async
-        // launch whose child is attached already returned, so the missing call is
-        // not an open one: the child's idle or deletion is its termination.
-        if (call === undefined && d.child) return "completed"
-        return call?.type === "tool" && (call.state.status === "error" || call.state.status === "completed") ? call.state.status : "open"
+        // A compacted launch is no longer in the caller's context.
+        if (!call && d.child && !d.pending_launch) return { state: "completed" }
+        if (call?.type !== "tool" || call.state.status === "streaming") return { state: "open" }
+        const child = call.state.metadata?.sessionID
+        return {
+          state: call.state.status === "running" ? "open" : call.state.status,
+          ...(typeof child === "string" && child ? { child } : {}),
+        }
       } catch (error) {
-        if (notFound(error)) return "gone"
+        if (notFound(error)) return { state: "gone" }
         throw error
       }
-    }
-    // settle ends d by its observed termination; one whose caller is gone ends
-    // interrupted, after its child is stopped.
-    async function settle(d: Delegation, state: "gone" | "error" | "completed") {
-      if (state !== "gone") return endDelegation(d.dispatch, d)
-      if (d.child) await stopChild(d.child).catch(error => console.error("Takt callerless child stop", d.dispatch, error))
-      await dispatchAction({ action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit })
     }
     const reconcileNativeInspection = async (call: Inspection) => {
       try {
@@ -592,66 +590,192 @@ export default Plugin.define({
       const response = await taktUnlocked("native-inspections", { session_id:"reconcile", caller_session:"reconcile", caller_agent:"harness" })
       await sequentially(response.inspections ?? [], reconcileNativeInspection)
     }
-    // backgroundChildEnded reports whether the child of a background launch was deleted, ending the delegation.
-    // Exact launch completion plus verified child deletion is terminal;
-    // a transport failure or an expired owner lease is not.
-    const backgroundChildEnded = async (d: Delegation, child: string): Promise<boolean> => {
+    const target = (d: Delegation) => ({ session: d.root, event: d.unit, dispatch: d.dispatch, attempt: d.attempt })
+    const ABANDON_SETTLE_WAIT_MS = 150
+    const settleWakeups = new Set<() => void>()
+    const notifyDelegationActivity = () => {
+      for (const wake of settleWakeups) wake()
+      settleWakeups.clear()
+    }
+    function waitDelegationActivity(ms: number, signal?: AbortSignal): Promise<boolean> {
+      const combined = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal
+      if (combined.aborted) return Promise.resolve(false)
+      return new Promise<boolean>(resolve => {
+        const done = (woke: boolean) => {
+          clearTimeout(timer)
+          settleWakeups.delete(onActivity)
+          combined.removeEventListener("abort", onAbort)
+          resolve(woke)
+        }
+        const onActivity = () => done(true)
+        const onAbort = () => done(false)
+        const timer = setTimeout(() => done(false), ms)
+        timer.unref?.()
+        settleWakeups.add(onActivity)
+        combined.addEventListener("abort", onAbort, { once: true })
+      })
+    }
+
+    async function requestCancellation(d: Delegation, caller?: Caller) {
+      const request = { action: "cancel", ...target(d) }
+      if (caller) await governed(caller, request)
+      else await dispatchAction(request)
+      return execution(d.dispatch)
+    }
+
+    // The core serializes native stops with child reuse. Idle alone is not
+    // termination: an idle session can still own running background jobs.
+    async function confirmTermination(d: Delegation, outcome: "idle" | "absent" | "nonstart"): Promise<boolean> {
+      await dispatchAction({ action: d.cancelling ? "abandon" : "finish", ...target(d), outcome, ...(d.child ? { child: d.child } : {}) })
+      return d.cancelling ? Boolean((await execution(d.dispatch))?.settled) : true
+    }
+
+    async function waitChild(d: Delegation, child: string): Promise<boolean> {
+      const signals = [abort.signal, hostWaits.signal]
+      if (d.cancelling) signals.push(AbortSignal.timeout(60_000))
       try {
-        await ctx.session.get({ sessionID:child }, { signal:AbortSignal.any([abort.signal,AbortSignal.timeout(60_000)]) })
+        await ctx.session.wait({ sessionID: child }, { signal: AbortSignal.any(signals) })
       } catch (error) {
-        if (notFound(error)) {
-          await endDelegation(d.dispatch,d)
-          return true
-        }
-        console.error("Takt background child reconciliation",d.dispatch,error)
+        if (!notFound(error)) throw error
+        return confirmTermination(d, "absent")
       }
-      return false
+      return confirmTermination(d, "idle")
     }
-    const watchChild = (d: Delegation, child: string) => {
-      watching.add(d.dispatch)
-      void ctx.session.wait({ sessionID:child }, { signal:AbortSignal.any([abort.signal,hostWaits.signal]) }).then(async () => {
-        // Launch completion plus host idle is termination, not proof of
-        // delivery or verification.
-        const state = await callState(d)
-        if (state !== "open") await settle(d, state)
-      }).catch(async error => {
-        if (notFound(error)) {
-          const state = await callState(d)
-          if (state !== "open") {
-            await settle(d, state)
-            return
-          }
-        }
-        console.error("Takt native delegation reconciliation",d.dispatch,error)
-      }).catch(error => console.error("Takt native delegation reconciliation",d.dispatch,error))
-        .finally(() => watching.delete(d.dispatch))
+
+    function watchChild(d: Delegation, child: string, force = false) {
+      const count = watching.get(d.dispatch) ?? 0
+      if (!force && count > 0) return
+      watching.set(d.dispatch, count + 1)
+      void waitChild(d, child)
+        .then(settled => {
+          watchFailures.delete(d.dispatch)
+          return settled
+        })
+        .catch(error => {
+          watchFailures.set(d.dispatch, error instanceof Error ? error.message : String(error))
+          console.error("Takt native delegation reconciliation", d.dispatch, error)
+          return true
+        })
+        .finally(() => {
+          const left = (watching.get(d.dispatch) ?? 1) - 1
+          if (left <= 0) watching.delete(d.dispatch)
+          else watching.set(d.dispatch, left)
+        })
+        .then(wake => { if (wake) notifyDelegationActivity() })
     }
-    // recoverChild links a launched delegation whose attach failed: the host
-    // recorded the child on the exact completed native call.
-    async function recoverChild(d: Delegation): Promise<string | undefined> {
-      const call = await nativeCall(d)
-      const child = call?.type === "tool" && call.state.status === "completed" ? call.state.metadata?.sessionID : undefined
-      if (typeof child !== "string" || !child) return undefined
-      await adoptChild(child, d.agent, d)
-      return child
-    }
-    // Every exact call is checked, including our own lost callbacks and
-    // executions whose linked child disappeared. Lease expiry proves nothing.
-    const reconcileDelegation = async (d: Delegation & { mine: boolean }) => {
-      let launched = false
-      let child = d.child
+
+    async function childAbsent(child: string): Promise<boolean> {
       try {
-        const state = await callState(d)
-        if (state === "gone" || state === "error") {
-          await settle(d, state)
-          return
-        }
-        launched = state === "completed"
-        if (launched && !child) child = await recoverChild(d)
-      } catch (error) { console.error("Takt native call reconciliation", d.dispatch, error) }
-      if (launched && child && await backgroundChildEnded(d, child)) return
-      if (watching.has(d.dispatch) || !child || !d.mine || !launched) return
-      watchChild(d, child)
+        await ctx.session.get({ sessionID: child }, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(60_000)]) })
+        return false
+      } catch (error) {
+        if (notFound(error)) return true
+        throw error
+      }
+    }
+
+    function needsAutoCancel(d: Delegation, launch: Launch): boolean {
+      return !d.cancelling && (launch.state === "gone" || (launch.state === "error" && Boolean(d.child)))
+    }
+
+    async function syncLaunchChild(d: Delegation & { mine?: boolean }, launch: Launch): Promise<(Delegation & { mine?: boolean }) | undefined> {
+      let next = d
+      if (launch.child && (launch.child !== next.child || next.pending_launch)) {
+        const linked = await adoptChild(launch.child, next.agent, next)
+        if (!linked) return undefined
+        next = { ...next, ...linked }
+      }
+      if (needsAutoCancel(next, launch)) {
+        const pending = await requestCancellation(next)
+        if (!pending || pending.settled) return undefined
+        next = { ...pending, mine: next.mine }
+      }
+      return next
+    }
+
+    function canSettleNonstart(d: Delegation, state: Launch["state"]): boolean {
+      return state === "error" || (!d.ready && (Boolean(d.cancelling) || state === "gone"))
+    }
+
+    async function reconcileAttachedChild(d: Delegation & { mine?: boolean }, child: string, launch: Launch, observed?: Launch, forceWatch = false) {
+      if (!d.cancelling && (launch.state === "open" || Boolean(observed))) return
+      if (!forceWatch && (watching.get(d.dispatch) ?? 0) > 0) return
+      const absent = await childAbsent(child)
+      if (d.cancelling) {
+        const interrupt = absent ? { action: "interrupt", ...target(d), child, outcome: "absent" } : { action: "interrupt", ...target(d), child }
+        await dispatchAction(interrupt)
+        if (launch.state === "open") return
+      }
+      if (absent) {
+        watchFailures.delete(d.dispatch)
+        await confirmTermination(d, "absent")
+        return
+      }
+      if (!d.mine && !d.cancelling) return
+      watchChild(d, child, forceWatch)
+    }
+
+    // A launch callback, host progress, lost caller and lease pass all refer
+    // to the same attempt. A running launch can still create work after an
+    // interrupt, so stop known jobs early but keep the reservation.
+    async function reconcileDelegation(d: Delegation & { mine?: boolean }, observed?: Launch, forceWatch = false) {
+      if (d.settled) return
+      const launch = observed ?? await observedLaunch(d)
+      const synced = await syncLaunchChild(d, launch)
+      if (!synced || synced.settled) return
+      if (!synced.child) {
+        if (canSettleNonstart(synced, launch.state)) await confirmTermination(synced, "nonstart")
+        else if (synced.cancelling) console.error("Takt cancellation awaits native launch evidence", synced.dispatch, launch.state)
+        return
+      }
+      await reconcileAttachedChild(synced, synced.child, launch, observed, forceWatch)
+    }
+
+    function pendingAbandonReason(d: Delegation | undefined, failure: string): string {
+      if (failure) return failure
+      if (!d?.child) return "native subagent launch has not reported a child session yet"
+      return "child session or its background jobs are still running after interrupt"
+    }
+
+    async function awaitAbandonWakeup(dispatch: string, deadline: number, signal?: AbortSignal): Promise<Delegation | undefined> {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return undefined
+      if (!(await waitDelegationActivity(remaining, signal))) return undefined
+      return execution(dispatch)
+    }
+
+    async function runAbandonPass(d: Delegation, forceWatch: boolean): Promise<string> {
+      watchFailures.delete(d.dispatch)
+      try {
+        await reconcileDelegation(d, undefined, forceWatch)
+        return watchFailures.get(d.dispatch) ?? ""
+      } catch (error) {
+        console.error("Takt native delegation reconciliation", d.dispatch, error)
+        return error instanceof Error ? error.message : String(error)
+      }
+    }
+
+    async function completeAbandonment(pending: Delegation, signal?: AbortSignal): Promise<{ ended?: Delegation; reason: string }> {
+      const deadline = Date.now() + ABANDON_SETTLE_WAIT_MS * 3
+      let current: Delegation | undefined = pending
+      let failure = await runAbandonPass(current, true)
+      current = await execution(pending.dispatch)
+      failure = failure || (watchFailures.get(pending.dispatch) ?? "")
+      for (let pass = 1; pass < 4 && !failure && current && !current.settled; pass++) {
+        current = await awaitAbandonWakeup(pending.dispatch, deadline, signal)
+        failure = watchFailures.get(pending.dispatch) ?? ""
+        if (!current || current.settled || failure) break
+        failure = await runAbandonPass(current, false)
+        current = await execution(pending.dispatch)
+        failure = failure || (watchFailures.get(pending.dispatch) ?? "")
+      }
+      if (!current) current = await execution(pending.dispatch)
+      return { ended: current, reason: pendingAbandonReason(current, failure) }
+    }
+
+    async function reconcileSafely(d: Delegation & { mine?: boolean }) {
+      try { await reconcileDelegation(d) }
+      catch (error) { console.error("Takt native delegation reconciliation", d.dispatch, error) }
     }
     const reconcileStoredDelegations = async () => {
       await reconcileNativeInspections().catch(error => console.error("Takt native inspection reconciliation",error))
@@ -667,7 +791,7 @@ export default Plugin.define({
           .then(activities => markActivitiesUnmonitored(activities.filter(a => a.orphaned && !a.own && !a.unmonitored)))
           .catch(error => console.error("Takt orphaned activity reconciliation", error))
       }
-      await sequentially(await unsettledExecutions(), reconcileDelegation)
+      await sequentially(await unsettledExecutions(), reconcileSafely)
     }
     async function delegatedUnit(sessionID: string): Promise<string> {
       const d = await executionFor(sessionID)
@@ -845,9 +969,10 @@ export default Plugin.define({
     }
     // ready is false while the transport request is still running.
     // started claims the call for create.before; wrapped says the confined shell is armed.
+    type ShellEvaluation = { decision: "allow" | "ask" | "deny"; reason: string }
     type AdmittedShell = {
       ready?: boolean; callID: string; session: string; agent?: string; toolKey: string
-      started: boolean; wrapped: boolean; evaluated: boolean; denied?: boolean; capture: boolean; outbox: boolean; wrapper?: string
+      started: boolean; wrapped: boolean; evaluation?: Promise<ShellEvaluation>; capture: boolean; outbox: boolean; wrapper?: string
     }
     type DirectShell = { toolKey: string; started: boolean }
     // Admission is one synchronous critical section per call token: the entry is
@@ -903,7 +1028,7 @@ export default Plugin.define({
           return
         }
         const callID = randomUUID()
-        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, evaluated: false, capture: false, outbox: false }
+        const entry: AdmittedShell = { callID, session: event.sessionID, agent: event.agent, toolKey, started: false, wrapped: false, capture: false, outbox: false }
         admittedShell.set(token, entry)
         try {
           // The core resolves kernel confinement policy and staged view from the caller's role and binding.
@@ -959,51 +1084,51 @@ export default Plugin.define({
         }
       })
 
+      const evaluateShell = async (mine: AdmittedShell): Promise<ShellEvaluation> => {
+        try {
+          const res = await takt("shell-continue", { sessionID: mine.session, agent: mine.agent }, { call_id: mine.callID, phase: "evaluate" })
+          const plan = shellPlanOf(res.shell, mine.agent, mine.session)
+          return { decision: plan.decision, reason: plan.reason }
+        } catch (error) {
+          return {
+            decision: "deny",
+            reason: renderPrompt("refusal.vfs.shell_eval_error", { reason: error instanceof Error ? error.message : String(error) }),
+          }
+        }
+      }
+
       await ctx.permission.hook("evaluate", async (event) => {
         if (!SHELL_ACTIONS.has(event.action) || event.agent === ORCHESTRATOR_ID) return
-        // OpenCode asks over the commands it parsed out of the call, not the call
-        // itself, so the admission is found by the tool call the request names.
-        // The decision is resolved again for every execution, so a persistent
-        // approval cannot silently broaden the command, the resource or the
-        // role: an approval-gated command is asked once per run (PR-HAR-9).
+        // OpenCode asks over each sub-command it parsed out of the call, so the
+        // admission is found by the tool call the request names and evaluated
+        // once per call: repeated sub-commands of a compound command reuse the
+        // same decision without re-entering shell-continue.
         const key = event.source ? toolKeyOf({ sessionID: event.sessionID, id: event.source.id }) : undefined
-        const mine = key ? [...admittedShell.values()].find((a) => a.wrapped && !a.evaluated && a.toolKey === key && a.ready) : undefined
-        // A configured denial is never weakened: mark the call denied so finishShell
-        // releases its prepared view without attempting an import.
-        if (event.effect === "deny") {
-          if (mine) mine.denied = true
-          return
-        }
+        const mine = key ? [...admittedShell.values()].find((a) => a.wrapped && a.toolKey === key && a.ready) : undefined
         if (!mine) {
           event.effect = "deny"
           event.message = renderPrompt("refusal.vfs.shell_not_admitted_permission")
           return
         }
-        mine.evaluated = true
-        try {
-          const plan = shellPlanOf((await takt("shell-continue",{sessionID:mine.session,agent:mine.agent},{call_id:mine.callID,phase:"evaluate"})).shell,mine.agent,mine.session)
-          // Monotonic tightening only: never weaken an existing `ask` or `deny` ruleset decision.
-          const rank = new Map<string, number>([["allow", 0], ["ask", 1], ["deny", 2]])
-          const currentRank = rank.get(event.effect) ?? 0
-          if ((rank.get(plan.decision) ?? 0) > currentRank) {
-            event.effect = plan.decision
-            event.message = plan.reason
-          }
-        } catch (error) {
-          mine.denied = true
-          event.effect = "deny"
-          event.message = renderPrompt("refusal.vfs.shell_eval_error", { reason: error instanceof Error ? error.message : String(error) })
+        mine.evaluation ??= evaluateShell(mine)
+        const { decision, reason } = await mine.evaluation
+        // Monotonic tightening only: never weaken an existing `ask` or `deny` ruleset decision.
+        const rank = new Map<string, number>([["allow", 0], ["ask", 1], ["deny", 2]])
+        const currentRank = rank.get(event.effect) ?? 0
+        if ((rank.get(decision) ?? 0) > currentRank) {
+          event.effect = decision
+          event.message = reason
         }
       })
 
       // The entry of an ended call is always released; armed staged or outbox calls
-      // settle through shell-complete (which also retires setup-failed runs cleanly),
-      // while read-only or permission-denied calls release without importing.
+      // settle through shell-complete (which also retires setup-failed and
+      // never-invoked runs cleanly), while read-only calls release without importing.
       // It answers what the command's output must add: the changes it reverted.
       async function finishShell(token: string, admitted: AdmittedShell, sessionID: string, importDelta: boolean): Promise<string> {
         admittedShell.delete(token)
         if (admitted.wrapper) await rm(admitted.wrapper, { recursive: true, force: true })
-        if (!importDelta || !admitted.wrapped || admitted.denied || (!admitted.capture && !admitted.outbox)) {
+        if (!importDelta || !admitted.wrapped || (!admitted.capture && !admitted.outbox)) {
           await takt("shell-release",{sessionID:admitted.session,agent:admitted.agent},{call_id:admitted.callID})
           return ""
         }
@@ -1052,6 +1177,7 @@ export default Plugin.define({
       })
       const [out, err, code] = await ipcOutput(proc, verb.join(" "), 60_000)
       if (code !== 0) throw new Error(`${verb.join(" ")} ${asString(request.action, "unknown")}: ${err || out}`)
+      if (err.trim()) console.error(`Takt ${verb.join(" ")} ${asString(request.action, "unknown")}`, err.trim())
       const parsed: unknown = JSON.parse(out)
       if (isResponseObject(parsed) && parsed.ok === false) throw new VFSRefusal(asString(parsed.error, "coordination refused"), vfsResponse(parsed, false))
       return parseCoordinationResponse(parsed, verb, request.action)
@@ -1076,7 +1202,8 @@ export default Plugin.define({
         decision: action, dispatch_id: event, reason_code: "dispatch_completed",
         ...(typeof transition.in_flight === "number" ? { parallelism: transition.in_flight } : {}),
       }, event)
-      if (["admit", "launch", "finish"].includes(action)) {
+      const noTransition = typeof transition.from_state === "string" && transition.from_state === transition.to_state
+      if (["admit", "launch", "finish"].includes(action) && !noTransition) {
         observe("unit_lifecycle", "takt.orchestration", agent, session, {
           transition: action, from_state: asString(transition.from_state, ""), to_state: asString(transition.to_state, ""), specialist: agent, reason_code: "dispatch_completed",
         }, event)
@@ -1089,14 +1216,14 @@ export default Plugin.define({
       const signal = AbortSignal.any([abort.signal, hostWaits.signal, AbortSignal.timeout(60_000)])
       try {
         await ctx.session.get({ sessionID: id }, { signal })
+        await ctx.session.interrupt({ sessionID: id }, { signal })
+        // An interrupt request is not proof that a lane stopped.
+        await ctx.session.wait({ sessionID: id }, { signal })
+        return true
       } catch (error) {
         if (notFound(error)) return false
         throw error
       }
-      await ctx.session.interrupt({ sessionID: id }, { signal })
-      // An interrupt request is not proof that a lane stopped.
-      await ctx.session.wait({ sessionID: id }, { signal })
-      return true
     }
     // createChildSession and promptChild spin up and seed the interlocutor
     // switch's lent session.
@@ -1137,10 +1264,16 @@ export default Plugin.define({
         ...(typeof input.seat_reason === "string" && input.seat_reason ? { seat_reason: input.seat_reason } : {}),
         ...(input.seat_substitute === true ? { substitute: true } : {}) }
     }
-    // unsettledNotice tells a refused admission which delegations still hold their unit.
-    const unsettledNotice = (held: Delegation[]) => {
-      const named = held.map(d => renderPrompt("refusal.vfs.unsettled_item", { dispatch: d.dispatch, unit: d.unit, session: d.child ?? d.caller, attempt: d.attempt })).join(", ")
-      return renderPrompt("refusal.vfs.unsettled_delegations", { named })
+    // unsettledNotice tells a refused admission which delegations still hold
+    // capacity: own-root units can be ended with dispatch_abandon, while
+    // foreign-root units belong to their owning root's orchestrator.
+    const unsettledNotice = (held: Delegation[], root: string) => {
+      const own = held.filter(d => d.root === root)
+        .map(d => renderPrompt("refusal.vfs.unsettled_item", { dispatch: d.dispatch, unit: d.unit, session: d.child ?? d.caller, attempt: d.attempt })).join(", ")
+      const foreign = held.filter(d => d.root !== root)
+        .map(d => renderPrompt("refusal.vfs.unsettled_foreign_item", { dispatch: d.dispatch, root: d.root, unit: d.unit, session: d.child ?? d.caller, attempt: d.attempt })).join(", ")
+      return (own ? renderPrompt("refusal.vfs.unsettled_delegations", { named: own }) : "")
+        + (foreign ? renderPrompt("refusal.vfs.unsettled_foreign_delegations", { named: foreign }) : "")
     }
 
     // effectiveModel is the model a native launch would run before any override,
@@ -1188,54 +1321,41 @@ export default Plugin.define({
       } catch (error) {
         const cause = error instanceof Error ? error : new Error(String(error))
         const held = await unsettledExecutions().catch(() => [])
-        if (held.length) cause.message += unsettledNotice(held)
+        if (held.length) cause.message += unsettledNotice(held, root)
         throw refused(cause instanceof VFSRefusal && cause.response.error_code === ERROR_CODES.missing_claim ? "missing_claim" : "admission_denied", specialist, root, cause, unit)
       }
-      // This instance already owns the host callback for this native call.
-      // Do not start a second wait on it during transport reconciliation.
-      watching.add(delegation)
-      // Native subagent execution follows this hook. All subsequent observations
-      // carry this exact dispatch, including callbacks that arrive after retry.
     })
 
-    // Launch completion is not child termination, delivery, or verification.
-    // Bind the native result to this exact attempt; lifecycle reconciliation
-    // observes the child's eventual idle/deletion using the existing owner.
+    async function observeLaunch(dispatch: string, launch: Launch) {
+      const d = await execution(dispatch)
+      if (d && !d.settled) await reconcileDelegation(d, launch)
+    }
+
     await ctx.tool.hook("execute.after", async (event) => {
-      if (event.tool === "subagent") {
-        if (event.status === "completed") event.result = { ...event.result, content: truthfulSubagentContent(event.result.content) }
-        const delegation = `${event.sessionID}:${event.id}`
-        try {
-          const d = await execution(delegation)
-          if (d === undefined || d.settled) return
-          if (event.status === "completed") {
-            const child = event.result.metadata?.sessionID
-            if (typeof child !== "string" || !child) throw new Error("native subagent result has no sessionID; launch remains unsettled")
-            await adoptChild(child, d.agent, d)
-          } else {
-            await endDelegation(delegation, d)
-          }
-        } catch (error) {
-          // execute.after cannot refuse a launch that already ran. Keep failed
-          // observations unsettled for the existing reconciliation to retry.
-          console.error("Takt native launch observation", delegation, error)
-        } finally { watching.delete(delegation) }
-      }
+      if (event.tool !== "subagent") return
+      const dispatch = `${event.sessionID}:${event.id}`
+      const child = event.status === "completed" ? event.result.metadata?.sessionID : undefined
+      await observeLaunch(dispatch, { state: event.status, ...(typeof child === "string" && child ? { child } : {}) })
+        .catch(error => console.error("Takt native launch observation", dispatch, error))
+        .finally(notifyDelegationActivity)
     })
 
-    // An async delegation ends when its child goes idle. There is no tool
-    // result to amend: whatever the child said, a question or a missing delivery
-    // included, reaches the orchestrator as the child's own notification.
+    // Idle triggers a fresh check of the exact launch and its native jobs.
     async function onChildIdle(child: string) {
       const d = await executionFor(child)
       if (!d) return
       await reconcileStoredDelegations()
     }
 
+    async function onJobEnded() {
+      const active = (await unsettledExecutions()).filter(d => Boolean(d.child))
+      if (active.length) await sequentially(active, reconcileSafely)
+    }
+
     async function adoptChild(session: string, agent: string, invocation?: Pick<Delegation,"dispatch"|"attempt">): Promise<Delegation | undefined> {
-      if (invocation) return delegationOf(await dispatchAction({action:"attach_child",dispatch:invocation.dispatch,attempt:invocation.attempt,child:session,agent}))
+      if (invocation) return delegationOf(await dispatchAction({ action: "attach_child", dispatch: invocation.dispatch, attempt: invocation.attempt, child: session, agent }))
       const current = await executionFor(session, agent)
-      if (current) return delegationOf(await dispatchAction({action:"attach_child",dispatch:current.dispatch,child:session,agent}))
+      if (current) return delegationOf(await dispatchAction({ action: "attach_child", dispatch: current.dispatch, child: session, agent }))
       const info = await ctx.session.get({ sessionID: session })
       if (!info.parentID) return undefined
       return delegationOf(await dispatchAction({ action: "attach_child", child: session, agent,
@@ -1243,22 +1363,24 @@ export default Plugin.define({
         caller: info.parentID, created_at: info.time?.created }))
     }
 
-    // endDelegation records the exact attempt's observed termination.
-    async function endDelegation(delegation: string, d: Delegation) {
-      const request = { action: "finish", event: d.unit, dispatch: delegation, attempt: d.attempt, session: d.root }
-      await dispatchAction(request)
-    }
-
-    // A native edit never lands on a path a VFS claim holds: that path belongs
-    // to the staged work of its unit until it is consolidated or discarded, so
-    // editing it natively would race the gate. Only ever tightens a decision.
+    // Sensitive paths are denied for both reads and edits; native edits also
+    // stay off VFS-claimed paths and VFS authors. Only ever tightens a decision.
+    // Only the orchestrator may ask the user to approve a sensitive read.
     await ctx.permission.hook("evaluate", async (event) => {
-      if (event.action !== "edit" || event.effect === "deny" || !event.resources.some(resource => resource.length > 0)) return
-      try { await takt("edit-guard",event,{resources:event.resources}) }
+      if ((event.action !== "read" && event.action !== "edit") || event.effect === "deny" || !event.resources.some(resource => resource.length > 0)) return
+      if (event.action === "read" && event.effect === "ask" && event.agent === ORCHESTRATOR_ID) return
+      const caller = event.source ? { sessionID: event.sessionID, agent: event.agent, id: event.source.id, messageID: event.source.messageID } : event
+      try { await takt("path-guard", caller, { action: event.action, resources: event.resources }) }
       catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        if (event.action === "read" && event.agent === ORCHESTRATOR_ID && error instanceof VFSRefusal && error.response.error_code === ERROR_CODES.sensitive_path) {
+          event.effect = "ask"
+          event.message = reason
+          return
+        }
         event.effect = "deny"
-        event.message = renderPrompt("refusal.vfs.edit_claimed_path", { reason: error instanceof Error ? error.message : String(error) })
-        refused("claimed_path", event.agent ?? "", event.sessionID,new Error(event.message))
+        event.message = event.action === "edit" ? renderPrompt("refusal.vfs.edit_claimed_path", { reason }) : reason
+        refused(event.action === "edit" ? "claimed_path" : "sensitive_path", event.agent ?? "", event.sessionID, new Error(event.message))
       }
     })
 
@@ -1315,6 +1437,32 @@ export default Plugin.define({
         source: { type: "tool", messageID: c.messageID, id: c.id } })
       abort.signal.throwIfAborted()
     }
+    function dispatchHostEvent(event: OpenCodeEvent) {
+      if (event.type === "session.tool.progress") {
+        const { sessionID, id, metadata } = event.data
+        const child = metadata.sessionID
+        if (typeof child === "string" && child) {
+          void observeLaunch(`${sessionID}:${id}`, { state: "open", child })
+            .catch(error => console.error("Takt native launch progress", id, error))
+            .finally(notifyDelegationActivity)
+        }
+      } else if (event.type === "session.created") {
+        void onSessionCreated(event.data.sessionID, event.data.agent).catch(error => console.error("Takt session created", error))
+      } else if (event.type === "session.idle") {
+        const session = event.data.sessionID
+        void (async () => {
+          // The captured shell delta is imported before the child's finish
+          // can cancel its pending shell preparation.
+          await releaseShellSession(session, true)
+          await onChildIdle(session)
+        })().catch(error => console.error("Takt session idle", error)).finally(notifyDelegationActivity)
+      } else if (event.type === "session.deleted") {
+        void onSessionDeleted(event.data.sessionID).catch(error => console.error("Takt session deleted", error)).finally(notifyDelegationActivity)
+      } else if (event.type === "experimental.job.updated" && event.data.info.status !== "running") {
+        void onJobEnded().catch(error => console.error("Takt native job reconciliation", error)).finally(notifyDelegationActivity)
+      }
+    }
+
     function startEvents() {
       if (eventsRunning || disposed) return
       eventsRunning = true
@@ -1324,19 +1472,7 @@ export default Plugin.define({
         for await (const event of ctx.event.subscribe({ signal: abort.signal })) {
           armInactivity()
           void observeModelUsage(event).catch(error => console.error("Takt usage context unavailable", error))
-          if (event.type === "session.created") {
-            void onSessionCreated(event.data.sessionID, event.data.agent).catch(error => console.error("Takt session created", error))
-          } else if (event.type === "session.idle") {
-            const session = event.data.sessionID
-            void (async () => {
-              // The captured shell delta is imported before the child's finish
-              // can cancel its pending shell preparation.
-              await releaseShellSession(session, true)
-              await onChildIdle(session)
-            })().catch(error => console.error("Takt session idle", error))
-          } else if (event.type === "session.deleted") {
-            void onSessionDeleted(event.data.sessionID).catch(error => console.error("Takt session deleted", error))
-          }
+          dispatchHostEvent(event)
         }
       })().catch(error => { failed = true; console.error("Takt event stream disconnected", error) }).finally(() => {
         eventsRunning = false
@@ -1395,15 +1531,13 @@ export default Plugin.define({
       if (agent) await adoptChild(sessionID, agent).catch(error => console.error("Takt child adoption", sessionID, error))
     }
 
-    // onSessionDeleted ends what the deleted session held. A deleted child never
-    // goes idle, so its background delegation ends here. A temporary
+    // A deletion may remove a caller or child; reconcile before cleanup. A temporary
     // interlocutor that died without handing off or being explicitly aborted is
     // reported by the harness itself, so the stack never points at a session
     // that no longer exists.
     async function onSessionDeleted(sessionID: string) {
       await releaseShellSession(sessionID, false).catch(error => console.error("Takt shell release", error))
-      const ended = await executionFor(sessionID)
-      if (ended) await reconcileStoredDelegations()
+      await reconcileStoredDelegations()
       // The core decides from its history whether the session held a root.
       await dispatchAction({ action: "session_deleted", child: sessionID })
         .then(reply => {
@@ -1618,23 +1752,30 @@ export default Plugin.define({
       editor.add({
         name: "dispatch_abandon",
         description: toolDesc("dispatch_abandon"),
-        input: obj({ dispatch: str(paramDesc("dispatch_abandon", "dispatch")) }, ["dispatch"]),
+        input: obj({ unit: str(paramDesc("dispatch_abandon", "unit")) }, ["unit"]),
         async execute(value: unknown, c) {
           const args = toolInput(value)
           orchestratorOnly(c, "dispatch_abandon")
-          if (c.sessionID !== await rootSession(c.sessionID)) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
-          const dispatchID = stringArg(args, "dispatch")
-          const d = await execution(dispatchID)
-          if (!d) throw new Error(renderPrompt("refusal.vfs.dispatch_abandon_unknown", { dispatch: dispatchID }))
+          const session = await rootSession(c.sessionID)
+          if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
+          const unit = stringArg(args, "unit")
+          const d = delegationOf(await dispatchAction({ action: "execution", session, event: unit }))
+          if (!d) throw new Error("takt-ai dispatch execution response omitted the delegation")
           if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
-          const request = { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit }
-          await confirmWithUser("dispatch_abandon", d.dispatch, { unit: d.unit, agent: d.agent, root: d.root, session: d.child ?? d.caller }, c)
-          // The user's decision stands even when the host cannot confirm the stop.
-          const child = d.child
-          const unstopped = child ? await stopChild(child).then(() => "", error => renderPrompt("directive.dispatch_abandon_unstopped", { session: child, error: error instanceof Error ? error.message : String(error) })) : ""
-          await governed(c, request)
-          watching.delete(d.dispatch)
-          return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch, unstopped }) }
+          // From here on a retry of this unit is never a candidate, including
+          // across consent, late association or another simultaneous abandon.
+          const pending = await requestCancellation(d, c)
+          if (!pending || pending.settled) {
+            return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
+          }
+          const { ended, reason } = await completeAbandonment(pending, c.signal)
+          if (ended?.settled) {
+            return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
+          }
+          return { content: renderPrompt("directive.dispatch_abandon_pending", {
+            unit: d.unit, dispatch: d.dispatch, session: ended?.child ?? "unattached launch",
+            reason, bound: EXCEPTION_BOUNDS[0],
+          }) }
         },
       })
 
@@ -2027,13 +2168,15 @@ export default Plugin.define({
 
     // Renew this instance's lease now and on every interval. Each later renewal
     // also reconciles what this instance owns or what an expired owner left
-    // behind; at startup the first idle, pump or launch reconciles, as before.
+    // behind. Pending cancellations also resume at startup without a new turn.
     const renewLease = () => dispatchAction({ action: "lease", owner: INSTANCE })
     const leaseTimer = setInterval(() => renewLease().then(reconcileStoredDelegations)
       .catch(error => console.error("Takt lease renewal", error)), LEASE_RENEW_INTERVAL_MS)
     // The renewal never keeps the host process alive on its own.
     leaseTimer.unref?.()
-    void renewLease().catch(error => console.error("Takt lease renewal", error))
+    void renewLease().then(async () => {
+      await sequentially((await unsettledExecutions()).filter(d => d.cancelling), reconcileSafely)
+    }).catch(error => console.error("Takt lease renewal", error))
     return () => { clearInterval(leaseTimer); stopInactivity(); disposed = true; abort.abort() }
   },
 })

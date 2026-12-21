@@ -7,10 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	protocol "github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
@@ -192,6 +194,20 @@ func abortDeletedHolder(h *history.History, ref string, r coordinationRequest) (
 	return out, nil
 }
 
+// cleanupError wraps a post-commit scratch cleanup failure so runDispatch
+// reports it as a warning on stderr while returning the committed disposition.
+type cleanupError struct{ err error }
+
+func (e cleanupError) Error() string { return e.err.Error() }
+func (e cleanupError) Unwrap() error { return e.err }
+
+func wrapCleanup(err error) error {
+	if err == nil {
+		return nil
+	}
+	return cleanupError{err: err}
+}
+
 // acknowledged answers a dispatch action that has nothing to report beyond its success.
 var acknowledged = struct {
 	OK bool `json:"ok"`
@@ -199,7 +215,8 @@ var acknowledged = struct {
 
 // coordinateRoutine admits and finishes ordinary work.
 func coordinateRoutine(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
-	unit, _ := h.Project().Unit(r.Session, r.Event)
+	p := h.Project()
+	unit, _ := p.Unit(r.Session, r.Event)
 	switch r.Action {
 	case "admit":
 		// A repeated host call yields its recorded disposition; a new dispatch
@@ -224,35 +241,132 @@ func coordinateRoutine(fs *vfs.FS, h *history.History, entries []vfs.JournalEntr
 		if err := fs.CancelPreparedDelegation(r.Session, r.Event, unit.AttemptID); err != nil {
 			return nil, err
 		}
-		return acknowledged, protocol.Finish(h, journalRef(entries), r.Event, r.Session)
+		if err := protocol.Finish(h, journalRef(entries), r.Event, r.Session); err != nil {
+			return nil, err
+		}
+		if d, ok := p.Executions[unit.Dispatch]; ok {
+			return acknowledged, wrapCleanup(fs.DropSessionScratch(d.Child))
+		}
+		return acknowledged, nil
 	}
 	return acknowledged, nil
 }
 
-// abandonExecution ends an ordinary delegation the host can no longer prove
-// terminated, on the user's decision or once its caller session is gone: its
-// unit's attempt ends interrupted and its slot is released; staged work stays.
-// A repeat is a no-op.
-func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
-	d, ok := h.Project().Executions[r.Dispatch]
-	if !ok || d.Cycle != "" {
-		return nil, errors.New(prompts.Default().MustRender("refusal.vfs.dispatch_abandon_unknown", map[string]string{
-			"dispatch": r.Dispatch,
+// unitExecution is the calling root's ordinary execution of unit r.Event
+// (already normalized) that an abandonment names: the unsettled one first,
+// else its latest. The host resolves it before stopping its child, so the
+// abandonment then acts on that exact dispatch.
+func unitExecution(p history.Projection, r coordinationRequest) (history.Execution, error) {
+	var target history.Execution
+	found := false
+	for _, d := range p.Executions {
+		if d.Root != r.Session || d.Unit != r.Event || d.Cycle != "" {
+			continue
+		}
+		switch {
+		case !found, target.Settled && !d.Settled, target.Settled == d.Settled && d.Seq > target.Seq:
+			target, found = d, true
+		}
+	}
+	if !found {
+		return target, errors.New(prompts.Default().MustRender("refusal.vfs.dispatch_abandon_unknown", map[string]string{
+			"unit": r.Event,
 		}))
 	}
+	return target, nil
+}
+
+var errAbandonChildChanged = errors.New("dispatch: execution child changed during abandon")
+
+// executionStatus exposes the unit's existing cancellation and launch facts
+// only to its own attempt. No second persisted cancellation flag or queue.
+type executionStatus struct {
+	history.Execution
+	Cancelling    bool     `json:"cancelling,omitempty"`
+	PendingLaunch bool     `json:"pending_launch,omitempty"`
+	Identity      []string `json:"identity,omitempty"`
+}
+
+func statusOf(p history.Projection, d history.Execution) executionStatus {
+	status := executionStatus{Execution: d}
+	u, _ := p.Unit(d.Root, d.Unit)
+	if !d.Settled && u.State == history.StateInFlight && u.Dispatch == d.Dispatch && u.AttemptID == d.Attempt {
+		_, recovery := p.Budgets(d.Root).Scope(d.Unit)
+		status.Cancelling = u.CancelRequested || recovery.Backtracked
+		status.PendingLaunch = !u.Launched
+	}
+	return status
+}
+
+func controlledExecution(p history.Projection, r coordinationRequest) (history.Execution, history.Unit, bool, error) {
+	d, ok := p.Executions[r.Dispatch]
+	if !ok || d.Cycle != "" || d.Root != r.Session || d.Unit != r.Event || d.Attempt != r.Attempt {
+		return history.Execution{}, history.Unit{}, false, errors.New(prompts.Default().MustRender("refusal.vfs.dispatch_abandon_unknown", map[string]string{"unit": r.Event}))
+	}
 	if d.Settled {
+		return d, history.Unit{}, true, nil
+	}
+	u, _ := p.Unit(d.Root, d.Unit)
+	if u.State != history.StateInFlight || u.Dispatch != d.Dispatch || u.AttemptID != d.Attempt {
+		return history.Execution{}, history.Unit{}, false, errors.New(prompts.Default().MustRender("refusal.cli.dispatch.execution_stale_dispatch", nil))
+	}
+	return d, u, false, nil
+}
+
+// quiescentChild serializes native stop mutations and the final job check
+// under the workspace lock without holding that lock across an idle wait.
+func quiescentChild(ctx context.Context, workspace string, d history.Execution, r coordinationRequest, stop bool) (bool, error) {
+	if d.Child == "" {
+		if !stop && (!d.Ready || r.Outcome == "nonstart") {
+			return true, nil
+		}
+		return false, errors.New("dispatch: launch unresolved; await native launch evidence")
+	}
+	if !stop && r.Outcome != "idle" && r.Outcome != "absent" {
+		return false, errors.New("dispatch: await native child idle or deletion")
+	}
+	ctx, cancel := context.WithTimeout(ctx, opencodeapi.DefaultTimeout)
+	defer cancel()
+	running, err := opencodeapi.New(opencodeapi.WithDir(workspace)).DelegationJobs(ctx, os.Getppid(), d.Caller, d.Child, r.Outcome == "absent", stop)
+	if err != nil {
+		return false, err
+	}
+	return !stop && !running, nil
+}
+
+// controlExecution pins all effects to the host invocation, even when the
+// same unit (or a blocked child session) is reused while a wait is pending.
+func controlExecution(ctx context.Context, fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, workspace string, r coordinationRequest) (any, error) {
+	p := executionProjection(h)
+	d, u, settled, err := controlledExecution(p, r)
+	if err != nil {
+		return nil, err
+	}
+	if settled {
+		return map[string]bool{"ok": true, "settled": true}, nil
+	}
+	if r.Action == "cancel" {
+		if !u.CancelRequested {
+			return acknowledged, protocol.Record(h, journalRef(entries), d.Unit, d.Root, history.KindCancelRequested)
+		}
 		return acknowledged, nil
 	}
-	u, _ := h.Project().Unit(d.Root, d.Unit)
-	if u.State != history.StateInFlight || u.Dispatch != d.Dispatch || u.AttemptID != d.Attempt {
-		return acknowledged, h.ExecutionFact(d, history.KindExecutionEnded, "", "", nil)
+	if d.Child != r.Child {
+		return nil, wrappedRefusal{msg: prompts.Default().MustRender("refusal.vfs.dispatch_abandon_child_changed", map[string]string{"unit": d.Unit, "session": d.Child}), err: errAbandonChildChanged}
 	}
-	if e := protocol.Record(h, journalRef(entries), d.Unit, d.Root, history.KindCancelRequested); e != nil {
-		return nil, e
+	stop := r.Action == "interrupt"
+	if (stop || r.Action == "abandon") && !statusOf(p, d).Cancelling {
+		return nil, errors.New("dispatch: interrupt and abandonment require pending cancellation")
 	}
-	finish := r
-	finish.Action, finish.Event, finish.Session, finish.Dispatch, finish.Attempt = "finish", d.Unit, d.Root, d.Dispatch, d.Attempt
-	return coordinateRoutine(fs, h, entries, finish)
+	quiescent, err := quiescentChild(ctx, workspace, d, r, stop)
+	if err != nil {
+		return nil, err
+	}
+	if !quiescent {
+		return acknowledged, nil
+	}
+	r.Action = "finish"
+	return coordinateRoutine(fs, h, entries, r)
 }
 
 // ordinaryDispatchActions are the crew actions any orchestrator may take
@@ -265,7 +379,7 @@ var ordinaryDispatchActions = map[string]bool{
 	"admit": true, "finish": true, "tick": true,
 	"activity_start": true, "activity_finish": true, "activity_unmonitored": true,
 	"launch": true, "uncertain": true, "unmonitored": true, "reconcile": true, "suspend": true,
-	"cancel": true, "stop": true, "escalate": true, "withdraw": true,
+	"interrupt": true, "cancel": true, "stop": true, "escalate": true, "withdraw": true,
 	"commit": true, "contest": true, "recovery": true, "recovered": true,
 	"restore": true, "exception": true, "abandon": true,
 	"switch": true, "handoff": true, "abort_switch": true, "session_deleted": true, "interlocutor": true, "validate_results": true, "validate_handoff": true, "validate_switch": true,
@@ -320,14 +434,18 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 	before, _ := h.Project().Unit(req.Session, req.Event)
 	from := before.State
 	result, e := coordinate(context.Background(), fs, h, *workspace, req)
+	var cleanErr cleanupError
 	if e != nil {
-		if handled, err := refuseForRecovery(stdout, fs); handled {
-			return err
+		if !errors.As(e, &cleanErr) {
+			if handled, err := refuseForRecovery(stdout, fs); handled {
+				return err
+			}
+			if code := dispatchErrorCode(e); code != "" {
+				return json.NewEncoder(stdout).Encode(dispatchErrorResponse{OK: false, Error: e.Error(), ErrorCode: code})
+			}
+			return e
 		}
-		if code := dispatchErrorCode(e); code != "" {
-			return json.NewEncoder(stdout).Encode(dispatchErrorResponse{OK: false, Error: e.Error(), ErrorCode: code})
-		}
-		return e
+		_, _ = fmt.Fprintln(stderr, cleanErr)
 	}
 	// A unit transition reports the states it moved between and the slots now
 	// held, which only the history knows, so the plugin's telemetry invents neither.
@@ -399,6 +517,8 @@ func dispatchErrorCode(err error) string {
 		return model.IPCErrorSeatUnprovenModel
 	case errors.Is(err, vfs.ErrMissingClaim):
 		return model.IPCErrorMissingClaim
+	case errors.Is(err, errAbandonChildChanged):
+		return model.IPCErrorAbandonChildChanged
 	default:
 		return ""
 	}
@@ -415,11 +535,16 @@ func executionQuery(ctx context.Context, h *history.History, r coordinationReque
 		out, err := resolveExecution(h, r.Child, r.Agent)
 		return out, true, err
 	case "execution":
-		d, ok := h.Project().Executions[r.Dispatch]
+		p := executionProjection(h)
+		if r.Dispatch == "" {
+			d, err := unitExecution(p, r)
+			return statusOf(p, d), true, err
+		}
+		d, ok := p.Executions[r.Dispatch]
 		if !ok || d.Cycle != "" {
 			return nil, true, nil
 		}
-		return d, true, nil
+		return statusOf(p, d), true, nil
 	case "executions":
 		return listExecutions(h, time.Now()), true, nil
 	case "interlocutor":
@@ -467,8 +592,15 @@ func coordinate(ctx context.Context, fs *vfs.FS, h *history.History, workspace s
 	if attempt == "" {
 		attempt = protocol.CurrentAttempt(h.Project(), r.Session, r.Event)
 	}
+	control := func() (any, error) { return controlExecution(ctx, fs, h, entries, workspace, r) }
 	handlers := map[string]func() (any, error){
-		"admit": routine, "finish": routine, "tick": routine,
+		"admit": routine, "tick": routine,
+		"finish": func() (any, error) {
+			if r.Outcome != "" {
+				return control()
+			}
+			return routine()
+		},
 		"prepare":      func() (any, error) { return prepareExecution(ctx, fs, h, entries, r) },
 		"inputs":       func() (any, error) { return declareInputs(ctx, h, r) },
 		"lease":        func() (any, error) { return nil, renewLease(h, r.Owner, time.Now()) },
@@ -496,12 +628,18 @@ func coordinate(ctx context.Context, fs *vfs.FS, h *history.History, workspace s
 			}
 			return acknowledged, protocol.Reconcile(h, ref, r.Event, r.Session, r.Pass)
 		},
-		"suspend":  record(history.KindSuspended),
-		"cancel":   record(history.KindCancelRequested),
-		"stop":     record(history.KindStopped),
-		"escalate": record(history.KindEscalated),
-		"withdraw": func() (any, error) { return acknowledged, protocol.Withdraw(h, ref, r.Event, r.Session) },
-		"abandon":  func() (any, error) { return abandonExecution(fs, h, entries, r) },
+		"suspend": record(history.KindSuspended),
+		"cancel": func() (any, error) {
+			if r.Dispatch != "" {
+				return control()
+			}
+			return record(history.KindCancelRequested)()
+		},
+		"interrupt": control,
+		"stop":      record(history.KindStopped),
+		"escalate":  record(history.KindEscalated),
+		"withdraw":  func() (any, error) { return acknowledged, protocol.Withdraw(h, ref, r.Event, r.Session) },
+		"abandon":   control,
 		"commit": func() (any, error) {
 			return acknowledged, protocol.Declare(h, ref, r.Session, r.Version, r.BaseVersion, r.Plan, r.Withdrawals, r.QARound)
 		},
@@ -511,7 +649,13 @@ func coordinate(ctx context.Context, fs *vfs.FS, h *history.History, workspace s
 		"abort_switch":     func() (any, error) { return abortReturn(h, ref, r) },
 		// A deleted session that holds a root is aborted in this same locked
 		// unit; one that holds nothing writes nothing.
-		"session_deleted": func() (any, error) { return abortDeletedHolder(h, ref, r) },
+		"session_deleted": func() (any, error) {
+			out, err := abortDeletedHolder(h, ref, r)
+			if _, active := h.Project().ExecutionForChild(r.Child, ""); err == nil && !active {
+				err = wrapCleanup(fs.DropSessionScratch(r.Child))
+			}
+			return out, err
+		},
 		"contest": func() (any, error) {
 			p, e := protocol.LoadAdmissionPolicy()
 			if e != nil {

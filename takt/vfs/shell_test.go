@@ -48,6 +48,15 @@ func shellRun(t *testing.T, plan vfs.ShellPlan, status string, mutate func(stage
 	}
 }
 
+// markShellInvoked stands in for ExecShell's pre-spec invocation marker when a
+// test simulates a launched command that exited without confirming descendants.
+func markShellInvoked(t *testing.T, plan vfs.ShellPlan) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(filepath.Dir(plan.SpecPath), "invoked"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func execPlan(t *testing.T, plan vfs.ShellPlan) (status int, stdout, stderr string, err error) {
 	t.Helper()
 	var outBuf, errBuf bytes.Buffer
@@ -199,12 +208,30 @@ func TestShellImportRefusesUnconfirmedDescendants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	markShellInvoked(t, plan)
 	writeProjected(t, "data.txt", "x")(plan.Cwd)
 	if _, err := f.CompleteShell(c, "shell-escape"); !errors.Is(err, vfs.ErrShellDescendants) {
 		t.Fatalf("CompleteShell = %v; want ErrShellDescendants", err)
 	}
 	if len(f.InspectDelta(key).Files) != 0 {
 		t.Fatal("imported while descendants were unconfirmed")
+	}
+
+	// A call whose supervisor was never invoked (neither invoked nor confirm
+	// exists) retires cleanly without ErrShellDescendants or delta import.
+	unlaunched, err := f.PrepareShell(c, "shell-never-invoked", "printf y > data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	callDir := filepath.Dir(unlaunched.SpecPath)
+	if _, err := f.CompleteShell(c, "shell-never-invoked"); err != nil {
+		t.Fatalf("CompleteShell(never invoked) = %v; want clean retirement", err)
+	}
+	if _, statErr := os.Stat(callDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unlaunched call dir %s still exists: %v", callDir, statErr)
+	}
+	if len(f.InspectDelta(key).Files) != 0 {
+		t.Fatal("unlaunched call imported delta")
 	}
 }
 
@@ -304,16 +331,54 @@ func TestShellScratchAndViewLastUntilWorkEnds(t *testing.T) {
 		t.Fatalf("staged view after discard: %v; want removed", err)
 	}
 
-	unbound, err := f.PrepareShell(orchestrator(testSession), "unbound", "ls")
+	unbound1, err := f.PrepareShell(orchestrator(testSession), "unbound-1", "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
-	shellRun(t, unbound, "0", nil)
-	if _, err := f.CompleteShell(orchestrator(testSession), "unbound"); err != nil {
+	sessionKept := filepath.Join(unbound1.Scratch, "session.tmp")
+	if err := os.WriteFile(sessionKept, []byte("persisted"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(unbound.Scratch); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unbound scratch after call: %v; want removed", err)
+	unboundCallDir := filepath.Dir(unbound1.SpecPath)
+	shellRun(t, unbound1, "0", nil)
+	if _, err := f.CompleteShell(orchestrator(testSession), "unbound-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(unboundCallDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unbound call dir after CompleteShell: %v; want removed", err)
+	}
+	if _, err := os.Stat(sessionKept); err != nil {
+		t.Fatalf("unbound session scratch gone after CompleteShell: %v", err)
+	}
+	unbound2, err := f.PrepareShell(orchestrator(testSession), "unbound-2", "ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unbound2.Scratch != unbound1.Scratch {
+		t.Fatalf("same-session unbound scratch = %s -> %s; want shared session scratch", unbound1.Scratch, unbound2.Scratch)
+	}
+	otherSession := vfs.Caller{SessionID: "other-root", HostSession: "other-host", Agent: vfs.OrchestratorInstance}
+	otherUnbound, err := f.PrepareShell(otherSession, "unbound-other", "ls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if otherUnbound.Scratch == unbound1.Scratch {
+		t.Fatalf("distinct host sessions shared unbound scratch %s", otherUnbound.Scratch)
+	}
+	if err := f.DropSessionScratch(""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DropSessionScratch(testSession); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(unbound1.Scratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unbound scratch after DropSessionScratch: %v; want removed", err)
+	}
+	if _, err := os.Stat(otherUnbound.Scratch); err != nil {
+		t.Fatalf("sibling session scratch removed by DropSessionScratch(%s): %v", testSession, err)
+	}
+	if err := f.DropSessionScratch(otherSession.HostSession); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -550,11 +615,11 @@ func TestShellOutboxBatchAtomicity(t *testing.T) {
 func initGitWorkspace(t *testing.T, root string) {
 	t.Helper()
 	files := map[string]string{
-		"data.txt":      "base-data\n",
-		"other.go":      "package main\n",
-		".gitignore":    "dist/\n*.pyc\n",
-		".env":          "SECRET_TOKEN=topsecret\n",
-		"secrets/token": "api-secret-xyz\n",
+		"data.txt":           "base-data\n",
+		"other.go":           "package main\n",
+		".gitignore":         "dist/\n*.pyc\n",
+		".env":               syntheticGitHubToken(),
+		"secrets/deploy.key": syntheticPrivateKey(),
 	}
 	for rel, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -669,8 +734,8 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. Sensitive paths (.env, symlink to .env, secrets/token) cannot be read.
-	for i, cmd := range []string{"cat .env", "cat link-to-env", "cat secrets/token", "cat " + filepath.Join(canonRoot, ".env")} {
+	// 4. Sensitive paths (.env, symlink to .env, secrets/deploy.key) cannot be read.
+	for i, cmd := range []string{"cat .env", "cat link-to-env", "cat secrets/deploy.key", "cat " + filepath.Join(canonRoot, ".env")} {
 		callID := fmt.Sprintf("secret-%d", i)
 		plan, err := f.PrepareShell(scoped, callID, cmd)
 		if err != nil {
@@ -680,7 +745,7 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		if execErr != nil || status == 0 {
 			t.Fatalf("sensitive read %q succeeded (%d, %v): out=%q", cmd, status, execErr, out)
 		}
-		if strings.Contains(out, "topsecret") || strings.Contains(out, "api-secret-xyz") {
+		if strings.Contains(out, "ghp_") || strings.Contains(out, "PRIVATE KEY") {
 			t.Fatalf("sensitive bytes leaked in stdout for %q: %q", cmd, out)
 		}
 		if _, err := f.CompleteShell(scoped, callID); err != nil {
@@ -725,16 +790,16 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		t.Fatalf("claimed edit beside a reverted one = %q; want edited", got)
 	}
 
-	// 7. A tree created outside the scope, such as a virtualenv, is reverted as one entry.
-	venvPlan, err := f.PrepareShell(scoped, "venv", "mkdir -p tools/.venv/bin tools/.venv/lib && printf x > tools/.venv/bin/python && printf y > tools/.venv/lib/site.py")
+	// 7. A non-ephemeral tree created outside the scope is reverted as one entry.
+	treePlan, err := f.PrepareShell(scoped, "oos-tree", "mkdir -p tools/scratch/bin tools/scratch/lib && printf x > tools/scratch/bin/run && printf y > tools/scratch/lib/helper.py")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status, _, serr, execErr := execPlan(t, venvPlan); execErr != nil || status != 0 {
-		t.Fatalf("venv exec failed (%d, %v): stderr=%q", status, execErr, serr)
+	if status, _, serr, execErr := execPlan(t, treePlan); execErr != nil || status != 0 {
+		t.Fatalf("oos-tree exec failed (%d, %v): stderr=%q", status, execErr, serr)
 	}
-	if venv, err := f.CompleteShell(scoped, "venv"); err != nil || !slices.Equal(venv.Reverted, []string{"tools/"}) {
-		t.Fatalf("CompleteShell(venv) = %+v, %v; want tools/ reverted as one entry", venv, err)
+	if tree, err := f.CompleteShell(scoped, "oos-tree"); err != nil || !slices.Equal(tree.Reverted, []string{"tools/"}) {
+		t.Fatalf("CompleteShell(oos-tree) = %+v, %v; want tools/ reverted as one entry", tree, err)
 	}
 }
 
@@ -796,7 +861,7 @@ func TestShellKernelConfinementReadOnlyRole(t *testing.T) {
 		if execErr != nil || status == 0 {
 			t.Fatalf("readonly blocked command %q succeeded (%d, %v): out=%q", cmd, status, execErr, out)
 		}
-		if strings.Contains(out, "topsecret") {
+		if strings.Contains(out, "ghp_") {
 			t.Fatalf("secret leaked on readonly read: %q", out)
 		}
 		if !strings.Contains(serr, "Takt:") || !strings.Contains(serr, "$TMPDIR") {
@@ -1048,7 +1113,13 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 		t.Fatal("CompleteShell(fifo) blocked opening named pipe")
 	}
 
-	// 4. Outbox secret file is rejected with ErrScopeDenied; outbox/scope FIFOs and scope symlinks with ErrInvalidPath.
+	// 4. Preexisting secret in outbox is rejected with ErrScopeDenied; outbox/scope FIFOs and scope symlinks with ErrInvalidPath.
+	if err := os.MkdirAll(filepath.Join(root, ".takt-outbox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".takt-outbox", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	p4, err := f.PrepareShell(c, "outbox-env", "touch .takt-outbox/.env")
 	if err != nil {
 		t.Fatal(err)
@@ -1141,6 +1212,106 @@ func TestShellHarvestGitIgnoredNewDir(t *testing.T) {
 	shellRun(t, pEnv, "0", writeProjected(t, ".env", "SECRET=1"))
 	if res, err := f.CompleteShell(c, "gitignored-env"); err != nil || !slices.Equal(res.Reverted, []string{".env"}) {
 		t.Fatalf("CompleteShell(gitignored .env) = %+v, %v; want .env reverted", res, err)
+	}
+}
+
+func TestShellHarvestNestedGitIgnoreWithoutRootGit(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.MkdirAll(filepath.Join(root, "subrepo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "subrepo", ".gitignore"), []byte("dist/\n*.log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "subrepo", "app.ts"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "subrepo/app.ts")
+	plan, err := f.PrepareShell(c, "nested-build", "mkdir -p subrepo/dist && printf bundle > subrepo/dist/index.js && printf log > subrepo/build.log && printf new > subrepo/app.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, plan, "0", func(stage string) {
+		writeProjected(t, "subrepo/dist/index.js", "bundle")(stage)
+		writeProjected(t, "subrepo/build.log", "log")(stage)
+		writeProjected(t, "subrepo/app.ts", "new")(stage)
+	})
+	res, err := f.CompleteShell(c, "nested-build")
+	if err != nil {
+		t.Fatalf("CompleteShell(nested-build) = %v", err)
+	}
+	if len(res.Reverted) != 0 {
+		t.Fatalf("CompleteShell(nested-build) reverted %v; want nested .gitignore outputs ignored", res.Reverted)
+	}
+	if got, ok := stagedContent(f, key, "subrepo/app.ts"); !ok || got != "new" {
+		t.Fatalf("staged subrepo/app.ts = %q (%v); want new", got, ok)
+	}
+
+	// Non-ignored out-of-scope files in the nested directory are still reverted.
+	pExtra, err := f.PrepareShell(c, "nested-oos", "printf extra > subrepo/extra.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pExtra, "0", writeProjected(t, "subrepo/extra.ts", "extra"))
+	if res, err := f.CompleteShell(c, "nested-oos"); err != nil || !slices.Equal(res.Reverted, []string{"subrepo/extra.ts"}) {
+		t.Fatalf("CompleteShell(nested-oos) = %+v, %v; want subrepo/extra.ts reverted", res, err)
+	}
+}
+
+func TestShellHarvestHeavyIgnoredDirsEphemeral(t *testing.T) {
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	plan, err := f.PrepareShell(c, "heavy-ephemeral", "mkdir -p node_modules/pkg sub/.venv/bin target/debug && printf a > node_modules/pkg/index.js && printf b > sub/.venv/bin/python && printf c > target/debug/app && printf updated > data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, plan, "0", func(stage string) {
+		writeProjected(t, "node_modules/pkg/index.js", "a")(stage)
+		writeProjected(t, "sub/.venv/bin/python", "b")(stage)
+		writeProjected(t, "target/debug/app", "c")(stage)
+		writeProjected(t, "data.txt", "updated")(stage)
+	})
+	res, err := f.CompleteShell(c, "heavy-ephemeral")
+	if err != nil {
+		t.Fatalf("CompleteShell(heavy-ephemeral) = %v", err)
+	}
+	if len(res.Reverted) != 0 {
+		t.Fatalf("CompleteShell(heavy-ephemeral) reverted %v; want heavyIgnoredDirs treated as ephemeral", res.Reverted)
+	}
+	if got, ok := stagedContent(f, key, "data.txt"); !ok || got != "updated" {
+		t.Fatalf("staged data.txt = %q (%v); want updated", got, ok)
+	}
+
+	// Ephemeral output goes with the view whatever its name, as its pruned
+	// directories do, even inside a tree the workspace already held.
+	if err := os.MkdirAll(filepath.Join(root, "__pycache__"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "__pycache__", "mod.pyc"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pSecret, err := f.PrepareShell(c, "heavy-secret", "printf s > __pycache__/.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pSecret, "0", writeProjected(t, "__pycache__/.env", "SECRET=1"))
+	if res, err := f.CompleteShell(c, "heavy-secret"); err != nil || len(res.Reverted) != 0 {
+		t.Fatalf("CompleteShell(heavy-secret) = %+v, %v; want ephemeral output dropped silently", res, err)
+	}
+
+	// A regular file sharing a heavyIgnoredDirs name is not treated as a directory.
+	pFile, err := f.PrepareShell(c, "heavy-file", "printf x > target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pFile, "0", writeProjected(t, "target", "x"))
+	if res, err := f.CompleteShell(c, "heavy-file"); err != nil || !slices.Equal(res.Reverted, []string{"target"}) {
+		t.Fatalf("CompleteShell(heavy-file) = %+v, %v; want regular file target reverted", res, err)
 	}
 }
 
@@ -1277,8 +1448,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.WriteFile(skillGuide, []byte("guide-ok\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	nestedSecrets := []string{"private/release.pem", "work/deploy/tls.key", "projects/app/.env.staging"}
-	for _, secretRel := range append([]string{".azure/accessTokens.json", ".git-credentials", ".gitconfig", ".ssh/id_rsa", "release.pem", "signing.key", ".env.production"}, nestedSecrets...) {
+	for _, secretRel := range []string{".azure/accessTokens.json", ".aws/credentials", ".kube/config", ".git-credentials", ".gitconfig", ".ssh/id_rsa", ".netrc"} {
 		sp := filepath.Join(fakeHome, filepath.FromSlash(secretRel))
 		if err := os.MkdirAll(filepath.Dir(sp), 0o700); err != nil {
 			t.Fatal(err)
@@ -1310,11 +1480,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
-	vendorEnv := filepath.Join(root, "vendor", ".env")
-	if err := os.MkdirAll(filepath.Dir(vendorEnv), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(vendorEnv, []byte("VENDOR_SECRET=1\n"), 0o600); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "vendor"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "vendor", "lib.go"), []byte("package lib\n"), 0o600); err != nil {
@@ -1324,14 +1490,14 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(outboxSecret), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(outboxSecret, []byte("OUTBOX_SECRET=1\n"), 0o600); err != nil {
+	if err := os.WriteFile(outboxSecret, []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
-	// Read-only role: ~/.opencode/skills/... is readable; truncate, home secrets (literal & glob), .takt-outbox/.env, vendor/.env, and host caches are blocked.
+	// Read-only role: ~/.opencode/skills/... is readable; truncate, home credential stores, scanned workspace secrets, and host caches are blocked.
 	roPlan, err := f.PrepareShell(verifier, "ro-skill", "cat ~/.opencode/skills/takt-archify/scripts/archify.mjs")
 	if err != nil {
 		t.Fatal(err)
@@ -1349,18 +1515,14 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 
 	blockedRO := []string{
 		"truncate -s 0 data.txt",
-		"cat " + vendorEnv,
 		"cat " + outboxSecret,
 		"cat " + filepath.Join(fakeHome, ".azure", "accessTokens.json"),
+		"cat " + filepath.Join(fakeHome, ".aws", "credentials"),
+		"cat " + filepath.Join(fakeHome, ".kube", "config"),
 		"cat " + filepath.Join(fakeHome, ".git-credentials"),
 		"cat " + filepath.Join(fakeHome, ".gitconfig"),
-		"cat " + filepath.Join(fakeHome, "release.pem"),
-		"cat " + filepath.Join(fakeHome, "signing.key"),
-		"cat " + filepath.Join(fakeHome, ".env.production"),
+		"cat " + filepath.Join(fakeHome, ".netrc"),
 		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
-		"cat " + filepath.Join(fakeHome, "private", "release.pem"),
-		"cat " + filepath.Join(fakeHome, "work", "deploy", "tls.key"),
-		"cat " + filepath.Join(fakeHome, "projects", "app", ".env.staging"),
 		"printf evil > " + filepath.Join(skillsScript),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 	}
@@ -1374,7 +1536,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		if execErr != nil || status == 0 {
 			t.Fatalf("readonly %q succeeded unexpectedly (%d, %v): out=%q", cmd, status, execErr, out)
 		}
-		if strings.Contains(out, "home-secret") || strings.Contains(out, "VENDOR_SECRET") || strings.Contains(out, "OUTBOX_SECRET") {
+		if strings.Contains(out, "home-secret") || strings.Contains(out, "ghp_") {
 			t.Fatalf("secret leaked on %q: %q", cmd, out)
 		}
 		if _, err := f.CompleteShell(verifier, callID); err != nil {
@@ -1423,16 +1585,16 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	for i, cmd := range []string{
 		"printf evil > ~/.opencode/skills/takt-archify/scripts/archify.mjs",
 		"printf evil > ~/.opencode/skills/takt-archify/references/guide.md",
-		"cat " + filepath.Join(fakeHome, "private", "release.pem"),
-		"cat " + filepath.Join(fakeHome, "projects", "app", ".env.staging"),
+		"cat " + filepath.Join(fakeHome, ".aws", "credentials"),
+		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
 		"printf evil > " + filepath.Join(cargoHome, "registry", "poison"),
 		"printf evil > " + filepath.Join(cargoHome, "bin", "evil"),
 		"printf evil > " + filepath.Join(rustupHome, "evil"),
 		"printf evil > " + filepath.Join(uvToolBin, "evil"),
 		"printf evil > " + filepath.Join(goCache, "poison"),
-		"cat " + filepath.Join(fakeHome, "release.pem"),
+		"cat " + filepath.Join(fakeHome, ".gitconfig"),
 		"cat " + outboxSecret,
-		"cat vendor/.env",
+		"cat .env",
 	} {
 		callID := fmt.Sprintf("st-blk-%d", i)
 		plan, err := f.PrepareShell(c, callID, cmd)
@@ -1440,7 +1602,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 			t.Fatal(err)
 		}
 		status, out, _, execErr := execPlan(t, plan)
-		if execErr != nil || status == 0 || strings.Contains(out, "VENDOR_SECRET") || strings.Contains(out, "OUTBOX_SECRET") || strings.Contains(out, "home-secret") {
+		if execErr != nil || status == 0 || strings.Contains(out, "ghp_") || strings.Contains(out, "home-secret") {
 			t.Fatalf("staged %q unexpectedly succeeded/leaked (%d, %v): out=%q", cmd, status, execErr, out)
 		}
 		if _, err := f.CompleteShell(c, callID); err != nil {
@@ -1464,6 +1626,7 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 		"https_proxy=://bad",
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
+		"PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
 		"MALFORMED",
 	}
 	env := vfs.BuildSafeEnv(baseEnv, "/tmp/home", "/tmp/scratch")
@@ -1476,6 +1639,7 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 		"GOMODCACHE=" + filepath.Join("/tmp/scratch", "go-mod-cache"),
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
+		"PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("BuildSafeEnv missing %q in:\n%s", want, joined)
@@ -1590,7 +1754,7 @@ func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "cfg"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "cfg", ".env"), []byte("CFG_SECRET=1"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "cfg", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "cfg", "app.yaml"), []byte("port: 8080\n"), 0o600); err != nil {
@@ -1692,6 +1856,9 @@ func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
 	}
 	if st, eerr := vfs.ExecShell(context.Background(), pSetupFail.SpecPath, nil, nil, nil); st != vfs.ShellNotAdmitted || eerr == nil {
 		t.Fatalf("ExecShell(corrupt spec) = (%d, %v); want ShellNotAdmitted + error", st, eerr)
+	}
+	if _, statErr := os.Stat(filepath.Join(callDir, "invoked")); statErr != nil {
+		t.Fatalf("invoked marker missing after ExecShell ran: %v", statErr)
 	}
 	if _, err := f.CompleteShell(c, "setup-fail"); err != nil {
 		t.Fatalf("CompleteShell(setup-fail) = %v; want clean retirement without ErrShellDescendants", err)
