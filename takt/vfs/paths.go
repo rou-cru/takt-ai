@@ -87,7 +87,7 @@ func (f *FS) validatePath(rel string) error {
 		}))
 	}
 	// The secrets native tools deny stay out of VFS reads, staging and claims.
-	if f.sensitiveClassifier().sensitiveInspection(rel) {
+	if f.sensitiveClassifier().sensitiveInspection(rel, false) {
 		return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_sensitive", map[string]string{
 			"path": strconv.Quote(rel),
 		}))
@@ -118,7 +118,7 @@ func (f *FS) publishOutboxFilesLocked(files []outboxFile) (err error) {
 		if !fs.ValidPath(of.rel) || !lexicallyCanonical(of.rel) || !strings.HasPrefix(of.rel, model.OutboxDirName+"/") {
 			return fmt.Errorf("%w: %q is outside %s/", ErrInvalidPath, of.rel, model.OutboxDirName)
 		}
-		if classifier.sensitiveInspection(of.rel) {
+		if classifier.sensitiveInspection(of.rel, false) {
 			return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_sensitive", map[string]string{
 				"path": strconv.Quote(of.rel),
 			}))

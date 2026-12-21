@@ -140,7 +140,7 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 		return n, err
 	}
 	if rel != "." && !filepath.IsLocal(rel) {
-		if classifier.sensitiveAbsolute(resolved) {
+		if classifier.sensitiveAbsolute(resolved, isDir) {
 			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
 		}
 		n.External = true
@@ -154,7 +154,7 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 		if err := f.validateInspectionPath(n.Path); err != nil {
 			return n, err
 		}
-		if classifier.sensitiveInspection(n.Path) {
+		if classifier.sensitiveInspection(n.Path, isDir) {
 			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
 		}
 	}

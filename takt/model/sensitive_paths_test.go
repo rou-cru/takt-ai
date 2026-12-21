@@ -127,4 +127,22 @@ func TestMatchesSensitivePath(t *testing.T) {
 			t.Errorf("MatchesSensitivePath(%q) = %v, want %v", p, got, want)
 		}
 	}
+	for _, tc := range []struct {
+		path  string
+		isDir bool
+		want  bool
+	}{
+		{"docs/settings.env.d", true, false},
+		{"docs/settings.env.d", false, true},
+		{"docs/settings.env.d/readme.md", false, false},
+		{"docs/settings.env.d/.env.local", false, true},
+		{"docs/.ssh", true, true},
+		{"docs/.ssh/keys", true, true},
+		{"docs/.config/gcloud", true, true},
+		{"docs/certs.key", true, false},
+	} {
+		if got := model.MatchesSensitiveEntry(tc.path, tc.isDir); got != tc.want {
+			t.Errorf("MatchesSensitiveEntry(%q, isDir=%v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
+		}
+	}
 }

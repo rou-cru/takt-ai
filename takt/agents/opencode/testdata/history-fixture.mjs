@@ -78,6 +78,14 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
    if(d) d.settled=true
    return undefined
   },
+  abandon(r) {
+   const d=executions[r.dispatch]
+   if(!d || d.cycle) return denied(`unit ${r.event} names no ordinary delegation; use a work unit name as delegated or reported`)
+   if(d.settled) return reply({ok:true})
+   if((d.child ?? "") !== (r.child ?? "")) return {out:JSON.stringify({ok:false,error_code:"abandon_child_changed",error:`session ${d.child ?? ""} attached to unit ${d.unit} while abandoning; stop session ${d.child ?? ""} before abandoning unit ${d.unit}`}),code:0}
+   d.settled=true
+   return reply({ok:true})
+  },
   switch(r) {holders[r.child]=r.session;return reply(null)},
   session_deleted: dropHolder,
   handoff: dropHolder,

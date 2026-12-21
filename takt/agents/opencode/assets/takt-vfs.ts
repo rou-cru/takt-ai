@@ -492,6 +492,7 @@ export default Plugin.define({
     // Execution facts live in history. The plugin retains only outstanding host
     // wait promises: transport correlation with no power to authorize a call.
     const watching = new Set<string>()
+    const attaching = new Set<Promise<unknown>>()
     // INSTANCE names this harness instance in the execution history, which
     // records the executions it owns; the lease it renews keeps them its own.
     const INSTANCE = randomUUID()
@@ -566,7 +567,7 @@ export default Plugin.define({
     async function settle(d: Delegation, state: "gone" | "error" | "completed") {
       if (state !== "gone") return endDelegation(d.dispatch, d)
       if (d.child) await stopChild(d.child)
-      await dispatchAction({ action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit })
+      await dispatchAction({ action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit, ...(d.child ? { child: d.child } : {}) })
     }
     const reconcileNativeInspection = async (call: Inspection) => {
       try {
@@ -1210,7 +1211,14 @@ export default Plugin.define({
         const delegation = `${event.sessionID}:${event.id}`
         try {
           const d = await execution(delegation)
-          if (d === undefined || d.settled) return
+          if (d === undefined) return
+          if (d.settled) {
+            const child = !d.child && event.status === "completed" ? event.result.metadata?.sessionID : undefined
+            if (typeof child === "string" && child && !(await executionFor(child))) {
+              await stopChild(child).catch(e => console.error("Takt settled launch child stop", delegation, e))
+            }
+            return
+          }
           if (event.status === "completed") {
             const child = event.result.metadata?.sessionID
             if (typeof child !== "string" || !child) throw new Error("native subagent result has no sessionID; launch remains unsettled")
@@ -1236,14 +1244,19 @@ export default Plugin.define({
     }
 
     async function adoptChild(session: string, agent: string, invocation?: Pick<Delegation,"dispatch"|"attempt">): Promise<Delegation | undefined> {
-      if (invocation) return delegationOf(await dispatchAction({action:"attach_child",dispatch:invocation.dispatch,attempt:invocation.attempt,child:session,agent}))
-      const current = await executionFor(session, agent)
-      if (current) return delegationOf(await dispatchAction({action:"attach_child",dispatch:current.dispatch,child:session,agent}))
-      const info = await ctx.session.get({ sessionID: session })
-      if (!info.parentID) return undefined
-      return delegationOf(await dispatchAction({ action: "attach_child", child: session, agent,
-        session: await rootSession(info.parentID), event: info.title ?? "",
-        caller: info.parentID, created_at: info.time?.created }))
+      const work = (async () => {
+        if (invocation) return delegationOf(await dispatchAction({action:"attach_child",dispatch:invocation.dispatch,attempt:invocation.attempt,child:session,agent}))
+        const current = await executionFor(session, agent)
+        if (current) return delegationOf(await dispatchAction({action:"attach_child",dispatch:current.dispatch,child:session,agent}))
+        const info = await ctx.session.get({ sessionID: session })
+        if (!info.parentID) return undefined
+        return delegationOf(await dispatchAction({ action: "attach_child", child: session, agent,
+          session: await rootSession(info.parentID), event: info.title ?? "",
+          caller: info.parentID, created_at: info.time?.created }))
+      })()
+      attaching.add(work)
+      try { return await work }
+      finally { attaching.delete(work) }
     }
 
     // endDelegation records the exact attempt's observed termination.
@@ -1637,24 +1650,38 @@ export default Plugin.define({
           if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
           // The core resolves the unit within this root, as it spells every
           // unit name; the host stops that execution's child before the core
-          // ends that exact dispatch, the order settle() follows.
-          const d = delegationOf(await dispatchAction({ action: "execution", session, event: stringArg(args, "unit") }))
-          if (!d) throw new Error("takt-ai dispatch execution response omitted the delegation")
-          if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
-          if (d.child) {
-            try { await stopChild(d.child) }
-            catch (error) {
-              throw new Error(renderPrompt("directive.dispatch_abandon_unstopped", {
-                unit: d.unit, session: d.child, error: error instanceof Error ? error.message : String(error),
-              }), { cause: error })
+          // ends that exact dispatch, absorbing any concurrent child attach.
+          const unit = stringArg(args, "unit")
+          if (attaching.size) await Promise.allSettled([...attaching])
+          for (let attempt = 0; ; attempt++) {
+            let d = delegationOf(await dispatchAction({ action: "execution", session, event: unit }))
+            if (!d) throw new Error("takt-ai dispatch execution response omitted the delegation")
+            if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
+            if (!d.child) {
+              const state = await callState(d)
+              if (state === "completed") {
+                const recovered = await recoverChild(d)
+                if (recovered) d = { ...d, child: recovered }
+              }
+            }
+            if (d.child) {
+              try { await stopChild(d.child) }
+              catch (error) {
+                throw new Error(renderPrompt("directive.dispatch_abandon_unstopped", {
+                  unit: d.unit, session: d.child, error: error instanceof Error ? error.message : String(error),
+                }), { cause: error })
+              }
+            }
+            try {
+              await governed(c, { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit, ...(d.child ? { child: d.child } : {}) })
+              watching.delete(d.dispatch)
+              return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
+            } catch (error) {
+              watching.delete(d.dispatch)
+              if (attempt === 0 && error instanceof VFSRefusal && error.response.error_code === ERROR_CODES.abandon_child_changed) continue
+              throw error
             }
           }
-          try {
-            await governed(c, { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit })
-          } finally {
-            watching.delete(d.dispatch)
-          }
-          return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
         },
       })
 

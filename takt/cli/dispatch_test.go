@@ -988,6 +988,28 @@ func abandonUnreturnedDelegation(t *testing.T, bin string) {
 		t.Fatalf("execution by unit after abandon = %+v, want settled retry-call", d)
 	}
 	s.refused(request{Action: "execution", Session: "other-root", Event: "brief"})
+
+	// A child attached after the host resolved an unattached execution refuses
+	// abandonment with error_code abandon_child_changed without freeing the slot.
+	s.must(prepare("race-call"))
+	s.must(request{Action: "attach_child", Dispatch: "race-call", Child: "late-child", Agent: "pm"})
+	raceRes := s.dispatch(request{Action: "abandon", Session: rootSession, Dispatch: "race-call", Event: "brief"})
+	var coded struct {
+		OK        bool   `json:"ok"`
+		Error     string `json:"error"`
+		ErrorCode string `json:"error_code"`
+	}
+	raceRes.decode(t, &coded)
+	if coded.OK || coded.ErrorCode != model.IPCErrorAbandonChildChanged || !strings.Contains(coded.Error, "late-child") {
+		t.Fatalf("expected abandon_child_changed refusal, got %+v (raw=%+v)", coded, raceRes)
+	}
+	if p = s.projection(); p.Executions["race-call"].Settled || p.InFlight() != 1 {
+		t.Fatalf("mismatched child abandon released slot prematurely: %+v", p.Executions["race-call"])
+	}
+	s.must(request{Action: "abandon", Session: rootSession, Dispatch: "race-call", Event: "brief", Child: "late-child"})
+	if p = s.projection(); !p.Executions["race-call"].Settled || p.InFlight() != 0 {
+		t.Fatalf("matched child abandon left slot held: %+v", p.Executions["race-call"])
+	}
 }
 
 func unplannedBound(t *testing.T, bin string) {
@@ -1561,11 +1583,15 @@ func sessionCloseDropsScratch(t *testing.T, bin string) {
 		t.Fatalf("finish left child session scratch %s: %v", finishScratch, err)
 	}
 
-	// 2. abandon drops the execution child's session scratch.
+	// 2. abandon drops the execution child's session scratch only once the attached child matches.
 	s.must(request{Action: "inputs", Session: rootSession, Event: "unit-abandon"})
 	s.must(request{Action: "prepare", Session: rootSession, Event: "unit-abandon", Dispatch: "d-abandon", Caller: rootSession, Agent: "pm", Child: "child-abandon", Owner: "instance"})
 	abandonScratch := createScratch(rootSession, "child-abandon", "pm", "call-abandon")
-	s.must(request{Action: "abandon", Session: rootSession, Dispatch: "d-abandon"})
+	staleAbandon := s.dispatch(request{Action: "abandon", Session: rootSession, Dispatch: "d-abandon"})
+	if _, err := os.Stat(abandonScratch); err != nil || s.projection().Executions["d-abandon"].Settled {
+		t.Fatalf("unmatched child abandon dropped scratch or settled dispatch: statErr=%v res=%+v", err, staleAbandon)
+	}
+	s.must(request{Action: "abandon", Session: rootSession, Dispatch: "d-abandon", Child: "child-abandon"})
 	if _, err := os.Stat(abandonScratch); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("abandon left child session scratch %s: %v", abandonScratch, err)
 	}
@@ -1586,7 +1612,7 @@ func sessionCloseDropsScratch(t *testing.T, bin string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
-	res := s.dispatch(request{Action: "abandon", Session: rootSession, Dispatch: "d-cleanup"})
+	res := s.dispatch(request{Action: "abandon", Session: rootSession, Dispatch: "d-cleanup", Child: "child-cleanup"})
 	if res.code != 0 || !strings.Contains(res.stderr, "scratch cleanup failed") || !s.projection().Executions["d-cleanup"].Settled {
 		t.Fatalf("expected settled dispatch with non-fatal stderr cleanup warning, got %+v", res)
 	}

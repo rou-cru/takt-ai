@@ -116,14 +116,31 @@ func SecretFileExemptions() []string {
 // sensitive at any depth: SensitivePathRules evaluated with the host
 // permission rules' "**/<glob>" semantics, the last match deciding.
 func MatchesSensitivePath(p string) bool {
+	return MatchesSensitiveEntry(p, false)
+}
+
+// MatchesSensitiveEntry classifies slash path p as a directory or file:
+// credential-store trees ("/**") classify both the store directory and every
+// entry inside it, while filename rules classify files alone so an ordinary
+// directory such as "docs/settings.env.d" stays traversable.
+func MatchesSensitiveEntry(p string, isDir bool) bool {
 	// Stores are literal paths. Match at component boundaries without
 	// splitting and rejoining every ancestor for each file in a read grant.
 	clean := "/" + strings.Trim(path.Clean(p), "/")
 	base := path.Base(clean)
 	for _, rule := range slices.Backward(sensitivePathRules) {
+		name, tree := strings.CutSuffix(rule.Glob, "/**")
+		if tree {
+			if strings.HasSuffix(clean, "/"+name) || strings.Contains(clean, "/"+name+"/") {
+				return !rule.Exempt
+			}
+			continue
+		}
+		if isDir {
+			continue
+		}
 		if strings.Contains(rule.Glob, "/") {
-			name, tree := strings.CutSuffix(rule.Glob, "/**")
-			if strings.HasSuffix(clean, "/"+name) || tree && strings.Contains(clean, "/"+name+"/") {
+			if strings.HasSuffix(clean, "/"+rule.Glob) {
 				return !rule.Exempt
 			}
 		} else if ok, _ := path.Match(rule.Glob, base); ok {

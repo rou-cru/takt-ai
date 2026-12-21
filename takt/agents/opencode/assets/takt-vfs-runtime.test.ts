@@ -693,7 +693,7 @@ describe("delegation lifecycle", () => {
       expect(created).toEqual([])
       expect(vfs.requests("dispatch", "execution")).toContainEqual({ action: "execution", session: "root", event: " Unit-Active " })
       expect(interruptedFirst).toBe(true)
-      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:c-unit-active", event: "unit-active" }])
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:c-unit-active", event: "unit-active", child: "child-active" }])
 
       const already = await vfs.run("dispatch_abandon", { unit: "unit-done" }, orchestrator)
       expect(already.content).toContain("Dispatch root:c-unit-done already returned")
@@ -719,7 +719,7 @@ describe("delegation lifecycle", () => {
       expect(vfs.history.executions["root:r"].delivery).toEqual([4])
       stopped = true
       await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
-      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:r", event: "qa" }])
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:r", event: "qa", child: "child-r" }])
     } finally { await vfs.stop() }
   })
 
@@ -732,7 +732,62 @@ describe("delegation lifecycle", () => {
     try {
       const res = await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
       expect(res.content).toContain("Abandoned unit qa (dispatch root:r)")
-      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:r", event: "qa" }])
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:r", event: "qa", child: "child-r" }])
+    } finally { await vfs.stop() }
+  })
+
+  test("dispatch_abandon absorbs a child attached during abandonment, stops it, and settles in one call without user confirmation", async () => {
+    const created: Array<Record<string, unknown>> = []
+    assertPermission = answering(created, () => "deny")
+    let attached = false
+    const vfs = await startVfs({
+      sessions: { "child-late": { parentID: "root", title: "qa" }, "child-recovered": { parentID: "root", title: "pm" } },
+      nativeCalls: { "root:r": "running", "root:done": "completed" },
+      nativeMetadata: { "root:done": { sessionID: "child-recovered" } },
+      history: { executions: saved({
+        "root:r": { root: "root", unit: "qa" },
+        "root:done": { root: "root", unit: "pm" },
+      }) },
+      respond: (call) => {
+        if (call.kind === "dispatch" && call.command === "abandon" && call.request.dispatch === "root:r" && !attached) {
+          attached = true
+          vfs.history.executions["root:r"].child = "child-late"
+        }
+        return undefined
+      },
+    })
+    try {
+      const res = await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(res.content).toContain("Abandoned unit qa (dispatch root:r)")
+      expect(created).toEqual([])
+      expect(vfs.log.interrupts).toContain("child-late")
+      expect(vfs.requests("dispatch", "abandon")).toEqual([
+        { action: "abandon", session: "root", dispatch: "root:r", event: "qa" },
+        { action: "abandon", session: "root", dispatch: "root:r", event: "qa", child: "child-late" },
+      ])
+
+      const recovered = await vfs.run("dispatch_abandon", { unit: "pm" }, orchestrator)
+      expect(recovered.content).toContain("Abandoned unit pm (dispatch root:done)")
+      expect(vfs.log.interrupts).toContain("child-recovered")
+      expect(vfs.requests("dispatch", "abandon").at(-1)).toEqual({
+        action: "abandon", session: "root", dispatch: "root:done", event: "pm", child: "child-recovered",
+      })
+    } finally { await vfs.stop() }
+  })
+
+  test("execute.after stops a late child only when its delegation settled before any child attached", async () => {
+    const vfs = await startVfs({
+      sessions: { "child-after": { parentID: "root", title: "unit-r" }, "child-done": { parentID: "root", title: "unit-done" } },
+      history: { executions: saved({
+        "root:call-r": { root: "root", unit: "unit-r", settled: true },
+        "root:call-done": { root: "root", unit: "unit-done", child: "child-done", settled: true },
+      }) },
+    })
+    try {
+      await vfs.fire(vfs.tool, "execute.after", { ...finished(), result: { content: "ok", metadata: { sessionID: "child-after" } } })
+      expect(vfs.log.interrupts).toEqual(["child-after"])
+      await vfs.fire(vfs.tool, "execute.after", { ...finished(), id: "call-done", result: { content: "ok", metadata: { sessionID: "child-done" } } })
+      expect(vfs.log.interrupts).toEqual(["child-after"])
     } finally { await vfs.stop() }
   })
 
@@ -750,7 +805,7 @@ describe("delegation lifecycle", () => {
       missing.push("child-r")
       await declareNone(vfs, "next")
       await vfs.fire(vfs.tool, "execute.before", { ...launch({ description: "next", agent: RESULT_AGENT }), id: "next" })
-      expect(vfs.requests("dispatch", "abandon")).toContainEqual({ action: "abandon", session: "lost", dispatch: "lost:r", event: "qa" })
+      expect(vfs.requests("dispatch", "abandon")).toContainEqual({ action: "abandon", session: "lost", dispatch: "lost:r", event: "qa", child: "child-r" })
     } finally { await vfs.stop() }
   })
 

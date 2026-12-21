@@ -23,19 +23,21 @@ const (
 	IPCErrorBaseChanged       = "base_changed"
 	IPCErrorRecoveryRequired  = "recovery_required"
 	IPCErrorSeatUnprovenModel = "seat_unproven_model"
-	IPCErrorMissingClaim      = "missing_claim"
-	IPCErrorSensitivePath     = "sensitive_path"
+	IPCErrorMissingClaim        = "missing_claim"
+	IPCErrorSensitivePath       = "sensitive_path"
+	IPCErrorAbandonChildChanged = "abandon_child_changed"
 )
 
 // VFSErrorCodes returns the canonical error-code map injected into the VFS
 // plugin at deploy time.
 func VFSErrorCodes() map[string]string {
 	return map[string]string{
-		"failing_verdict":     IPCErrorFailingVerdict,
-		"base_changed":        IPCErrorBaseChanged,
-		"recovery_required":   IPCErrorRecoveryRequired,
-		"seat_unproven_model": IPCErrorSeatUnprovenModel,
-		"missing_claim":       IPCErrorMissingClaim,
-		"sensitive_path":      IPCErrorSensitivePath,
+		"failing_verdict":       IPCErrorFailingVerdict,
+		"base_changed":          IPCErrorBaseChanged,
+		"recovery_required":     IPCErrorRecoveryRequired,
+		"seat_unproven_model":   IPCErrorSeatUnprovenModel,
+		"missing_claim":         IPCErrorMissingClaim,
+		"sensitive_path":        IPCErrorSensitivePath,
+		"abandon_child_changed": IPCErrorAbandonChildChanged,
 	}
 }

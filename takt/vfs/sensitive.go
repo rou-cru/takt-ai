@@ -72,12 +72,12 @@ func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
 }
 
 // sensitiveInspection reports whether workspace-relative rel is secret.
-func (c sensitiveClassifier) sensitiveInspection(rel string) bool {
+func (c sensitiveClassifier) sensitiveInspection(rel string, isDir bool) bool {
 	cleaned := path.Clean(filepath.ToSlash(rel))
 	if cleaned == "" || cleaned == "." {
 		return false
 	}
-	if model.MatchesSensitivePath(cleaned) {
+	if model.MatchesSensitiveEntry(cleaned, isDir) {
 		return true
 	}
 	return c.rootDir != "" && c.isHomeSecretAbs(filepath.Join(c.rootDir, filepath.FromSlash(cleaned)))
@@ -86,7 +86,7 @@ func (c sensitiveClassifier) sensitiveInspection(rel string) bool {
 // sensitiveAbsolute reports whether absolute path abs is secret. Inside the
 // workspace only the workspace-relative part is matched, so the directories
 // holding the workspace never classify its files.
-func (c sensitiveClassifier) sensitiveAbsolute(abs string) bool {
+func (c sensitiveClassifier) sensitiveAbsolute(abs string, isDir bool) bool {
 	if abs == "" {
 		return false
 	}
@@ -95,10 +95,10 @@ func (c sensitiveClassifier) sensitiveAbsolute(abs string) bool {
 	}
 	if c.rootDir != "" {
 		if rel, err := filepath.Rel(c.rootDir, abs); err == nil && filepath.IsLocal(rel) {
-			return model.MatchesSensitivePath(filepath.ToSlash(rel))
+			return model.MatchesSensitiveEntry(filepath.ToSlash(rel), isDir)
 		}
 	}
-	return model.MatchesSensitivePath(filepath.ToSlash(abs))
+	return model.MatchesSensitiveEntry(filepath.ToSlash(abs), isDir)
 }
 
 // sensitiveResource classifies an arbitrary resource path (workspace-relative,
@@ -109,14 +109,17 @@ func (c sensitiveClassifier) sensitiveResource(raw string) (bool, error) {
 	if !filepath.IsAbs(lexical) && c.rootDir != "" {
 		lexical = filepath.Join(c.rootDir, lexical)
 	}
-	if c.sensitiveAbsolute(filepath.Clean(lexical)) {
+	cleanLexical := filepath.Clean(lexical)
+	lexInfo, lexErr := os.Lstat(cleanLexical)
+	if c.sensitiveAbsolute(cleanLexical, lexErr == nil && lexInfo.IsDir()) {
 		return true, nil
 	}
 	resolved, err := c.resolveResource(raw)
 	if err != nil {
 		return false, err
 	}
-	return c.sensitiveAbsolute(resolved), nil
+	resInfo, resErr := os.Stat(resolved)
+	return c.sensitiveAbsolute(resolved, resErr == nil && resInfo.IsDir()), nil
 }
 
 func (c sensitiveClassifier) resolveResource(raw string) (string, error) {

@@ -282,6 +282,13 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 	if denyCodegraph {
 		relExcludes[model.CodegraphDirName] = true
 	}
+	for _, internal := range []string{f.stateDir, filepath.Dir(base)} {
+		if canonInternal, ierr := canonicalPathInRoot("", internal); ierr == nil {
+			if rel, rerr := filepath.Rel(canonRoot, canonInternal); rerr == nil && rel != "." && filepath.IsLocal(rel) {
+				relExcludes[filepath.ToSlash(rel)] = true
+			}
+		}
+	}
 	realHome, _ := os.UserHomeDir()
 	baseEnv := os.Environ()
 	readOnlyPaths := collectToolchainReadOnlyPaths(baseEnv)

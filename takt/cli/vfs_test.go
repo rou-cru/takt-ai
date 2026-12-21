@@ -252,8 +252,12 @@ func (fx *vfsFixture) dispatch(action, root, unit, agent string) {
 	if action == "admit" {
 		fx.dispatches[root+"/"+unit]++
 	}
-	fx.s.must(request{Action: action, Event: unit, Session: root, Agent: agent,
-		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit])})
+	req := request{Action: action, Event: unit, Session: root, Agent: agent,
+		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit])}
+	if action == "abandon" {
+		req.Child = vfsHost(agent, unit)
+	}
+	fx.s.must(req)
 	if action != "admit" {
 		return
 	}

@@ -129,6 +129,18 @@ func TestNativeInspectionRefusesSecretsAndNonCanonicalPaths(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "secrets", "deploy.key"), []byte(syntheticGitHubToken()), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(root, "docs", "settings.env.d"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "settings.env.d", "readme.md"), []byte("guide\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs", "settings.env.d", ".env.local"), []byte(syntheticGitHubToken()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "docs", ".ssh"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
 	for _, tt := range []struct {
 		tool, path string
@@ -137,12 +149,26 @@ func TestNativeInspectionRefusesSecretsAndNonCanonicalPaths(t *testing.T) {
 		{"grep", "~/.ssh", vfs.ErrScopeDenied},
 		{"read", "~/.ssh/id_rsa", vfs.ErrScopeDenied},
 		{"read", "secrets/deploy.key", vfs.ErrScopeDenied},
+		{"read", "docs/settings.env.d/.env.local", vfs.ErrScopeDenied},
+		{"grep", "docs/.ssh", vfs.ErrScopeDenied},
 		{"read", ".takt-ai/shell-0123456789abcdef/projection/tests.go", vfs.ErrScopeDenied},
 		{"grep", ".takt-ai", vfs.ErrScopeDenied},
 		{"read", "cafe\u0301.go", vfs.ErrInvalidPath},
 	} {
 		if err := f.StartNativeInspection(author, "secret", tt.tool, tt.path); !errors.Is(err, tt.want) {
 			t.Fatalf("%s %q = %v, want %v", tt.tool, tt.path, err, tt.want)
+		}
+	}
+	for _, tt := range []struct{ call, tool, path string }{
+		{"env-dir-grep", "grep", "docs/settings.env.d"},
+		{"env-dir-glob", "glob", "docs/settings.env.d"},
+		{"env-dir-read", "read", "docs/settings.env.d/readme.md"},
+	} {
+		if err := f.StartNativeInspection(author, tt.call, tt.tool, tt.path); err != nil {
+			t.Fatalf("%s %q = %v, want nil", tt.tool, tt.path, err)
+		}
+		if err := f.EndNativeInspection(author, tt.call); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

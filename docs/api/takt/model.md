@@ -15,6 +15,7 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func ArchifySkillDir\(root string\) string](<#ArchifySkillDir>)
 - [func CodegraphManagedPrefix\(root string\) string](<#CodegraphManagedPrefix>)
 - [func HomeSecretPaths\(\) \[\]string](<#HomeSecretPaths>)
+- [func MatchesSensitiveEntry\(p string, isDir bool\) bool](<#MatchesSensitiveEntry>)
 - [func MatchesSensitivePath\(p string\) bool](<#MatchesSensitivePath>)
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
@@ -57,12 +58,13 @@ const (
 
 ```go
 const (
-    IPCErrorFailingVerdict    = "failing_verdict"
-    IPCErrorBaseChanged       = "base_changed"
-    IPCErrorRecoveryRequired  = "recovery_required"
-    IPCErrorSeatUnprovenModel = "seat_unproven_model"
-    IPCErrorMissingClaim      = "missing_claim"
-    IPCErrorSensitivePath     = "sensitive_path"
+    IPCErrorFailingVerdict      = "failing_verdict"
+    IPCErrorBaseChanged         = "base_changed"
+    IPCErrorRecoveryRequired    = "recovery_required"
+    IPCErrorSeatUnprovenModel   = "seat_unproven_model"
+    IPCErrorMissingClaim        = "missing_claim"
+    IPCErrorSensitivePath       = "sensitive_path"
+    IPCErrorAbandonChildChanged = "abandon_child_changed"
 )
 ```
 
@@ -250,6 +252,15 @@ func HomeSecretPaths() []string
 ```
 
 HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths: every credential store plus the home\-only secret files.
+
+<a name="MatchesSensitiveEntry"></a>
+## func MatchesSensitiveEntry
+
+```go
+func MatchesSensitiveEntry(p string, isDir bool) bool
+```
+
+MatchesSensitiveEntry classifies slash path p as a directory or file: credential\-store trees \("/\*\*"\) classify both the store directory and every entry inside it, while filename rules classify files alone so an ordinary directory such as "docs/settings.env.d" stays traversable.
 
 <a name="MatchesSensitivePath"></a>
 ## func MatchesSensitivePath

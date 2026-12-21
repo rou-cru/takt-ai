@@ -462,12 +462,14 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		readDirOnly = append(readDirOnly, listOnly...)
 	}
 	// The workspace and the shared shell cache have their own grants, even
-	// when a PATH or toolchain entry is an ancestor of them.
-	outside := maps.Clone(denySet)
-	outside[canonWS] = true
+	// when a PATH or toolchain entry is an ancestor of them; a workspace-contained
+	// shell cache is excluded from workspace read grants as well.
+	wsDeny := maps.Clone(denySet)
 	for _, tree := range shells {
-		outside[tree] = true
+		wsDeny[tree] = true
 	}
+	outside := maps.Clone(wsDeny)
+	outside[canonWS] = true
 	sysRoots, roots := systemReadRoots(p.Env)
 	for _, rawRO := range p.ReadOnlyPaths {
 		canonRO, rerr := canonicalPathInRoot("", rawRO)
@@ -477,8 +479,10 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if _, serr := os.Stat(canonRO); serr != nil {
 			continue
 		}
-		if (pathUnder(canonRO, canonWS) && canonRO != canonWS) || pathUnder(canonRO, canonCall) {
+		if pathUnder(canonRO, canonCall) {
 			grantRead(canonRO, denySet)
+		} else if pathUnder(canonRO, canonWS) && canonRO != canonWS {
+			grantRead(canonRO, wsDeny)
 		} else {
 			roots = append(roots, canonRO)
 		}
@@ -494,7 +498,17 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		covered = append(covered, root)
 		if !slices.ContainsFunc(sysRoots, func(sys string) bool { return pathUnder(root, sys) }) {
 			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-				if err != nil || outside[p] || model.MatchesSensitivePath(p) {
+				isDir := d != nil && d.IsDir()
+				sensitiveTarget := false
+				if d != nil && d.Type()&os.ModeSymlink != 0 {
+					if target, serr := os.Stat(p); serr == nil && target.IsDir() {
+						isDir = true
+					}
+					if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
+						sensitiveTarget = model.MatchesSensitiveEntry(filepath.ToSlash(resolved), isDir)
+					}
+				}
+				if err != nil || outside[p] || sensitiveTarget || model.MatchesSensitiveEntry(filepath.ToSlash(p), isDir) {
 					outside[p] = true
 					if d != nil && d.IsDir() {
 						return fs.SkipDir
@@ -506,7 +520,7 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		grantRead(root, outside)
 	}
 	if p.Mode != SandboxModeStaged {
-		grantRead(canonWS, denySet)
+		grantRead(canonWS, wsDeny)
 	}
 
 	rwDirs := []string{canonScratch}

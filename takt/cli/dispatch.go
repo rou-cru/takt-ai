@@ -274,6 +274,8 @@ func unitExecution(p history.Projection, r coordinationRequest) (history.Executi
 	return target, nil
 }
 
+var errAbandonChildChanged = errors.New("dispatch: execution child changed during abandon")
+
 // abandonExecution ends an ordinary delegation after the host confirms the
 // child stopped or is absent, on the orchestrator's decision or because the
 // caller session is gone. Its unit's attempt ends interrupted and
@@ -287,6 +289,15 @@ func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry
 	}
 	if d.Settled {
 		return acknowledged, nil
+	}
+	if d.Child != r.Child {
+		return nil, wrappedRefusal{
+			msg: prompts.Default().MustRender("refusal.vfs.dispatch_abandon_child_changed", map[string]string{
+				"unit":    d.Unit,
+				"session": d.Child,
+			}),
+			err: errAbandonChildChanged,
+		}
 	}
 	u, _ := h.Project().Unit(d.Root, d.Unit)
 	if u.State != history.StateInFlight || u.Dispatch != d.Dispatch || u.AttemptID != d.Attempt {
@@ -451,6 +462,8 @@ func dispatchErrorCode(err error) string {
 		return model.IPCErrorSeatUnprovenModel
 	case errors.Is(err, vfs.ErrMissingClaim):
 		return model.IPCErrorMissingClaim
+	case errors.Is(err, errAbandonChildChanged):
+		return model.IPCErrorAbandonChildChanged
 	default:
 		return ""
 	}

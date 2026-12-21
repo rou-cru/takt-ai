@@ -786,3 +786,48 @@ func TestShellConfinedDeniesLaterSessionScratchUnderPathGrant(t *testing.T) {
 		t.Fatalf("later sibling read under PATH grant: status=%d out=%q readErr=%v execErr=%v stderr=%q", res.status, data, err, res.err, stderr.String())
 	}
 }
+
+func TestShellConfinedDeniesWorkspaceContainedSiblingScratch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	f, root, state := newStore(t)
+	cache := filepath.Join(root, ".cache")
+	t.Setenv("XDG_CACHE_HOME", cache)
+	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("workspace-public\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sessA := vfs.Caller{SessionID: testSession, HostSession: "ws-cache-a", Agent: "analyst"}
+	sessB := vfs.Caller{SessionID: testSession, HostSession: "ws-cache-b", Agent: "analyst"}
+	verifier := vfs.Caller{SessionID: testSession, HostSession: "ws-cache-ro", Agent: "verify"}
+	author, _ := delegate(t, f, state, testSession, "dev", "unit-ws-cache", "readme.txt")
+
+	if status, _, serr := runConfined(t, f, sessA, "seed-a", `printf secret-from-a > "$TMPDIR/a.txt"`); status != 0 {
+		t.Fatalf("seed-a failed (%d): %q", status, serr)
+	}
+	planA, err := f.PrepareShell(sessA, "loc-a", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CompleteShell(sessA, "loc-a"); err != nil {
+		t.Fatal(err)
+	}
+	targetA := filepath.Join(planA.Scratch, "a.txt")
+
+	for _, tc := range []struct {
+		name   string
+		caller vfs.Caller
+	}{
+		{"readonly-verify", verifier},
+		{"outbox-sibling", sessB},
+		{"staged-author", author},
+	} {
+		// Workspace file and own scratch stay usable while sibling scratch inside the workspace is blocked.
+		if status, out, serr := runConfined(t, f, tc.caller, tc.name+"-ok", `cat readme.txt && printf ok > "$TMPDIR/own.txt" && cat "$TMPDIR/own.txt"`); status != 0 || !strings.Contains(out, "workspace-public") {
+			t.Fatalf("%s own workspace/scratch failed (%d): out=%q stderr=%q", tc.name, status, out, serr)
+		}
+		if status, out, _ := runConfined(t, f, tc.caller, tc.name+"-snoop", "cat "+targetA); status == 0 || strings.Contains(out, "secret-from-a") {
+			t.Fatalf("%s read workspace-contained sibling scratch (%d): out=%q", tc.name, status, out)
+		}
+	}
+}

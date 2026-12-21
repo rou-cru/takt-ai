@@ -189,6 +189,15 @@ entries:
     vars: [unit]
     text: "unit {{unit}} names no ordinary delegation; use a work unit name as delegated or reported"
 
+  - id: refusal.vfs.dispatch_abandon_child_changed
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit, session]
+    text: "session {{session}} attached to unit {{unit}} while abandoning; stop session {{session}} before abandoning unit {{unit}}"
+
   - id: refusal.vfs.vfs_bind_verifier
     surface: refusal_guidance
     owner: plugin/takt-vfs

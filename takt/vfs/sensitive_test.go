@@ -201,21 +201,37 @@ func TestSandboxAllowsToolchainAndVenvCABundles(t *testing.T) {
 
 	toolDir := t.TempDir()
 	toolCert := filepath.Join(toolDir, "cpython", "lib", "certifi", "cacert.pem")
-	if err := os.MkdirAll(filepath.Dir(toolCert), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(toolCert, []byte("ca-bundle-ok\n"), 0o600); err != nil {
-		t.Fatal(err)
+	toolEnvDirFile := filepath.Join(toolDir, "runtime.env.1", "ca.txt")
+	for path, body := range map[string]string{
+		toolCert:       "ca-bundle-ok\n",
+		toolEnvDirFile: "external-env-dir-ok\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("UV_PYTHON_INSTALL_DIR", toolDir)
 
 	f, root, state := newStore(t)
 	venvCert := filepath.Join(root, ".venv", "lib", "certifi", "cacert.pem")
-	if err := os.MkdirAll(filepath.Dir(venvCert), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(venvCert, []byte("venv-ca-ok\n"), 0o600); err != nil {
-		t.Fatal(err)
+	envDirReadme := filepath.Join(root, "docs", "settings.env.d", "readme.md")
+	envDirSecret := filepath.Join(root, "docs", "settings.env.d", ".env.local")
+	wsSSHSecret := filepath.Join(root, "docs", ".ssh", "id_rsa")
+	for path, body := range map[string]string{
+		venvCert:     "venv-ca-ok\n",
+		envDirReadme: "env-dir-readme-ok\n",
+		envDirSecret: syntheticGitHubToken(),
+		wsSSHSecret:  syntheticPrivateKey(),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	wsSecret := filepath.Join(root, ".env")
 	if err := os.WriteFile(wsSecret, []byte(syntheticGitHubToken()), 0o600); err != nil {
@@ -227,8 +243,18 @@ func TestSandboxAllowsToolchainAndVenvCABundles(t *testing.T) {
 
 	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+	outboxProducer := vfs.Caller{SessionID: testSession, HostSession: "outbox-host", Agent: "analyst"}
+	orch := orchestrator(testSession)
 
-	// Both UV_PYTHON_INSTALL_DIR and workspace .venv CA bundles are readable.
+	if err := f.GuardPath(orch, "read", []string{"docs/settings.env.d", "docs/settings.env.d/readme.md"}); err != nil {
+		t.Fatalf("GuardPath(read, settings.env.d) = %v; want nil", err)
+	}
+	if err := f.GuardPath(orch, "read", []string{"docs/settings.env.d/.env.local"}); !errors.Is(err, vfs.ErrScopeDenied) {
+		t.Fatalf("GuardPath(read, settings.env.d/.env.local) = %v; want ErrScopeDenied", err)
+	}
+
+	// Both UV_PYTHON_INSTALL_DIR and workspace .venv CA bundles, plus ordinary
+	// files inside *.env.* directories, are readable across read-only, outbox, and staged shells.
 	for _, tc := range []struct {
 		name   string
 		caller vfs.Caller
@@ -236,16 +262,21 @@ func TestSandboxAllowsToolchainAndVenvCABundles(t *testing.T) {
 		want   string
 	}{
 		{"ro-tool-ca", verifier, "cat " + toolCert, "ca-bundle-ok"},
+		{"ro-tool-env-dir", verifier, "cat " + toolEnvDirFile, "external-env-dir-ok"},
 		{"ro-venv-ca", verifier, "cat .venv/lib/certifi/cacert.pem", "venv-ca-ok"},
+		{"ro-env-dir-readme", verifier, "cat docs/settings.env.d/readme.md", "env-dir-readme-ok"},
+		{"outbox-env-dir-readme", outboxProducer, "cat docs/settings.env.d/readme.md", "env-dir-readme-ok"},
 		{"staged-tool-ca", c, "cat " + toolCert, "ca-bundle-ok"},
+		{"staged-tool-env-dir", c, "cat " + toolEnvDirFile, "external-env-dir-ok"},
 		{"staged-venv-ca", c, "cat .venv/lib/certifi/cacert.pem", "venv-ca-ok"},
+		{"staged-env-dir-readme", c, "cat docs/settings.env.d/readme.md", "env-dir-readme-ok"},
 	} {
 		if status, out, serr := runConfined(t, f, tc.caller, tc.name, tc.cmd); status != 0 || !strings.Contains(out, tc.want) {
 			t.Fatalf("%s failed (%d): out=%q stderr=%q", tc.name, status, out, serr)
 		}
 	}
 
-	// HomeSecretPaths and secret-named workspace files remain denied.
+	// HomeSecretPaths, credential-store directories, and secret-named workspace files remain denied.
 	for _, tc := range []struct {
 		name   string
 		caller vfs.Caller
@@ -253,10 +284,16 @@ func TestSandboxAllowsToolchainAndVenvCABundles(t *testing.T) {
 	}{
 		{"ro-home-ssh", verifier, "cat " + sshKey},
 		{"ro-ws-secret", verifier, "cat .env"},
+		{"ro-env-dir-secret", verifier, "cat docs/settings.env.d/.env.local"},
+		{"ro-ws-ssh-dir", verifier, "cat docs/.ssh/id_rsa"},
+		{"outbox-env-dir-secret", outboxProducer, "cat docs/settings.env.d/.env.local"},
+		{"outbox-ws-ssh-dir", outboxProducer, "cat docs/.ssh/id_rsa"},
 		{"staged-home-ssh", c, "cat " + sshKey},
 		{"staged-ws-secret", c, "cat .env"},
+		{"staged-env-dir-secret", c, "cat docs/settings.env.d/.env.local"},
+		{"staged-ws-ssh-dir", c, "cat docs/.ssh/id_rsa"},
 	} {
-		if status, out, _ := runConfined(t, f, tc.caller, tc.name, tc.cmd); status == 0 || strings.Contains(out, "home-ssh-secret") || strings.Contains(out, "ghp_") {
+		if status, out, _ := runConfined(t, f, tc.caller, tc.name, tc.cmd); status == 0 || strings.Contains(out, "home-ssh-secret") || strings.Contains(out, "ghp_") || strings.Contains(out, "PRIVATE KEY") {
 			t.Fatalf("%s leaked secret (%d): out=%q", tc.name, status, out)
 		}
 	}

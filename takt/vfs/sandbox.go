@@ -428,14 +428,14 @@ func collectSensitiveWorkspacePaths(rootDir string, classifier sensitiveClassifi
 			// A symlink inside rootDir pointing to a sensitive path must also
 			// be hidden.
 			if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
-				if classifier.sensitiveAbsolute(resolved) {
+				if classifier.sensitiveAbsolute(resolved, isDir) {
 					relExcludes[rel] = true
 					paths = append(paths, p)
 					return nil
 				}
 			}
 		}
-		sensitive := classifier.sensitiveInspection(rel)
+		sensitive := classifier.sensitiveInspection(rel, isDir)
 		if sensitive {
 			relExcludes[rel] = true
 			paths = append(paths, p)
