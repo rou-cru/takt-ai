@@ -112,6 +112,16 @@ func TestNoEditAllowReopensASecret(t *testing.T) {
 				t.Errorf("%s may edit %s: effect %q", spec.ID, rule.Glob, got)
 			}
 		}
+		for _, p := range []string{"/w/.env", "/w/app/.env.production", "/w/docs/settings.env.d/.env", "/w/docs/settings.env.d/prod.key", "/w/repo/.aws/token.env.example"} {
+			if got := pathEffect(rules, "edit", p); got != "deny" {
+				t.Errorf("%s may edit %s: effect %q", spec.ID, p, got)
+			}
+		}
+		for _, p := range []string{"/w/docs/settings.env.d/readme.md", "/w/config.env.example"} {
+			if got := pathEffect(rules, "edit", p); got != "allow" {
+				t.Errorf("%s cannot edit ordinary path %s: effect %q", spec.ID, p, got)
+			}
+		}
 	}
 }
 
@@ -137,7 +147,7 @@ func TestSensitiveReadsFollowTheRole(t *testing.T) {
 		}
 		// The rendered rules decide a concrete path as the model's matcher
 		// does, a template inside a credential store included.
-		for _, p := range []string{"/w/.env", "/w/config.env.example", "/w/repo/.aws/token.env.example", "/w/certs/cacert.pem", "/home/u/.ssh/id_rsa"} {
+		for _, p := range []string{"/w/.env", "/w/config.env.example", "/w/docs/settings.env.d/readme.md", "/w/docs/settings.env.d/.env", "/w/repo/.aws/token.env.example", "/w/certs/cacert.pem", "/home/u/.ssh/id_rsa"} {
 			got := pathEffect(rules, "read", p)
 			if model.MatchesSensitivePath(p) != (got == want) || (got != want && got != "allow") {
 				t.Errorf("%s (%s) read %s: effect %q, model sensitive %v", spec.ID, spec.Role, p, got, model.MatchesSensitivePath(p))

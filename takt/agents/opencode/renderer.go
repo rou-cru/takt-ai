@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/agents/shared"
 	"github.com/rou-cru/takt-ai/takt/catalog"
@@ -355,6 +356,12 @@ func sensitiveRules(action, effect string) []permissionRule {
 			ruleEffect = "allow"
 		}
 		rules = append(rules, permissionRule{action, "**/" + rule.Glob, ruleEffect})
+		// OpenCode's "*" spans "/", so "**/*.env.*" also matches files under a
+		// directory containing ".env." (e.g. docs/settings.env.d/readme.md).
+		// Reopen descendants here; later rules and path-guard protect secrets inside.
+		if !rule.Exempt && strings.HasSuffix(rule.Glob, "*") && !strings.HasSuffix(rule.Glob, "/**") {
+			rules = append(rules, permissionRule{action, "**/" + rule.Glob + "/**", "allow"})
+		}
 	}
 	return rules
 }

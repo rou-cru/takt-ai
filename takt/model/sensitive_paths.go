@@ -53,7 +53,7 @@ var homeOnlySecretFiles = []string{".config/git/config", ".gitconfig", ".netrc",
 // inside the workspace and outside it; the dotenv globs are OpenCode's own
 // defaults. Only names that are credentials by definition belong here; a name
 // ordinary work also uses (certificates, CA bundles) never does (PR-HAR-39).
-var secretFileNames = []string{"*.env", "*.env.*", "*.key"}
+var secretFileNames = []string{"*.env.*", "*.env", "*.key"}
 
 // secretFileExemptions match secretFileNames but are templates that carry no
 // secret, so agents read them like any other file.

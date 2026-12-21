@@ -16,13 +16,17 @@
 package vfs_test
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/vfs"
@@ -726,5 +730,59 @@ func TestShellSiblingSessionScratchIsolated(t *testing.T) {
 	}
 	if err := f.DropSessionScratch(sessB.HostSession); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestShellConfinedDeniesLaterSessionScratchUnderPathGrant(t *testing.T) {
+	home := t.TempDir()
+	cache := filepath.Join(home, ".cache")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("PATH", strings.Join([]string{home, cache, os.Getenv("PATH")}, string(filepath.ListSeparator)))
+
+	f, _, _ := newStore(t)
+	first := vfs.Caller{SessionID: testSession, HostSession: "later-first", Agent: "analyst"}
+	second := vfs.Caller{SessionID: testSession, HostSession: "later-second", Agent: "analyst"}
+	plan, err := f.PrepareShell(first, "read", `printf ready; IFS= read -r target && cat "$target"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, send, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = in.Close(); _ = send.Close() }()
+	recv, out := io.Pipe()
+	defer func() { _ = recv.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	type runOut struct {
+		status int
+		err    error
+	}
+	done := make(chan runOut, 1)
+	go func() {
+		st, execErr := vfs.ExecShell(ctx, plan.SpecPath, in, out, &stderr)
+		_ = out.Close()
+		done <- runOut{status: st, err: execErr}
+	}()
+	ready := make([]byte, 5)
+	if _, err := io.ReadFull(recv, ready); err != nil || string(ready) != "ready" {
+		t.Fatalf("shell startup: %q, %v", ready, err)
+	}
+	later, err := f.PrepareShell(second, "write", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeProjected(t, "note", "private")(later.Scratch)
+	if _, err := io.WriteString(send, filepath.Join(later.Scratch, "note")+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(recv)
+	res := <-done
+	denied := strings.Contains(stderr.String(), "Operation not permitted") || strings.Contains(stderr.String(), "Permission denied")
+	if res.status == 0 || res.err != nil || err != nil || len(data) != 0 || !denied {
+		t.Fatalf("later sibling read under PATH grant: status=%d out=%q readErr=%v execErr=%v stderr=%q", res.status, data, err, res.err, stderr.String())
 	}
 }

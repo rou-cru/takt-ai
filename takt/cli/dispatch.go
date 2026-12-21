@@ -193,7 +193,7 @@ func abortDeletedHolder(h *history.History, ref string, r coordinationRequest) (
 }
 
 // cleanupError wraps a post-commit scratch cleanup failure so runDispatch
-// still encodes the committed response on stdout before exiting non-zero.
+// reports it as a warning on stderr while returning the committed disposition.
 type cleanupError struct{ err error }
 
 func (e cleanupError) Error() string { return e.err.Error() }
@@ -369,14 +369,17 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 	from := before.State
 	result, e := coordinate(context.Background(), fs, h, *workspace, req)
 	var cleanErr cleanupError
-	if e != nil && !errors.As(e, &cleanErr) {
-		if handled, err := refuseForRecovery(stdout, fs); handled {
-			return err
+	if e != nil {
+		if !errors.As(e, &cleanErr) {
+			if handled, err := refuseForRecovery(stdout, fs); handled {
+				return err
+			}
+			if code := dispatchErrorCode(e); code != "" {
+				return json.NewEncoder(stdout).Encode(dispatchErrorResponse{OK: false, Error: e.Error(), ErrorCode: code})
+			}
+			return e
 		}
-		if code := dispatchErrorCode(e); code != "" {
-			return json.NewEncoder(stdout).Encode(dispatchErrorResponse{OK: false, Error: e.Error(), ErrorCode: code})
-		}
-		return e
+		_, _ = fmt.Fprintln(stderr, cleanErr)
 	}
 	// A unit transition reports the states it moved between and the slots now
 	// held, which only the history knows, so the plugin's telemetry invents neither.
@@ -385,10 +388,7 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 		now, _ := after.Unit(req.Session, req.Event)
 		result = lifecycleResponse{true, after.InFlight(), from, now.State}
 	}
-	if encErr := json.NewEncoder(stdout).Encode(result); encErr != nil {
-		return errors.Join(e, encErr)
-	}
-	return e
+	return json.NewEncoder(stdout).Encode(result)
 }
 
 // normalizeUnitNames spells every unit name an ordinary request carries the

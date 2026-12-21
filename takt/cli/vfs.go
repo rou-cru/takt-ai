@@ -495,7 +495,11 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 		if err != nil {
 			return response{}, err
 		}
-		return response{OK: true}, fs.GuardPath(caller, action, req.Resources)
+		err = fs.GuardPath(caller, action, req.Resources)
+		if action == "read" && caller.Agent == vfs.OrchestratorInstance && caller.HostSession == caller.SessionID && errors.Is(err, vfs.ErrScopeDenied) {
+			return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorSensitivePath}, nil
+		}
+		return response{OK: true}, err
 	case "native-inspection-start":
 		return response{OK: true}, fs.StartNativeInspection(caller, req.CallID, req.Tool, req.Path)
 	case "native-inspection-end":

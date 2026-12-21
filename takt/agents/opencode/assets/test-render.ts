@@ -14,6 +14,7 @@ const VFS_ERROR_CODES = {
   recovery_required: "recovery_required",
   seat_unproven_model: "seat_unproven_model",
   missing_claim: "missing_claim",
+  sensitive_path: "sensitive_path",
 }
 
 const PromptAssetSchema = z.object({

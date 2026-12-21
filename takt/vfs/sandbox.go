@@ -26,7 +26,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -490,7 +489,7 @@ func collectSensitiveWorkspacePaths(rootDir string, classifier sensitiveClassifi
 	return paths, relExcludes
 }
 
-func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, ownShellDirs, sensitiveWS []string, denyCodegraph bool) []string {
+func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensitiveWS []string, denyCodegraph bool) []string {
 	seen := make(map[string]bool)
 	var out []string
 	add := func(raw string) {
@@ -518,46 +517,11 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, ownShel
 	if denyCodegraph {
 		add(filepath.Join(rootDir, model.CodegraphDirName))
 	}
-	// Seatbelt denies the whole shell tree, including future sessions. Its
-	// profile carves out only this call and scratch. Landlock partitions
-	// overlapping grants around existing siblings.
-	if shellBase != "" && runtime.GOOS == "darwin" {
+	// Both Seatbelt and Landlock withhold the entire shell tree, including
+	// sibling sessions started after this profile is prepared, and carve out
+	// only this call and its scratch.
+	if shellBase != "" {
 		add(filepath.Dir(shellBase))
-	} else if shellBase != "" {
-		ownCanons := make([]string, 0, len(ownShellDirs))
-		for _, own := range ownShellDirs {
-			if own == "" {
-				continue
-			}
-			canon, err := canonicalPathInRoot("", own)
-			if err != nil {
-				canon = filepath.Clean(own)
-			}
-			ownCanons = append(ownCanons, canon)
-		}
-		var denySiblings func(dir string)
-		denySiblings = func(dir string) {
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				return
-			}
-			for _, e := range entries {
-				candidate := filepath.Join(dir, e.Name())
-				candCanon, err := canonicalPathInRoot("", candidate)
-				if err != nil {
-					candCanon = filepath.Clean(candidate)
-				}
-				if slices.ContainsFunc(ownCanons, func(own string) bool { return pathUnder(candCanon, own) }) {
-					continue
-				}
-				if slices.ContainsFunc(ownCanons, func(own string) bool { return own != candCanon && pathUnder(own, candCanon) }) {
-					denySiblings(candidate)
-					continue
-				}
-				add(candCanon)
-			}
-		}
-		denySiblings(shellBase)
 	}
 	slices.Sort(out)
 	return out

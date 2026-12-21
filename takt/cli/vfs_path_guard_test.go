@@ -46,6 +46,16 @@ func TestVFSPathGuard(t *testing.T) {
 	if err := os.WriteFile(sshKey, []byte("home-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	homeNpmrc := filepath.Join(s.home, ".npmrc")
+	if err := os.WriteFile(homeNpmrc, []byte("//registry.npmjs.org/:_authToken=home-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(s.root, "app"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.root, "app", ".npmrc"), []byte("registry=https://registry.npmjs.org/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// 2. Assign src/held.go to dev so we can verify read-vs-edit claim behavior.
 	assignRes := s.vfs("assign", map[string]any{
@@ -62,7 +72,8 @@ func TestVFSPathGuard(t *testing.T) {
 		t.Fatalf("assign failed: exit %d %s %s", assignRes.code, assignRes.stdout, assignRes.stderr)
 	}
 
-	// 3. path-guard read: denies secret names and HomeSecretPaths, allows claimed & plain files.
+	// 3. path-guard read: routes root orchestrator sensitive reads through sensitive_path approval,
+	// hard-denies non-orchestrators, and allows claimed & plain files (including workspace .npmrc).
 	for _, tc := range []struct {
 		name  string
 		field string
@@ -72,8 +83,10 @@ func TestVFSPathGuard(t *testing.T) {
 		{"name-tool", "tool", filepath.Join(s.root, ".env")},
 		{"home-tilde", "action", "~/.ssh/id_rsa"},
 		{"home-abs", "action", sshKey},
+		{"home-only-tilde", "action", "~/.npmrc"},
+		{"home-only-abs", "action", homeNpmrc},
 	} {
-		res := s.vfs("path-guard", map[string]any{
+		orchRes := s.vfs("path-guard", map[string]any{
 			"ipc_version":    vfsIPCVersion,
 			"session_id":     rootSession,
 			"caller_session": rootSession,
@@ -81,21 +94,40 @@ func TestVFSPathGuard(t *testing.T) {
 			tc.field:         "read",
 			"resources":      []string{tc.path},
 		})
-		if res.code == 0 {
-			t.Errorf("path-guard read(%s %q) succeeded unexpectedly: %s", tc.name, tc.path, res.stdout)
+		if orchRes.code != 0 || !strings.Contains(orchRes.stdout, `"ok":false`) || !strings.Contains(orchRes.stdout, `"error_code":"sensitive_path"`) {
+			t.Errorf("path-guard read(takt, %s %q) = exit %d stdout=%s stderr=%s; want sensitive_path refusal", tc.name, tc.path, orchRes.code, orchRes.stdout, orchRes.stderr)
+		}
+		for _, agent := range []string{"pm", "verify", "dev"} {
+			res := s.vfs("path-guard", map[string]any{
+				"ipc_version":    vfsIPCVersion,
+				"session_id":     rootSession,
+				"caller_session": agent + "-host",
+				"caller_agent":   agent,
+				tc.field:         "read",
+				"resources":      []string{tc.path},
+			})
+			if res.code == 0 {
+				t.Errorf("path-guard read(%s, %s %q) succeeded unexpectedly: %s", agent, tc.name, tc.path, res.stdout)
+			}
 		}
 	}
-	for _, allowed := range []string{"plain.txt", "src/held.go"} {
-		res := s.vfs("path-guard", map[string]any{
-			"ipc_version":    vfsIPCVersion,
-			"session_id":     rootSession,
-			"caller_session": "verify-host",
-			"caller_agent":   "verify",
-			"action":         "read",
-			"resources":      []string{allowed},
-		})
-		if res.code != 0 || !strings.Contains(res.stdout, `"ok":true`) {
-			t.Errorf("path-guard read(%q) = exit %d stdout=%s stderr=%s; want ok", allowed, res.code, res.stdout, res.stderr)
+	for _, allowed := range []string{"plain.txt", "src/held.go", "app/.npmrc"} {
+		for _, agent := range []string{"takt", "verify"} {
+			callerSess := agent + "-host"
+			if agent == "takt" {
+				callerSess = rootSession
+			}
+			res := s.vfs("path-guard", map[string]any{
+				"ipc_version":    vfsIPCVersion,
+				"session_id":     rootSession,
+				"caller_session": callerSess,
+				"caller_agent":   agent,
+				"action":         "read",
+				"resources":      []string{allowed},
+			})
+			if res.code != 0 || !strings.Contains(res.stdout, `"ok":true`) {
+				t.Errorf("path-guard read(%s, %q) = exit %d stdout=%s stderr=%s; want ok", agent, allowed, res.code, res.stdout, res.stderr)
+			}
 		}
 	}
 
@@ -117,6 +149,7 @@ func TestVFSPathGuard(t *testing.T) {
 	}{
 		{"orch-name", "takt", ".env"},
 		{"orch-home", "takt", "~/.ssh/id_rsa"},
+		{"orch-home-only", "takt", "~/.npmrc"},
 		{"orch-claimed", "takt", "src/held.go"},
 		{"dev-native", "dev", "plain.txt"},
 	} {

@@ -134,6 +134,16 @@ entries:
     vars: [named]
     text: "; unsettled delegations: {{named}}. The next admission checks their termination again; one that no longer serves the objective or will never return is ended by dispatch_abandon on its unit, and its staged work is kept"
 
+  - id: refusal.vfs.unsettled_foreign_delegations
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [named]
+    text: "; unsettled delegations in other roots: {{named}}. Only their owning root's orchestrator can end them; wait for their delivery there"
+
   - id: refusal.vfs.missing_unit
     surface: refusal_guidance
     owner: plugin/takt-vfs
@@ -253,6 +263,16 @@ entries:
       - agents/takt/OPERATIONS.md
     vars: [dispatch, unit, session, attempt]
     text: "dispatch {{dispatch}} (unit {{unit}}, session {{session}}, attempt {{attempt}})"
+
+  - id: refusal.vfs.unsettled_foreign_item
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [dispatch, root, unit, session, attempt]
+    text: "dispatch {{dispatch}} (root {{root}}, unit {{unit}}, session {{session}}, attempt {{attempt}})"
 
   - id: refusal.vfs.prepare_no_disposition
     surface: refusal_guidance

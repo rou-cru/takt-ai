@@ -29,6 +29,7 @@ func TestVFSErrorCodes(t *testing.T) {
 		"recovery_required":   model.IPCErrorRecoveryRequired,
 		"seat_unproven_model": model.IPCErrorSeatUnprovenModel,
 		"missing_claim":       model.IPCErrorMissingClaim,
+		"sensitive_path":      model.IPCErrorSensitivePath,
 	}
 	if len(codes) != len(want) {
 		t.Fatalf("VFSErrorCodes() len = %d, want %d", len(codes), len(want))

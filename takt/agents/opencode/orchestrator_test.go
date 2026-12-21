@@ -2,7 +2,6 @@ package opencode_test
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
@@ -113,9 +112,10 @@ func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 			t.Errorf("%s permission = %q", action, effectOf(agent.Permissions, action, "*"))
 		}
 	}
-	// Its only read overrides turn the sensitive-path denies into approvals.
+	// Its only read overrides turn the sensitive-path denies into approvals,
+	// keeping only allows that the global rules already grant.
 	for _, r := range agent.Permissions {
-		if r.Action == "read" && r.Effect != "ask" && !slices.ContainsFunc(model.SecretFileExemptions(), func(name string) bool { return r.Resource == "**/"+name }) {
+		if r.Action == "read" && r.Effect != "ask" && (r.Effect != "allow" || effectOf(config.Permissions, "read", r.Resource) != "allow") {
 			t.Errorf("orchestrator overrides inherited read protection %+v", r)
 		}
 	}

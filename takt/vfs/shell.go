@@ -249,14 +249,10 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 	}
 	call := callRoot(base, stageKey, index)
 	scratch := filepath.Join(call, "scratch")
-	ownShellDirs := []string{call}
 	if stageKey != "" {
 		scratch = filepath.Join(authorRoot(base, stageKey), "scratch")
-		ownShellDirs = []string{authorRoot(base, stageKey)}
 	} else if hostSession != "" {
-		sessRoot := sessionRoot(base, hostSession)
-		scratch = filepath.Join(sessRoot, "scratch")
-		ownShellDirs = []string{sessRoot, call}
+		scratch = filepath.Join(sessionRoot(base, hostSession), "scratch")
 	}
 	// Every call starts from a directory the harness creates now, so host-side
 	// preparation never operates on entries an earlier shell could have
@@ -297,7 +293,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 			readOnlyPaths = append(readOnlyPaths, skillsDir)
 		}
 	}
-	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownShellDirs, sensitiveWS, denyCodegraph)
+	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, sensitiveWS, denyCodegraph)
 
 	mode := SandboxModeReadOnly
 	capture := false

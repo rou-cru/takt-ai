@@ -426,9 +426,18 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 	if err != nil {
 		return landlockPlan{}, err
 	}
+	canonCall, err := canonicalPathInRoot("", filepath.Dir(p.ConfirmPath))
+	if err != nil {
+		return landlockPlan{}, err
+	}
+	var shells []string
 	denySet := make(map[string]bool, len(p.DenyReadPaths))
 	for _, raw := range p.DenyReadPaths {
 		if canon, cerr := canonicalPathInRoot("", raw); cerr == nil && canon != "" {
+			if pathUnder(canonCall, canon) && pathUnder(canonScratch, canon) {
+				shells = append(shells, canon)
+				continue
+			}
 			denySet[canon] = true
 		}
 	}
@@ -452,10 +461,13 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		roFiles = append(roFiles, files...)
 		readDirOnly = append(readDirOnly, listOnly...)
 	}
-	// The workspace has its own classification and grants, even when a PATH
-	// or toolchain entry is an ancestor of it.
+	// The workspace and the shared shell cache have their own grants, even
+	// when a PATH or toolchain entry is an ancestor of them.
 	outside := maps.Clone(denySet)
 	outside[canonWS] = true
+	for _, tree := range shells {
+		outside[tree] = true
+	}
 	sysRoots, roots := systemReadRoots(p.Env)
 	for _, rawRO := range p.ReadOnlyPaths {
 		canonRO, rerr := canonicalPathInRoot("", rawRO)
@@ -465,7 +477,7 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if _, serr := os.Stat(canonRO); serr != nil {
 			continue
 		}
-		if pathUnder(canonRO, canonWS) && canonRO != canonWS {
+		if (pathUnder(canonRO, canonWS) && canonRO != canonWS) || pathUnder(canonRO, canonCall) {
 			grantRead(canonRO, denySet)
 		} else {
 			roots = append(roots, canonRO)

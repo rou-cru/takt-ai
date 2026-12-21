@@ -62,6 +62,7 @@ const (
     IPCErrorRecoveryRequired  = "recovery_required"
     IPCErrorSeatUnprovenModel = "seat_unproven_model"
     IPCErrorMissingClaim      = "missing_claim"
+    IPCErrorSensitivePath     = "sensitive_path"
 )
 ```
 

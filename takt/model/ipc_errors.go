@@ -24,6 +24,7 @@ const (
 	IPCErrorRecoveryRequired  = "recovery_required"
 	IPCErrorSeatUnprovenModel = "seat_unproven_model"
 	IPCErrorMissingClaim      = "missing_claim"
+	IPCErrorSensitivePath     = "sensitive_path"
 )
 
 // VFSErrorCodes returns the canonical error-code map injected into the VFS
@@ -35,5 +36,6 @@ func VFSErrorCodes() map[string]string {
 		"recovery_required":   IPCErrorRecoveryRequired,
 		"seat_unproven_model": IPCErrorSeatUnprovenModel,
 		"missing_claim":       IPCErrorMissingClaim,
+		"sensitive_path":      IPCErrorSensitivePath,
 	}
 }

@@ -540,7 +540,7 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
-  test("a refusal names only delegations in the caller's root, regardless of lease ownership", async () => {
+  test("a refusal separates own-root abandonment candidates from foreign-root delegations holding capacity", async () => {
     const vfs = await startVfs({
       history: { leases: ["peer"], executions: saved({
         "root:ours": { root: "root", unit: "qa", owner: "peer" },
@@ -550,8 +550,24 @@ describe("delegation lifecycle", () => {
     try {
       await declareNone(vfs, "qa")
       const rejection = vfs.fire(vfs.tool, "execute.before", launch({ description: "qa", agent: RESULT_AGENT }))
-      await expect(rejection).rejects.toThrow("dispatch root:ours")
-      await expect(rejection).rejects.not.toThrow("other:theirs")
+      await expect(rejection).rejects.toThrow("; unsettled delegations: dispatch root:ours (unit qa")
+      await expect(rejection).rejects.toThrow("; unsettled delegations in other roots: dispatch other:theirs (root other, unit qa")
+      await expect(rejection).rejects.toThrow("Only their owning root's orchestrator can end them; wait for their delivery there")
+    } finally { await vfs.stop() }
+  })
+
+  test("foreign-root delegations filling the concurrency ceiling are reported without offering dispatch_abandon", async () => {
+    const vfs = await startVfs({
+      history: { executions: saved({
+        "other:1": { root: "other", unit: "u1" },
+      }) },
+      respond: (call) => call.kind === "dispatch" && call.command === "prepare" ? { code: 1, err: "concurrency ceiling reached" } : undefined,
+    })
+    try {
+      await declareNone(vfs, "fresh")
+      const rejection = vfs.fire(vfs.tool, "execute.before", launch({ description: "fresh", agent: RESULT_AGENT }))
+      await expect(rejection).rejects.toThrow("unsettled delegations in other roots: dispatch other:1 (root other, unit u1")
+      await expect(rejection).rejects.not.toThrow("dispatch_abandon")
     } finally { await vfs.stop() }
   })
 
@@ -1502,14 +1518,14 @@ describe("interlocutor switch", () => {
     } finally { await vfs.stop() }
   })
 
-  test("a lent session whose scratch cleanup fails still returns the interface to the root", async () => {
+  test("a lent session whose scratch cleanup warns on stderr still returns the interface to the root", async () => {
     const vfs = await startVfs({
       sessions: lent,
       respond: (call) => {
         if (call.kind === "dispatch" && call.command === "switch") return { out: "{}" }
         if (call.kind === "dispatch" && call.command === "session_deleted") {
           return {
-            code: 1,
+            code: 0,
             out: JSON.stringify({ envelope: aborted, root: "root", child: "child", notice: ABORT_NOTICE }),
             err: "session ended but scratch cleanup failed: permission denied",
           }
@@ -1521,7 +1537,7 @@ describe("interlocutor switch", () => {
       await vfs.run("dispatch_switch", request, orchestrator)
       vfs.publish({ id: "evt-dead", created: 1, type: "session.deleted", data: { sessionID: "child" } })
       await until(() => vfs.log.synthetics.length > 0 && vfs.errors.length > 0)
-      expect(vfs.errors[0][0]).toBe("Takt session_deleted")
+      expect(vfs.errors[0][0]).toBe("Takt dispatch session_deleted")
       expect(vfs.log.synthetics).toEqual([{ sessionID: "root", text: ABORT_NOTICE }])
     } finally { await vfs.stop() }
   })
@@ -1575,9 +1591,18 @@ describe("path ownership", () => {
   test("path-guard evaluates reads and denies sensitive paths with the core refusal", async () => {
     const vfs = await startVfs({
       sessions: unitSessions,
-      respond: (call) => call.command === "path-guard" && call.request.action === "read" && z.array(z.string()).parse(call.request.resources).some((p) => p.endsWith(".env"))
-        ? { code: 1, err: 'scope denied: ".env" is a sensitive path; use declared non-secret inputs' }
-        : undefined,
+      respond: (call) => {
+        if (call.command !== "path-guard" || call.request.action !== "read") return undefined
+        const resources = z.array(z.string()).parse(call.request.resources)
+        if (resources.some((p) => p.endsWith("/.npmrc") && !p.startsWith(WORKSPACE))) {
+          return call.request.caller_agent === ORCHESTRATOR
+            ? json({ ok: false, error: 'scope denied: "~/.npmrc" is a sensitive path', error_code: "sensitive_path" })
+            : { code: 1, err: 'scope denied: "~/.npmrc" is a sensitive path' }
+        }
+        return resources.some((p) => p.endsWith(".env"))
+          ? { code: 1, err: 'scope denied: ".env" is a sensitive path; use declared non-secret inputs' }
+          : undefined
+      },
     })
     try {
       const secret = read([`${WORKSPACE}/.env`])
@@ -1591,7 +1616,7 @@ describe("path ownership", () => {
       expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
       expect(vfs.requests("vfs", "path-guard").every((request) => request.action === "read")).toBe(true)
 
-      // Only the orchestrator can put a sensitive read to the user.
+      // Only the orchestrator can put a sensitive read to the user, including home-only secrets.
       const approved = { ...read([`${WORKSPACE}/.env`]), effect: "ask", agent: ORCHESTRATOR }
       await vfs.fire(vfs.permission, "evaluate", approved)
       expect(approved.effect).toBe("ask")
@@ -1600,6 +1625,15 @@ describe("path ownership", () => {
         const requested = { ...approved, agent }
         await vfs.fire(vfs.permission, "evaluate", requested)
         expect(requested.effect).toBe("deny")
+      }
+      const homeOnlyOrch: HookEvent = { ...read(["~/.npmrc"]), effect: "allow", agent: ORCHESTRATOR, sessionID: "root" }
+      await vfs.fire(vfs.permission, "evaluate", homeOnlyOrch)
+      expect(homeOnlyOrch.effect).toBe("ask")
+      expect(homeOnlyOrch.message).toContain('"~/.npmrc" is a sensitive path')
+      for (const agent of ["pm", "qa", "dev"]) {
+        const homeOnlyOther = { ...read(["~/.npmrc"]), effect: "allow", agent }
+        await vfs.fire(vfs.permission, "evaluate", homeOnlyOther)
+        expect(homeOnlyOther.effect).toBe("deny")
       }
     } finally { await vfs.stop() }
   })
