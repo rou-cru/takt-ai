@@ -1281,6 +1281,23 @@ func TestShellHarvestHeavyIgnoredDirsEphemeral(t *testing.T) {
 		t.Fatalf("staged data.txt = %q (%v); want updated", got, ok)
 	}
 
+	// Ephemeral output goes with the view whatever its name, as its pruned
+	// directories do, even inside a tree the workspace already held.
+	if err := os.MkdirAll(filepath.Join(root, "__pycache__"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "__pycache__", "mod.pyc"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pSecret, err := f.PrepareShell(c, "heavy-secret", "printf s > __pycache__/.env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellRun(t, pSecret, "0", writeProjected(t, "__pycache__/.env", "SECRET=1"))
+	if res, err := f.CompleteShell(c, "heavy-secret"); err != nil || len(res.Reverted) != 0 {
+		t.Fatalf("CompleteShell(heavy-secret) = %+v, %v; want ephemeral output dropped silently", res, err)
+	}
+
 	// A regular file sharing a heavyIgnoredDirs name is not treated as a directory.
 	pFile, err := f.PrepareShell(c, "heavy-file", "printf x > target")
 	if err != nil {

@@ -703,8 +703,10 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 			}
 		}
 		gitIgnored := ignore.ignored(checkRels)
+		// Ephemeral output goes with the view whatever it holds, as its pruned
+		// directories do; only an ignored file is still reported when sensitive.
 		for _, rel := range newFiles {
-			if !classifier.sensitiveInspection(rel) && (isEphemeralOutput(rel) || gitIgnored[rel]) {
+			if isEphemeralOutput(rel) || (gitIgnored[rel] && !classifier.sensitiveInspection(rel)) {
 				continue
 			}
 			addOutOfScope(rel)
