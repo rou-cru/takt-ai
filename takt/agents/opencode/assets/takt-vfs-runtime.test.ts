@@ -900,8 +900,11 @@ describe("delegation lifecycle", () => {
       const started = Date.now()
       await vfs.fire(vfs.tool, "execute.before", launch({ description: "independent", agent: RESULT_AGENT }))
       expect(Date.now() - started).toBeLessThan(1_000)
+      await declareNone(vfs, "independent-2")
+      await vfs.fire(vfs.tool, "execute.before", { ...launch({ description: "independent-2", agent: RESULT_AGENT }), id: "call-2" })
+      expect(vfs.requests("dispatch", "interrupt")).toHaveLength(1)
       expect(vfs.history.executions["other-root:c"].settled).toBeFalsy()
-      expect(activeDispatches(vfs)).toEqual(expect.arrayContaining(["other-root:c", "root:call-1"]))
+      expect(activeDispatches(vfs)).toEqual(expect.arrayContaining(["other-root:c", "root:call-1", "root:call-2"]))
       releaseBusyChild?.()
       expect(await until(() => Boolean(vfs.history.executions["other-root:c"].settled))).toBe(true)
     } finally {

@@ -290,6 +290,14 @@ func checkToolchainHome(t *testing.T, fakeHome string) {
 	writeProjected(t, "nested/not.config/gh/hosts.yml", "ordinary")(fakeHome)
 	writeProjected(t, "settings.env.d/readme", "ordinary")(fakeHome)
 	writeProjected(t, "settings.env.d/production.key", "home-secret")(fakeHome)
+	writeProjected(t, "dotfiles/gh-hosts.yml", "home-secret")(fakeHome)
+	writeProjected(t, "dotfiles/readme.txt", "ordinary")(fakeHome)
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".config", "gh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(fakeHome, "dotfiles", "gh-hosts.yml"), filepath.Join(fakeHome, ".config", "gh", "hosts.yml")); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink("settings.env.d", filepath.Join(fakeHome, "settings-link")); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +342,7 @@ func checkToolchainHome(t *testing.T, fakeHome string) {
 	if status, out, _ := runConfined(t, f, verifier, "home-key", "cat "+homeSecret); status == 0 || strings.Contains(out, "home-secret") {
 		t.Fatalf("home credential store was readable (%d): %q", status, out)
 	}
-	for _, rel := range []string{"production.key", "nested/.env.local", "nested/.aws/token.env.example", "nested/.config/gh/hosts.yml", "settings-link/production.key"} {
+	for _, rel := range []string{"production.key", "nested/.env.local", "nested/.aws/token.env.example", "nested/.config/gh/hosts.yml", "settings-link/production.key", ".config/gh/hosts.yml", "dotfiles/gh-hosts.yml"} {
 		if status, out, _ := runConfined(t, f, verifier, "path-"+strings.ReplaceAll(rel, "/", "-"), "cat "+filepath.Join(fakeHome, rel)); status == 0 || strings.Contains(out, "home-secret") {
 			t.Fatalf("PATH grant exposed %s (%d): %q", rel, status, out)
 		}
@@ -344,6 +352,7 @@ func checkToolchainHome(t *testing.T, fakeHome string) {
 		{"literal", "cat nested/not.config/gh/hosts.yml", "ordinary"},
 		{"directory", "ls settings.env.d/ >/dev/null && cat settings.env.d/readme", "ordinary"},
 		{"alias", "ls settings-link/ >/dev/null && cat settings-link/readme", "ordinary"},
+		{"dotfiles-sibling", "cat dotfiles/readme.txt", "ordinary"},
 	} {
 		if status, out, serr := runConfined(t, f, verifier, tc.id, "cd "+fakeHome+" && "+tc.cmd); status != 0 || out != tc.want {
 			t.Fatalf("%s (%d): %q, %q", tc.cmd, status, out, serr)

@@ -699,6 +699,7 @@ export default Plugin.define({
 
     async function reconcileAttachedChild(d: Delegation & { mine?: boolean }, child: string, launch: Launch, observed?: Launch, forceWatch = false) {
       if (!d.cancelling && (launch.state === "open" || Boolean(observed))) return
+      if (!forceWatch && (watching.get(d.dispatch) ?? 0) > 0) return
       const absent = await childAbsent(child)
       if (d.cancelling) {
         const interrupt = absent ? { action: "interrupt", ...target(d), child, outcome: "absent" } : { action: "interrupt", ...target(d), child }

@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -105,11 +106,10 @@ func (c sensitiveClassifier) sensitiveAbsolute(abs string, isDir bool) bool {
 // absolute, or tilde-prefixed) as requested and as resolved, so a symlink
 // neither hides a secret target nor launders a secret name.
 func (c sensitiveClassifier) sensitiveResource(raw string) (bool, error) {
-	lexical := expandTilde(raw, c.homeDir)
-	if !filepath.IsAbs(lexical) && c.rootDir != "" {
-		lexical = filepath.Join(c.rootDir, lexical)
+	cleanLexical, err := c.lexicalPath(raw)
+	if err != nil {
+		return false, err
 	}
-	cleanLexical := filepath.Clean(lexical)
 	lexInfo, lexErr := os.Stat(cleanLexical)
 	if c.sensitiveAbsolute(cleanLexical, lexErr == nil && lexInfo.IsDir()) {
 		return true, nil
@@ -120,6 +120,34 @@ func (c sensitiveClassifier) sensitiveResource(raw string) (bool, error) {
 	}
 	resInfo, resErr := os.Stat(resolved)
 	return c.sensitiveAbsolute(resolved, resErr == nil && resInfo.IsDir()), nil
+}
+
+func (c sensitiveClassifier) lexicalPath(raw string) (string, error) {
+	lexical := expandTilde(raw, c.homeDir)
+	if !filepath.IsAbs(lexical) && c.rootDir != "" {
+		lexical = c.rootDir + string(filepath.Separator) + lexical
+	}
+	if !slices.Contains(strings.Split(filepath.ToSlash(lexical), "/"), "..") {
+		return filepath.Clean(lexical), nil
+	}
+	trimmed := strings.TrimRight(lexical, `/\`)
+	idx := strings.LastIndexAny(trimmed, `/\`)
+	if idx < 0 {
+		return filepath.Clean(lexical), nil
+	}
+	base := trimmed[idx+1:]
+	if base == "." || base == ".." {
+		return canonicalPathInRoot("", trimmed)
+	}
+	parent := trimmed[:idx]
+	if parent == "" {
+		parent = string(filepath.Separator)
+	}
+	canonParent, err := canonicalPathInRoot("", parent)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(canonParent, base), nil
 }
 
 func (c sensitiveClassifier) resolveResource(raw string) (string, error) {

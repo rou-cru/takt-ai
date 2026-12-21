@@ -338,12 +338,22 @@ assert.match(heldEdit.message, /a\.txt is held by work unit u1 \(agent dev\)/)
 assert.equal((await editEvaluate("./a.txt", "allow", "pm")).effect, "deny")
 assert.equal((await editEvaluate("docs/brief.md")).effect, "allow")
 assert.equal((await editEvaluate("docs/brief.md", "ask")).effect, "ask")
-// Sensitive reads go through the same unified path-guard hook.
-respond = (call) => call.argv[2] === "path-guard" && call.stdin.action === "read" && call.stdin.resources.some(r => r.endsWith(".env"))
-  ? { stdout: "", stderr: 'scope denied: ".env" is a sensitive path; use declared non-secret inputs', code: 1 } : undefined
+// Sensitive reads go through the same unified path-guard hook: the root
+// orchestrator receives a structured sensitive_path refusal (escalated to ask),
+// while every non-orchestrator caller is denied outright.
+respond = (call) => {
+  if (call.argv[2] !== "path-guard" || call.stdin.action !== "read" || !call.stdin.resources.some(r => r.endsWith(".env"))) return undefined
+  const err = 'scope denied: ".env" is a sensitive path; use declared non-secret inputs'
+  return call.stdin.caller_agent === "takt" && call.stdin.caller_session === call.stdin.session_id
+    ? { stdout: JSON.stringify({ ok: false, error: err, error_code: "sensitive_path" }), stderr: "", code: 0 }
+    : { stdout: "", stderr: err, code: 1 }
+}
 const secretRead = await readEvaluate("/workspace/.env")
-assert.equal(secretRead.effect, "deny")
+assert.equal(secretRead.effect, "ask")
 assert.match(secretRead.message, /\.env.*sensitive path/)
+const specialistSecretRead = await readEvaluate("/workspace/.env", "allow", "pm")
+assert.equal(specialistSecretRead.effect, "deny")
+assert.match(specialistSecretRead.message, /\.env.*sensitive path/)
 assert.equal((await readEvaluate("docs/brief.md")).effect, "allow")
 // Only claims still pending or active hold a path.
 respond = (call) => call.argv[2] === "claims" ? { stdout: JSON.stringify({ ok: true, claims: [{ ...claim, pending: false }] }), stderr: "", code: 0 } : undefined

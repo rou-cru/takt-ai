@@ -142,6 +142,22 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 	if err := os.Symlink(sshKey, filepath.Join(root, "ssh-link")); err != nil {
 		t.Fatal(err)
 	}
+	sshNested := filepath.Join(fakeHome, ".ssh", "keys")
+	if err := os.MkdirAll(sshNested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sshNested, filepath.Join(root, "ssh-subdir-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(fakeHome, ".ssh", "future_id_rsa"), filepath.Join(root, "dangling-ssh-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "src", "nested"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "src", "nested"), filepath.Join(root, "src-nested-link")); err != nil {
+		t.Fatal(err)
+	}
 
 	dev, _ := delegate(t, f, state, testSession, "dev", "unit", "src/app.go")
 	orch := orchestrator(testSession)
@@ -153,6 +169,10 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 		filepath.Join(root, ".env"),
 		"env-link",
 		"ssh-link",
+		"ssh-subdir-link/../id_rsa",
+		filepath.Join(root, "ssh-subdir-link") + "/../id_rsa",
+		"ssh-subdir-link/../future_id_rsa",
+		"dangling-ssh-link",
 		"~/.ssh/id_rsa",
 		"~/.ssh",
 		sshKey,
@@ -183,6 +203,9 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 	}
 	if err := f.GuardPath(orch, "edit", []string{"src/app.go"}); err == nil || !strings.Contains(err.Error(), "held by claim_key") {
 		t.Errorf("GuardPath(orch, edit, claimed src/app.go) = %v; want claim refusal", err)
+	}
+	if err := f.GuardPath(orch, "edit", []string{"src-nested-link/../app.go"}); err == nil || !strings.Contains(err.Error(), "held by claim_key") {
+		t.Errorf("GuardPath(orch, edit, claimed via symlink/.. src-nested-link/../app.go) = %v; want claim refusal", err)
 	}
 	if err := f.GuardPath(dev, "edit", []string{"plain.txt"}); err == nil || !strings.Contains(err.Error(), "VFS authors cannot use native edit") {
 		t.Errorf("GuardPath(dev, edit, plain.txt) = %v; want VFS author refusal", err)

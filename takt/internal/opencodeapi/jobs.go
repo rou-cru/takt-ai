@@ -82,6 +82,8 @@ func (c *Client) collectDelegationJobs(ctx context.Context, caller, child string
 		}
 	}
 	if absent {
+		// Specialists have subagent denied in projected permissions, so every
+		// job a deleted child could have started is owned directly by child or caller.
 		return ids, true, nil
 	}
 	// OpenCode cannot traverse a deleted session; a 404 here means child vanished

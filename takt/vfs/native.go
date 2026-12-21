@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -169,32 +170,82 @@ func (f *FS) canonicalPath(name string) (string, error) {
 	return canonicalPathInRoot(f.rootDir, name)
 }
 
+const maxSymlinkHops = 40
+
 func canonicalPathInRoot(rootDir, name string) (string, error) {
-	abs := name
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(rootDir, abs)
+	raw, err := rawAbsInRoot(rootDir, name)
+	if err != nil {
+		return "", err
 	}
-	resolved := filepath.Clean(abs)
-	var tail []string
-	for {
-		target, err := filepath.EvalSymlinks(resolved)
-		if err == nil {
-			resolved = target
-			for i := len(tail) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, tail[i])
+	if target, err := filepath.EvalSymlinks(raw); err == nil {
+		return target, nil
+	}
+	return resolveComponentsPOSIX(raw, 0)
+}
+
+func rawAbsInRoot(rootDir, name string) (string, error) {
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	if rootDir != "" {
+		return rootDir + string(filepath.Separator) + name, nil
+	}
+	return filepath.Abs(name)
+}
+
+// resolveComponentsPOSIX resolves intermediate symlinks before applying "..",
+// matching POSIX open(2) and following broken leaf symlinks to their destination.
+func resolveComponentsPOSIX(raw string, hops int) (string, error) {
+	if hops > maxSymlinkHops {
+		return "", syscall.ELOOP
+	}
+	vol := filepath.VolumeName(raw)
+	cur := vol + string(filepath.Separator)
+	if resolvedRoot, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolvedRoot
+	}
+	parts := strings.Split(strings.TrimPrefix(raw, vol), string(filepath.Separator))
+	for i, part := range parts {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+		default:
+			next, done, err := stepComponentPOSIX(cur, part, parts[i+1:], hops)
+			if err != nil || done {
+				return next, err
 			}
-			return resolved, nil
+			cur = next
 		}
-		if !os.IsNotExist(err) {
-			return "", err
-		}
-		parent := filepath.Dir(resolved)
-		if parent == resolved {
-			return resolved, nil
-		}
-		tail = append(tail, filepath.Base(resolved))
-		resolved = parent
 	}
+	return cur, nil
+}
+
+func stepComponentPOSIX(cur, part string, rest []string, hops int) (string, bool, error) {
+	next := filepath.Join(cur, part)
+	target, err := filepath.EvalSymlinks(next)
+	if err == nil {
+		return target, false, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", false, err
+	}
+	linkTarget, lerr := os.Readlink(next)
+	if lerr == nil {
+		if !filepath.IsAbs(linkTarget) {
+			linkTarget = cur + string(filepath.Separator) + linkTarget
+		}
+		if len(rest) > 0 {
+			linkTarget += string(filepath.Separator) + strings.Join(rest, string(filepath.Separator))
+		}
+		resolved, rerr := resolveComponentsPOSIX(linkTarget, hops+1)
+		return resolved, true, rerr
+	}
+	for _, tail := range rest {
+		next = filepath.Join(next, tail)
+	}
+	return next, true, nil
 }
 
 func (f *FS) guardCodeQueryLocked(c Caller) error {
@@ -304,22 +355,20 @@ func (f *FS) guardSensitiveResourcesLocked(action string, resources []string) er
 
 func (f *FS) guardNativeEditLocked(session string, resources []string) error {
 	for _, resource := range resources {
-		path := filepath.Clean(resource)
-		if filepath.IsAbs(path) {
-			// Compare in the canonical root's terms: an alias of the root
-			// through a symlinked ancestor names the same workspace path.
-			resolved, err := f.canonicalPath(path)
-			if err != nil {
-				return fmt.Errorf("edit refused: cannot resolve %s to check whether a claim holds it: %w; fix the path or its permissions, then retry the edit", resource, err)
-			}
-			path = resolved
-			rel, err := filepath.Rel(f.rootDir, path)
-			if err != nil || !filepath.IsLocal(rel) {
-				continue
-			}
-			path = rel
+		if strings.TrimSpace(resource) == "" {
+			continue
 		}
-		path = filepath.ToSlash(path)
+		// Compare in the canonical root's terms: an alias of the root or a
+		// symlinked directory before ".." names the same workspace path.
+		resolved, err := f.canonicalPath(resource)
+		if err != nil {
+			return fmt.Errorf("edit refused: cannot resolve %s to check whether a claim holds it: %w; fix the path or its permissions, then retry the edit", resource, err)
+		}
+		rel, err := filepath.Rel(f.rootDir, resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		path := filepath.ToSlash(rel)
 		for held, key := range f.owners {
 			if !strings.EqualFold(path, held) {
 				continue

@@ -510,7 +510,9 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensiti
 	}
 	if realHome != "" {
 		for _, rel := range model.HomeSecretPaths() {
-			add(filepath.Join(realHome, filepath.FromSlash(rel)))
+			store := filepath.Join(realHome, filepath.FromSlash(rel))
+			add(store)
+			addSymlinkTargetsInStore(store, add)
 		}
 	}
 	if denyCodegraph {
@@ -524,6 +526,23 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensiti
 	}
 	slices.Sort(out)
 	return out
+}
+
+func addSymlinkTargetsInStore(store string, add func(string)) {
+	resolved, err := canonicalPathInRoot("", store)
+	if err != nil || resolved == "" {
+		return
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	_ = filepath.WalkDir(resolved, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr == nil && d != nil && d.Type()&os.ModeSymlink != 0 {
+			add(p)
+		}
+		return nil
+	})
 }
 
 func pathUnder(path, root string) bool {

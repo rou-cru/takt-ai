@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -104,7 +105,7 @@ func TestRenderedNormalFlowRepairsUseRealCLI(t *testing.T) {
 	memoryDir := testutil.MemoryDir(t)
 	cmd := exec.CommandContext(ctx, node, "flow-recovery.mjs", bin)
 	cmd.Dir = dir
-	cmd.Env = nativeHost(t, dir)
+	cmd.Env = append(nativeHost(t, dir), "TAKT_OPENCODE_URL=http://127.0.0.1:4096")
 	init := exec.CommandContext(ctx, bin, "memory", "start", "--init")
 	init.Env = cmd.Env
 	if out, err := init.CombinedOutput(); err != nil {
@@ -120,10 +121,16 @@ func TestRenderedNormalFlowRepairsUseRealCLI(t *testing.T) {
 func nativeHost(t *testing.T, dir string) []string {
 	t.Helper()
 	const script = `#!/bin/sh
-case "$3" in
- /api/info) printf '{"version":"2.6.5","pid":%s,"hostname":"%s"}' "$HOST_PID" "$HOST_NAME" ;;
- /api/experimental/job\?*) echo '{"data":[]}' ;;
- /api/session/stuck-child/interrupt*) touch "$HOME/interrupted"; echo '{"interrupted":true}' ;;
+if [ "$1" != "api" ]; then exit 1; fi
+shift
+if [ "$1" = "--server" ]; then
+ if [ -z "$2" ]; then exit 1; fi
+ shift 2
+fi
+case "$1 $2" in
+ "GET /api/info") printf '{"version":"2.6.5","pid":%s,"hostname":"%s"}' "$HOST_PID" "$HOST_NAME" ;;
+ "GET "/api/experimental/job\?*) echo '{"data":[]}' ;;
+ "POST "/api/session/stuck-child/interrupt*) touch "$HOME/interrupted"; echo '{"interrupted":true}' ;;
  *) exit 1 ;;
 esac
 `
@@ -134,5 +141,11 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	return append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "HOST_NAME="+host, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var baseEnv []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "TAKT_OPENCODE_URL=") {
+			baseEnv = append(baseEnv, entry)
+		}
+	}
+	return append(baseEnv, "HOME="+filepath.Join(dir, "home"), "HOST_NAME="+host, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
