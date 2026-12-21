@@ -1626,13 +1626,15 @@ export default Plugin.define({
           const session = await rootSession(c.sessionID)
           if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
           // The core resolves the unit within this root, as it spells every
-          // unit name, and ends that execution; the host then stops its child.
+          // unit name; the host stops that execution's child before the core
+          // ends that exact dispatch, the order settle() follows.
           // The orchestrator's decision stands even when the host cannot confirm the stop.
-          const d = responseObject(await governed(c, { action: "abandon", session, event: stringArg(args, "unit") }), "dispatch abandon")
-          if (!isString(d.dispatch) || !isString(d.unit)) throw new Error("takt-ai dispatch abandon response omitted dispatch or unit")
-          if (d.returned === true) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
-          const child = isString(d.child) && d.child ? d.child : ""
+          const d = delegationOf(await dispatchAction({ action: "execution", session, event: stringArg(args, "unit") }))
+          if (!d) throw new Error("takt-ai dispatch execution response omitted the delegation")
+          if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
+          const child = d.child
           const unstopped = child ? await stopChild(child).then(() => "", error => renderPrompt("directive.dispatch_abandon_unstopped", { session: child, error: error instanceof Error ? error.message : String(error) })) : ""
+          await governed(c, { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit })
           watching.delete(d.dispatch)
           return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch, unstopped }) }
         },

@@ -33,7 +33,13 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
   activity_start(r) { activities[r.activity_id] ??= { activity_id: r.activity_id, session_id: r.session, node_kind: r.node_kind, state: "in flight", flight: "observed running", ...(r.owner ? { owner: r.owner } : {}) }; return undefined },
   activity_finish(r) { const a = activities[r.activity_id]; if (a) { a.state = "settled"; delete a.flight; a.outcome = r.outcome }; return undefined },
   activity_unmonitored(r) { const a = activities[r.activity_id]; if (a?.state === "in flight") { a.flight = "capture unmonitored" }; return undefined },
-  execution(r) { return reply(executions[r.dispatch] ?? null) },
+  execution(r) {
+   if (r.dispatch) return reply(executions[r.dispatch] ?? null)
+   // Named by unit, the root's ordinary execution: the unsettled one first, else its latest.
+   const own = Object.values(executions).filter(d => d.root === r.session && d.unit === r.event && !d.cycle)
+   const d = own.find(e => !e.settled) ?? own.at(-1)
+   return d ? reply(d) : denied(`unit ${r.event} names no ordinary delegation; use a work unit name as delegated or reported`)
+  },
   resolve(r) { return reply(activeChild(r.child,r.agent) ?? (holders[r.child] ? {root:holders[r.child]} : null)) },
   prepare(r, claims) {
    const ids=inputs.get(`${r.session}\0${r.event}`)

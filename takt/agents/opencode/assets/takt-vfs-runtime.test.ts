@@ -638,31 +638,38 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
-  test("dispatch_abandon ends the unit the core resolves, without user confirmation", async () => {
+  test("dispatch_abandon stops the child of the unit the core resolves, then ends that dispatch, without user confirmation", async () => {
     const created: Array<Record<string, unknown>> = []
     assertPermission = answering(created, () => "deny")
-    const outcomes: Record<string, Reply> = {
-      "Unit-Active": { out: JSON.stringify({ ok: true, dispatch: "root:c-active", unit: "unit-active", child: "child-active" }) },
-      "unit-done": { out: JSON.stringify({ ok: true, dispatch: "root:c-done", unit: "unit-done", child: "child-done", returned: true }) },
-      "unknown-unit": { code: 1, err: "unit unknown-unit names no ordinary delegation" },
-    }
+    const execution = (unit: string, extra: Record<string, unknown>) =>
+      ({ dispatch: `root:c-${unit}`, attempt: "1", root: "root", unit, agent: RESULT_AGENT, caller: "root", inputs: [], admitted_at: 0, ...extra })
+    let interruptedFirst: boolean | undefined
     const vfs = await startVfs({
       sessions: { "child-active": { parentID: "root", title: "unit-active" }, "child-done": { parentID: "root", title: "unit-done" } },
-      respond: (call) => call.kind === "dispatch" && call.command === "abandon" ? outcomes[String(call.request.event)] : undefined,
+      history: { executions: {
+        "root:c-unit-active": execution("unit-active", { child: "child-active" }),
+        "root:c-unit-done": execution("unit-done", { child: "child-done", settled: true }),
+      } },
+      respond: (call) => {
+        if (call.kind === "dispatch" && call.command === "abandon") interruptedFirst ??= vfs.log.interrupts.includes("child-active")
+        return undefined
+      },
     })
     try {
       // The unit travels as written: the core owns its spelling and the root filter.
-      const ok = await vfs.run("dispatch_abandon", { unit: "Unit-Active" }, orchestrator)
-      expect(ok.content).toContain("Abandoned unit unit-active (dispatch root:c-active)")
+      const ok = await vfs.run("dispatch_abandon", { unit: " Unit-Active " }, orchestrator)
+      expect(ok.content).toContain("Abandoned unit unit-active (dispatch root:c-unit-active)")
       expect(created).toEqual([])
-      expect(vfs.log.interrupts).toContain("child-active")
-      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", event: "Unit-Active" }])
+      expect(vfs.requests("dispatch", "execution")).toContainEqual({ action: "execution", session: "root", event: " Unit-Active " })
+      expect(interruptedFirst).toBe(true)
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:c-unit-active", event: "unit-active" }])
 
       const already = await vfs.run("dispatch_abandon", { unit: "unit-done" }, orchestrator)
-      expect(already.content).toContain("Dispatch root:c-done already returned")
+      expect(already.content).toContain("Dispatch root:c-unit-done already returned")
       expect(vfs.log.interrupts).not.toContain("child-done")
 
       await expect(vfs.run("dispatch_abandon", { unit: "unknown-unit" }, orchestrator)).rejects.toThrow("unit unknown-unit names no ordinary delegation")
+      expect(vfs.requests("dispatch", "abandon")).toHaveLength(1)
     } finally { await vfs.stop() }
   })
 
