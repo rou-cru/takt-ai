@@ -497,7 +497,8 @@ export default Plugin.define({
 
     // Execution facts live in history. The plugin retains only outstanding host
     // wait promises: transport correlation with no power to authorize a call.
-    const watching = new Set<string>()
+    const watching = new Map<string, number>()
+    const watchFailures = new Map<string, string>()
     // INSTANCE names this harness instance in the execution history, which
     // records the executions it owns; the lease it renews keeps them its own.
     const INSTANCE = randomUUID()
@@ -624,11 +625,12 @@ export default Plugin.define({
 
     // The core serializes native stops with child reuse. Idle alone is not
     // termination: an idle session can still own running background jobs.
-    async function confirmTermination(d: Delegation, outcome: "idle" | "absent" | "nonstart") {
+    async function confirmTermination(d: Delegation, outcome: "idle" | "absent" | "nonstart"): Promise<boolean> {
       await dispatchAction({ action: d.cancelling ? "abandon" : "finish", ...target(d), outcome, ...(d.child ? { child: d.child } : {}) })
+      return d.cancelling ? Boolean((await execution(d.dispatch))?.settled) : true
     }
 
-    async function waitChild(d: Delegation, child: string) {
+    async function waitChild(d: Delegation, child: string): Promise<boolean> {
       const signals = [abort.signal, hostWaits.signal]
       if (d.cancelling) signals.push(AbortSignal.timeout(60_000))
       try {
@@ -637,7 +639,29 @@ export default Plugin.define({
         if (!notFound(error)) throw error
         return confirmTermination(d, "absent")
       }
-      await confirmTermination(d, "idle")
+      return confirmTermination(d, "idle")
+    }
+
+    function watchChild(d: Delegation, child: string, force = false) {
+      const count = watching.get(d.dispatch) ?? 0
+      if (!force && count > 0) return
+      watching.set(d.dispatch, count + 1)
+      void waitChild(d, child)
+        .then(settled => {
+          watchFailures.delete(d.dispatch)
+          return settled
+        })
+        .catch(error => {
+          watchFailures.set(d.dispatch, error instanceof Error ? error.message : String(error))
+          console.error("Takt native delegation reconciliation", d.dispatch, error)
+          return true
+        })
+        .finally(() => {
+          const left = (watching.get(d.dispatch) ?? 1) - 1
+          if (left <= 0) watching.delete(d.dispatch)
+          else watching.set(d.dispatch, left)
+        })
+        .then(wake => { if (wake) notifyDelegationActivity() })
     }
 
     async function childAbsent(child: string): Promise<boolean> {
@@ -673,27 +697,27 @@ export default Plugin.define({
       return state === "error" || (!d.ready && (Boolean(d.cancelling) || state === "gone"))
     }
 
-    async function reconcileAttachedChild(d: Delegation & { mine?: boolean }, child: string, launch: Launch, observed?: Launch) {
+    async function reconcileAttachedChild(d: Delegation & { mine?: boolean }, child: string, launch: Launch, observed?: Launch, forceWatch = false) {
       if (!d.cancelling && (launch.state === "open" || Boolean(observed))) return
       const absent = await childAbsent(child)
       if (d.cancelling) {
         const interrupt = absent ? { action: "interrupt", ...target(d), child, outcome: "absent" } : { action: "interrupt", ...target(d), child }
         await dispatchAction(interrupt)
         if (launch.state === "open") return
-        if (!absent) return waitChild(d, child)
       }
-      if (absent) return confirmTermination(d, "absent")
-      if (!d.mine || watching.has(d.dispatch)) return
-      watching.add(d.dispatch)
-      void waitChild(d, child)
-        .catch(error => console.error("Takt native delegation reconciliation", d.dispatch, error))
-        .finally(() => { watching.delete(d.dispatch); notifyDelegationActivity() })
+      if (absent) {
+        watchFailures.delete(d.dispatch)
+        await confirmTermination(d, "absent")
+        return
+      }
+      if (!d.mine && !d.cancelling) return
+      watchChild(d, child, forceWatch)
     }
 
     // A launch callback, host progress, lost caller and lease pass all refer
     // to the same attempt. A running launch can still create work after an
     // interrupt, so stop known jobs early but keep the reservation.
-    async function reconcileDelegation(d: Delegation & { mine?: boolean }, observed?: Launch) {
+    async function reconcileDelegation(d: Delegation & { mine?: boolean }, observed?: Launch, forceWatch = false) {
       if (d.settled) return
       const launch = observed ?? await observedLaunch(d)
       const synced = await syncLaunchChild(d, launch)
@@ -703,7 +727,7 @@ export default Plugin.define({
         else if (synced.cancelling) console.error("Takt cancellation awaits native launch evidence", synced.dispatch, launch.state)
         return
       }
-      await reconcileAttachedChild(synced, synced.child, launch, observed)
+      await reconcileAttachedChild(synced, synced.child, launch, observed, forceWatch)
     }
 
     function pendingAbandonReason(d: Delegation | undefined, failure: string): string {
@@ -712,24 +736,39 @@ export default Plugin.define({
       return "child session or its background jobs are still running after interrupt"
     }
 
-    async function completeAbandonment(pending: Delegation, signal?: AbortSignal): Promise<{ ended?: Delegation; reason: string }> {
-      let current: Delegation | undefined = pending
-      let failure = ""
-      for (let pass = 0; current && !current.settled && pass < 3; pass++) {
-        if (pass > 0) {
-          if (!(await waitDelegationActivity(ABANDON_SETTLE_WAIT_MS, signal))) break
-          current = await execution(pending.dispatch)
-          if (!current || current.settled) break
-        }
-        try {
-          await reconcileDelegation(current)
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error)
-          console.error("Takt native delegation reconciliation", current.dispatch, error)
-          break
-        }
-        current = await execution(pending.dispatch)
+    async function awaitAbandonWakeup(dispatch: string, deadline: number, signal?: AbortSignal): Promise<Delegation | undefined> {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return undefined
+      if (!(await waitDelegationActivity(remaining, signal))) return undefined
+      return execution(dispatch)
+    }
+
+    async function runAbandonPass(d: Delegation, forceWatch: boolean): Promise<string> {
+      watchFailures.delete(d.dispatch)
+      try {
+        await reconcileDelegation(d, undefined, forceWatch)
+        return watchFailures.get(d.dispatch) ?? ""
+      } catch (error) {
+        console.error("Takt native delegation reconciliation", d.dispatch, error)
+        return error instanceof Error ? error.message : String(error)
       }
+    }
+
+    async function completeAbandonment(pending: Delegation, signal?: AbortSignal): Promise<{ ended?: Delegation; reason: string }> {
+      const deadline = Date.now() + ABANDON_SETTLE_WAIT_MS * 3
+      let current: Delegation | undefined = pending
+      let failure = await runAbandonPass(current, true)
+      current = await execution(pending.dispatch)
+      failure = failure || (watchFailures.get(pending.dispatch) ?? "")
+      for (let pass = 1; pass < 4 && !failure && current && !current.settled; pass++) {
+        current = await awaitAbandonWakeup(pending.dispatch, deadline, signal)
+        failure = watchFailures.get(pending.dispatch) ?? ""
+        if (!current || current.settled || failure) break
+        failure = await runAbandonPass(current, false)
+        current = await execution(pending.dispatch)
+        failure = failure || (watchFailures.get(pending.dispatch) ?? "")
+      }
+      if (!current) current = await execution(pending.dispatch)
       return { ended: current, reason: pendingAbandonReason(current, failure) }
     }
 

@@ -884,6 +884,32 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a busy cancelled child runs its wait in the background without blocking independent subagent admissions", async () => {
+    let releaseBusyChild: (() => void) | undefined
+    const vfs = await startVfs({
+      nativeCalls: { "other-root:c": "completed" },
+      history: { executions: saved({ "other-root:c": { root: "other-root", unit: "busy", child: "child-busy", cancelling: true } }) },
+      wait: async (sessionID) => {
+        if (sessionID === "child-busy") {
+          await new Promise<void>(resolve => { releaseBusyChild = resolve })
+        }
+      },
+    })
+    try {
+      await declareNone(vfs, "independent")
+      const started = Date.now()
+      await vfs.fire(vfs.tool, "execute.before", launch({ description: "independent", agent: RESULT_AGENT }))
+      expect(Date.now() - started).toBeLessThan(1_000)
+      expect(vfs.history.executions["other-root:c"].settled).toBeFalsy()
+      expect(activeDispatches(vfs)).toEqual(expect.arrayContaining(["other-root:c", "root:call-1"]))
+      releaseBusyChild?.()
+      expect(await until(() => Boolean(vfs.history.executions["other-root:c"].settled))).toBe(true)
+    } finally {
+      releaseBusyChild?.()
+      await vfs.stop()
+    }
+  })
+
   test("a lost caller does not release its child until reconciliation confirms termination", async () => {
     const missing = ["lost"]
     const vfs = await startVfs({

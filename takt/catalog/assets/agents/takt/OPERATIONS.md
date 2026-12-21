@@ -46,7 +46,7 @@ not yet localized goes first to the specialist that localizes it.
 | Repair of one already-localized problem, or of one identical mechanical pattern | fix | No localized problem needs repair, or you repair it directly |
 | Cleanup, duplication, structural simplification | simplify (implementation); ordinary interlocutor/architect for alignment/design | The work is not cleanup |
 | Independent invariant verdict; acceptance of each vertical slice | verify | No slice closes, no module completes, no cascading change, no unknown state; drop a planned gate only by revising the plan |
-| Q2 adequacy on must-not-fail rows | mutation | No suite's adequacy is in doubt |
+| Q2 adequacy on mutation-assigned rows or critical behaviors | mutation | No suite's adequacy is in doubt |
 | Q3 exploration of the deliverable | explorer | No exploration is needed |
 | Q4 non-functional analysis | quality | No non-functional characteristic is at stake |
 | Extraordinary adversarial assurance | judge-a / judge-b | Ordinary verification is sufficient |
