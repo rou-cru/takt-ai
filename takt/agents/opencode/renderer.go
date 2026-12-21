@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/agents/shared"
 	"github.com/rou-cru/takt-ai/takt/catalog"
@@ -253,14 +254,18 @@ func agentPermissionRules(spec AgentSpec, maintenance []string, archifyEnabled b
 		// are only the confirmations and the Git classification below. The
 		// VFS grant is projected independently below.
 		rules = append(rules, permissionRule{"edit", allResources, "allow"})
-		rules = append(rules, sensitiveEditDenies()...)
+		rules = append(rules, sensitiveRules("edit", "deny")...)
+		// Sensitive reads stay the user's call: the orchestrator reads them
+		// once the user approves (PR-HAR-10).
+		rules = append(rules, sensitiveRules("read", "ask")...)
 		rules = append(rules, subagentRules(maintenance)...)
 		for _, name := range orchestratorToolNames {
 			rules = append(rules, permissionRule{name, allResources, "allow"})
 		}
 		// The orchestrator can run crew dispatch itself, but the shell path skips
-		// the plugin's own consent (dispatch_abandon, repair approval), so the
-		// user approves every such command. GC is no part of the session.
+		// the plugin's own consent gates (repair approval, user exceptions,
+		// interlocutor switches), so the user approves every such command. GC is
+		// no part of the session.
 		rules = append(rules, permissionRule{"shell", "*takt-ai dispatch*", "ask"}, permissionRule{"shell", "*takt-ai gc*", "deny"})
 		// Git asks the user for the actions PR-VFS-GIT-5 gates; every other
 		// Git command is the coordinator's conduct.
@@ -290,7 +295,7 @@ func agentPermissionRules(spec AgentSpec, maintenance []string, archifyEnabled b
 		// user asks for it; this permission is independent of their VFS grant.
 		// V2 folds write and patch into edit, so one rule covers both.
 		rules = append(rules, permissionRule{"edit", allResources, "allow"})
-		rules = append(rules, sensitiveEditDenies()...)
+		rules = append(rules, sensitiveRules("edit", "deny")...)
 		rules = append(rules, permissionRule{"edit", eventStoreResource, "deny"})
 	}
 	// Recording, reading, and listing sessions are open to every crew agent; the
@@ -338,12 +343,25 @@ func modelRef(spec AgentSpec) any {
 // The trailing glob covers SQLite's -wal, -shm and -journal siblings, which hold recent rows.
 var eventStoreResource = "**/" + model.StateDirName + "/" + model.EventStoreFileName + "*"
 
-// sensitiveEditDenies follows every edit allow: the last match wins, so a
-// blanket allow never reopens a secret-bearing path to writes.
-func sensitiveEditDenies() []permissionRule {
-	rules := make([]permissionRule, 0, len(model.SensitivePathGlobs))
-	for _, glob := range model.SensitivePathGlobs {
-		rules = append(rules, permissionRule{"edit", "**/" + glob, "deny"})
+// sensitiveRules follows a blanket allow for action and projects
+// model.SensitivePathRules in their order, so the last match decides as the
+// model's matcher does: an exempt template returns to allow, except inside a
+// credential store.
+func sensitiveRules(action, effect string) []permissionRule {
+	canonical := model.SensitivePathRules()
+	rules := make([]permissionRule, 0, len(canonical))
+	for _, rule := range canonical {
+		ruleEffect := effect
+		if rule.Exempt {
+			ruleEffect = "allow"
+		}
+		rules = append(rules, permissionRule{action, "**/" + rule.Glob, ruleEffect})
+		// OpenCode's "*" spans "/", so "**/*.env.*" also matches files under a
+		// directory containing ".env." (e.g. docs/settings.env.d/readme.md).
+		// Reopen descendants here; later rules and path-guard protect secrets inside.
+		if !rule.Exempt && strings.HasSuffix(rule.Glob, "*") && !strings.HasSuffix(rule.Glob, "/**") {
+			rules = append(rules, permissionRule{action, "**/" + rule.Glob + "/**", "allow"})
+		}
 	}
 	return rules
 }
@@ -400,9 +418,9 @@ func skillRules(designed []string, role model.RoleClass, archifyEnabled bool) []
 }
 
 // shellRules orders the Git rules, the VFS-CLI guard and the native-shell gate:
-// the broad "git *" deny precedes its read-only allows, writing-option denies
-// follow, and no specialist drives the VFS CLI directly because its tools inject
-// the harness identity.
+// model.GitPermissionRules projects the role's Git policy for its execution
+// boundary, and no specialist drives the VFS CLI directly because its tools
+// inject the harness identity.
 func shellRules(role model.RoleClass, archifyReadOnly bool) []permissionRule {
 	rules := append(gitRules(role), vfsShellRules()...)
 	if role != model.RolePlanningAuthor && role != model.RoleDirectInterlocutor {

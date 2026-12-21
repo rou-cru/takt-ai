@@ -22,7 +22,8 @@ stays; naming only part of it hands that part over under a new author key.
 A unit reads unclaimed files freely, and another unit's staged work only through `reads`. State `reads` in `claim_assign` for what it reads beyond its claim that no work in flight may write meanwhile: `all`, `free`, `dir/`, `dir/**`, `*.ext` or exact paths. Stating it lifts the claims of work no one runs anymore, which the unit then reads as staged, and the claims stay. It is refused while work it covers is in flight, and so is a claim over what a unit in flight reads; wait for that work, narrow the paths, or use `free`.
 
 Release a claim by its listed key. Without staged work, release is refused only while its unit
-is in flight: wait for its delivery or end the unit with `dispatch_abandon`. A claim holding
+is in flight: wait for its delivery, or, when the claim's root is your own, end it with
+`dispatch_abandon` on its unit before releasing; a claim of another root waits for that root. A claim holding
 staged work is not released: reassign, consolidate, or discard it.
 
 Discarding partial work with `vfs_discard` is your decision and never a default: not because

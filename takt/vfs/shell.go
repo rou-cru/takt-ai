@@ -98,6 +98,10 @@ func authorRoot(base string, key AgentID) string {
 	return filepath.Join(base, shortHash(string(key)))
 }
 
+func sessionRoot(base, hostSession string) string {
+	return filepath.Join(authorRoot(base, ""), "sessions", shortHash(hostSession))
+}
+
 // callRoot is the per-call directory for the session-qualified call index
 // (shellCallKey), so concurrent sessions that reuse a host call ID never share
 // or remove each other's call state.
@@ -125,6 +129,24 @@ func (f *FS) dropAuthorRootLocked(key AgentID) {
 	if base, err := f.shellBase(); err == nil {
 		_ = os.RemoveAll(authorRoot(base, key))
 	}
+}
+
+// DropSessionScratch deletes hostSession's unbound shell scratch root once the
+// host session ends.
+func (f *FS) DropSessionScratch(hostSession string) error {
+	if hostSession == "" {
+		return nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	base, err := f.shellBase()
+	if err != nil {
+		return fmt.Errorf("session ended but cannot locate scratch: %w", err)
+	}
+	if err := os.RemoveAll(sessionRoot(base, hostSession)); err != nil {
+		return fmt.Errorf("session ended but scratch cleanup failed: %w", err)
+	}
+	return nil
 }
 
 type shellCall struct {
@@ -178,7 +200,7 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 	if _, exists := f.shellCalls[index]; exists {
 		return ShellPlan{}, fmt.Errorf("%w: shell call already prepared; issue a new tool call", ErrDuplicateCall)
 	}
-	plan, err = f.prepareShellLocked(c.Agent, key, index, command, codegraphErr != nil, codegraphQuery)
+	plan, err = f.prepareShellLocked(c.Agent, key, c.HostSession, index, command, codegraphErr != nil, codegraphQuery)
 	if err == nil && plan.Decision != ShellDeny {
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
 		if len(hostCallID) > 0 {
@@ -216,7 +238,7 @@ func linkInstalledSkills(home, skillsDir string) error {
 	return os.Symlink(skillsDir, dst)
 }
 
-func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
+func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
 	base, err := f.shellBase()
 	if err != nil {
 		return ShellPlan{}, err
@@ -227,15 +249,15 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 	}
 	call := callRoot(base, stageKey, index)
 	scratch := filepath.Join(call, "scratch")
-	ownAuthorDir := call
 	if stageKey != "" {
 		scratch = filepath.Join(authorRoot(base, stageKey), "scratch")
-		ownAuthorDir = authorRoot(base, stageKey)
+	} else if hostSession != "" {
+		scratch = filepath.Join(sessionRoot(base, hostSession), "scratch")
 	}
 	// Every call starts from a directory the harness creates now, so host-side
 	// preparation never operates on entries an earlier shell could have
-	// written. The shared author scratch is outside call and is never removed
-	// here; the harness only names it, never walks or edits it.
+	// written. The shared author or session scratch is outside call and is
+	// never removed here; the harness only names it, never walks or edits it.
 	ok := false
 	defer func() {
 		if !ok {
@@ -255,9 +277,17 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 	if err != nil {
 		return ShellPlan{}, err
 	}
-	sensitiveWS, relExcludes := collectSensitiveWorkspacePaths(canonRoot)
+	classifier := f.sensitiveClassifier()
+	sensitiveWS, relExcludes := collectSensitiveWorkspacePaths(canonRoot, classifier)
 	if denyCodegraph {
 		relExcludes[model.CodegraphDirName] = true
+	}
+	for _, internal := range []string{f.stateDir, filepath.Dir(base)} {
+		if canonInternal, ierr := canonicalPathInRoot("", internal); ierr == nil {
+			if rel, rerr := filepath.Rel(canonRoot, canonInternal); rerr == nil && rel != "." && filepath.IsLocal(rel) {
+				relExcludes[filepath.ToSlash(rel)] = true
+			}
+		}
 	}
 	realHome, _ := os.UserHomeDir()
 	baseEnv := os.Environ()
@@ -270,7 +300,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 			readOnlyPaths = append(readOnlyPaths, skillsDir)
 		}
 	}
-	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, ownAuthorDir, sensitiveWS, readOnlyPaths, denyCodegraph)
+	denyReadPaths := defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, sensitiveWS, denyCodegraph)
 
 	mode := SandboxModeReadOnly
 	capture := false
@@ -322,7 +352,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 				overlay[rel] = nil
 			}
 		}
-		baseline, syncErr := syncWorkspaceView(canonRoot, stageDir, baseDir, relExcludes, scope, overlay)
+		baseline, syncErr := syncWorkspaceView(canonRoot, stageDir, baseDir, relExcludes, scope, overlay, classifier)
 		if syncErr != nil {
 			return ShellPlan{}, syncErr
 		}
@@ -344,7 +374,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 		}
 	} else if !readOnly && eligibleOutboxAgent(agent) {
 		outboxView := callViewDir(base, "", index)
-		if err := prepareOutboxView(canonRoot, outboxView, relExcludes); err != nil {
+		if err := prepareOutboxView(canonRoot, outboxView, relExcludes, classifier); err != nil {
 			return ShellPlan{}, err
 		}
 		if err := isolateHome(); err != nil {
@@ -359,19 +389,21 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 	confirmPath := filepath.Join(call, "confirm")
 	specPath := filepath.Join(call, "spec.json")
 	policy := SandboxPolicy{
-		Mode:            mode,
-		WorkspaceRoot:   canonRoot,
-		StageDir:        stageDir,
-		ScratchDir:      scratch,
-		ConfirmPath:     confirmPath,
-		HomeDir:         homeDir,
-		Cwd:             cwd,
-		ReadOnlyPaths:   readOnlyPaths,
-		WritablePaths:   writablePaths,
-		DenyReadPaths:   denyReadPaths,
-		SecretGlobRoots: secretGlobRoots(realHome),
-		Env:             BuildSafeEnv(baseEnv, homeDir, scratch),
-		Command:         command,
+		Mode:          mode,
+		WorkspaceRoot: canonRoot,
+		StageDir:      stageDir,
+		ScratchDir:    scratch,
+		ConfirmPath:   confirmPath,
+		HomeDir:       homeDir,
+		Cwd:           cwd,
+		ReadOnlyPaths: readOnlyPaths,
+		WritablePaths: writablePaths,
+		DenyReadPaths: denyReadPaths,
+		Env:           BuildSafeEnv(baseEnv, homeDir, scratch),
+		Command:       command,
+	}
+	if realHome != "" {
+		policy.SecretGlobRoots = []string{realHome}
 	}
 	specBytes, err := json.Marshal(policy)
 	if err != nil {
@@ -395,15 +427,17 @@ func (f *FS) prepareShellLocked(agent, key AgentID, index, command string, denyC
 	}, nil
 }
 
-// errShellNotLaunched marks a call whose backend proved that setup failed
-// before the command launched: nothing ran, so nothing can be imported.
+// errShellNotLaunched marks a call that never reached launch — either the
+// supervisor was never invoked or setup failed before the command started:
+// nothing ran, so nothing can be imported.
 var errShellNotLaunched = errors.New("vfs: shell command was not launched")
 
 // shellSettlement is the single gate between a shell run and any import of
 // its effects. It returns the supervisor's recorded exit status once every
-// descendant was confirmed terminated, errShellNotLaunched when setup failed
-// before launch, and ErrShellDescendants otherwise: until then a survivor
-// could still be writing, so nothing shell-writable may be read.
+// descendant was confirmed terminated, errShellNotLaunched when the supervisor
+// was never invoked or setup failed before launch, and ErrShellDescendants
+// otherwise: until then a survivor could still be writing, so nothing
+// shell-writable may be read.
 func shellSettlement(plan ShellPlan) (string, error) {
 	status, err := os.ReadFile(plan.Confirm)
 	if err == nil {
@@ -411,6 +445,11 @@ func shellSettlement(plan ShellPlan) (string, error) {
 	}
 	if _, setupErr := os.Stat(setupFailPath(plan.SpecPath)); setupErr == nil {
 		return "", errShellNotLaunched
+	}
+	if inv := invokedPath(plan.SpecPath); inv != "" {
+		if _, invErr := os.Stat(inv); errors.Is(invErr, os.ErrNotExist) {
+			return "", errShellNotLaunched
+		}
 	}
 	return "", fmt.Errorf("%w: %v", ErrShellDescendants, err)
 }
@@ -484,8 +523,9 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		f.correlateShellLocked(start, key, c, callID)
 		f.finishLocked(&err)
 	}()
+	classifier := f.sensitiveClassifier()
 	if !plan.Capture {
-		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", index))
+		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", index), classifier)
 		if harvestErr != nil {
 			return result, harvestErr
 		}
@@ -515,7 +555,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		return result, err
 	}
 	before := f.deltaHashLocked(key)
-	if result.Reverted, err = f.captureLocked(key, callViewDir(base, key, index), callBaseDir(base, key, index), baseline); err != nil {
+	if result.Reverted, err = f.captureLocked(key, callViewDir(base, key, index), callBaseDir(base, key, index), baseline, classifier); err != nil {
 		return result, err
 	}
 	// One entry per command: input revision and delta hashes, caller identity,
@@ -547,9 +587,9 @@ func (f *FS) correlateShellLocked(start int, key AgentID, c Caller, callID strin
 
 // captureLocked stages the command's changes to claimed paths and publishes
 // its outbox, returning the out-of-scope changes the discarded view reverts.
-func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline) ([]string, error) {
+func (f *FS) captureLocked(key AgentID, stageDir, baseDir string, baseline viewBaseline, classifier sensitiveClassifier) ([]string, error) {
 	scope := f.scopeLocked(key)
-	delta, err := harvestDelta(stageDir, baseDir, scope, baseline)
+	delta, err := harvestDelta(stageDir, baseDir, scope, baseline, classifier)
 	if err != nil {
 		return nil, err
 	}
@@ -711,12 +751,4 @@ func (f *FS) ReleaseShell(c Caller, callID string) (err error) {
 		callKey = ""
 	}
 	return os.RemoveAll(callRoot(base, callKey, index))
-}
-
-// secretGlobRoots scopes home credential patterns to the real home directory.
-func secretGlobRoots(realHome string) []string {
-	if realHome == "" {
-		return nil
-	}
-	return []string{realHome}
 }

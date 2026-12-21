@@ -72,7 +72,10 @@ describe("plugin setup", () => {
           if (argv[1] === "dispatch" && request.action === "switch") return JSON.stringify({ ok: true })
           if (argv[1] === "dispatch") return JSON.stringify({ ok: true })
           if (command === "shell-prepare" || command === "shell-continue") return JSON.stringify({ ok: true, shell: { decision: "ask", reason: "review each run", mode: "readonly", spec_path: "/private/tmp/spec.json", cwd: "/workspace", scratch: "/private/tmp", confirm: "/private/tmp/confirm", capture: false } })
-          if (command === "edit-guard") return JSON.stringify({ok:false,error:"src/held.ts is held by work unit unit-a"})
+          if (command === "path-guard") {
+            if (request.action === "edit") return JSON.stringify({ ok: false, error: "src/held.ts is held by work unit unit-a" })
+            return JSON.stringify({ ok: true })
+          }
           if (command === "bind") return JSON.stringify({ ok: true, key: request.agent_id === "verify" ? "verifier-1" : "author-1", attempt_id: "attempt-1", invariants_version: "invariants-1", revision: 0, delta_hash: "delta-0" })
           return JSON.stringify({ ok: true, key: "claim-1", revision: 2, delta_hash: "delta-2", content: "staged content" })
         },
@@ -219,7 +222,12 @@ describe("plugin setup", () => {
       expect(permission.effect).toBe("deny")
       expect(permission.message).toContain("src/held.ts is held by work unit unit-a")
       await invokeHook(permissionHooks, "evaluate", 1, { ...permission, effect: "deny" })
-      await invokeHook(permissionHooks, "evaluate", 1, { ...permission, action: "read", effect: "allow" })
+      const readPermission: { action: string; effect: string; resources: string[]; sessionID: string; agent: string; message?: string } = {
+        ...permission, action: "read", effect: "allow", message: undefined,
+      }
+      await invokeHook(permissionHooks, "evaluate", 1, readPermission)
+      expect(readPermission.effect).toBe("allow")
+      expect(requests.some(({ command, request }) => command === "path-guard" && request.action === "read")).toBe(true)
 
       const contextEvent: { agent: string; system: Array<{ type: string; text: string }> } = { agent: "not-the-orchestrator", system: [] }
       await invokeHook(hooks, "context", 0, contextEvent)

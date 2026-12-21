@@ -91,7 +91,7 @@ const until = async (ready: () => boolean, attempts = SETTLE_ATTEMPTS): Promise<
   return until(ready, attempts - 1)
 }
 
-const saved = (records:Record<string,Partial<FixtureExecution>>) => Object.fromEntries(Object.entries(records).map(([dispatch,d])=>[dispatch,{dispatch,attempt:"1",agent:RESULT_AGENT,caller:dispatch.split(":")[0],inputs:[],admitted_at:0,...d}]))
+const saved = (records:Record<string,Partial<FixtureExecution>>) => Object.fromEntries(Object.entries(records).map(([dispatch,d])=>[dispatch,{dispatch,attempt:"1",agent:RESULT_AGENT,caller:dispatch.split(":")[0],inputs:[],admitted_at:0,ready:true,...d}]))
 const activeDispatches = (vfs:Awaited<ReturnType<typeof startVfs>>) => Object.values(vfs.history.executions).filter((d)=>!d.settled).map((d)=>d.dispatch).sort()
 const orchestrator: Ctx = { sessionID: "root", agent: ORCHESTRATOR }
 // A lent session is created unable to continue or close a memory session.
@@ -179,14 +179,15 @@ async function startVfs(options: Options = {}) {
         const call = { kind, command: kind === "dispatch" ? String(request.action) : argv[2], request, argv, options: spawnOptions }
         calls.push(call)
         let custom=options.respond?.(call)
-        if (!custom && kind==="vfs" && call.command==="edit-guard") {
+        if (!custom && kind === "vfs" && call.command === "path-guard" && request.action === "edit") {
           const resources = z.array(z.string()).parse(request.resources)
           const held=claims.find(c=>(c.pending||c.active) && resources.some(path=>(c.scope??[]).includes(path.replace(`${WORKSPACE}/`,"").replace(/^\.\//,""))))
           if(held)custom={code:1,err:`edit refused: ${(held.scope ?? [])[0] ?? ""} is held by work unit ${held.work_unit_id} (agent ${held.agent_id}); wait for its consolidation or use vfs_discard`}
         }
         // Successful scripts still apply owner-side effects; failures do not.
         const customRefusal = custom?.code === 1 || (typeof custom?.out === "string" && custom.out.includes(`"ok":false`))
-        const owned = customRefusal ? undefined : history.answer(kind,call.command,request,claims)
+        if (call.command === "interrupt" && !custom && request.outcome !== "absent" && !history.executions[String(request.dispatch)]?.settled) log.interrupts.push(String(request.child))
+        const owned = customRefusal || (call.command === "abandon" && custom) ? undefined : history.answer(kind,call.command,request,claims)
         settled ??= owned ?? custom ?? defaultReply(call,claims)
       }
       return must(settled, "settled reply")
@@ -305,7 +306,7 @@ describe("setup guards", () => {
     } finally { await vfs.stop() }
   })
 
-  test("opened in the home directory, CodeGraph stays off and its tools refuse", async () => {
+  test("opened in the home directory, CodeGraph stays off", async () => {
     const vfs = await startVfs({ home: true })
     try {
       expect(String(vfs.warnings[0][0])).toContain(`open in the home directory (${homedir()})`)
@@ -443,7 +444,7 @@ describe("stateless VFS caller", () => {
       expect(vfs.requests("vfs", "consolidate")).toEqual([{ ...caller(orchestrator), author_key: "old-key" }])
       expect(vfs.requests("vfs", "discard")).toEqual([{ ...caller(orchestrator), author_key: "other-key" }])
 
-      // Every VFS request carries the caller block and none of the removed fields.
+      // Every caller-scoped VFS request carries the caller block and none of the removed fields.
       const sent = vfs.calls.filter(call => call.kind === "vfs")
       for (const { command, request } of sent) {
         for (const field of CALLER_FIELDS) expect(request).toHaveProperty(field)
@@ -540,6 +541,37 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a refusal separates own-root abandonment candidates from foreign-root delegations holding capacity", async () => {
+    const vfs = await startVfs({
+      history: { leases: ["peer"], executions: saved({
+        "root:ours": { root: "root", unit: "qa", owner: "peer" },
+        "other:theirs": { root: "other", unit: "qa" },
+      }) },
+    })
+    try {
+      await declareNone(vfs, "qa")
+      const rejection = vfs.fire(vfs.tool, "execute.before", launch({ description: "qa", agent: RESULT_AGENT }))
+      await expect(rejection).rejects.toThrow("; unsettled delegations: dispatch root:ours (unit qa")
+      await expect(rejection).rejects.toThrow("; unsettled delegations in other roots: dispatch other:theirs (root other, unit qa")
+      await expect(rejection).rejects.toThrow("Only their owning root's orchestrator can end them; wait for their delivery there")
+    } finally { await vfs.stop() }
+  })
+
+  test("foreign-root delegations filling the concurrency ceiling are reported without offering dispatch_abandon", async () => {
+    const vfs = await startVfs({
+      history: { executions: saved({
+        "other:1": { root: "other", unit: "u1" },
+      }) },
+      respond: (call) => call.kind === "dispatch" && call.command === "prepare" ? { code: 1, err: "concurrency ceiling reached" } : undefined,
+    })
+    try {
+      await declareNone(vfs, "fresh")
+      const rejection = vfs.fire(vfs.tool, "execute.before", launch({ description: "fresh", agent: RESULT_AGENT }))
+      await expect(rejection).rejects.toThrow("unsettled delegations in other roots: dispatch other:1 (root other, unit u1")
+      await expect(rejection).rejects.not.toThrow("dispatch_abandon")
+    } finally { await vfs.stop() }
+  })
+
   const producerSessions = { "child-r": { parentID: "root", title: "unit-r" } }
   const admitProducer = async (vfs: Awaited<ReturnType<typeof startVfs>>, consumed?: number[]) => {
     await vfs.run("dispatch_inputs", consumed ? { work_unit_id: "unit-r", result_ids: consumed } : { work_unit_id: "unit-r", result_ids: [] }, orchestrator)
@@ -626,7 +658,7 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
-  test("the orchestrator reads that a delegation takes no follow-up and continues only after a blocker", async () => {
+  test("execute.after preserves native background subagent content unmodified", async () => {
     const vfs = await startVfs({ sessions: producerSessions })
     try {
       await admitProducer(vfs)
@@ -634,9 +666,268 @@ describe("delegation lifecycle", () => {
       const event = { ...finished(), result: { content: [{ type: "text", text: native }], metadata: { sessionID: "child-r", status: "running" } } }
       await vfs.fire(vfs.tool, "execute.after", event)
       const text = z.array(z.object({ text: z.string() }).loose()).parse(event.result.content)[0].text
-      expect(text).not.toContain("To send it follow-ups")
-      expect(text).toContain("It takes no follow-up while it runs: wait for its return.")
-      expect(text).toContain("continue this session only after it delivers a blocker")
+      expect(text).toBe(native)
+    } finally { await vfs.stop() }
+  })
+
+  test("dispatch_abandon stops the child of the unit the core resolves, then ends that dispatch, without user confirmation", async () => {
+    const created: Array<Record<string, unknown>> = []
+    assertPermission = answering(created, () => "deny")
+    const execution = (unit: string, extra: Record<string, unknown>) =>
+      ({ dispatch: `root:c-${unit}`, attempt: "1", root: "root", unit, agent: RESULT_AGENT, caller: "root", inputs: [], admitted_at: 0, ...extra })
+    let interruptedFirst: boolean | undefined
+    const vfs = await startVfs({
+      sessions: { "child-active": { parentID: "root", title: "unit-active" }, "child-done": { parentID: "root", title: "unit-done" } },
+      history: { executions: {
+        "root:c-unit-active": execution("unit-active", { child: "child-active" }),
+        "root:c-unit-done": execution("unit-done", { child: "child-done", settled: true }),
+      } },
+      respond: (call) => {
+        if (call.kind === "dispatch" && call.command === "abandon") interruptedFirst ??= vfs.log.interrupts.includes("child-active")
+        return undefined
+      },
+    })
+    try {
+      // The unit travels as written: the core owns its spelling and the root filter.
+      const ok = await vfs.run("dispatch_abandon", { unit: " Unit-Active " }, orchestrator)
+      expect(ok.content).toContain("Abandoned unit unit-active (dispatch root:c-unit-active)")
+      expect(created).toEqual([])
+      expect(vfs.requests("dispatch", "execution")).toContainEqual({ action: "execution", session: "root", event: " Unit-Active " })
+      expect(interruptedFirst).toBe(true)
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", outcome:"idle", attempt: "1", session: "root", dispatch: "root:c-unit-active", event: "unit-active", child: "child-active" }])
+
+      const already = await vfs.run("dispatch_abandon", { unit: "unit-done" }, orchestrator)
+      expect(already.content).toContain("Dispatch root:c-unit-done already returned")
+      expect(vfs.log.interrupts).not.toContain("child-done")
+
+      await expect(vfs.run("dispatch_abandon", { unit: "unknown-unit" }, orchestrator)).rejects.toThrow("unit unknown-unit names no ordinary delegation")
+      expect(vfs.requests("dispatch", "abandon")).toHaveLength(1)
+    } finally { await vfs.stop() }
+  })
+
+  test("an unconfirmed stop remains linked and the next reconciliation finishes it automatically", async () => {
+    let stopped = false
+    const vfs = await startVfs({
+      nativeCalls: { "root:r": "completed" },
+      history: { executions: saved({ "root:r": { root: "root", unit: "qa", child: "child-r" } }) },
+      wait: async () => { if (!stopped) throw new Error("host unreachable") },
+    })
+    try {
+      const pendingMsg = (await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)).content
+      expect(pendingMsg).toContain("Cancellation pending")
+      expect(pendingMsg).toContain("host unreachable")
+      expect(pendingMsg).toContain("child-r")
+      expect(pendingMsg).toContain("ceiling/concurrent-specialists")
+      expect(vfs.requests("dispatch", "abandon")).toEqual([])
+      expect(activeDispatches(vfs)).toEqual(["root:r"])
+      await vfs.run("deliver_result", { result_ids: [4] }, { sessionID: "child-r", agent: RESULT_AGENT })
+      expect(vfs.history.executions["root:r"].delivery).toEqual([4])
+      stopped = true
+      vfs.publish({ type: "session.idle", data: { sessionID: "child-r" } })
+      expect(await until(() => !!vfs.history.executions["root:r"].settled)).toBe(true)
+      expect(vfs.requests("dispatch", "cancel")).toHaveLength(1)
+    } finally { await vfs.stop() }
+  })
+
+  test("a child deleted during the wait still requires an empty native job list", async () => {
+    const vfs = await startVfs({
+      nativeCalls: { "root:r": "completed" },
+      history: { executions: saved({ "root:r": { root: "root", unit: "qa", child: "child-r" } }) },
+      wait: async () => { throw { _tag: "SessionNotFoundError" } },
+    })
+    try {
+      const res = await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(res.content).toContain("Abandoned unit qa (dispatch root:r)")
+      expect(vfs.requests("dispatch", "abandon").at(-1)).toMatchObject({ outcome: "absent" })
+    } finally { await vfs.stop() }
+  })
+
+  test("replacement between resolution and cancellation never retargets the new attempt", async () => {
+    const vfs = await startVfs({
+      history: { executions: saved({ "root:a": { root: "root", unit: "qa" } }) },
+      respond: call => {
+        if (call.command === "cancel") {
+          vfs.history.executions["root:a"].settled = true
+          Object.assign(vfs.history.executions, saved({
+            "root:b": { root: "root", unit: "qa", attempt: "2", child: "new-child" },
+          }))
+        }
+        return undefined
+      },
+    })
+    try {
+      const result = await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(result.content).toContain("root:a")
+      expect(vfs.requests("dispatch", "cancel")).toEqual([
+        { action: "cancel", session: "root", dispatch: "root:a", attempt: "1", event: "qa" },
+      ])
+      expect(vfs.requests("dispatch", "interrupt")).toEqual([])
+      expect(activeDispatches(vfs)).toEqual(["root:b"])
+      expect(vfs.history.executions["root:b"].cancelling).toBeFalsy()
+    } finally { await vfs.stop() }
+  })
+
+  test("a lost progress event is recovered from running metadata; missing result metadata alone proves nothing", async () => {
+    const vfs = await startVfs({
+      history: { executions: saved({
+        "root:a": { root: "root", unit: "qa" },
+        "root:b": { root: "root", unit: "review" },
+      }) },
+      nativeCalls: { "root:a": "running", "root:b": "completed" },
+      nativeMetadata: { "root:a": { sessionID: "child-a" } },
+    })
+    try {
+      for (const unit of ["qa", "review"]) {
+        expect((await vfs.run("dispatch_abandon", { unit }, orchestrator)).content).toContain("Cancellation pending")
+      }
+      expect(vfs.log.interrupts).toEqual(["child-a"])
+      expect(activeDispatches(vfs)).toEqual(["root:a", "root:b"])
+      await vfs.fire(vfs.tool, "execute.after", { ...finished(), id: "b", status: "error" })
+      expect(activeDispatches(vfs)).toEqual(["root:a"])
+      expect(vfs.requests("dispatch", "abandon")).toContainEqual(expect.objectContaining({ dispatch: "root:b", outcome: "nonstart" }))
+    } finally { await vfs.stop() }
+  })
+
+  test("concurrent cancellations pin A even when its child is reused by B before the second confirmation", async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let waits = 0
+    const vfs = await startVfs({
+      history: { executions: saved({ "root:a": { root: "root", unit: "qa", child: "reused" } }) },
+      wait: async () => { if (++waits === 1) await gate },
+    })
+    try {
+      const first = vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(await until(() => waits === 1)).toBe(true)
+      await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(vfs.history.executions["root:a"].settled).toBe(true)
+      Object.assign(vfs.history.executions, saved({ "root:b": { root: "root", unit: "qa", attempt: "2", child: "reused" } }))
+      release()
+      await first
+      expect(activeDispatches(vfs)).toEqual(["root:b"])
+      expect(vfs.requests("dispatch","execution").filter(r => !r.dispatch)).toHaveLength(2)
+      for (const action of ["cancel","abandon","interrupt"]) {
+        for (const request of vfs.requests("dispatch", action)) expect(request).toMatchObject({ dispatch: "root:a", attempt: "1" })
+      }
+    } finally { release(); await vfs.stop() }
+  })
+
+  test("progress associates an incomplete launch before the callback; a running launch never releases its slot", async () => {
+    const vfs = await startVfs({
+      nativeCalls: { "root:r": "running" },
+      history: { executions: saved({ "root:r": { root: "root", unit: "qa" } }) },
+    })
+    try {
+      expect((await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)).content).toContain("Cancellation pending")
+      vfs.publish({ type: "session.tool.progress", data: { sessionID: "root", id: "r", metadata: { sessionID: "late" } } })
+      expect(await until(() => vfs.log.interrupts.includes("late"))).toBe(true)
+      expect(activeDispatches(vfs)).toEqual(["root:r"])
+      await vfs.fire(vfs.tool, "execute.after", { ...finished(), id: "r", status: "error" })
+      expect(activeDispatches(vfs)).toEqual([])
+    } finally { await vfs.stop() }
+  })
+
+  test("lost events and idle with retained jobs are reconciled on restart; uncertain server identity never settles", async () => {
+    const first = await startVfs({
+      nativeCalls: { "root:r": "completed" }, nativeMetadata: { "root:r": { sessionID: "held" } },
+      history: { executions: saved({ "root:r": { root: "root", unit: "qa" } }) },
+      respond: call => call.command === "abandon" ? json({ ok: true }) : undefined,
+    })
+    try {
+      expect((await first.run("dispatch_abandon", { unit: "qa" }, orchestrator)).content).toContain("Cancellation pending")
+      expect(first.history.executions["root:r"]).toMatchObject({ child: "held", cancelling: true })
+      expect(activeDispatches(first)).toEqual(["root:r"])
+    } finally { await first.stop() }
+    const second = await startVfs({
+      history: { executions: first.history.executions },
+      respond: call => call.command === "interrupt" ? { code: 1, err: "cannot confirm server identity" } : undefined,
+    })
+    try {
+      expect(await until(() => second.errors.some(e => String(e).includes("cannot confirm server identity")))).toBe(true)
+      expect(activeDispatches(second)).toEqual(["root:r"])
+    } finally { await second.stop() }
+    const third = await startVfs({ history: { executions: second.history.executions } })
+    try {
+      expect(await until(() => !!third.history.executions["root:r"].settled)).toBe(true)
+      expect(third.log.interrupts).toEqual(["held"])
+    } finally { await third.stop() }
+  })
+
+  test("dispatch_abandon completes synchronously when a cancelled background job settles and settles partial admissions immediately", async () => {
+    let jobRunning = true
+    const vfs = await startVfs({
+      nativeCalls: { "root:r": "completed" },
+      history: { executions: saved({
+        "root:r": { root: "root", unit: "qa", child: "child-r" },
+        "root:partial": { root: "root", unit: "unprepared", ready: false },
+      }) },
+      respond: call => {
+        if (call.command === "interrupt") {
+          setTimeout(() => {
+            jobRunning = false
+            vfs.publish({ type: "experimental.job.updated", data: { info: { id: "job-1", kind: "shell", sessionID: "child-r", status: "cancelled", time: { started: 1 }, shellID: "sh-1", command: "sleep 30" } } })
+          }, 15)
+        }
+        if (call.command === "abandon" && call.request.dispatch === "root:r" && jobRunning) return json({ ok: true })
+        return undefined
+      },
+    })
+    try {
+      const done = await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(done.content).toContain("Abandoned unit qa (dispatch root:r)")
+      expect(vfs.history.executions["root:r"].settled).toBe(true)
+
+      const partial = await vfs.run("dispatch_abandon", { unit: "unprepared" }, orchestrator)
+      expect(partial.content).toContain("Abandoned unit unprepared (dispatch root:partial)")
+      expect(vfs.history.executions["root:partial"].settled).toBe(true)
+      expect(activeDispatches(vfs)).toEqual([])
+    } finally { await vfs.stop() }
+  })
+
+  test("a busy cancelled child runs its wait in the background without blocking independent subagent admissions", async () => {
+    let releaseBusyChild: (() => void) | undefined
+    const vfs = await startVfs({
+      nativeCalls: { "other-root:c": "completed" },
+      history: { executions: saved({ "other-root:c": { root: "other-root", unit: "busy", child: "child-busy", cancelling: true } }) },
+      wait: async (sessionID) => {
+        if (sessionID === "child-busy") {
+          await new Promise<void>(resolve => { releaseBusyChild = resolve })
+        }
+      },
+    })
+    try {
+      await declareNone(vfs, "independent")
+      const started = Date.now()
+      await vfs.fire(vfs.tool, "execute.before", launch({ description: "independent", agent: RESULT_AGENT }))
+      expect(Date.now() - started).toBeLessThan(1_000)
+      await declareNone(vfs, "independent-2")
+      await vfs.fire(vfs.tool, "execute.before", { ...launch({ description: "independent-2", agent: RESULT_AGENT }), id: "call-2" })
+      expect(vfs.requests("dispatch", "interrupt")).toHaveLength(1)
+      expect(vfs.history.executions["other-root:c"].settled).toBeFalsy()
+      expect(activeDispatches(vfs)).toEqual(expect.arrayContaining(["other-root:c", "root:call-1", "root:call-2"]))
+      releaseBusyChild?.()
+      expect(await until(() => Boolean(vfs.history.executions["other-root:c"].settled))).toBe(true)
+    } finally {
+      releaseBusyChild?.()
+      await vfs.stop()
+    }
+  })
+
+  test("a lost caller does not release its child until reconciliation confirms termination", async () => {
+    const missing = ["lost"]
+    const vfs = await startVfs({
+      missing, history: { executions: saved({ "lost:r": { root: "lost", unit: "qa", child: "child-r" } }) },
+      wait: async () => { throw new Error("host unreachable") },
+    })
+    try {
+      await declareNone(vfs, "fresh")
+      await vfs.fire(vfs.tool, "execute.before", launch({ description: "fresh", agent: RESULT_AGENT }))
+      expect(vfs.log.interrupts).toContain("child-r")
+      expect(vfs.requests("dispatch", "abandon")).toEqual([])
+      missing.push("child-r")
+      await declareNone(vfs, "next")
+      await vfs.fire(vfs.tool, "execute.before", { ...launch({ description: "next", agent: RESULT_AGENT }), id: "next" })
+      expect(vfs.requests("dispatch", "abandon")).toContainEqual({ action: "abandon", outcome:"absent", attempt: "1", session: "lost", dispatch: "lost:r", event: "qa", child: "child-r" })
     } finally { await vfs.stop() }
   })
 
@@ -712,7 +1003,7 @@ describe("delegation lifecycle", () => {
       expect(vfs.requests("dispatch", "finish")).toEqual([])
       vfs.publish({ id: "evt-child", created: 1, type: "session.idle", data: { sessionID: "child-r" } })
       await until(() => vfs.requests("dispatch", "finish").length > 0)
-      expect(vfs.requests("dispatch", "finish")).toEqual([{ action: "finish", event: "unit-r", dispatch: "root:call-r", attempt:"1", session: "root" }])
+      expect(vfs.requests("dispatch", "finish")).toEqual([{ action: "finish", event: "unit-r", dispatch: "root:call-r", outcome:"idle", attempt:"1", session: "root", child:"child-r" }])
       expect(vfs.log.prompts).toEqual([])
       expect(Object.values(vfs.history.executions).filter((d)=>!d.settled)).toEqual([])
     } finally { await vfs.stop() }
@@ -765,8 +1056,8 @@ describe("delegation lifecycle", () => {
       await until(() => vfs.history.executions["root:call-r"]?.child === "child-r")
       vfs.callStatus("root:call-r","error")
       vfs.publish({ id: "evt-gone", created: 2, type: "session.deleted", data: { sessionID: "child-r" } })
-      await until(() => vfs.requests("dispatch", "finish").length > 0)
-      expect(vfs.requests("dispatch", "finish")).toEqual([{ action: "finish", event: "unit-r", dispatch: "root:call-r", attempt:"1", session: "root" }])
+      await until(() => vfs.requests("dispatch", "abandon").length > 0)
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", event: "unit-r", dispatch: "root:call-r", outcome:"idle", attempt:"1", session: "root", child:"child-r" }])
       expect(Object.values(vfs.history.executions).filter((d)=>!d.settled)).toEqual([])
     } finally { await vfs.stop() }
   })
@@ -812,10 +1103,10 @@ describe("delegation lifecycle", () => {
       expect(vfs.requests("dispatch", "uncertain")).toEqual([])
       await until(()=>!!vfs.history.executions["old:2"].settled)
       expect(activeDispatches(vfs)).toEqual(["old:1","root:call-n"])
-      expect(vfs.requests("dispatch","finish")).toEqual([{action:"finish",event:"unit-g",dispatch:"old:2",attempt:"1",session:"root"}])
+      expect(vfs.requests("dispatch","abandon")).toEqual([{action:"abandon",event:"unit-g",dispatch:"old:2",outcome:"absent", attempt:"1",session:"root",child:"child-gone-r"}])
       release()
       await until(() => !!vfs.history.executions["old:1"].settled)
-      expect(vfs.requests("dispatch", "finish")).toContainEqual({ action: "finish", event: "unit-r", dispatch: "old:1",attempt:"1",session: "root" })
+      expect(vfs.requests("dispatch", "finish")).toContainEqual({ action: "finish", event: "unit-r", dispatch: "old:1",outcome:"idle", attempt:"1",session: "root",child:"child-r" })
       expect(activeDispatches(vfs)).toEqual(["root:call-n"])
     } finally { await vfs.stop() }
   })
@@ -840,7 +1131,7 @@ describe("delegation lifecycle", () => {
       missing.push("child-r")
       await delegate("unit-b")
       await until(()=>!!vfs.history.executions["old:1"].settled)
-      expect(vfs.requests("dispatch","finish")).toEqual([{action:"finish",event:"unit-r",dispatch:"old:1",attempt:"1",session:"root"}])
+      expect(vfs.requests("dispatch","finish")).toEqual([{action:"finish",event:"unit-r",dispatch:"old:1",outcome:"absent", attempt:"1",session:"root",child:"child-r"}])
       expect(activeDispatches(vfs)).toEqual(["root:call-unit-a","root:call-unit-b"])
     } finally { await vfs.stop() }
   })
@@ -910,8 +1201,8 @@ describe("delegation lifecycle", () => {
       await vfs.fire(vfs.tool, "execute.after", finished())
       missing.push("child-r");vfs.callStatus("root:call-r","error")
       vfs.publish({ id: "evt-gone", created: 1, type: "session.deleted", data: { sessionID: "child-r" } })
-      await until(() => vfs.requests("dispatch", "finish").length > 0)
-      expect(vfs.requests("dispatch", "finish")).toEqual([{ action: "finish", event: "unit-r", dispatch: "root:call-r", attempt:"1", session: "root" }])
+      await until(() => vfs.requests("dispatch", "abandon").length > 0)
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", event: "unit-r", dispatch: "root:call-r", outcome:"absent", attempt:"1", session: "root", child:"child-r" }])
       expect(Object.values(vfs.history.executions).filter((d)=>!d.settled)).toEqual([])
     } finally { await vfs.stop() }
   })
@@ -1403,23 +1694,54 @@ describe("interlocutor switch", () => {
       expect(vfs.log.synthetics).toEqual([])
     } finally { await vfs.stop() }
   })
+
+  test("a lent session whose scratch cleanup warns on stderr still returns the interface to the root", async () => {
+    const vfs = await startVfs({
+      sessions: lent,
+      respond: (call) => {
+        if (call.kind === "dispatch" && call.command === "switch") return { out: "{}" }
+        if (call.kind === "dispatch" && call.command === "session_deleted") {
+          return {
+            code: 0,
+            out: JSON.stringify({ envelope: aborted, root: "root", child: "child", notice: ABORT_NOTICE }),
+            err: "session ended but scratch cleanup failed: permission denied",
+          }
+        }
+        return undefined
+      },
+    })
+    try {
+      await vfs.run("dispatch_switch", request, orchestrator)
+      vfs.publish({ id: "evt-dead", created: 1, type: "session.deleted", data: { sessionID: "child" } })
+      await until(() => vfs.log.synthetics.length > 0 && vfs.errors.length > 0)
+      expect(vfs.errors[0][0]).toBe("Takt dispatch session_deleted")
+      expect(vfs.log.synthetics).toEqual([{ sessionID: "root", text: ABORT_NOTICE }])
+    } finally { await vfs.stop() }
+  })
 })
 
 describe("path ownership", () => {
   const edit = (resources: string[]): HookEvent => ({ action: "edit", effect: "allow", resources, sessionID: "dispatch", agent: "dev" })
+  const read = (resources: string[]): HookEvent => ({ action: "read", effect: "allow", resources, sessionID: "dispatch", agent: "dev" })
 
-  test("an unreadable ownership store denies the edit", async () => {
-    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "edit-guard" ? { code: 1, err: "store offline" } : undefined })
+  test("an unreadable ownership store denies both edits and reads", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "path-guard" ? { code: 1, err: "store offline" } : undefined })
     try {
-      const event = edit([`${WORKSPACE}/src/a.ts`])
-      await vfs.fire(vfs.permission, "evaluate", event)
-      expect(event.effect).toBe("deny")
-      expect(event.message).toContain("store offline")
-      expect(event.message).toContain("retry the edit")
+      const editEvent = edit([`${WORKSPACE}/src/a.ts`])
+      await vfs.fire(vfs.permission, "evaluate", editEvent)
+      expect(editEvent.effect).toBe("deny")
+      expect(editEvent.message).toContain("store offline")
+      expect(editEvent.message).toContain("retry the edit")
+
+      const readEvent = read([`${WORKSPACE}/.env`])
+      await vfs.fire(vfs.permission, "evaluate", readEvent)
+      expect(readEvent.effect).toBe("deny")
+      expect(readEvent.message).toContain("store offline")
+      expect(readEvent.message).not.toContain("retry the edit")
     } finally { await vfs.stop() }
   })
 
-  test("a held path is denied however it is spelled, and settled claims hold nothing", async () => {
+  test("a held path is denied on edit however it is spelled, and settled claims hold nothing", async () => {
     const vfs = await startVfs({
       sessions: unitSessions,
       claims: [claim({ key: "idle", scope: ["src/free.ts"] }), claim({ key: "live", work_unit_id: "unit-b", active: true, scope: ["src/held.ts"] })],
@@ -1438,7 +1760,58 @@ describe("path ownership", () => {
       const blank = edit([""])
       await vfs.fire(vfs.permission, "evaluate", blank)
       expect(blank.effect).toBe("allow")
-      expect(vfs.actions("vfs").filter((command) => command === "edit-guard")).toHaveLength(2)
+      expect(vfs.actions("vfs").filter((command) => command === "path-guard")).toHaveLength(2)
+      expect(vfs.requests("vfs", "path-guard").every((request) => request.action === "edit")).toBe(true)
+    } finally { await vfs.stop() }
+  })
+
+  test("path-guard evaluates reads and denies sensitive paths with the core refusal", async () => {
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      respond: (call) => {
+        if (call.command !== "path-guard" || call.request.action !== "read") return undefined
+        const resources = z.array(z.string()).parse(call.request.resources)
+        if (resources.some((p) => p.endsWith("/.npmrc") && !p.startsWith(WORKSPACE))) {
+          return call.request.caller_agent === ORCHESTRATOR
+            ? json({ ok: false, error: 'scope denied: "~/.npmrc" is a sensitive path', error_code: "sensitive_path" })
+            : { code: 1, err: 'scope denied: "~/.npmrc" is a sensitive path' }
+        }
+        return resources.some((p) => p.endsWith(".env"))
+          ? { code: 1, err: 'scope denied: ".env" is a sensitive path; use declared non-secret inputs' }
+          : undefined
+      },
+    })
+    try {
+      const secret = read([`${WORKSPACE}/.env`])
+      await vfs.fire(vfs.permission, "evaluate", secret)
+      expect(secret.effect).toBe("deny")
+      expect(secret.message).toContain('".env" is a sensitive path')
+
+      const plain = read([`${WORKSPACE}/README.md`])
+      await vfs.fire(vfs.permission, "evaluate", plain)
+      expect(plain.effect).toBe("allow")
+      expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
+      expect(vfs.requests("vfs", "path-guard").every((request) => request.action === "read")).toBe(true)
+
+      // Only the orchestrator can put a sensitive read to the user, including home-only secrets.
+      const approved = { ...read([`${WORKSPACE}/.env`]), effect: "ask", agent: ORCHESTRATOR }
+      await vfs.fire(vfs.permission, "evaluate", approved)
+      expect(approved.effect).toBe("ask")
+      expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
+      for (const agent of ["pm", "qa", "dev"]) {
+        const requested = { ...approved, agent }
+        await vfs.fire(vfs.permission, "evaluate", requested)
+        expect(requested.effect).toBe("deny")
+      }
+      const homeOnlyOrch: HookEvent = { ...read(["~/.npmrc"]), effect: "allow", agent: ORCHESTRATOR, sessionID: "root" }
+      await vfs.fire(vfs.permission, "evaluate", homeOnlyOrch)
+      expect(homeOnlyOrch.effect).toBe("ask")
+      expect(homeOnlyOrch.message).toContain('"~/.npmrc" is a sensitive path')
+      for (const agent of ["pm", "qa", "dev"]) {
+        const homeOnlyOther = { ...read(["~/.npmrc"]), effect: "allow", agent }
+        await vfs.fire(vfs.permission, "evaluate", homeOnlyOther)
+        expect(homeOnlyOther.effect).toBe("deny")
+      }
     } finally { await vfs.stop() }
   })
 })
@@ -1876,9 +2249,13 @@ describe("shell admission", () => {
       const approval: HookEvent = { action: "shell", effect: "allow", sessionID: "dispatch", agent: "dev", source: toolSource("s1") }
       await vfs.fire(vfs.permission, "evaluate", approval)
       expect([approval.effect, approval.message]).toEqual(["ask", "review each run"])
+      // Compound commands invoke permission.evaluate once per sub-command with the same toolKey;
+      // the hook is idempotent and reuses the single shell-continue decision.
       const repeat: HookEvent = { action: "shell", effect: "allow", sessionID: "dispatch", agent: "dev", source: toolSource("s1") }
       await vfs.fire(vfs.permission, "evaluate", repeat)
-      expect(repeat.effect).toBe("deny")
+      expect([repeat.effect, repeat.message]).toEqual(["ask", "review each run"])
+      const evalContinuations = vfs.requests("vfs", "shell-continue").filter((request) => request.phase === "evaluate")
+      expect(evalContinuations).toHaveLength(1)
 
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "s1" })
       expect(existsSync(dirname(String(created.shell)))).toBe(false)
@@ -2217,7 +2594,8 @@ describe("shell admission", () => {
       expect(existsSync(wrapperDir)).toBe(false)
       expect(vfs.requests("vfs", "shell-release")).toHaveLength(1)
 
-      // Unbound outbox-eligible call settles via shell-complete so outbox artifacts publish; static deny releases without import.
+      // Unbound outbox-eligible calls settle via shell-complete so outbox artifacts publish
+      // and never-invoked (statically denied) calls retire cleanly in the core.
       outboxEnabled = true
       const outboxCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-outbox", input: { command: "cp a .takt-outbox/b" } })) }
       await vfs.fire(vfs.shell, "create.before", outboxCreated)
@@ -2226,12 +2604,11 @@ describe("shell admission", () => {
 
       const deniedCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: RESULT_AGENT, id: "ra-denied", input: { command: "git push" } })) }
       await vfs.fire(vfs.shell, "create.before", deniedCreated)
-      const staticDeny: HookEvent = { action: "shell", effect: "deny", sessionID: "dispatch", agent: RESULT_AGENT, source: toolSource("ra-denied") }
-      await vfs.fire(vfs.permission, "evaluate", staticDeny)
-      expect(staticDeny.effect).toBe("deny")
+      // OpenCode does not invoke permission.evaluate for an explicit static deny;
+      // execute.after still retires the prepared view through shell-complete.
       await vfs.fire(vfs.tool, "execute.after", { tool: "shell", sessionID: "dispatch", id: "ra-denied" })
-      expect(vfs.requests("vfs", "shell-release")).toHaveLength(2)
-      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(1)
+      expect(vfs.requests("vfs", "shell-release")).toHaveLength(1)
+      expect(vfs.requests("vfs", "shell-complete")).toHaveLength(2)
 
       const orchCreated: HookEvent = { command: await admit(vfs, shellEvent({ agent: ORCHESTRATOR, sessionID: "root", id: "orch-env", input: { command: "echo direct" } })) }
       await vfs.fire(vfs.shell, "create.before", orchCreated)

@@ -8,7 +8,9 @@ import "time"
 // Info is the identity of the running OpenCode server; only the fields the
 // handshake needs are surfaced from the API payload.
 type Info struct {
-	Version string
+	Version  string
+	PID      int
+	Hostname string
 }
 
 // ModelRef names a model the way OpenCode does everywhere: provider plus

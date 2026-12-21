@@ -66,6 +66,8 @@ func TestLoadNativeContent(t *testing.T) {
 		}
 		if text, err := def.ComposeText(catalog.AssetFS()); err != nil || text == "" {
 			t.Errorf("entry %q missing instructions: %v", id, err)
+		} else if id == "qa" && !strings.Contains(text, "A nonempty mutation scope requires Q2. If the objective cannot support Q2, return a blocker.") {
+			t.Error("QA planning instructions lack the mutation prerequisite and blocker")
 		}
 	}
 	if _, exposed := content["takt-judge"]; exposed {

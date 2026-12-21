@@ -33,7 +33,13 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
   activity_start(r) { activities[r.activity_id] ??= { activity_id: r.activity_id, session_id: r.session, node_kind: r.node_kind, state: "in flight", flight: "observed running", ...(r.owner ? { owner: r.owner } : {}) }; return undefined },
   activity_finish(r) { const a = activities[r.activity_id]; if (a) { a.state = "settled"; delete a.flight; a.outcome = r.outcome }; return undefined },
   activity_unmonitored(r) { const a = activities[r.activity_id]; if (a?.state === "in flight") { a.flight = "capture unmonitored" }; return undefined },
-  execution(r) { return reply(executions[r.dispatch] ?? null) },
+  execution(r) {
+   if (r.dispatch) return reply(executions[r.dispatch] ?? null)
+   // Named by unit, the root's ordinary execution: the unsettled one first, else its latest.
+   const own = Object.values(executions).filter(d => d.root === r.session && d.unit === r.event && !d.cycle)
+   const d = own.find(e => !e.settled) ?? own.at(-1)
+   return d ? reply(d) : denied(`unit ${r.event} names no ordinary delegation; use a work unit name as delegated or reported`)
+  },
   resolve(r) { return reply(activeChild(r.child,r.agent) ?? (holders[r.child] ? {root:holders[r.child]} : null)) },
   prepare(r, claims) {
    const ids=inputs.get(`${r.session}\0${r.event}`)
@@ -44,7 +50,7 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
    if (Object.values(executions).some(d=>!d.settled && d.root===r.session && d.unit===r.event)) return denied("unit already in flight")
    const attempt=String(1+Object.values(executions).filter(d=>d.root===r.session && d.unit===r.event).length)
    const d={dispatch:r.dispatch,root:r.session,unit:r.event,attempt,agent:r.agent,caller:r.caller,admitted_at:Date.now(),inputs:[...ids],...(undelivered.get(`${r.session}\0${r.event}`)?.length?{undelivered:undelivered.get(`${r.session}\0${r.event}`)}:{}),...(r.child?{child:r.child}:{}),...(r.owner?{owner:r.owner}:{})}
-   executions[r.dispatch]=d;
+   d.ready=true; executions[r.dispatch]=d;
    for(const author of r.author_keys??[])claims.push({key:`gate-${r.dispatch}-${author}`,root_session_id:r.session,work_unit_id:r.event,agent_id:r.agent,target_instance:r.agent,pending:true,scope:[],author_key:author})
    return reply({...d,launchable:true})
   },
@@ -53,12 +59,12 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
    if (r.dispatch) {
     const d=executions[r.dispatch]
     if(!d || d.settled || (r.attempt && r.attempt!==d.attempt) || (d.child && d.child!==r.child) || (bound && bound!==d))return denied("native callback no longer names its prepared attempt")
-    d.child=r.child;d.launched=true;return reply(d)
+    d.child=r.child;d.launched=true;delete d.pending_launch;return reply(d)
    }
    if(bound)return reply(bound)
    if(Object.values(executions).some(d=>d.child===r.child))return reply(null)
    const d=Object.values(executions).find(d=>!d.settled&&!d.child&&d.root===r.session&&d.unit===r.event&&d.agent===r.agent&&d.caller===r.caller&&(!r.created_at||r.created_at>=d.admitted_at-1000))
-   if(!d){return reply(null)}d.child=r.child;d.launched=true;return reply(d)
+   if(!d){return reply(null)}d.child=r.child;d.launched=true;delete d.pending_launch;return reply(d)
   },
   deliver(r) {
    const d=activeChild(r.child,r.agent)
@@ -67,10 +73,30 @@ export function historyFixture(initial = {}, stageAgents = ["dev", "fix", "simpl
    if(!r.blocker)d.result=[...new Set([...(d.result??[]),...r.result_ids])]
    return reply({result_ids:d.delivery})
   },
+  cancel(r) {
+   const d=executions[r.dispatch]
+   if(!d || d.root!==r.session || d.attempt!==r.attempt || d.unit!==r.event) return denied("wrong attempt")
+   if(!d.settled)d.cancelling=true
+   return reply({ok:true})
+  },
+  interrupt(r) {
+   const d=executions[r.dispatch]
+   if(!d || d.root!==r.session || d.attempt!==r.attempt || d.child!==r.child) return denied("wrong child")
+   return reply({ok:true})
+  },
   finish(r) {
    const d=executions[r.dispatch]
-   if(d) d.settled=true
+   if(d && d.attempt===r.attempt && d.child===r.child) d.settled=true
    return undefined
+  },
+  abandon(r) {
+   const d=executions[r.dispatch]
+   if(!d || d.cycle) return denied(`unit ${r.event} names no ordinary delegation; use a work unit name as delegated or reported`)
+   if(d.settled) return reply({ok:true})
+   if(!d.cancelling || d.attempt!==r.attempt) return denied("not cancelling")
+   if((d.child ?? "") !== (r.child ?? "")) return {out:JSON.stringify({ok:false,error_code:"abandon_child_changed",error:`session ${d.child ?? ""} attached to unit ${d.unit} while abandoning; stop session ${d.child ?? ""} before abandoning unit ${d.unit}`}),code:0}
+   d.settled=true
+   return reply({ok:true})
   },
   switch(r) {holders[r.child]=r.session;return reply(null)},
   session_deleted: dropHolder,

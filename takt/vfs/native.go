@@ -20,10 +20,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // nativeInspection is the reservation a native call holds over a file or
@@ -126,20 +129,24 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 	default:
 		return n, fmt.Errorf("%w: unsupported native inspection tool", ErrIdentity)
 	}
-	resolved, err := f.canonicalPath(resource)
+	classifier := f.sensitiveClassifier()
+	resolved, err := classifier.resolveResource(resource)
 	if err != nil {
 		return n, err
 	}
+	info, e := os.Stat(resolved)
+	isDir := e == nil && info.IsDir()
 	rel, err := filepath.Rel(f.rootDir, resolved)
 	if err != nil {
 		return n, err
 	}
 	if rel != "." && !filepath.IsLocal(rel) {
+		if classifier.sensitiveAbsolute(resolved, isDir) {
+			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
+		}
 		n.External = true
 		return n, nil
 	}
-	info, e := os.Stat(resolved)
-	isDir := e == nil && info.IsDir()
 	if isDir {
 		n.Tree = true
 	}
@@ -148,7 +155,7 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 		if err := f.validateInspectionPath(n.Path); err != nil {
 			return n, err
 		}
-		if sensitiveInspection(n.Path, isDir) {
+		if classifier.sensitiveInspection(n.Path, isDir) {
 			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
 		}
 	}
@@ -163,32 +170,82 @@ func (f *FS) canonicalPath(name string) (string, error) {
 	return canonicalPathInRoot(f.rootDir, name)
 }
 
+const maxSymlinkHops = 40
+
 func canonicalPathInRoot(rootDir, name string) (string, error) {
-	abs := name
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(rootDir, abs)
+	raw, err := rawAbsInRoot(rootDir, name)
+	if err != nil {
+		return "", err
 	}
-	resolved := filepath.Clean(abs)
-	var tail []string
-	for {
-		target, err := filepath.EvalSymlinks(resolved)
-		if err == nil {
-			resolved = target
-			for i := len(tail) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, tail[i])
+	if target, err := filepath.EvalSymlinks(raw); err == nil {
+		return target, nil
+	}
+	return resolveComponentsPOSIX(raw, 0)
+}
+
+func rawAbsInRoot(rootDir, name string) (string, error) {
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	if rootDir != "" {
+		return rootDir + string(filepath.Separator) + name, nil
+	}
+	return filepath.Abs(name)
+}
+
+// resolveComponentsPOSIX resolves intermediate symlinks before applying "..",
+// matching POSIX open(2) and following broken leaf symlinks to their destination.
+func resolveComponentsPOSIX(raw string, hops int) (string, error) {
+	if hops > maxSymlinkHops {
+		return "", syscall.ELOOP
+	}
+	vol := filepath.VolumeName(raw)
+	cur := vol + string(filepath.Separator)
+	if resolvedRoot, err := filepath.EvalSymlinks(cur); err == nil {
+		cur = resolvedRoot
+	}
+	parts := strings.Split(strings.TrimPrefix(raw, vol), string(filepath.Separator))
+	for i, part := range parts {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+		default:
+			next, done, err := stepComponentPOSIX(cur, part, parts[i+1:], hops)
+			if err != nil || done {
+				return next, err
 			}
-			return resolved, nil
+			cur = next
 		}
-		if !os.IsNotExist(err) {
-			return "", err
-		}
-		parent := filepath.Dir(resolved)
-		if parent == resolved {
-			return resolved, nil
-		}
-		tail = append(tail, filepath.Base(resolved))
-		resolved = parent
 	}
+	return cur, nil
+}
+
+func stepComponentPOSIX(cur, part string, rest []string, hops int) (string, bool, error) {
+	next := filepath.Join(cur, part)
+	target, err := filepath.EvalSymlinks(next)
+	if err == nil {
+		return target, false, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", false, err
+	}
+	linkTarget, lerr := os.Readlink(next)
+	if lerr == nil {
+		if !filepath.IsAbs(linkTarget) {
+			linkTarget = cur + string(filepath.Separator) + linkTarget
+		}
+		if len(rest) > 0 {
+			linkTarget += string(filepath.Separator) + strings.Join(rest, string(filepath.Separator))
+		}
+		resolved, rerr := resolveComponentsPOSIX(linkTarget, hops+1)
+		return resolved, true, rerr
+	}
+	for _, tail := range rest {
+		next = filepath.Join(next, tail)
+	}
+	return next, true, nil
 }
 
 func (f *FS) guardCodeQueryLocked(c Caller) error {
@@ -246,40 +303,72 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error {
 	return f.guardNativeEditLocked(session, resources)
 }
 
-// GuardNativeEditFor decides whether caller may edit resources natively:
-// VFS authors cannot use native edit anywhere (including OutboxDirName) because
-// host native opens happen outside VFS's anchored writers; all other allowed
-// roles follow the claim-ownership guard.
-func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
+// GuardPath decides whether caller may perform a native "read" or "edit" on
+// resources. Both actions consult the single sensitive-path classifier
+// (persisted startup scan + home credential stores); "edit" additionally
+// enforces VFS author boundaries and active ownership claims.
+func (f *FS) GuardPath(caller Caller, action string, resources []string) error {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	if err := f.readyLocked(); err != nil {
 		return err
 	}
-	if isVFSAuthor(caller.Agent) {
-		return fmt.Errorf("edit refused: VFS authors cannot use native edit; use vfs_write/vfs_delete in scope, or shell under %s/ for non-VFS assets", model.OutboxDirName)
+	switch action {
+	case "read":
+		return f.guardSensitiveResourcesLocked("read", resources)
+	case "edit":
+		if isVFSAuthor(caller.Agent) {
+			return fmt.Errorf("edit refused: VFS authors cannot use native edit; use vfs_write/vfs_delete in scope, or shell under %s/ for non-VFS assets", model.OutboxDirName)
+		}
+		if err := f.guardSensitiveResourcesLocked("edit", resources); err != nil {
+			return err
+		}
+		return f.guardNativeEditLocked(caller.SessionID, resources)
+	default:
+		return fmt.Errorf("%w: unsupported path-guard action %q (want \"read\" or \"edit\")", ErrIdentity, action)
 	}
-	return f.guardNativeEditLocked(caller.SessionID, resources)
+}
+
+// GuardNativeEditFor decides whether caller may edit resources natively.
+func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
+	return f.GuardPath(caller, "edit", resources)
+}
+
+func (f *FS) guardSensitiveResourcesLocked(action string, resources []string) error {
+	classifier := f.sensitiveClassifier()
+	for _, resource := range resources {
+		if strings.TrimSpace(resource) == "" {
+			continue
+		}
+		sensitive, err := classifier.sensitiveResource(resource)
+		if err != nil {
+			return fmt.Errorf("%s refused: cannot resolve %s to check sensitivity: %w; fix the path or its permissions, then retry", action, resource, err)
+		}
+		if sensitive {
+			return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_sensitive", map[string]string{
+				"path": strconv.Quote(resource),
+			}))
+		}
+	}
+	return nil
 }
 
 func (f *FS) guardNativeEditLocked(session string, resources []string) error {
 	for _, resource := range resources {
-		path := filepath.Clean(resource)
-		if filepath.IsAbs(path) {
-			// Compare in the canonical root's terms: an alias of the root
-			// through a symlinked ancestor names the same workspace path.
-			resolved, err := f.canonicalPath(path)
-			if err != nil {
-				return fmt.Errorf("edit refused: cannot resolve %s to check whether a claim holds it: %w; fix the path or its permissions, then retry the edit", resource, err)
-			}
-			path = resolved
-			rel, err := filepath.Rel(f.rootDir, path)
-			if err != nil || !filepath.IsLocal(rel) {
-				continue
-			}
-			path = rel
+		if strings.TrimSpace(resource) == "" {
+			continue
 		}
-		path = filepath.ToSlash(path)
+		// Compare in the canonical root's terms: an alias of the root or a
+		// symlinked directory before ".." names the same workspace path.
+		resolved, err := f.canonicalPath(resource)
+		if err != nil {
+			return fmt.Errorf("edit refused: cannot resolve %s to check whether a claim holds it: %w; fix the path or its permissions, then retry the edit", resource, err)
+		}
+		rel, err := filepath.Rel(f.rootDir, resolved)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		path := filepath.ToSlash(rel)
 		for held, key := range f.owners {
 			if !strings.EqualFold(path, held) {
 				continue
@@ -302,8 +391,18 @@ func (f *FS) releaseExitLocked(session string, key AgentID, b Identity) string {
 	case f.stagedLocked(key):
 		return fmt.Sprintf("it holds staged work: vfs_consolidate or vfs_discard author_key %s once its unit returns", key)
 	default:
-		return fmt.Sprintf("it holds no staged work: claim_release claim_key %s once its unit has ended; a running unit ends first with dispatch_abandon", key)
+		return fmt.Sprintf("it holds no staged work: claim_release claim_key %s once its unit has ended; while its unit runs, %s", key, runningUnitExit(session, b))
 	}
+}
+
+// runningUnitExit names how session's orchestrator sees b's running unit end:
+// dispatch_abandon reaches only the calling root's own units, so another
+// root's unit is left to that root.
+func runningUnitExit(session string, b Identity) string {
+	if b.SessionID == session {
+		return prompts.Default().MustRender("refusal.vfs.running_unit_exit_own", map[string]string{"unit": b.WorkUnitID})
+	}
+	return prompts.Default().MustRender("refusal.vfs.running_unit_exit_foreign", map[string]string{"root": b.SessionID})
 }
 
 // NativeInspectionCall identifies a durable native call for host reconciliation.

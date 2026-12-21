@@ -39,7 +39,7 @@ The test plan chooses the levels per objective.
 1. Every planned quadrant has run.
 2. The acceptance checks pass on the materialized workspace.
 3. Every traceability matrix row carries evidence.
-4. No must-not-fail row has a surviving non-equivalent mutant.
+4. No must-not-fail row the test plan assigns to mutation has a surviving non-equivalent mutant.
 5. Every finding left open is declared as residual risk.
 
 The test policy carries the workspace's default, derived from this baseline; a test plan may
@@ -64,4 +64,4 @@ each stay visible as such.
 | Q2 tests are never written from the implementation | Write them from the specification, the frozen contracts and the matrix |
 | An implementer never edits a Q2 test to make it pass | Return the contradiction as a blocker; the owner of the contract at issue rules, and only that ruling makes `test` correct the test |
 | A failing Q2 test is never repaired in the test | `fix` repairs the code |
-| A surviving mutant never goes to the implementer | `test` strengthens the suite; one unresolved on a must-not-fail row when acceptance closes is residual risk |
+| A surviving mutant never goes to the implementer | `test` strengthens the suite; one unresolved on a must-not-fail row the test plan assigns to mutation when acceptance closes is residual risk |

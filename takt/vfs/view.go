@@ -104,6 +104,7 @@ func syncViewTree(
 	excludes map[string]bool,
 	scope []string,
 	overlay map[string][]byte,
+	classifier sensitiveClassifier,
 	copyFileFn copyViewFileFn,
 ) (viewBaseline, error) {
 	canonRoot, err := canonicalPathInRoot("", rootDir)
@@ -149,7 +150,13 @@ func syncViewTree(
 			}
 			return nil
 		}
-		if excludes[rel] || sensitiveInspection(rel, d.IsDir()) {
+		isDir := d.IsDir()
+		if d.Type()&os.ModeSymlink != 0 {
+			if info, serr := os.Stat(p); serr == nil && info.IsDir() {
+				isDir = true
+			}
+		}
+		if excludes[rel] || classifier.sensitiveInspection(rel, isDir) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -189,7 +196,7 @@ func syncViewTree(
 		if !d.Type().IsRegular() || scopeSet[rel] {
 			return nil
 		}
-		if baseline.Ignore != nil && d.Name() == ".gitignore" {
+		if d.Name() == ".gitignore" {
 			rules, readErr := os.ReadFile(p)
 			if readErr != nil {
 				return readErr
@@ -239,14 +246,14 @@ func syncViewTree(
 	}
 	defer func() { _ = stageRoot.Close() }()
 	for rel, content := range overlay {
-		if excludes[rel] || sensitiveInspection(rel, false) || configCarriesCredentials(content) {
+		if excludes[rel] || classifier.sensitiveInspection(rel, false) || configCarriesCredentials(content) {
 			baseline.Withheld = append(baseline.Withheld, rel)
 			continue
 		}
 		if content == nil {
 			continue
 		}
-		if baseline.Ignore != nil && path.Base(rel) == ".gitignore" {
+		if path.Base(rel) == ".gitignore" {
 			baseline.Ignore.Files[rel] = string(content)
 		}
 		relNative := filepath.FromSlash(rel)
@@ -276,7 +283,7 @@ func syncViewTree(
 // prepareOutboxView populates a lightweight read-only workspace view in viewDir
 // via symlinks to non-sensitive entries of canonRoot, plus an isolated writable
 // .takt-outbox directory for eligible unbound producers (PR-VFS-STG-10).
-func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool) error {
+func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool, classifier sensitiveClassifier) error {
 	if err := os.RemoveAll(viewDir); err != nil {
 		return err
 	}
@@ -305,7 +312,7 @@ func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool) erro
 					isDir = true
 				}
 			}
-			if excludes[rel] || sensitiveInspection(rel, isDir) {
+			if excludes[rel] || classifier.sensitiveInspection(rel, isDir) {
 				continue
 			}
 			dstPath := filepath.Join(dstDir, name)
@@ -382,7 +389,7 @@ func refuseLinkedAncestor(stageDir, rel string, baseline viewBaseline) error {
 // harvestOutbox validates and reads regular non-sensitive files under
 // stageDir/.takt-outbox (including nested subdirectories). Callers read it
 // only once the shell that wrote it is confirmed terminated.
-func harvestOutbox(stageDir string) ([]outboxFile, error) {
+func harvestOutbox(stageDir string, classifier sensitiveClassifier) ([]outboxFile, error) {
 	outboxRoot := filepath.Join(stageDir, model.OutboxDirName)
 	info, err := os.Lstat(outboxRoot)
 	if errors.Is(err, os.ErrNotExist) {
@@ -415,7 +422,7 @@ func harvestOutbox(stageDir string) ([]outboxFile, error) {
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 		}
-		if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
+		if classifier.sensitiveInspection(rel, false) {
 			return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
 		}
 		data, readErr := readRegularFile(p, rel)
@@ -579,7 +586,7 @@ func baselineDirSet(baseline viewBaseline) map[string]bool {
 // command exits, extracting valid .takt-outbox files, ignoring newly created
 // compiler/test caches, and listing out-of-scope edits or deletions, which
 // the discarded view reverts.
-func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
+func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaseline, classifier sensitiveClassifier) (shellDelta, error) {
 	var res shellDelta
 	if info, err := os.Lstat(stageDir); err != nil {
 		return res, fmt.Errorf("vfs: staged view unavailable: %w", err)
@@ -601,7 +608,7 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 		}
 	}
 
-	outboxFiles, err := harvestOutbox(stageDir)
+	outboxFiles, err := harvestOutbox(stageDir, classifier)
 	if err != nil {
 		return shellDelta{}, err
 	}
@@ -642,7 +649,7 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 			}
 			// Skip newly created ignored build/dependency trees (e.g. `npm ci` recreating node_modules).
-			if !intersectsScope(rel, scope) && !baseDirs[rel] && !sensitiveInspection(rel, true) {
+			if !intersectsScope(rel, scope) && !baseDirs[rel] && !classifier.sensitiveInspection(rel, true) {
 				if isEphemeralOutput(rel+"/") || ignore.ignored([]string{rel + "/"})[rel+"/"] {
 					return fs.SkipDir
 				}
@@ -703,13 +710,15 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 	if len(newFiles) > 0 {
 		var checkRels []string
 		for _, rel := range newFiles {
-			if !sensitiveInspection(rel, false) && !sensitiveInspection(rel, true) && !isEphemeralOutput(rel) {
+			if !classifier.sensitiveInspection(rel, false) && !isEphemeralOutput(rel) {
 				checkRels = append(checkRels, rel)
 			}
 		}
 		gitIgnored := ignore.ignored(checkRels)
+		// Ephemeral output goes with the view whatever it holds, as its pruned
+		// directories do; only an ignored file is still reported when sensitive.
 		for _, rel := range newFiles {
-			if !sensitiveInspection(rel, false) && !sensitiveInspection(rel, true) && (isEphemeralOutput(rel) || gitIgnored[rel]) {
+			if isEphemeralOutput(rel) || (gitIgnored[rel] && !classifier.sensitiveInspection(rel, false)) {
 				continue
 			}
 			addOutOfScope(rel)
@@ -751,6 +760,11 @@ func revertedRoots(paths, scope []string) []string {
 
 func isEphemeralOutput(rel string) bool {
 	parts := strings.Split(rel, "/")
+	for i := 0; i < len(parts)-1; i++ {
+		if heavyIgnoredDirs[parts[i]] {
+			return true
+		}
+	}
 	for _, raw := range defaultEphemeralPatterns {
 		dirOnly := strings.HasSuffix(raw, "/")
 		pat := strings.TrimSuffix(raw, "/")

@@ -11,14 +11,12 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 ## Index
 
 - [Constants](<#constants>)
-- [Variables](<#variables>)
 - [func ArchifyBinaryPath\(root string\) string](<#ArchifyBinaryPath>)
 - [func ArchifySkillDir\(root string\) string](<#ArchifySkillDir>)
 - [func CodegraphManagedPrefix\(root string\) string](<#CodegraphManagedPrefix>)
-- [func GitWritingOptions\(subcommand string\) \[\]string](<#GitWritingOptions>)
-- [func HomeSecretGlobs\(\) \[\]string](<#HomeSecretGlobs>)
 - [func HomeSecretPaths\(\) \[\]string](<#HomeSecretPaths>)
-- [func MatchesHomeSecretGlob\(basename string\) bool](<#MatchesHomeSecretGlob>)
+- [func MatchesSensitiveEntry\(p string, isDir bool\) bool](<#MatchesSensitiveEntry>)
+- [func MatchesSensitivePath\(p string\) bool](<#MatchesSensitivePath>)
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
@@ -36,6 +34,8 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [type RoleClass](<#RoleClass>)
   - [func \(r RoleClass\) HoldsInterface\(\) bool](<#RoleClass.HoldsInterface>)
   - [func \(r RoleClass\) Valid\(\) bool](<#RoleClass.Valid>)
+- [type SensitivePathRule](<#SensitivePathRule>)
+  - [func SensitivePathRules\(\) \[\]SensitivePathRule](<#SensitivePathRules>)
 - [type VFSCapability](<#VFSCapability>)
   - [func \(c VFSCapability\) Valid\(\) bool](<#VFSCapability.Valid>)
 
@@ -56,11 +56,13 @@ const (
 
 ```go
 const (
-    IPCErrorFailingVerdict    = "failing_verdict"
-    IPCErrorBaseChanged       = "base_changed"
-    IPCErrorRecoveryRequired  = "recovery_required"
-    IPCErrorSeatUnprovenModel = "seat_unproven_model"
-    IPCErrorMissingClaim      = "missing_claim"
+    IPCErrorFailingVerdict      = "failing_verdict"
+    IPCErrorBaseChanged         = "base_changed"
+    IPCErrorRecoveryRequired    = "recovery_required"
+    IPCErrorSeatUnprovenModel   = "seat_unproven_model"
+    IPCErrorMissingClaim        = "missing_claim"
+    IPCErrorSensitivePath       = "sensitive_path"
+    IPCErrorAbandonChildChanged = "abandon_child_changed"
 )
 ```
 
@@ -213,37 +215,6 @@ const StateDirName = ".takt-ai"
 const WorkspacesDirName = "workspaces"
 ```
 
-## Variables
-
-<a name="SensitivePathGlobs"></a>SensitivePathGlobs lists secret\-bearing paths every target must block from agent reads and writes.
-
-```go
-var SensitivePathGlobs = []string{
-    ".env",
-    ".env.*",
-    ".ssh/**",
-    ".credentials/**",
-    "Library/Keychains/**",
-    ".aws/**",
-    ".kube/**",
-    ".config/gcloud/**",
-    ".azure/**",
-    ".pulumi/**",
-    ".docker/config.json",
-    ".config/helm/registry/**",
-    ".config/helm/repositories.yaml",
-    "Library/Preferences/helm/registry/**",
-    "Library/Preferences/helm/repositories.yaml",
-    ".config/gh/hosts.yml",
-    ".git-credentials",
-    ".config/git/credentials",
-    "*.pem",
-    "*.key",
-    "secrets/**",
-    "credentials.json",
-}
-```
-
 <a name="ArchifyBinaryPath"></a>
 ## func ArchifyBinaryPath
 
@@ -271,24 +242,6 @@ func CodegraphManagedPrefix(root string) string
 
 CodegraphManagedPrefix is where Takt installs its own CodeGraph copy: \<root\>/.takt\-ai/codegraph.
 
-<a name="GitWritingOptions"></a>
-## func GitWritingOptions
-
-```go
-func GitWritingOptions(subcommand string) []string
-```
-
-GitWritingOptions returns the writing options for a read\-only git subcommand.
-
-<a name="HomeSecretGlobs"></a>
-## func HomeSecretGlobs
-
-```go
-func HomeSecretGlobs() []string
-```
-
-HomeSecretGlobs returns sorted, deduplicated wildcard patterns from SensitivePathGlobs that protect credential files under a user's home directory.
-
 <a name="HomeSecretPaths"></a>
 ## func HomeSecretPaths
 
@@ -296,16 +249,25 @@ HomeSecretGlobs returns sorted, deduplicated wildcard patterns from SensitivePat
 func HomeSecretPaths() []string
 ```
 
-HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths derived from SensitivePathGlobs plus home\-only secret files.
+HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths: every credential store plus the home\-only secret files.
 
-<a name="MatchesHomeSecretGlob"></a>
-## func MatchesHomeSecretGlob
+<a name="MatchesSensitiveEntry"></a>
+## func MatchesSensitiveEntry
 
 ```go
-func MatchesHomeSecretGlob(basename string) bool
+func MatchesSensitiveEntry(p string, isDir bool) bool
 ```
 
-MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
+MatchesSensitiveEntry classifies slash path p as a directory or file: credential\-store trees \("/\*\*"\) classify both the store directory and every entry inside it, while filename rules classify files alone so an ordinary directory such as "docs/settings.env.d" stays traversable.
+
+<a name="MatchesSensitivePath"></a>
+## func MatchesSensitivePath
+
+```go
+func MatchesSensitivePath(p string) bool
+```
+
+MatchesSensitivePath reports whether slash path p \(relative or absolute\) is sensitive at any depth: SensitivePathRules evaluated with the host permission rules' "\*\*/\<glob\>" semantics, the last match deciding.
 
 <a name="MemoryPrefixedToolName"></a>
 ## func MemoryPrefixedToolName
@@ -431,7 +393,10 @@ type GitPermissionRule struct {
 func GitPermissionRules(role RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Every role but the orchestrator denies git and re\-allows read\-only subcommands, except those carrying a writing option; forms the patterns cannot tell from a mutation keep the deny. The orchestrator allows git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\).
+GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Mutating Git belongs to the orchestrator \(PR\-HAR\-3\):
+
+- the orchestrator allows Git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\);
+- every other role denies Git and re\-allows each read\-only subcommand in its direct form, so no leading option \(\-c, \-\-config\-env, \-C\) can turn an allowed command into another, and an option that makes one write keeps the deny. The policy holds whether or not the role's shell is confined.
 
 <a name="InjectionResult"></a>
 ## type InjectionResult
@@ -513,6 +478,27 @@ func (r RoleClass) Valid() bool
 ```
 
 Valid guards dispatch by rejecting unknown classes early instead of failing mid\-run.
+
+<a name="SensitivePathRule"></a>
+## type SensitivePathRule
+
+SensitivePathRule is one sensitive\-path permission pattern, relative to any directory: Exempt marks a template that stays readable.
+
+```go
+type SensitivePathRule struct {
+    Glob   string
+    Exempt bool
+}
+```
+
+<a name="SensitivePathRules"></a>
+### func SensitivePathRules
+
+```go
+func SensitivePathRules() []SensitivePathRule
+```
+
+SensitivePathRules returns the sensitive\-path patterns ordered for a host where the last matching rule wins: credential\-bearing file names, then their exempt templates, then the credential stores, so a template name never reopens a file inside a store.
 
 <a name="VFSCapability"></a>
 ## type VFSCapability

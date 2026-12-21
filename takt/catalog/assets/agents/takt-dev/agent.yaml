@@ -1,6 +1,6 @@
 context:
   operations: OPERATIONS.md
-description: Implement requested changes and demonstrate them against available contracts.
+description: Implement requested changes and Q1 unit tests against available contracts.
 id: takt-dev
 label: dev
 group: building

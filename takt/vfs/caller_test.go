@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -130,9 +131,11 @@ func TestAReleasedKeyNoLongerWorks(t *testing.T) {
 	c, key := delegate(t, f, state, testSession, "dev", "u", "a.go")
 	running, ended := func(vfs.Identity) (string, bool) { return "d1", true }, func(vfs.Identity) (string, bool) { return "", false }
 	err := f.ReleaseClaim(testSession, key, running)
-	refusedNaming(t, "release of a claim whose unit is running", err, vfs.ErrScopeDenied, "dispatch_abandon dispatch d1", "claim_release", "unit u")
-	if err := f.ReleaseClaim(otherSession, key, running); !errors.Is(err, vfs.ErrScopeDenied) {
-		t.Fatalf("cross-root release of a running unit's claim = %v; want ErrScopeDenied", err)
+	refusedNaming(t, "release of a claim whose unit is running", err, vfs.ErrScopeDenied, "dispatch_abandon unit u", "claim_release", "unit u")
+	err = f.ReleaseClaim(otherSession, key, running)
+	refusedNaming(t, "cross-root release of a running unit's claim", err, vfs.ErrScopeDenied, "belongs to root "+testSession, "wait for its delivery")
+	if strings.Contains(err.Error(), "dispatch_abandon") {
+		t.Fatalf("cross-root release suggests an abandon that cannot reach the unit: %v", err)
 	}
 	write(t, f, c, "w", "a.go", "staged")
 	if err := f.ReleaseClaim(testSession, key, ended); !errors.Is(err, vfs.ErrStagedWork) {

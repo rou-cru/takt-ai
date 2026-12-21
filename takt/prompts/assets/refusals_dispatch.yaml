@@ -7,7 +7,7 @@ entries:
       - agents/takt/OPERATIONS.md
       - skills/takt-failure-handling/SKILL.md
     vars: [ceiling, bound]
-    text: "harness: concurrent specialist ceiling of {{ceiling}} reached; admission denied (bound {{bound}}); delegate again once a delegation returns; a delegation that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch; or ask the user to raise the ceiling with dispatch_exception on {{bound}}"
+    text: "harness: concurrent specialist ceiling of {{ceiling}} reached; admission denied (bound {{bound}}); delegate again once a delegation returns; a delegation that no longer serves the objective or will never return is ended by dispatch_abandon on its unit; or ask the user to raise the ceiling with dispatch_exception on {{bound}}"
 
   - id: refusal.dispatch.unit_in_flight
     surface: refusal_guidance
@@ -17,7 +17,7 @@ entries:
       - agents/takt/OPERATIONS.md
       - skills/takt-failure-handling/SKILL.md
     vars: [unit, dispatch]
-    text: "harness: work unit {{unit}} is already in flight under dispatch {{dispatch}}; a retry starts once that delegation returns; if it will never return, ask the user and call dispatch_abandon with dispatch {{dispatch}}"
+    text: "harness: work unit {{unit}} is already in flight under dispatch {{dispatch}}; a retry starts once that delegation returns; if it no longer serves the objective or will never return, call dispatch_abandon with unit {{unit}}"
 
   - id: refusal.dispatch.unit_withdrawn
     surface: refusal_guidance
@@ -360,7 +360,7 @@ entries:
       - skills/takt-sdd-recovery/SKILL.md
       - skills/takt-failure-handling/SKILL.md
     vars: [objective, scope, in_flight]
-    text: "harness: restoration waits until the affected executions can no longer act; call dispatch_restore for {{objective}} again once the delegations of {{scope}} have returned (in flight: {{in_flight}}); one that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch"
+    text: "harness: restoration waits until the affected executions can no longer act; call dispatch_restore for {{objective}} again once the delegations of {{scope}} have returned (in flight: {{in_flight}}); one that no longer serves the objective or will never return is ended by dispatch_abandon on its unit"
 
   - id: refusal.dispatch.restore_rollback_failed
     surface: refusal_guidance

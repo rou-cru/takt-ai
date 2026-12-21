@@ -4,7 +4,7 @@ This contract sets the floor for every specialist and skill. Roles and skills ma
 
 ## Tool invocation
 
-There are two separate tool interfaces. For a native tool (for example, `shell`), make a **direct assistant tool call** to `shell` with its declared input, such as `{"command":"ls -la /workspace"}`. Do not write JavaScript for that call. In particular, do not put `shell`, `tools.shell`, or a search for `shell` inside `execute`: native tools are not in its catalog.
+There are two separate tool interfaces. For a native tool (for example, `shell`), make a **direct assistant tool call** to `shell` with its declared input, such as `{"command":"ls -la"}`. Do not write JavaScript for that call. In particular, do not put `shell`, `tools.shell`, or a search for `shell` inside `execute`: native tools are not in its catalog.
 
 Tools exposed through **Code Mode**, including Takt coordination and result tools named in this contract or a skill, are called through the native `execute` tool with JavaScript in its `code` input. Inside that code, `search` is a global function, not a property of `tools`. For example, to discover a Takt tool, call `execute` with:
 

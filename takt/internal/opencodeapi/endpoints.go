@@ -28,16 +28,14 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	var wire struct {
-		Version string `json:"version"`
-	}
+	var wire Info
 	if err := decodeJSON(raw, &wire); err != nil {
 		return Info{}, err
 	}
 	if wire.Version == "" {
 		return Info{}, fmt.Errorf("%w: /api/info has no version field", ErrInvalidResponse)
 	}
-	return Info{Version: wire.Version}, nil
+	return wire, nil
 }
 
 // Models returns the models the server currently exposes, in API order. An

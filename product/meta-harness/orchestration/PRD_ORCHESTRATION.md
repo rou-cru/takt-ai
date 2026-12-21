@@ -26,7 +26,7 @@
 | PR-ORQ-21 | Planning lanes execute in dependency order of consumed outputs: each lane dispatches once all upstream session inputs pass gates, running independent lanes concurrently under `PR-ORQ-10`. |
 | PR-ORQ-37 | Broad requests establish concrete stories for the next executable slice before consuming lanes start. In autonomous mode, PM and design record minimal testable assumptions aligned to the goal, consulting the user only on value ambiguity or conflicting requirements. |
 | PR-ORQ-22 | Planning follows participation mode. The orchestrator compares only modified artifacts and affected invariants for contradictions (relying on owners for internal completeness), consulting the architect on unresolved technical conflicts and re-dispatching the lower-artifact owner without full artifact rereads. |
-| PR-ORQ-39 | Every delegation, including retries, starts a fresh specialist session with current entry IDs and target changes; session continuation (`PR-HAR-38`) is reserved strictly for unblocking a recorded blocker, and in-flight sessions are awaited without follow-up messages. |
+| PR-ORQ-39 | Every delegation, including retries, starts a fresh specialist session with current entry IDs and target changes; session continuation (`PR-HAR-38`) is reserved strictly for unblocking a recorded blocker, and in-flight sessions take no follow-up messages. |
 | PR-ORQ-38 | When an execution specialist requires global repository queries beyond its declared scope, the orchestrator dispatches a bounded read-only exploration unit. |
 | PR-ORQ-23 | Frozen code contracts enable concurrent implementation; pending planning outputs stay unavailable until delivered. |
 

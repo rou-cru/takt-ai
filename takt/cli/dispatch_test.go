@@ -37,6 +37,7 @@ const causeIncomplete = "declaration/recovery-incomplete"
 // request is the JSON envelope `dispatch` reads; only the fields these
 // scenarios send.
 type request struct {
+	Attempt    string              `json:"attempt,omitempty"`
 	Action     string              `json:"action"`
 	Event      string              `json:"event,omitempty"`
 	ActivityID string              `json:"activity_id,omitempty"`
@@ -465,6 +466,7 @@ func TestDispatchCommand(t *testing.T) {
 		{"a returned session continues only after it delivered a blocker", continuationNeedsBlocker},
 		{"a switch that cannot bind its lent session records nothing", failedSwitchBind},
 		{"a maintenance cycle never touches an admission", admissionIgnoresCycle},
+		{"closing a session drops its unbound shell scratch", sessionCloseDropsScratch},
 	} {
 		t.Run(tc.name, func(t *testing.T) { tc.run(t, bin) })
 	}
@@ -949,6 +951,25 @@ func seatRestoration(t *testing.T, bin string) {
 	}
 }
 
+func (s *session) idleHost() {
+	s.t.Helper()
+	host, err := os.Hostname()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+case "$3" in
+ /api/info) echo '{"version":"2.6.5","pid":%d,"hostname":"%s"}' ;;
+ /api/experimental/job\?*) echo '{"data":[]}' ;;
+ *) exit 1 ;;
+esac
+`, os.Getpid(), host)
+	if err := os.WriteFile(filepath.Join(s.home, "opencode"), []byte(script), 0700); err != nil {
+		s.t.Fatal(err)
+	}
+	s.env = append(s.env, "PATH="+s.home+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
 func abandonUnreturnedDelegation(t *testing.T, bin string) {
 	s := newSession(t, bin)
 	s.must(request{Action: "inputs", Session: rootSession, Event: "brief"})
@@ -957,7 +978,24 @@ func abandonUnreturnedDelegation(t *testing.T, bin string) {
 	}
 	s.must(prepare("lost-call"))
 	s.refused(prepare("retry-call"))
-	s.must(request{Action: "abandon", Session: rootSession, Dispatch: "lost-call"})
+	lost := request{Action: "abandon", Session: rootSession, Dispatch: "lost-call", Event: "brief", Attempt: history.FirstAttempt}
+	s.refused(lost)
+	cancel := lost
+	cancel.Action = "cancel"
+	wrong := cancel
+	wrong.Session = "foreign"
+	s.refused(wrong)
+	wrong = cancel
+	wrong.Attempt = "2"
+	s.refused(wrong)
+	s.must(cancel)
+	s.must(cancel)
+	if u := s.unit("brief"); !u.CancelRequested || u.State != history.StateInFlight || s.projection().InFlight() != 1 {
+		t.Fatalf("pending cancellation released capacity: %+v", u)
+	}
+	s.refused(lost)
+	lost.Outcome = "nonstart"
+	s.must(lost)
 	p := s.projection()
 	if u := s.unit("brief"); u.State != history.StateSettled || u.Outcome != history.OutcomeInterrupted {
 		t.Fatalf("abandoned unit settled as %+v", u)
@@ -965,12 +1003,82 @@ func abandonUnreturnedDelegation(t *testing.T, bin string) {
 	if !p.Executions["lost-call"].Settled || p.InFlight() != 0 {
 		t.Fatalf("abandon left the delegation holding its slot: %+v", p.Executions["lost-call"])
 	}
-	s.must(request{Action: "abandon", Session: rootSession, Dispatch: "lost-call"})
+	s.must(lost)
 	s.must(prepare("retry-call"))
-	if u := s.unit("brief"); u.State != history.StateInFlight || u.Dispatch != "retry-call" {
+	s.must(cancel)
+	s.must(lost)
+	stale := lost
+	stale.Action = "interrupt"
+	s.must(stale)
+	if u := s.unit("brief"); u.CancelRequested || u.State != history.StateInFlight || u.Dispatch != "retry-call" {
 		t.Fatalf("unit was not delegated again: %+v", u)
 	}
 	s.refused(request{Action: "abandon", Session: rootSession, Dispatch: "unknown"})
+
+	// Named by unit, as the orchestrator spells it, the execution query names
+	// the root's unsettled execution, else its latest, so the host stops that
+	// child before it abandons that exact dispatch; another root's unit of the
+	// same name is not this root's to end.
+	var d history.Execution
+	s.must(request{Action: "execution", Session: rootSession, Event: " Brief "}).decode(t, &d)
+	if d.Dispatch != "retry-call" || d.Settled {
+		t.Fatalf("execution by unit = %+v, want unsettled retry-call", d)
+	}
+	s.must(request{Action: "cancel", Session: rootSession, Dispatch: d.Dispatch, Event: d.Unit, Attempt: d.Attempt})
+	s.must(request{Action: "abandon", Outcome: "nonstart", Session: rootSession, Dispatch: d.Dispatch, Event: d.Unit, Attempt: d.Attempt})
+	s.must(request{Action: "execution", Session: rootSession, Event: "brief"}).decode(t, &d)
+	if d.Dispatch != "retry-call" || !d.Settled {
+		t.Fatalf("execution by unit after abandon = %+v, want settled retry-call", d)
+	}
+	s.refused(request{Action: "execution", Session: "other-root", Event: "brief"})
+
+	// A child attached after the host resolved an unattached execution refuses
+	// abandonment with error_code abandon_child_changed without freeing the slot.
+	s.must(prepare("race-call"))
+	s.must(request{Action: "cancel", Session: rootSession, Dispatch: "race-call", Event: "brief", Attempt: "3"})
+	var attachedStatus struct {
+		Cancelling    bool `json:"cancelling"`
+		PendingLaunch bool `json:"pending_launch"`
+	}
+	s.must(request{Action: "attach_child", Dispatch: "race-call", Child: "late-child", Agent: "pm"}).decode(t, &attachedStatus)
+	if !attachedStatus.Cancelling || attachedStatus.PendingLaunch {
+		t.Fatalf("attach_child omitted projected status: %+v", attachedStatus)
+	}
+	var resolvedStatus struct {
+		Cancelling bool `json:"cancelling"`
+	}
+	s.must(request{Action: "resolve", Child: "late-child", Agent: "pm"}).decode(t, &resolvedStatus)
+	if !resolvedStatus.Cancelling {
+		t.Fatalf("resolve omitted cancelling status: %+v", resolvedStatus)
+	}
+	raceRes := s.dispatch(request{Action: "abandon", Attempt: "3", Session: rootSession, Dispatch: "race-call", Event: "brief"})
+	var coded struct {
+		OK        bool   `json:"ok"`
+		Error     string `json:"error"`
+		ErrorCode string `json:"error_code"`
+	}
+	raceRes.decode(t, &coded)
+	if coded.OK || coded.ErrorCode != model.IPCErrorAbandonChildChanged || !strings.Contains(coded.Error, "late-child") {
+		t.Fatalf("expected abandon_child_changed refusal, got %+v (raw=%+v)", coded, raceRes)
+	}
+	if p = s.projection(); p.Executions["race-call"].Settled || p.InFlight() != 1 {
+		t.Fatalf("mismatched child abandon released slot prematurely: %+v", p.Executions["race-call"])
+	}
+	s.idleHost()
+	s.must(request{Action: "abandon", Outcome: "idle", Attempt: "3", Session: rootSession, Dispatch: "race-call", Event: "brief", Child: "late-child"})
+	if p = s.projection(); !p.Executions["race-call"].Settled || p.InFlight() != 0 {
+		t.Fatalf("matched child abandon left slot held: %+v", p.Executions["race-call"])
+	}
+
+	// A partial admission that never reached KindPrepared settles cleanly when abandoned.
+	partial := call("admit", "brief")
+	partial.Dispatch = "partial-call"
+	s.must(partial)
+	s.must(request{Action: "cancel", Session: rootSession, Dispatch: "partial-call", Event: "brief", Attempt: "4"})
+	s.must(request{Action: "abandon", Session: rootSession, Dispatch: "partial-call", Event: "brief", Attempt: "4"})
+	if u := s.unit("brief"); u.State != history.StateSettled || s.projection().InFlight() != 0 {
+		t.Fatalf("partial admission remained in flight after abandon: %+v", u)
+	}
 }
 
 func unplannedBound(t *testing.T, bin string) {
@@ -1500,6 +1608,107 @@ func staleDispatchIgnored(t *testing.T, bin string) {
 	s.must(live)
 	if u := s.unit("unit"); u.Flight != history.FlightUncertain {
 		t.Fatalf("the live delegation's uncertainty was not recorded: %+v", u)
+	}
+}
+
+func sessionCloseDropsScratch(t *testing.T, bin string) {
+	s := newSession(t, bin)
+	createScratch := func(session, hostSession, agent, callID string) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"ipc_version": vfsIPCVersion, "session_id": session, "caller_session": hostSession, "caller_agent": agent,
+			"call_id": callID, "command": "ls",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := s.runIn(string(body), "vfs", "shell-prepare", "--workspace", s.root, "--state", s.state)
+		if res.code != 0 {
+			t.Fatalf("vfs shell-prepare failed (%d): %s", res.code, res.stderr)
+		}
+		var reply struct {
+			Shell *vfs.ShellPlan `json:"shell"`
+		}
+		res.decode(t, &reply)
+		if reply.Shell == nil || reply.Shell.Scratch == "" {
+			t.Fatalf("vfs shell-prepare returned no scratch: %s", res.stdout)
+		}
+		rel := s.runIn(string(body), "vfs", "shell-release", "--workspace", s.root, "--state", s.state)
+		if rel.code != 0 {
+			t.Fatalf("vfs shell-release failed (%d): %s", rel.code, rel.stderr)
+		}
+		if _, err := os.Stat(reply.Shell.Scratch); err != nil {
+			t.Fatalf("expected session scratch %s to exist: %v", reply.Shell.Scratch, err)
+		}
+		return reply.Shell.Scratch
+	}
+
+	// 1. finish drops the execution child's session scratch.
+	s.must(request{Action: "inputs", Session: rootSession, Event: "unit-finish"})
+	s.must(request{Action: "prepare", Session: rootSession, Event: "unit-finish", Dispatch: "d-finish", Caller: rootSession, Agent: "pm", Child: "child-finish", Owner: "instance"})
+	finishScratch := createScratch(rootSession, "child-finish", "pm", "call-finish")
+	s.must(request{Action: "finish", Session: rootSession, Event: "unit-finish", Dispatch: "d-finish"})
+	if _, err := os.Stat(finishScratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("finish left child session scratch %s: %v", finishScratch, err)
+	}
+
+	// 2. abandon drops the execution child's session scratch only once the attached child matches.
+	s.must(request{Action: "inputs", Session: rootSession, Event: "unit-abandon"})
+	s.must(request{Action: "prepare", Session: rootSession, Event: "unit-abandon", Dispatch: "d-abandon", Caller: rootSession, Agent: "pm", Child: "child-abandon", Owner: "instance"})
+	abandonScratch := createScratch(rootSession, "child-abandon", "pm", "call-abandon")
+	s.must(request{Action: "cancel", Event: "unit-abandon", Attempt: "1", Session: rootSession, Dispatch: "d-abandon"})
+	s.must(request{Action: "session_deleted", Child: "child-abandon"})
+	staleAbandon := s.dispatch(request{Action: "abandon", Event: "unit-abandon", Attempt: "1", Session: rootSession, Dispatch: "d-abandon"})
+	if _, err := os.Stat(abandonScratch); err != nil || s.projection().Executions["d-abandon"].Settled {
+		t.Fatalf("unmatched child abandon dropped scratch or settled dispatch: statErr=%v res=%+v", err, staleAbandon)
+	}
+	s.idleHost()
+	s.must(request{Action: "abandon", Outcome: "absent", Event: "unit-abandon", Attempt: "1", Session: rootSession, Dispatch: "d-abandon", Child: "child-abandon"})
+	if _, err := os.Stat(abandonScratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandon left child session scratch %s: %v", abandonScratch, err)
+	}
+
+	// 3. session_deleted drops the deleted session's scratch.
+	deletedScratch := createScratch(rootSession, "child-deleted", "analyst", "call-deleted")
+	s.must(request{Action: "session_deleted", Child: "child-deleted"})
+	if _, err := os.Stat(deletedScratch); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("session_deleted left session scratch %s: %v", deletedScratch, err)
+	}
+
+	// A post-commit cleanup error is reported on stderr without failing the committed transition.
+	s.must(request{Action: "inputs", Session: rootSession, Event: "cleanup"})
+	s.must(request{Action: "prepare", Session: rootSession, Event: "cleanup", Dispatch: "d-cleanup", Caller: rootSession, Agent: "pm", Child: "child-cleanup", Owner: "instance"})
+	scratch := createScratch(rootSession, "child-cleanup", "pm", "call-cleanup")
+	parent := filepath.Dir(scratch)
+	if err := os.Chmod(parent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	s.must(request{Action: "cancel", Event: "cleanup", Attempt: "1", Session: rootSession, Dispatch: "d-cleanup"})
+	res := s.dispatch(request{Action: "abandon", Outcome: "idle", Event: "cleanup", Attempt: "1", Session: rootSession, Dispatch: "d-cleanup", Child: "child-cleanup"})
+	if res.code != 0 || !strings.Contains(res.stderr, "scratch cleanup failed") || !s.projection().Executions["d-cleanup"].Settled {
+		t.Fatalf("expected settled dispatch with non-fatal stderr cleanup warning, got %+v", res)
+	}
+
+	// A deleted interlocutor holder whose scratch cleanup fails still succeeds and emits its return envelope on stdout.
+	s.must(request{Action: "switch", Session: rootSession, Child: "child-holder", Agent: "pm", Requirements: []int64{}})
+	holderScratch := createScratch(rootSession, "child-holder", "pm", "call-holder")
+	holderParent := filepath.Dir(holderScratch)
+	if err := os.Chmod(holderParent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(holderParent, 0o700) })
+	holderRes := s.dispatch(request{Action: "session_deleted", Child: "child-holder"})
+	if holderRes.code != 0 || !strings.Contains(holderRes.stderr, "scratch cleanup failed") {
+		t.Fatalf("expected non-fatal scratch cleanup warning on session_deleted, got %+v", holderRes)
+	}
+	var ret struct {
+		Root   string `json:"root"`
+		Child  string `json:"child"`
+		Notice string `json:"notice"`
+	}
+	if err := json.Unmarshal([]byte(holderRes.stdout), &ret); err != nil || ret.Root != rootSession || ret.Child != "child-holder" || ret.Notice == "" {
+		t.Fatalf("expected committed interlocutor return on stdout despite cleanup failure, got stdout=%q err=%v", holderRes.stdout, err)
 	}
 }
 

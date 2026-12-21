@@ -6,7 +6,7 @@ type: application
 # pulls a published image; releases package the chart with --version and
 # --app-version, and the chart version stays the 0.0.0-dev placeholder here.
 version: 0.0.0-dev
-appVersion: "0.1.4"
+appVersion: "0.1.6"
 home: https://github.com/rou-cru/takt-ai
 sources:
   - https://github.com/rou-cru/takt-ai
@@ -20,7 +20,7 @@ maintainers:
   - name: Takt AI Contributors
     url: https://github.com/rou-cru/takt-ai
 annotations:
-  takt-ai/opencode-version: "2.5.1"
+  takt-ai/opencode-version: "2.6.5"
   artifacthub.io/license: AGPL-3.0-or-later
   artifacthub.io/images: |
     - name: takt-ai

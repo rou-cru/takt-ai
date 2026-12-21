@@ -1,13 +1,4 @@
 entries:
-  - id: directive.subagent_follow_up
-    surface: tool_output_directive
-    owner: plugin/takt-vfs
-    audience: [orchestrator]
-    correlates_with:
-      - agents/takt/OPERATIONS.md
-      - skills/takt-failure-handling/SKILL.md
-    text: "It takes no follow-up while it runs: wait for its return. A retry is a new delegation without sessionID; continue this session only after it delivers a blocker, to give it the datum that unblocks it."
-
   - id: directive.vfs_read_outdated
     surface: tool_output_directive
     owner: plugin/takt-vfs
@@ -81,14 +72,14 @@ entries:
     vars: [dispatch]
     text: "Dispatch {{dispatch}} already returned"
 
-  - id: directive.dispatch_abandon_unstopped
+  - id: directive.dispatch_abandon_pending
     surface: tool_output_directive
     owner: plugin/takt-vfs
     audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
-    vars: [session, error]
-    text: "; its session {{session}} could not be confirmed stopped: {{error}}"
+    vars: [unit, dispatch, session, reason, bound]
+    text: "Cancellation pending for unit {{unit}} (dispatch {{dispatch}}, session {{session}}): could not confirm termination ({{reason}}). Its slot and write scope remain reserved while the harness finishes cancellation automatically; do not repeat dispatch_abandon or investigate. Continue independent ready units, propose dispatch_exception on {{bound}} if the concurrency ceiling blocks independent work, or report the blocked unit to the user."
 
   - id: directive.dispatch_abandon_ok
     surface: tool_output_directive
@@ -96,8 +87,8 @@ entries:
     audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
-    vars: [unit, dispatch, unstopped]
-    text: "Abandoned unit {{unit}} (dispatch {{dispatch}}); its staged work is kept{{unstopped}}"
+    vars: [unit, dispatch]
+    text: "Abandoned unit {{unit}} (dispatch {{dispatch}}); its staged work is kept"
 
   - id: directive.vfs_bind_ok
     surface: tool_output_directive

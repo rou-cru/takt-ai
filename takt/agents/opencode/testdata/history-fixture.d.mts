@@ -2,7 +2,7 @@
 export type FixtureExecution = {
  dispatch:string;root:string;unit:string;attempt:string;agent:string;caller:string;
  child?:string;inputs:number[];delivery?:number[];result?:number[];blocker?:boolean;admitted_at:number;
- background?:boolean;settled?:boolean;cycle?:string;role?:string;prompted?:string;launched?:boolean;owner?:string;
+ cancelling?:boolean;ready?:boolean;background?:boolean;settled?:boolean;cycle?:string;role?:string;prompted?:string;launched?:boolean;owner?:string;
 }
 export type FixtureActivity = {
  activity_id:string;session_id:string;node_kind:string;state:string;flight?:string;outcome?:string;owner?:string;

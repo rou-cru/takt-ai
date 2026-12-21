@@ -32,8 +32,8 @@ RUN GOBIN=/out/tools go install tool
 FROM ubuntu:26.04 AS toolchain
 # Shared OS/language toolchain for both final images below: Go (compiler +
 # quality/docs tools), Python (uv + ruff + pytest + pdoc), Node (pnpm +
-# vitest + eslint + prettier + typedoc). No OpenCode and no final user or
-# entrypoint here — those are stage-specific, added by `workspace`/`dev`.
+# vitest + eslint + prettier + typedoc + playwright). No OpenCode and no final
+# user or entrypoint here — those are stage-specific, added by `workspace`/`dev`.
 ARG PYTHON_VERSION=3.14.11
 ARG NODE_VERSION=26.15.0
 ENV LANG=C.UTF-8 \
@@ -42,6 +42,7 @@ ENV LANG=C.UTF-8 \
     UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_TOOL_DIR=/usr/local/share/uv/tools \
     UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PATH="/usr/local/go/bin:${PATH}"
 # Pinned by digest so image builds are reproducible; bump deliberately.
 COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /uvx /bin/
@@ -88,7 +89,13 @@ RUN set -eux; \
     # first: the copy bundled with Node lags behind its own dependency fixes.
     npm install -g --no-fund --no-audit --ignore-scripts npm@12.2.3; \
     npm install -g --no-fund --no-audit --ignore-scripts \
-      pnpm@12.29.0 vitest@5.1.2 @vitest/coverage-v8@5.1.2 eslint@10.17.0 prettier@3.10.2 typedoc@0.28.20; \
+      pnpm@12.29.0 vitest@5.1.2 @vitest/coverage-v8@5.1.2 eslint@10.17.0 \
+      prettier@3.10.2 typedoc@0.28.20 playwright@1.66.1; \
+    # Pre-install Chromium and its Ubuntu deps into PLAYWRIGHT_BROWSERS_PATH
+    # before apt lists are purged, and ensure non-root stages can traverse and
+    # execute the binaries.
+    playwright install --with-deps chromium; \
+    chmod -R a+rX /opt/ms-playwright; \
     rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache; \
     ln -s "$(command -v fdfind)" /usr/local/bin/fd; \
     python --version; \
@@ -102,6 +109,7 @@ RUN set -eux; \
     eslint --version; \
     prettier --version; \
     typedoc --version; \
+    playwright --version; \
     # gofmt/go vet/go test ship with Go; the rest are pinned above
     go version; \
     gocyclo -h 2>&1 | head -1; \

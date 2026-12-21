@@ -75,7 +75,7 @@ func runVFSExec(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 
 // vfsCommands lists every request-driven vfs command.
 var vfsCommands = []string{"claims", "assign", "release", "bind", "adopt-gates", "op", "verify", "consolidate", "discard",
-	"shell-prepare", "shell-complete", "shell-continue", "shell-release", "edit-guard", "native-inspection-start", "native-inspection-end", "native-inspections"}
+	"shell-prepare", "shell-complete", "shell-continue", "shell-release", "path-guard", "native-inspection-start", "native-inspection-end", "native-inspections"}
 
 // usageVFS lists valid vfs commands so callers can recover after a mistake.
 var usageVFS = "usage: takt-ai vfs exec --spec <file> | journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | " +
@@ -490,8 +490,16 @@ func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Cal
 		return mutateConsolidate(fs, req, caller)
 	case "discard":
 		return response{OK: true}, fs.DiscardAs(caller, vfs.AgentID(req.AuthorKey))
-	case "edit-guard":
-		return response{OK: true}, fs.GuardNativeEditFor(caller, req.Resources)
+	case "path-guard":
+		action, err := pathGuardAction(req)
+		if err != nil {
+			return response{}, err
+		}
+		err = fs.GuardPath(caller, action, req.Resources)
+		if action == "read" && caller.Agent == vfs.OrchestratorInstance && caller.HostSession == caller.SessionID && errors.Is(err, vfs.ErrScopeDenied) {
+			return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorSensitivePath}, nil
+		}
+		return response{OK: true}, err
 	case "native-inspection-start":
 		return response{OK: true}, fs.StartNativeInspection(caller, req.CallID, req.Tool, req.Path)
 	case "native-inspection-end":
@@ -591,6 +599,16 @@ func parseAction(action string) (vfs.OperationType, error) {
 		return vfs.OpDelete, nil
 	}
 	return "", fmt.Errorf("vfs: unsupported action %q", action)
+}
+
+func pathGuardAction(req request) (string, error) {
+	if req.Action != "" && req.Tool != "" && req.Action != req.Tool {
+		return "", fmt.Errorf("vfs: path-guard received conflicting action %q and tool %q", req.Action, req.Tool)
+	}
+	if req.Action != "" {
+		return req.Action, nil
+	}
+	return req.Tool, nil
 }
 
 // admitRepair runs before a normal operation: it applies the manifest repair

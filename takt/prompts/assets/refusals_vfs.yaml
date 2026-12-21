@@ -132,7 +132,17 @@ entries:
       - skills/takt-failure-handling/SKILL.md
       - agents/takt/OPERATIONS.md
     vars: [named]
-    text: "; unsettled delegations: {{named}}. The next admission checks their termination again; one that will never return is ended, with the user's agreement, by dispatch_abandon on its dispatch, and its staged work is kept"
+    text: "; unsettled delegations: {{named}}. The next admission checks their termination again; one that no longer serves the objective or will never return is ended by dispatch_abandon on its unit, and its staged work is kept"
+
+  - id: refusal.vfs.unsettled_foreign_delegations
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [named]
+    text: "; unsettled delegations in other roots: {{named}}. Only their owning root's orchestrator can end them; wait for their delivery there"
 
   - id: refusal.vfs.missing_unit
     surface: refusal_guidance
@@ -172,12 +182,21 @@ entries:
 
   - id: refusal.vfs.dispatch_abandon_unknown
     surface: refusal_guidance
-    owner: plugin/takt-vfs
+    owner: cli/dispatch
     audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
-    vars: [dispatch]
-    text: "dispatch {{dispatch}} names no ordinary delegation; use a dispatch exactly as a refusal reported it"
+    vars: [unit]
+    text: "unit {{unit}} names no ordinary delegation; use a work unit name as delegated or reported"
+
+  - id: refusal.vfs.dispatch_abandon_child_changed
+    surface: refusal_guidance
+    owner: cli/dispatch
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit, session]
+    text: "session {{session}} attached to unit {{unit}} while abandoning; stop session {{session}} before abandoning unit {{unit}}"
 
   - id: refusal.vfs.vfs_bind_verifier
     surface: refusal_guidance
@@ -253,6 +272,16 @@ entries:
       - agents/takt/OPERATIONS.md
     vars: [dispatch, unit, session, attempt]
     text: "dispatch {{dispatch}} (unit {{unit}}, session {{session}}, attempt {{attempt}})"
+
+  - id: refusal.vfs.unsettled_foreign_item
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - agents/takt/OPERATIONS.md
+    vars: [dispatch, root, unit, session, attempt]
+    text: "dispatch {{dispatch}} (root {{root}}, unit {{unit}}, session {{session}}, attempt {{attempt}})"
 
   - id: refusal.vfs.prepare_no_disposition
     surface: refusal_guidance
@@ -437,8 +466,28 @@ entries:
     correlates_with:
       - skills/takt-vfs-coordination/SKILL.md
       - skills/takt-failure-handling/SKILL.md
-    vars: [unit, agent, root, dispatch]
-    text: "its unit {{unit}} (agent {{agent}}, root {{root}}) is still running under dispatch {{dispatch}}; wait for its delivery or end it with dispatch_abandon dispatch {{dispatch}}, then claim_release again"
+    vars: [unit, agent, root, dispatch, exit]
+    text: "its unit {{unit}} (agent {{agent}}, root {{root}}) is still running under dispatch {{dispatch}}; {{exit}}, then claim_release again"
+
+  - id: refusal.vfs.running_unit_exit_own
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit]
+    text: "wait for its delivery or end it with dispatch_abandon unit {{unit}}"
+
+  - id: refusal.vfs.running_unit_exit_foreign
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [root]
+    text: "it belongs to root {{root}}, whose orchestrator alone can end it; wait for its delivery there"
 
   - id: refusal.vfs.caller_delegation_mismatch
     surface: refusal_guidance
