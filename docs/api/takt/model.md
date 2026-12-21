@@ -21,8 +21,6 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
 - [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
-- [func SecretFileExemptions\(\) \[\]string](<#SecretFileExemptions>)
-- [func SecretFileNames\(\) \[\]string](<#SecretFileNames>)
 - [func StateRoot\(\) \(string, error\)](<#StateRoot>)
 - [func VFSErrorCodes\(\) map\[string\]string](<#VFSErrorCodes>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
@@ -306,24 +304,6 @@ func ReadOnlyGitSubcommands() []string
 ```
 
 ReadOnlyGitSubcommands returns the read\-only git subcommands.
-
-<a name="SecretFileExemptions"></a>
-## func SecretFileExemptions
-
-```go
-func SecretFileExemptions() []string
-```
-
-SecretFileExemptions returns the file\-name globs that match SecretFileNames yet stay readable.
-
-<a name="SecretFileNames"></a>
-## func SecretFileNames
-
-```go
-func SecretFileNames() []string
-```
-
-SecretFileNames returns the credential\-bearing file\-name globs, for backends that express protection as name patterns.
 
 <a name="StateRoot"></a>
 ## func StateRoot

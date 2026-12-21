@@ -100,18 +100,6 @@ var sensitivePathRules = func() []SensitivePathRule {
 	return rules
 }()
 
-// SecretFileNames returns the credential-bearing file-name globs, for
-// backends that express protection as name patterns.
-func SecretFileNames() []string {
-	return slices.Clone(secretFileNames)
-}
-
-// SecretFileExemptions returns the file-name globs that match SecretFileNames
-// yet stay readable.
-func SecretFileExemptions() []string {
-	return slices.Clone(secretFileExemptions)
-}
-
 // MatchesSensitivePath reports whether slash path p (relative or absolute) is
 // sensitive at any depth: SensitivePathRules evaluated with the host
 // permission rules' "**/<glob>" semantics, the last match deciding.

@@ -20,6 +20,7 @@ Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never m
   - [func New\(options ...Option\) \*Client](<#New>)
   - [func \(c \*Client\) Agents\(ctx context.Context\) \(\[\]Agent, error\)](<#Client.Agents>)
   - [func \(c \*Client\) DefaultModel\(ctx context.Context\) \(\*Model, error\)](<#Client.DefaultModel>)
+  - [func \(c \*Client\) DelegationJobs\(ctx context.Context, pid int, caller, child string, absent, stop bool\) \(bool, error\)](<#Client.DelegationJobs>)
   - [func \(c \*Client\) Handshake\(ctx context.Context\) \(Handshake, error\)](<#Client.Handshake>)
   - [func \(c \*Client\) Info\(ctx context.Context\) \(Info, error\)](<#Client.Info>)
   - [func \(c \*Client\) MCPStatus\(ctx context.Context\) \(\[\]MCPServer, error\)](<#Client.MCPStatus>)
@@ -146,6 +147,15 @@ func (c *Client) DefaultModel(ctx context.Context) (*Model, error)
 
 DefaultModel returns the model used when a session has no explicit model selection, or nil when the server has no default configured. The nil is a meaningful answer, so a server without a default is reported instead of hidden.
 
+<a name="Client.DelegationJobs"></a>
+### func \(\*Client\) DelegationJobs
+
+```go
+func (c *Client) DelegationJobs(ctx context.Context, pid int, caller, child string, absent, stop bool) (bool, error)
+```
+
+DelegationJobs checks both halves of native execution: the caller owns the subagent job, but the child tree owns jobs that can outlive it. A stop only requests cancellation; a later observation must prove quiescence.
+
 <a name="Client.Handshake"></a>
 ### func \(\*Client\) Handshake
 
@@ -259,7 +269,9 @@ Info is the identity of the running OpenCode server; only the fields the handsha
 
 ```go
 type Info struct {
-    Version string
+    Version  string
+    PID      int
+    Hostname string
 }
 ```
 

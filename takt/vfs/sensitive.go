@@ -110,7 +110,7 @@ func (c sensitiveClassifier) sensitiveResource(raw string) (bool, error) {
 		lexical = filepath.Join(c.rootDir, lexical)
 	}
 	cleanLexical := filepath.Clean(lexical)
-	lexInfo, lexErr := os.Lstat(cleanLexical)
+	lexInfo, lexErr := os.Stat(cleanLexical)
 	if c.sensitiveAbsolute(cleanLexical, lexErr == nil && lexInfo.IsDir()) {
 		return true, nil
 	}

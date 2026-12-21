@@ -78,15 +78,21 @@ func TestGuardPathReadClassifiesCurrentPaths(t *testing.T) {
 	writeFile(ws("credentials.json"), []byte(`{"provider":"local"}`+"\n"))
 	writeFile(ws("go.sum"), []byte("example.com/m v1.0.0 h1:abc=\n"))
 	writeFile(ws("app/.npmrc"), []byte("auto-install-peers=true\n"))
+	if err := os.Symlink(ws("app"), ws("settings.env.d")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(ws("go.sum"), ws("alias.key")); err != nil {
+		t.Fatal(err)
+	}
 
 	orch := orchestrator(testSession)
-	for _, denied := range []string{".env", "vendor/lib/.env.local", "deploy/tls.key", "oversized/.env", "innocent.txt",
+	for _, denied := range []string{".env", "vendor/lib/.env.local", "deploy/tls.key", "oversized/.env", "innocent.txt", "alias.key",
 		"~/production.key", filepath.Join(fakeHome, "production.key"), "~/.aws/credentials"} {
 		if err := f.GuardPath(orch, "read", []string{denied}); !errors.Is(err, vfs.ErrScopeDenied) {
 			t.Errorf("GuardPath(read, %s) = %v; want ErrScopeDenied", denied, err)
 		}
 	}
-	for _, allowed := range []string{".env.example", "certs/certifi/cacert.pem", "credentials.json", "go.sum", "app/.npmrc"} {
+	for _, allowed := range []string{".env.example", "certs/certifi/cacert.pem", "credentials.json", "go.sum", "app/.npmrc", "settings.env.d", "settings.env.d/.npmrc"} {
 		if err := f.GuardPath(orch, "read", []string{allowed}); err != nil {
 			t.Errorf("GuardPath(read, %s) = %v; want nil", allowed, err)
 		}

@@ -54,7 +54,7 @@ func TestRenderedVFSUsesLiveAuthorities(t *testing.T) {
 	memoryDir := testutil.MemoryDir(t)
 	cmd = exec.CommandContext(ctx, node, "ssot.mjs", bin)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"))
+	cmd.Env = nativeHost(t, dir)
 	init := exec.CommandContext(ctx, bin, "memory", "start", "--init")
 	init.Env = cmd.Env
 	if out, err := init.CombinedOutput(); err != nil {
@@ -104,7 +104,7 @@ func TestRenderedNormalFlowRepairsUseRealCLI(t *testing.T) {
 	memoryDir := testutil.MemoryDir(t)
 	cmd := exec.CommandContext(ctx, node, "flow-recovery.mjs", bin)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "HOME="+filepath.Join(dir, "home"))
+	cmd.Env = nativeHost(t, dir)
 	init := exec.CommandContext(ctx, bin, "memory", "start", "--init")
 	init.Env = cmd.Env
 	if out, err := init.CombinedOutput(); err != nil {
@@ -113,4 +113,26 @@ func TestRenderedNormalFlowRepairsUseRealCLI(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("normal flow recovery integration: %v\n%s", err, out)
 	}
+}
+
+// nativeHost exposes the scripted plugin host through OpenCode's CLI too.
+// A native interrupt leaves an observable marker for the host wait.
+func nativeHost(t *testing.T, dir string) []string {
+	t.Helper()
+	const script = `#!/bin/sh
+case "$3" in
+ /api/info) printf '{"version":"2.6.5","pid":%s,"hostname":"%s"}' "$HOST_PID" "$HOST_NAME" ;;
+ /api/experimental/job\?*) echo '{"data":[]}' ;;
+ /api/session/stuck-child/interrupt*) touch "$HOME/interrupted"; echo '{"interrupted":true}' ;;
+ *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(os.Environ(), "HOME="+filepath.Join(dir, "home"), "HOST_NAME="+host, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

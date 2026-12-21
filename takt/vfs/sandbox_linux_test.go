@@ -118,6 +118,28 @@ func TestLinuxSetupErrorDistinctFromExit122(t *testing.T) {
 	}
 }
 
+func TestLinuxLandlockHomeUnderSystemGrant(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires native Landlock confinement")
+	}
+	// The test image provides writable space under /opt; /dev also exercises
+	// partitioning a system grant with links to process file descriptors.
+	for _, base := range []string{"/opt/models", "/dev/shm"} {
+		t.Run(base, func(t *testing.T) {
+			home, err := os.MkdirTemp(base, "takt-home-")
+			if err != nil {
+				t.Skipf("no writable fixture directory under %s: %v", base, err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(home) })
+			alias := filepath.Join(t.TempDir(), "home")
+			if err := os.Symlink(home, alias); err != nil {
+				t.Fatal(err)
+			}
+			checkToolchainHome(t, alias)
+		})
+	}
+}
+
 func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 	// 1. Clean workspace with no denied paths uses the fast-path RODirs rule.
 	clean := t.TempDir()

@@ -487,6 +487,23 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 			roots = append(roots, canonRO)
 		}
 	}
+	// System roots normally need no scan. If one grants the user's home,
+	// partition that grant around secrets in the home, not the entire OS.
+	underSystemRoot := func(path string) bool {
+		return slices.ContainsFunc(sysRoots, func(sys string) bool { return pathUnder(path, sys) })
+	}
+	for _, raw := range p.SecretGlobRoots {
+		home, err := canonicalPathInRoot("", raw)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return landlockPlan{}, err
+		}
+		if underSystemRoot(home) && !isDeniedPath(home, outside) {
+			classifyExternalTree(home, outside)
+		}
+	}
 	// Classify each external tree before granting it. A second grant for
 	// a nested PATH entry must not reopen a denied descendant.
 	slices.Sort(roots)
@@ -496,26 +513,8 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 			continue
 		}
 		covered = append(covered, root)
-		if !slices.ContainsFunc(sysRoots, func(sys string) bool { return pathUnder(root, sys) }) {
-			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-				isDir := d != nil && d.IsDir()
-				sensitiveTarget := false
-				if d != nil && d.Type()&os.ModeSymlink != 0 {
-					if target, serr := os.Stat(p); serr == nil && target.IsDir() {
-						isDir = true
-					}
-					if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
-						sensitiveTarget = model.MatchesSensitiveEntry(filepath.ToSlash(resolved), isDir)
-					}
-				}
-				if err != nil || outside[p] || sensitiveTarget || model.MatchesSensitiveEntry(filepath.ToSlash(p), isDir) {
-					outside[p] = true
-					if d != nil && d.IsDir() {
-						return fs.SkipDir
-					}
-				}
-				return nil
-			})
+		if !underSystemRoot(root) {
+			classifyExternalTree(root, outside)
 		}
 		grantRead(root, outside)
 	}
@@ -554,6 +553,30 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		RWDirs:      rwDirs,
 		RWFiles:     []string{"/dev/null", "/dev/zero", "/dev/tty"},
 	}, nil
+}
+
+// classifyExternalTree excludes credentials before any enclosing read grant
+// can make them accessible. Workspace and session trees have separate grants.
+func classifyExternalTree(root string, outside map[string]bool) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		isDir := d != nil && d.IsDir()
+		sensitiveTarget := false
+		if d != nil && d.Type()&os.ModeSymlink != 0 {
+			if target, serr := os.Stat(p); serr == nil && target.IsDir() {
+				isDir = true
+			}
+			if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
+				sensitiveTarget = model.MatchesSensitiveEntry(filepath.ToSlash(resolved), isDir)
+			}
+		}
+		if err != nil || outside[p] || sensitiveTarget || model.MatchesSensitiveEntry(filepath.ToSlash(p), isDir) {
+			outside[p] = true
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+		}
+		return nil
+	})
 }
 
 func landlockRules(plan landlockPlan) []landlock.Rule {
@@ -623,15 +646,11 @@ func allowedReadPaths(root string, denySet map[string]bool) (roDirs, roFiles, di
 		}
 		for _, entry := range entries {
 			child := filepath.Join(dir, entry.Name())
-			canonChild, err := canonicalPathInRoot("", child)
-			if err != nil {
-				canonChild = child
-			}
-			if isDeniedPath(child, denySet) || isDeniedPath(canonChild, denySet) {
+			if isDeniedPath(child, denySet) {
 				continue
 			}
 			if entry.IsDir() {
-				if hasDeniedDescendant(child, denySet) || hasDeniedDescendant(canonChild, denySet) {
+				if hasDeniedDescendant(child, denySet) {
 					walk(child)
 				} else {
 					roDirs = append(roDirs, child)
@@ -639,8 +658,14 @@ func allowedReadPaths(root string, denySet map[string]bool) (roDirs, roFiles, di
 				continue
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
-				info, serr := os.Stat(child)
-				if serr != nil || !pathUnder(canonChild, root) || isDeniedPath(canonChild, denySet) {
+				// Only grant a verified target. Magic links such as /dev/stderr
+				// may stat successfully without resolving to a grantable path.
+				canonChild, err := filepath.EvalSymlinks(child)
+				if err != nil || !pathUnder(canonChild, root) || isDeniedPath(canonChild, denySet) {
+					continue
+				}
+				info, serr := os.Stat(canonChild)
+				if serr != nil {
 					continue
 				}
 				if info.IsDir() {

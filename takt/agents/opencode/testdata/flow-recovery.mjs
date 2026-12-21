@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import {spawn,execFileSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {realpathSync} from 'node:fs'
+import {existsSync,realpathSync} from 'node:fs'
 import {DatabaseSync} from 'node:sqlite'
 import {Readable} from 'node:stream'
 import {mkdir,writeFile,readFile,rm} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import plugin from './takt-vfs.ts'
 const bin=process.argv[2], workspace=resolve('workspace'), stateRoot=resolve('takt-state')
+process.env.HOST_PID=String(process.pid)
 process.env.TAKT_STATE_DIR=stateRoot
 await mkdir(workspace,{recursive:true});await mkdir(process.env.HOME,{recursive:true})
 const wsHash=createHash('sha256').update(realpathSync(workspace)).digest('hex').slice(0,16)
@@ -24,7 +25,7 @@ const events=[],hooks={},contexts=[],tools={},sessions=new Map([['root',{}],['ot
 let wake,finished=false,beforeApproval=async()=>{},approvalCount=0
 const idleSessions=new Set(),idleWaiters=new Map()
 const markIdle=child=>{idleSessions.add(child);idleWaiters.get(child)?.();idleWaiters.delete(child)}
-const waitForIdle=async({sessionID})=>{if(sessions.get(sessionID)?.running&&!idleSessions.has(sessionID))await new Promise(resolve=>idleWaiters.set(sessionID,resolve))}
+const waitForIdle=async({sessionID})=>{if(sessions.get(sessionID)?.running&&!idleSessions.has(sessionID)&&!existsSync(resolve(process.env.HOME,"interrupted")))await new Promise(resolve=>idleWaiters.set(sessionID,resolve))}
 async function* stream(){
  for(;;){
   if(events.length){yield events.shift();continue}
@@ -142,13 +143,18 @@ try {
  await tools.dispatch_commit.execute({version:'v-repair',plan:[{unit:'planned',contract:'c'},{unit:'probe',contract:'c'},{unit:'stuck',contract:'c'}]},root)
  assert.equal(approvalCount,asked+1);assert.equal(readState().Recovery,null)
 
- // A delegation whose calling session is gone can never return: the next
- // reconciliation ends it interrupted and frees its unit.
+ // Losing the caller is not proof of non-start. Retain the reservation
+ // until the child is correlated and its absence has been confirmed.
  call(['dispatch'],{action:'inputs',session:'gone-root',event:'lost',result_ids:[]})
  call(['dispatch'],{action:'prepare',event:'lost',session:'gone-root',agent:'spec',dispatch:'gone-root:lost-call',caller:'gone-root',owner:'dead'})
  await tools.dispatch_inputs.execute({work_unit_id:'probe',result_ids:[]},root)
  await fire('execute.before',{...root,id:'probe',tool:'subagent',input:{description:'probe',agent:'spec'}})
- assert.equal(call(['dispatch'],{action:'execution',dispatch:'gone-root:lost-call'}).settled,true)
+ const lost=call(['dispatch'],{action:'execution',dispatch:'gone-root:lost-call'})
+ assert.equal(lost.cancelling,true)
+ assert.ok(!lost.settled)
+ publish({type:'session.tool.progress',data:{sessionID:'gone-root',id:'lost-call',metadata:{sessionID:'gone-child'}}})
+ for(let i=0;i<100&&!call(['dispatch'],{action:'execution',dispatch:lost.dispatch}).child;i++)await sleep(5)
+ assert.equal(call(['dispatch'],{action:'execution',dispatch:lost.dispatch}).child,'gone-child')
  await fire('execute.after',{...root,id:'probe',tool:'subagent',status:'error',result:{content:'cancelled'}})
 
  // One that will never return although its caller lives is ended on the
@@ -158,6 +164,7 @@ try {
  call(['dispatch'],{action:'attach_child',dispatch:'root:stuck-call',child:'stuck-child',agent:'spec'})
  sessions.set('stuck-child',{parentID:'root',title:'stuck',running:true})
  await assert.rejects(()=>fire('execute.before',{...root,id:'stuck-retry',tool:'subagent',input:{description:'stuck',agent:'spec'}}),/root:stuck-call/)
+ assert.equal(call(['dispatch'],{action:'execution',dispatch:lost.dispatch}).settled,true)
  const before=approvalCount
  await tools.dispatch_abandon.execute({unit:'stuck'},root)
  assert.equal(approvalCount,before)

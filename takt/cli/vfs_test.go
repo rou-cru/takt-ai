@@ -255,6 +255,13 @@ func (fx *vfsFixture) dispatch(action, root, unit, agent string) {
 	req := request{Action: action, Event: unit, Session: root, Agent: agent,
 		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit])}
 	if action == "abandon" {
+		fx.s.idleHost()
+		active, _ := fx.s.projection().Unit(root, unit)
+		req.Attempt = active.AttemptID
+		req.Action = "cancel"
+		fx.s.must(req)
+		req.Action = action
+		req.Outcome = "idle"
 		req.Child = vfsHost(agent, unit)
 	}
 	fx.s.must(req)

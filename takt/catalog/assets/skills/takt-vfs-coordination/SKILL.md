@@ -23,7 +23,7 @@ A unit reads unclaimed files freely, and another unit's staged work only through
 
 Release a claim by its listed key. Without staged work, release is refused only while its unit
 is in flight: wait for its delivery, or, when the claim's root is your own, end it with
-`dispatch_abandon` on its unit; a claim of another root waits for that root. A claim holding
+`dispatch_abandon` on its unit before releasing; a claim of another root waits for that root. A claim holding
 staged work is not released: reassign, consolidate, or discard it.
 
 Discarding partial work with `vfs_discard` is your decision and never a default: not because

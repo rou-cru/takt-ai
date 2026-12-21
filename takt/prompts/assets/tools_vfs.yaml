@@ -161,7 +161,7 @@ tools:
     audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
-    description: "End an in-flight delegation whose work no longer serves the objective or will never return (because its session is gone or will not end): its unit can be delegated again and its slot is freed, and its staged work is kept."
+    description: "End an in-flight delegation in this root whose work no longer serves the objective or will never return (because its session is gone or will not end): frees its slot and keeps its staged work."
     params:
       unit: "Work unit identity of the delegation to abandon, as delegated or reported"
 

@@ -19,10 +19,10 @@ package model
 // `takt-ai dispatch` so OpenCode plugins branch on typed codes rather than
 // matching refusal prose substrings (STR-1).
 const (
-	IPCErrorFailingVerdict    = "failing_verdict"
-	IPCErrorBaseChanged       = "base_changed"
-	IPCErrorRecoveryRequired  = "recovery_required"
-	IPCErrorSeatUnprovenModel = "seat_unproven_model"
+	IPCErrorFailingVerdict      = "failing_verdict"
+	IPCErrorBaseChanged         = "base_changed"
+	IPCErrorRecoveryRequired    = "recovery_required"
+	IPCErrorSeatUnprovenModel   = "seat_unproven_model"
 	IPCErrorMissingClaim        = "missing_claim"
 	IPCErrorSensitivePath       = "sensitive_path"
 	IPCErrorAbandonChildChanged = "abandon_child_changed"

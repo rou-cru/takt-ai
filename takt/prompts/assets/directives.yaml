@@ -72,14 +72,14 @@ entries:
     vars: [dispatch]
     text: "Dispatch {{dispatch}} already returned"
 
-  - id: directive.dispatch_abandon_unstopped
+  - id: directive.dispatch_abandon_pending
     surface: tool_output_directive
     owner: plugin/takt-vfs
     audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
-    vars: [unit, session, error]
-    text: "Could not confirm that session {{session}} stopped: {{error}}. Unit {{unit}} was not abandoned; retry dispatch_abandon with unit {{unit}}."
+    vars: [unit, dispatch, session, reason, bound]
+    text: "Cancellation pending for unit {{unit}} (dispatch {{dispatch}}, session {{session}}): could not confirm termination ({{reason}}). Its slot and write scope remain reserved while the harness finishes cancellation automatically; do not repeat dispatch_abandon or investigate. Continue independent ready units, propose dispatch_exception on {{bound}} if the concurrency ceiling blocks independent work, or report the blocked unit to the user."
 
   - id: directive.dispatch_abandon_ok
     surface: tool_output_directive

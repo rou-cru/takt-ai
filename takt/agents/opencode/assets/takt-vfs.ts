@@ -155,7 +155,7 @@ type HandoffEnvelope = { result: string; additional_context: string; extra_artif
 type InterlocutorReturn = { envelope: HandoffEnvelope; child?: string; root?: string; notice: string }
 type NotHeld = { aborted: false }
 type Inspection = NonNullable<VFSResponse["inspections"]>[number]
-type Delegation = { dispatch: string; unit: string; root: string; attempt: string; agent: string; caller: string; child?: string; admitted_at: number; inputs: number[]; undelivered?: string[]; delivery?: number[]; terminated?: boolean; settled?: boolean; owner?: string; model?: string; substitute?: boolean; identity?: string[] }
+type Delegation = { dispatch: string; unit: string; root: string; attempt: string; agent: string; caller: string; child?: string; admitted_at: number; inputs: number[]; undelivered?: string[]; delivery?: number[]; terminated?: boolean; cancelling?: boolean; pending_launch?: boolean; ready?: boolean; settled?: boolean; owner?: string; model?: string; substitute?: boolean; identity?: string[] }
 // modelName is the native model reference, including a selected variant.
 export function modelName(value: unknown): string | undefined {
   if (typeof value === "string" && value) return value
@@ -178,6 +178,9 @@ const delegationOf = (value: unknown): Delegation | undefined => {
   if (value.delivery !== undefined && !isNumberArray(value.delivery)) return undefined
   if (value.child !== undefined && !isString(value.child)) return undefined
   if (value.terminated !== undefined && !isBoolean(value.terminated)) return undefined
+  if (value.cancelling !== undefined && !isBoolean(value.cancelling)) return undefined
+  if (value.pending_launch !== undefined && !isBoolean(value.pending_launch)) return undefined
+  if (value.ready !== undefined && !isBoolean(value.ready)) return undefined
   if (value.settled !== undefined && !isBoolean(value.settled)) return undefined
   if (value.owner !== undefined && !isString(value.owner)) return undefined
   if (value.model !== undefined && !isString(value.model)) return undefined
@@ -190,6 +193,9 @@ const delegationOf = (value: unknown): Delegation | undefined => {
     ...(value.undelivered === undefined ? {} : { undelivered: value.undelivered }),
     ...(value.delivery === undefined ? {} : { delivery: value.delivery }),
     ...(value.terminated === undefined ? {} : { terminated: value.terminated }),
+    ...(value.cancelling === undefined ? {} : { cancelling: value.cancelling }),
+    ...(value.pending_launch === undefined ? {} : { pending_launch: value.pending_launch }),
+    ...(value.ready === undefined ? {} : { ready: value.ready }),
     ...(value.settled === undefined ? {} : { settled: value.settled }),
     ...(value.owner === undefined ? {} : { owner: value.owner }),
     ...(value.model === undefined ? {} : { model: value.model }),
@@ -492,7 +498,6 @@ export default Plugin.define({
     // Execution facts live in history. The plugin retains only outstanding host
     // wait promises: transport correlation with no power to authorize a call.
     const watching = new Set<string>()
-    const attaching = new Set<Promise<unknown>>()
     // INSTANCE names this harness instance in the execution history, which
     // records the executions it owns; the lease it renews keeps them its own.
     const INSTANCE = randomUUID()
@@ -547,27 +552,22 @@ export default Plugin.define({
         .find(part => part.type === "tool" && part.name === "subagent" && part.id === callID)
     }
     const notFound = (error: unknown) => isResponseObject(error) && error._tag === "SessionNotFoundError"
-    // callState reads d's exact native call: "gone" once its caller session no
-    // longer exists, so the call can never complete.
-    async function callState(d: Delegation): Promise<"gone" | "error" | "completed" | "open"> {
+    type Launch = { state: "gone" | "error" | "completed" | "open"; child?: string }
+    async function observedLaunch(d: Delegation): Promise<Launch> {
       try {
         const call = await nativeCall(d)
-        // A compaction drops older calls from the caller's context. An async
-        // launch whose child is attached already returned, so the missing call is
-        // not an open one: the child's idle or deletion is its termination.
-        if (call === undefined && d.child) return "completed"
-        return call?.type === "tool" && (call.state.status === "error" || call.state.status === "completed") ? call.state.status : "open"
+        // A compacted launch is no longer in the caller's context.
+        if (!call && d.child && !d.pending_launch) return { state: "completed" }
+        if (call?.type !== "tool" || call.state.status === "streaming") return { state: "open" }
+        const child = call.state.metadata?.sessionID
+        return {
+          state: call.state.status === "running" ? "open" : call.state.status,
+          ...(typeof child === "string" && child ? { child } : {}),
+        }
       } catch (error) {
-        if (notFound(error)) return "gone"
+        if (notFound(error)) return { state: "gone" }
         throw error
       }
-    }
-    // settle ends d by its observed termination; one whose caller is gone ends
-    // interrupted, after its child is stopped.
-    async function settle(d: Delegation, state: "gone" | "error" | "completed") {
-      if (state !== "gone") return endDelegation(d.dispatch, d)
-      if (d.child) await stopChild(d.child)
-      await dispatchAction({ action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit, ...(d.child ? { child: d.child } : {}) })
     }
     const reconcileNativeInspection = async (call: Inspection) => {
       try {
@@ -589,66 +589,153 @@ export default Plugin.define({
       const response = await taktUnlocked("native-inspections", { session_id:"reconcile", caller_session:"reconcile", caller_agent:"harness" })
       await sequentially(response.inspections ?? [], reconcileNativeInspection)
     }
-    // backgroundChildEnded reports whether the child of a background launch was deleted, ending the delegation.
-    // Exact launch completion plus verified child deletion is terminal;
-    // a transport failure or an expired owner lease is not.
-    const backgroundChildEnded = async (d: Delegation, child: string): Promise<boolean> => {
+    const target = (d: Delegation) => ({ session: d.root, event: d.unit, dispatch: d.dispatch, attempt: d.attempt })
+    const ABANDON_SETTLE_WAIT_MS = 150
+    const settleWakeups = new Set<() => void>()
+    const notifyDelegationActivity = () => {
+      for (const wake of settleWakeups) wake()
+      settleWakeups.clear()
+    }
+    function waitDelegationActivity(ms: number, signal?: AbortSignal): Promise<boolean> {
+      const combined = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal
+      if (combined.aborted) return Promise.resolve(false)
+      return new Promise<boolean>(resolve => {
+        const done = (woke: boolean) => {
+          clearTimeout(timer)
+          settleWakeups.delete(onActivity)
+          combined.removeEventListener("abort", onAbort)
+          resolve(woke)
+        }
+        const onActivity = () => done(true)
+        const onAbort = () => done(false)
+        const timer = setTimeout(() => done(false), ms)
+        timer.unref?.()
+        settleWakeups.add(onActivity)
+        combined.addEventListener("abort", onAbort, { once: true })
+      })
+    }
+
+    async function requestCancellation(d: Delegation, caller?: Caller) {
+      const request = { action: "cancel", ...target(d) }
+      if (caller) await governed(caller, request)
+      else await dispatchAction(request)
+      return execution(d.dispatch)
+    }
+
+    // The core serializes native stops with child reuse. Idle alone is not
+    // termination: an idle session can still own running background jobs.
+    async function confirmTermination(d: Delegation, outcome: "idle" | "absent" | "nonstart") {
+      await dispatchAction({ action: d.cancelling ? "abandon" : "finish", ...target(d), outcome, ...(d.child ? { child: d.child } : {}) })
+    }
+
+    async function waitChild(d: Delegation, child: string) {
+      const signals = [abort.signal, hostWaits.signal]
+      if (d.cancelling) signals.push(AbortSignal.timeout(60_000))
       try {
-        await ctx.session.get({ sessionID:child }, { signal:AbortSignal.any([abort.signal,AbortSignal.timeout(60_000)]) })
+        await ctx.session.wait({ sessionID: child }, { signal: AbortSignal.any(signals) })
       } catch (error) {
-        if (notFound(error)) {
-          await endDelegation(d.dispatch,d)
-          return true
-        }
-        console.error("Takt background child reconciliation",d.dispatch,error)
+        if (!notFound(error)) throw error
+        return confirmTermination(d, "absent")
       }
-      return false
+      await confirmTermination(d, "idle")
     }
-    const watchChild = (d: Delegation, child: string) => {
-      watching.add(d.dispatch)
-      void ctx.session.wait({ sessionID:child }, { signal:AbortSignal.any([abort.signal,hostWaits.signal]) }).then(async () => {
-        // Launch completion plus host idle is termination, not proof of
-        // delivery or verification.
-        const state = await callState(d)
-        if (state !== "open") await settle(d, state)
-      }).catch(async error => {
-        if (notFound(error)) {
-          const state = await callState(d)
-          if (state !== "open") {
-            await settle(d, state)
-            return
-          }
-        }
-        console.error("Takt native delegation reconciliation",d.dispatch,error)
-      }).catch(error => console.error("Takt native delegation reconciliation",d.dispatch,error))
-        .finally(() => watching.delete(d.dispatch))
-    }
-    // recoverChild links a launched delegation whose attach failed: the host
-    // recorded the child on the exact completed native call.
-    async function recoverChild(d: Delegation): Promise<string | undefined> {
-      const call = await nativeCall(d)
-      const child = call?.type === "tool" && call.state.status === "completed" ? call.state.metadata?.sessionID : undefined
-      if (typeof child !== "string" || !child) return undefined
-      await adoptChild(child, d.agent, d)
-      return child
-    }
-    // Every exact call is checked, including our own lost callbacks and
-    // executions whose linked child disappeared. Lease expiry proves nothing.
-    const reconcileDelegation = async (d: Delegation & { mine: boolean }) => {
-      let launched = false
-      let child = d.child
+
+    async function childAbsent(child: string): Promise<boolean> {
       try {
-        const state = await callState(d)
-        if (state === "gone" || state === "error") {
-          await settle(d, state)
-          return
+        await ctx.session.get({ sessionID: child }, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(60_000)]) })
+        return false
+      } catch (error) {
+        if (notFound(error)) return true
+        throw error
+      }
+    }
+
+    function needsAutoCancel(d: Delegation, launch: Launch): boolean {
+      return !d.cancelling && (launch.state === "gone" || (launch.state === "error" && Boolean(d.child)))
+    }
+
+    async function syncLaunchChild(d: Delegation & { mine?: boolean }, launch: Launch): Promise<(Delegation & { mine?: boolean }) | undefined> {
+      let next = d
+      if (launch.child && (launch.child !== next.child || next.pending_launch)) {
+        const linked = await adoptChild(launch.child, next.agent, next)
+        if (!linked) return undefined
+        next = { ...next, ...linked }
+      }
+      if (needsAutoCancel(next, launch)) {
+        const pending = await requestCancellation(next)
+        if (!pending || pending.settled) return undefined
+        next = { ...pending, mine: next.mine }
+      }
+      return next
+    }
+
+    function canSettleNonstart(d: Delegation, state: Launch["state"]): boolean {
+      return state === "error" || (!d.ready && (Boolean(d.cancelling) || state === "gone"))
+    }
+
+    async function reconcileAttachedChild(d: Delegation & { mine?: boolean }, child: string, launch: Launch, observed?: Launch) {
+      if (!d.cancelling && (launch.state === "open" || Boolean(observed))) return
+      const absent = await childAbsent(child)
+      if (d.cancelling) {
+        const interrupt = absent ? { action: "interrupt", ...target(d), child, outcome: "absent" } : { action: "interrupt", ...target(d), child }
+        await dispatchAction(interrupt)
+        if (launch.state === "open") return
+        if (!absent) return waitChild(d, child)
+      }
+      if (absent) return confirmTermination(d, "absent")
+      if (!d.mine || watching.has(d.dispatch)) return
+      watching.add(d.dispatch)
+      void waitChild(d, child)
+        .catch(error => console.error("Takt native delegation reconciliation", d.dispatch, error))
+        .finally(() => { watching.delete(d.dispatch); notifyDelegationActivity() })
+    }
+
+    // A launch callback, host progress, lost caller and lease pass all refer
+    // to the same attempt. A running launch can still create work after an
+    // interrupt, so stop known jobs early but keep the reservation.
+    async function reconcileDelegation(d: Delegation & { mine?: boolean }, observed?: Launch) {
+      if (d.settled) return
+      const launch = observed ?? await observedLaunch(d)
+      const synced = await syncLaunchChild(d, launch)
+      if (!synced || synced.settled) return
+      if (!synced.child) {
+        if (canSettleNonstart(synced, launch.state)) await confirmTermination(synced, "nonstart")
+        else if (synced.cancelling) console.error("Takt cancellation awaits native launch evidence", synced.dispatch, launch.state)
+        return
+      }
+      await reconcileAttachedChild(synced, synced.child, launch, observed)
+    }
+
+    function pendingAbandonReason(d: Delegation | undefined, failure: string): string {
+      if (failure) return failure
+      if (!d?.child) return "native subagent launch has not reported a child session yet"
+      return "child session or its background jobs are still running after interrupt"
+    }
+
+    async function completeAbandonment(pending: Delegation, signal?: AbortSignal): Promise<{ ended?: Delegation; reason: string }> {
+      let current: Delegation | undefined = pending
+      let failure = ""
+      for (let pass = 0; current && !current.settled && pass < 3; pass++) {
+        if (pass > 0) {
+          if (!(await waitDelegationActivity(ABANDON_SETTLE_WAIT_MS, signal))) break
+          current = await execution(pending.dispatch)
+          if (!current || current.settled) break
         }
-        launched = state === "completed"
-        if (launched && !child) child = await recoverChild(d)
-      } catch (error) { console.error("Takt native call reconciliation", d.dispatch, error) }
-      if (launched && child && await backgroundChildEnded(d, child)) return
-      if (watching.has(d.dispatch) || !child || !d.mine || !launched) return
-      watchChild(d, child)
+        try {
+          await reconcileDelegation(current)
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error)
+          console.error("Takt native delegation reconciliation", current.dispatch, error)
+          break
+        }
+        current = await execution(pending.dispatch)
+      }
+      return { ended: current, reason: pendingAbandonReason(current, failure) }
+    }
+
+    async function reconcileSafely(d: Delegation & { mine?: boolean }) {
+      try { await reconcileDelegation(d) }
+      catch (error) { console.error("Takt native delegation reconciliation", d.dispatch, error) }
     }
     const reconcileStoredDelegations = async () => {
       await reconcileNativeInspections().catch(error => console.error("Takt native inspection reconciliation",error))
@@ -664,7 +751,7 @@ export default Plugin.define({
           .then(activities => markActivitiesUnmonitored(activities.filter(a => a.orphaned && !a.own && !a.unmonitored)))
           .catch(error => console.error("Takt orphaned activity reconciliation", error))
       }
-      await sequentially(await unsettledExecutions(), reconcileDelegation)
+      await sequentially(await unsettledExecutions(), reconcileSafely)
     }
     async function delegatedUnit(sessionID: string): Promise<string> {
       const d = await executionFor(sessionID)
@@ -1075,7 +1162,8 @@ export default Plugin.define({
         decision: action, dispatch_id: event, reason_code: "dispatch_completed",
         ...(typeof transition.in_flight === "number" ? { parallelism: transition.in_flight } : {}),
       }, event)
-      if (["admit", "launch", "finish"].includes(action)) {
+      const noTransition = typeof transition.from_state === "string" && transition.from_state === transition.to_state
+      if (["admit", "launch", "finish"].includes(action) && !noTransition) {
         observe("unit_lifecycle", "takt.orchestration", agent, session, {
           transition: action, from_state: asString(transition.from_state, ""), to_state: asString(transition.to_state, ""), specialist: agent, reason_code: "dispatch_completed",
         }, event)
@@ -1196,73 +1284,43 @@ export default Plugin.define({
         if (held.length) cause.message += unsettledNotice(held, root)
         throw refused(cause instanceof VFSRefusal && cause.response.error_code === ERROR_CODES.missing_claim ? "missing_claim" : "admission_denied", specialist, root, cause, unit)
       }
-      // This instance already owns the host callback for this native call.
-      // Do not start a second wait on it during transport reconciliation.
-      watching.add(delegation)
-      // Native subagent execution follows this hook. All subsequent observations
-      // carry this exact dispatch, including callbacks that arrive after retry.
     })
 
-    // Launch completion is not child termination, delivery, or verification.
-    // Bind the native result to this exact attempt; lifecycle reconciliation
-    // observes the child's eventual idle/deletion using the existing owner.
+    async function observeLaunch(dispatch: string, launch: Launch) {
+      const d = await execution(dispatch)
+      if (d && !d.settled) await reconcileDelegation(d, launch)
+    }
+
     await ctx.tool.hook("execute.after", async (event) => {
-      if (event.tool === "subagent") {
-        const delegation = `${event.sessionID}:${event.id}`
-        try {
-          const d = await execution(delegation)
-          if (d === undefined) return
-          if (d.settled) {
-            const child = !d.child && event.status === "completed" ? event.result.metadata?.sessionID : undefined
-            if (typeof child === "string" && child && !(await executionFor(child))) {
-              await stopChild(child).catch(e => console.error("Takt settled launch child stop", delegation, e))
-            }
-            return
-          }
-          if (event.status === "completed") {
-            const child = event.result.metadata?.sessionID
-            if (typeof child !== "string" || !child) throw new Error("native subagent result has no sessionID; launch remains unsettled")
-            await adoptChild(child, d.agent, d)
-          } else {
-            await endDelegation(delegation, d)
-          }
-        } catch (error) {
-          // execute.after cannot refuse a launch that already ran. Keep failed
-          // observations unsettled for the existing reconciliation to retry.
-          console.error("Takt native launch observation", delegation, error)
-        } finally { watching.delete(delegation) }
-      }
+      if (event.tool !== "subagent") return
+      const dispatch = `${event.sessionID}:${event.id}`
+      const child = event.status === "completed" ? event.result.metadata?.sessionID : undefined
+      await observeLaunch(dispatch, { state: event.status, ...(typeof child === "string" && child ? { child } : {}) })
+        .catch(error => console.error("Takt native launch observation", dispatch, error))
+        .finally(notifyDelegationActivity)
     })
 
-    // An async delegation ends when its child goes idle. There is no tool
-    // result to amend: whatever the child said, a question or a missing delivery
-    // included, reaches the orchestrator as the child's own notification.
+    // Idle triggers a fresh check of the exact launch and its native jobs.
     async function onChildIdle(child: string) {
       const d = await executionFor(child)
       if (!d) return
       await reconcileStoredDelegations()
     }
 
-    async function adoptChild(session: string, agent: string, invocation?: Pick<Delegation,"dispatch"|"attempt">): Promise<Delegation | undefined> {
-      const work = (async () => {
-        if (invocation) return delegationOf(await dispatchAction({action:"attach_child",dispatch:invocation.dispatch,attempt:invocation.attempt,child:session,agent}))
-        const current = await executionFor(session, agent)
-        if (current) return delegationOf(await dispatchAction({action:"attach_child",dispatch:current.dispatch,child:session,agent}))
-        const info = await ctx.session.get({ sessionID: session })
-        if (!info.parentID) return undefined
-        return delegationOf(await dispatchAction({ action: "attach_child", child: session, agent,
-          session: await rootSession(info.parentID), event: info.title ?? "",
-          caller: info.parentID, created_at: info.time?.created }))
-      })()
-      attaching.add(work)
-      try { return await work }
-      finally { attaching.delete(work) }
+    async function onJobEnded() {
+      const active = (await unsettledExecutions()).filter(d => Boolean(d.child))
+      if (active.length) await sequentially(active, reconcileSafely)
     }
 
-    // endDelegation records the exact attempt's observed termination.
-    async function endDelegation(delegation: string, d: Delegation) {
-      const request = { action: "finish", event: d.unit, dispatch: delegation, attempt: d.attempt, session: d.root }
-      await dispatchAction(request)
+    async function adoptChild(session: string, agent: string, invocation?: Pick<Delegation,"dispatch"|"attempt">): Promise<Delegation | undefined> {
+      if (invocation) return delegationOf(await dispatchAction({ action: "attach_child", dispatch: invocation.dispatch, attempt: invocation.attempt, child: session, agent }))
+      const current = await executionFor(session, agent)
+      if (current) return delegationOf(await dispatchAction({ action: "attach_child", dispatch: current.dispatch, child: session, agent }))
+      const info = await ctx.session.get({ sessionID: session })
+      if (!info.parentID) return undefined
+      return delegationOf(await dispatchAction({ action: "attach_child", child: session, agent,
+        session: await rootSession(info.parentID), event: info.title ?? "",
+        caller: info.parentID, created_at: info.time?.created }))
     }
 
     // Sensitive paths are denied for both reads and edits; native edits also
@@ -1339,6 +1397,32 @@ export default Plugin.define({
         source: { type: "tool", messageID: c.messageID, id: c.id } })
       abort.signal.throwIfAborted()
     }
+    function dispatchHostEvent(event: OpenCodeEvent) {
+      if (event.type === "session.tool.progress") {
+        const { sessionID, id, metadata } = event.data
+        const child = metadata.sessionID
+        if (typeof child === "string" && child) {
+          void observeLaunch(`${sessionID}:${id}`, { state: "open", child })
+            .catch(error => console.error("Takt native launch progress", id, error))
+            .finally(notifyDelegationActivity)
+        }
+      } else if (event.type === "session.created") {
+        void onSessionCreated(event.data.sessionID, event.data.agent).catch(error => console.error("Takt session created", error))
+      } else if (event.type === "session.idle") {
+        const session = event.data.sessionID
+        void (async () => {
+          // The captured shell delta is imported before the child's finish
+          // can cancel its pending shell preparation.
+          await releaseShellSession(session, true)
+          await onChildIdle(session)
+        })().catch(error => console.error("Takt session idle", error)).finally(notifyDelegationActivity)
+      } else if (event.type === "session.deleted") {
+        void onSessionDeleted(event.data.sessionID).catch(error => console.error("Takt session deleted", error)).finally(notifyDelegationActivity)
+      } else if (event.type === "experimental.job.updated" && event.data.info.status !== "running") {
+        void onJobEnded().catch(error => console.error("Takt native job reconciliation", error)).finally(notifyDelegationActivity)
+      }
+    }
+
     function startEvents() {
       if (eventsRunning || disposed) return
       eventsRunning = true
@@ -1348,19 +1432,7 @@ export default Plugin.define({
         for await (const event of ctx.event.subscribe({ signal: abort.signal })) {
           armInactivity()
           void observeModelUsage(event).catch(error => console.error("Takt usage context unavailable", error))
-          if (event.type === "session.created") {
-            void onSessionCreated(event.data.sessionID, event.data.agent).catch(error => console.error("Takt session created", error))
-          } else if (event.type === "session.idle") {
-            const session = event.data.sessionID
-            void (async () => {
-              // The captured shell delta is imported before the child's finish
-              // can cancel its pending shell preparation.
-              await releaseShellSession(session, true)
-              await onChildIdle(session)
-            })().catch(error => console.error("Takt session idle", error))
-          } else if (event.type === "session.deleted") {
-            void onSessionDeleted(event.data.sessionID).catch(error => console.error("Takt session deleted", error))
-          }
+          dispatchHostEvent(event)
         }
       })().catch(error => { failed = true; console.error("Takt event stream disconnected", error) }).finally(() => {
         eventsRunning = false
@@ -1419,15 +1491,13 @@ export default Plugin.define({
       if (agent) await adoptChild(sessionID, agent).catch(error => console.error("Takt child adoption", sessionID, error))
     }
 
-    // onSessionDeleted ends what the deleted session held. A deleted child never
-    // goes idle, so its background delegation ends here. A temporary
+    // A deletion may remove a caller or child; reconcile before cleanup. A temporary
     // interlocutor that died without handing off or being explicitly aborted is
     // reported by the harness itself, so the stack never points at a session
     // that no longer exists.
     async function onSessionDeleted(sessionID: string) {
       await releaseShellSession(sessionID, false).catch(error => console.error("Takt shell release", error))
-      const ended = await executionFor(sessionID)
-      if (ended) await reconcileStoredDelegations()
+      await reconcileStoredDelegations()
       // The core decides from its history whether the session held a root.
       await dispatchAction({ action: "session_deleted", child: sessionID })
         .then(reply => {
@@ -1648,40 +1718,24 @@ export default Plugin.define({
           orchestratorOnly(c, "dispatch_abandon")
           const session = await rootSession(c.sessionID)
           if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
-          // The core resolves the unit within this root, as it spells every
-          // unit name; the host stops that execution's child before the core
-          // ends that exact dispatch, absorbing any concurrent child attach.
           const unit = stringArg(args, "unit")
-          if (attaching.size) await Promise.allSettled([...attaching])
-          for (let attempt = 0; ; attempt++) {
-            let d = delegationOf(await dispatchAction({ action: "execution", session, event: unit }))
-            if (!d) throw new Error("takt-ai dispatch execution response omitted the delegation")
-            if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
-            if (!d.child) {
-              const state = await callState(d)
-              if (state === "completed") {
-                const recovered = await recoverChild(d)
-                if (recovered) d = { ...d, child: recovered }
-              }
-            }
-            if (d.child) {
-              try { await stopChild(d.child) }
-              catch (error) {
-                throw new Error(renderPrompt("directive.dispatch_abandon_unstopped", {
-                  unit: d.unit, session: d.child, error: error instanceof Error ? error.message : String(error),
-                }), { cause: error })
-              }
-            }
-            try {
-              await governed(c, { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit, ...(d.child ? { child: d.child } : {}) })
-              watching.delete(d.dispatch)
-              return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
-            } catch (error) {
-              watching.delete(d.dispatch)
-              if (attempt === 0 && error instanceof VFSRefusal && error.response.error_code === ERROR_CODES.abandon_child_changed) continue
-              throw error
-            }
+          const d = delegationOf(await dispatchAction({ action: "execution", session, event: unit }))
+          if (!d) throw new Error("takt-ai dispatch execution response omitted the delegation")
+          if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
+          // From here on a retry of this unit is never a candidate, including
+          // across consent, late association or another simultaneous abandon.
+          const pending = await requestCancellation(d, c)
+          if (!pending || pending.settled) {
+            return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
           }
+          const { ended, reason } = await completeAbandonment(pending, c.signal)
+          if (ended?.settled) {
+            return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
+          }
+          return { content: renderPrompt("directive.dispatch_abandon_pending", {
+            unit: d.unit, dispatch: d.dispatch, session: ended?.child ?? "unattached launch",
+            reason, bound: EXCEPTION_BOUNDS[0],
+          }) }
         },
       })
 
@@ -2074,13 +2128,15 @@ export default Plugin.define({
 
     // Renew this instance's lease now and on every interval. Each later renewal
     // also reconciles what this instance owns or what an expired owner left
-    // behind; at startup the first idle, pump or launch reconciles, as before.
+    // behind. Pending cancellations also resume at startup without a new turn.
     const renewLease = () => dispatchAction({ action: "lease", owner: INSTANCE })
     const leaseTimer = setInterval(() => renewLease().then(reconcileStoredDelegations)
       .catch(error => console.error("Takt lease renewal", error)), LEASE_RENEW_INTERVAL_MS)
     // The renewal never keeps the host process alive on its own.
     leaseTimer.unref?.()
-    void renewLease().catch(error => console.error("Takt lease renewal", error))
+    void renewLease().then(async () => {
+      await sequentially((await unsettledExecutions()).filter(d => d.cancelling), reconcileSafely)
+    }).catch(error => console.error("Takt lease renewal", error))
     return () => { clearInterval(leaseTimer); stopInactivity(); disposed = true; abort.abort() }
   },
 })

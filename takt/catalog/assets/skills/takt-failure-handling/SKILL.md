@@ -23,7 +23,7 @@ Reversibility is confined to unconsolidated governed state, never promised for e
 
 On a recovery or diagnosis signal:
 1. Freeze the affected path.
-2. Confirm termination of the active work (a delegation that no longer serves the objective or will never return, because its session is gone or will not end, is ended with `dispatch_abandon` on its unit); restore (`dispatch_restore` with the objective) only the scope a declared recovery abandoned, and freeze and report any other staged work.
+2. Confirm termination of the active work (a delegation in your root that no longer serves the objective or will never return, because its session is gone or will not end, is ended with `dispatch_abandon` on its unit; if the harness reports termination still unconfirmed, do not repeat or investigate — keep that path frozen while advancing independent work or escalating); restore (`dispatch_restore` with the objective) only the scope a declared recovery abandoned, and freeze and report any other staged work.
 3. Preserve unrelated progress.
 4. Route technical uncertainty to its competent specialist, or investigate directly when the user's instruction covers it. Keep existing authority, ownership and effective budgets.
 5. Consult the user with evidence and alternatives for value decisions, required authorization, irreversible effects, or no justifiable continuation; await direction only on that decision. Follow any explicit user policy requiring consultation.

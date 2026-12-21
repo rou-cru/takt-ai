@@ -434,34 +434,39 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	return b.String(), nil
 }
 
-// seatbeltSecretNameRules denies reads and writes of credential-named files
-// (model.SecretFileNames, minus its exemptions) at any depth under each root.
-// Seatbelt allows reads by default, so enumerating literal paths cannot cover
-// keys stored in arbitrary home subdirectories. The rule protects existing
+func seatbeltRuleCategories() (trees, literals, names, templates []string, err error) {
+	for _, rule := range model.SensitivePathRules() {
+		glob, tree := strings.CutSuffix(rule.Glob, "/**")
+		if strings.ContainsAny(glob, "[]") {
+			return nil, nil, nil, nil, fmt.Errorf("vfs: unsupported secret glob %q", glob)
+		}
+		// Seatbelt SBPL has no recursive glob filter; regex is its only arbitrary-depth path matcher.
+		re := regexp.QuoteMeta(glob)
+		re = strings.ReplaceAll(re, `\*`, `[^/]*`)
+		re = strings.ReplaceAll(re, `\?`, `[^/]`)
+		switch {
+		case tree:
+			trees = append(trees, re)
+		case rule.Exempt:
+			templates = append(templates, re)
+		case !strings.ContainsAny(glob, "*?"):
+			literals = append(literals, re)
+		default:
+			names = append(names, re)
+		}
+	}
+	return trees, literals, names, templates, nil
+}
+
+// seatbeltSecretNameRules protects credential stores and files at any depth.
+// Template exemptions apply only to filename globs. The rule protects existing
 // user files, so it excludes the writable roots: what the command creates
 // there is its own, as under Landlock, whose grants carry no name patterns.
 func seatbeltSecretNameRules(roots, writable []string) (string, error) {
 	if len(roots) == 0 {
 		return "", nil
 	}
-	nameRegex := func(globs []string) (string, error) {
-		names := make([]string, 0, len(globs))
-		for _, g := range globs {
-			if strings.ContainsAny(g, "[]") {
-				return "", fmt.Errorf("vfs: unsupported secret glob %q", g)
-			}
-			re := regexp.QuoteMeta(g)
-			re = strings.ReplaceAll(re, `\*`, `[^/]*`)
-			re = strings.ReplaceAll(re, `\?`, `[^/]`)
-			names = append(names, re)
-		}
-		return strings.Join(names, "|"), nil
-	}
-	secret, err := nameRegex(model.SecretFileNames())
-	if err != nil {
-		return "", err
-	}
-	exempt, err := nameRegex(model.SecretFileExemptions())
+	trees, literals, names, templates, err := seatbeltRuleCategories()
 	if err != nil {
 		return "", err
 	}
@@ -471,17 +476,31 @@ func seatbeltSecretNameRules(roots, writable []string) (string, error) {
 	}
 	var rules []string
 	for _, root := range roots {
-		canon, err := canonicalPathInRoot("", root)
-		if err != nil || canon == "" {
+		canon, cerr := canonicalPathInRoot("", root)
+		if cerr != nil || canon == "" {
 			canon = filepath.Clean(root)
 		}
 		if strings.ContainsAny(canon, `"`) {
 			return "", fmt.Errorf("vfs: secret name root %q cannot be expressed in a Seatbelt profile", canon)
 		}
-		prefix := "^" + regexp.QuoteMeta(canon) + "/(.*/)?("
-		match := fmt.Sprintf(`(regex #"%s%s)$")`, prefix, secret)
-		skip := fmt.Sprintf(`(require-not (regex #"%s%s)$"))`, prefix, exempt)
-		rules = append(rules, "  (require-all "+match+" "+skip+" "+strings.Join(notWritable, " ")+")")
+		prefix := "^" + regexp.QuoteMeta(strings.TrimSuffix(canon, "/")) + "/(.*/)?("
+		match := func(patterns []string, suffix string) string {
+			return fmt.Sprintf(`(regex #"%s%s)%s$")`, prefix, strings.Join(patterns, "|"), suffix)
+		}
+		nameClause := match(names, "")
+		if len(templates) > 0 {
+			nameClause = fmt.Sprintf("(require-all %s (require-not %s))", nameClause, match(templates, ""))
+		}
+		fileClause := nameClause
+		if len(literals) > 0 {
+			fileClause = fmt.Sprintf("(require-any %s %s)", match(literals, ""), nameClause)
+		}
+		files := fmt.Sprintf("(require-all (require-not (vnode-type DIRECTORY)) %s)", fileClause)
+		target := files
+		if len(trees) > 0 {
+			target = fmt.Sprintf("(require-any %s %s)", match(trees, "(/.*)?"), files)
+		}
+		rules = append(rules, fmt.Sprintf("  (require-all %s %s)", target, strings.Join(notWritable, " ")))
 	}
 	body := strings.Join(rules, "\n")
 	return "(deny file-read*\n" + body + "\n)\n(deny file-write*\n" + body + "\n)\n", nil

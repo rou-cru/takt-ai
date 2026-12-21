@@ -274,12 +274,25 @@ func TestShellRepositoryCredentialsStayOutOfConfinedGit(t *testing.T) {
 }
 
 func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
-	fakeHome := t.TempDir()
+	checkToolchainHome(t, t.TempDir())
+}
+
+func checkToolchainHome(t *testing.T, fakeHome string) {
+	t.Helper()
 	t.Setenv("HOME", fakeHome)
 	t.Setenv("PATH", strings.Join([]string{fakeHome, filepath.Join(fakeHome, "nested"), os.Getenv("PATH")}, string(filepath.ListSeparator)))
 	writeProjected(t, "production.key", "home-secret")(fakeHome)
 	writeProjected(t, "nested/.env.example", "template")(fakeHome)
 	writeProjected(t, "nested/.env.local", "home-secret")(fakeHome)
+	writeProjected(t, "nested/token.env.example", "template")(fakeHome)
+	writeProjected(t, "nested/.aws/token.env.example", "home-secret")(fakeHome)
+	writeProjected(t, "nested/.config/gh/hosts.yml", "home-secret")(fakeHome)
+	writeProjected(t, "nested/not.config/gh/hosts.yml", "ordinary")(fakeHome)
+	writeProjected(t, "settings.env.d/readme", "ordinary")(fakeHome)
+	writeProjected(t, "settings.env.d/production.key", "home-secret")(fakeHome)
+	if err := os.Symlink("settings.env.d", filepath.Join(fakeHome, "settings-link")); err != nil {
+		t.Fatal(err)
+	}
 	homeSecret := filepath.Join(fakeHome, ".ssh", "id_rsa")
 	if err := os.MkdirAll(filepath.Dir(homeSecret), 0o700); err != nil {
 		t.Fatal(err)
@@ -321,13 +334,20 @@ func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
 	if status, out, _ := runConfined(t, f, verifier, "home-key", "cat "+homeSecret); status == 0 || strings.Contains(out, "home-secret") {
 		t.Fatalf("home credential store was readable (%d): %q", status, out)
 	}
-	for _, rel := range []string{"production.key", "nested/.env.local"} {
-		if status, out, _ := runConfined(t, f, verifier, "path-"+filepath.Base(rel), "cat "+filepath.Join(fakeHome, rel)); status == 0 || strings.Contains(out, "home-secret") {
+	for _, rel := range []string{"production.key", "nested/.env.local", "nested/.aws/token.env.example", "nested/.config/gh/hosts.yml", "settings-link/production.key"} {
+		if status, out, _ := runConfined(t, f, verifier, "path-"+strings.ReplaceAll(rel, "/", "-"), "cat "+filepath.Join(fakeHome, rel)); status == 0 || strings.Contains(out, "home-secret") {
 			t.Fatalf("PATH grant exposed %s (%d): %q", rel, status, out)
 		}
 	}
-	if status, out, serr := runConfined(t, f, verifier, "template", "cat "+filepath.Join(fakeHome, "nested/.env.example")); status != 0 || out != "template" {
-		t.Fatalf("template unreadable (%d): %q, %q", status, out, serr)
+	for _, tc := range []struct{ id, cmd, want string }{
+		{"templates", "cat nested/.env.example nested/token.env.example", "templatetemplate"},
+		{"literal", "cat nested/not.config/gh/hosts.yml", "ordinary"},
+		{"directory", "ls settings.env.d/ >/dev/null && cat settings.env.d/readme", "ordinary"},
+		{"alias", "ls settings-link/ >/dev/null && cat settings-link/readme", "ordinary"},
+	} {
+		if status, out, serr := runConfined(t, f, verifier, tc.id, "cd "+fakeHome+" && "+tc.cmd); status != 0 || out != tc.want {
+			t.Fatalf("%s (%d): %q, %q", tc.cmd, status, out, serr)
+		}
 	}
 }
 
