@@ -41,43 +41,10 @@ func runVFS(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if args[0] == "exec" {
 		return runVFSExec(args[1:], stdin, stdout, stderr)
 	}
-	if args[0] == "scan-secrets" {
-		return runVFSScanSecrets(args[1:], stdout, stderr)
-	}
 	if args[0] == "journal" || args[0] == "history" || args[0] == "recover" {
 		return runVFSOffline(args, stdout, stderr)
 	}
 	return runVFSOperation(args, stdin, stdout, stderr)
-}
-
-// runVFSScanSecrets runs the startup Gitleaks scan against workspace and
-// persists detected workspace-relative paths to the private state directory.
-func runVFSScanSecrets(args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("vfs scan-secrets", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	workspace := flags.String("workspace", "", "workspace governed by the store")
-	state := flags.String("state", "", stateFlagUsage)
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if err := validateVFSFlags(flags.NArg(), *workspace); err != nil {
-		return err
-	}
-	resolvedState, err := resolveStateDir(*workspace, *state)
-	if err != nil {
-		return err
-	}
-	paths, err := vfs.ScanWorkspaceSecrets(*workspace, resolvedState)
-	if err != nil {
-		return err
-	}
-	if paths == nil {
-		paths = []string{}
-	}
-	return json.NewEncoder(stdout).Encode(struct {
-		OK    bool     `json:"ok"`
-		Paths []string `json:"paths"`
-	}{OK: true, Paths: paths})
 }
 
 func runVFSExec(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
@@ -111,7 +78,7 @@ var vfsCommands = []string{"claims", "assign", "release", "bind", "adopt-gates",
 	"shell-prepare", "shell-complete", "shell-continue", "shell-release", "path-guard", "native-inspection-start", "native-inspection-end", "native-inspections"}
 
 // usageVFS lists valid vfs commands so callers can recover after a mistake.
-var usageVFS = "usage: takt-ai vfs exec --spec <file> | scan-secrets --workspace <dir> [--state <private-dir>] | journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | " +
+var usageVFS = "usage: takt-ai vfs exec --spec <file> | journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | " +
 	strings.Join(vfsCommands, "|") + " --workspace <dir> [--state <private-dir>] < request.json"
 
 const defaultVFSPageSize = 100

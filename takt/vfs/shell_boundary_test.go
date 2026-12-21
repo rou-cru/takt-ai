@@ -432,7 +432,6 @@ func TestShellHardlinkAliasOfProtectedFileStaysOutOfViews(t *testing.T) {
 	}
 	// Scan before creating the hardlink so we verify both startup detection on
 	// .env and runtime hardlink-alias protection on settings.txt.
-	scanWorkspaceSecrets(t, root, state)
 	for src, alias := range map[string]string{
 		"ci/git-creds.inc": "ci/template.inc",
 		".env":             "settings.txt",

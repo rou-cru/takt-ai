@@ -73,8 +73,13 @@ type SandboxPolicy struct {
 	ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
 	WritablePaths []string `json:"writable_paths,omitempty"`
 	DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-	Env           []string `json:"env"`
-	Command       string   `json:"command"`
+	// SecretGlobRoots are directories under which every credential-named file
+	// (model.SecretFileNames) is denied at any depth. Backends that allow reads
+	// by default (Seatbelt) enforce them as path patterns; allow-list
+	// backends (Landlock) already deny paths outside their grants.
+	SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
+	Env             []string `json:"env"`
+	Command         string   `json:"command"`
 }
 
 // SandboxHealth summarizes runtime availability of kernel confinement for
@@ -420,17 +425,17 @@ func collectSensitiveWorkspacePaths(rootDir string, classifier sensitiveClassifi
 			if target, statErr := os.Stat(p); statErr == nil && target.IsDir() {
 				isDir = true
 			}
-			// A symlink inside rootDir pointing to a sensitive file (scanned
-			// workspace secret or home credential store) must also be hidden.
+			// A symlink inside rootDir pointing to a sensitive path must also
+			// be hidden.
 			if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
-				if classifier.sensitiveAbsolute(resolved, isDir) {
+				if classifier.sensitiveAbsolute(resolved) {
 					relExcludes[rel] = true
 					paths = append(paths, p)
 					return nil
 				}
 			}
 		}
-		sensitive := classifier.sensitiveInspection(rel, isDir)
+		sensitive := classifier.sensitiveInspection(rel)
 		if sensitive {
 			relExcludes[rel] = true
 			paths = append(paths, p)

@@ -609,11 +609,11 @@ func TestShellOutboxBatchAtomicity(t *testing.T) {
 func initGitWorkspace(t *testing.T, root string) {
 	t.Helper()
 	files := map[string]string{
-		"data.txt":      "base-data\n",
-		"other.go":      "package main\n",
-		".gitignore":    "dist/\n*.pyc\n",
-		".env":          syntheticGitHubToken(),
-		"secrets/token": syntheticPrivateKey(),
+		"data.txt":           "base-data\n",
+		"other.go":           "package main\n",
+		".gitignore":         "dist/\n*.pyc\n",
+		".env":               syntheticGitHubToken(),
+		"secrets/deploy.key": syntheticPrivateKey(),
 	}
 	for rel, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -645,7 +645,6 @@ func initGitWorkspace(t *testing.T, root string) {
 func TestShellKernelConfinementStagedView(t *testing.T) {
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
-	scanWorkspaceSecrets(t, root, state)
 	canonRoot := canonical(t, root)
 	scoped, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 
@@ -729,8 +728,8 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. Sensitive paths (.env, symlink to .env, secrets/token) cannot be read.
-	for i, cmd := range []string{"cat .env", "cat link-to-env", "cat secrets/token", "cat " + filepath.Join(canonRoot, ".env")} {
+	// 4. Sensitive paths (.env, symlink to .env, secrets/deploy.key) cannot be read.
+	for i, cmd := range []string{"cat .env", "cat link-to-env", "cat secrets/deploy.key", "cat " + filepath.Join(canonRoot, ".env")} {
 		callID := fmt.Sprintf("secret-%d", i)
 		plan, err := f.PrepareShell(scoped, callID, cmd)
 		if err != nil {
@@ -813,7 +812,6 @@ func TestShellKernelConfinementReadOnlyRole(t *testing.T) {
 
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
-	scanWorkspaceSecrets(t, root, state)
 	_, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
@@ -1116,7 +1114,6 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".takt-outbox", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scanWorkspaceSecrets(t, root, state)
 	p4, err := f.PrepareShell(c, "outbox-env", "touch .takt-outbox/.env")
 	if err != nil {
 		t.Fatal(err)
@@ -1172,7 +1169,6 @@ func TestShellTamperedTimestampDeletedSymlinkAndNonRegular(t *testing.T) {
 func TestShellHarvestGitIgnoredNewDir(t *testing.T) {
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
-	scanWorkspaceSecrets(t, root, state)
 	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("dist/\nnode_modules/\n.env\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1474,7 +1470,6 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	if err := os.WriteFile(outboxSecret, []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scanWorkspaceSecrets(t, root, state)
 
 	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
@@ -1742,7 +1737,6 @@ func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "cfg", "app.yaml"), []byte("port: 8080\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scanWorkspaceSecrets(t, root, state)
 
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "sub/claimed.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", key)

@@ -56,16 +56,16 @@ func TestAnalystDocumentEditsKeepSensitiveDenies(t *testing.T) {
 	if allowIndex < 0 {
 		t.Fatal("analyst lacks native document edit permission")
 	}
-	for _, glob := range model.HomeSecretResourceGlobs() {
+	for _, glob := range model.SensitiveResourceGlobs() {
 		resource := "**/" + glob
 		if got := effectOf(rules[allowIndex+1:], "edit", resource); got != "deny" {
-			t.Errorf("home secret path %s must be denied after the edit allow, got %q", resource, got)
+			t.Errorf("sensitive path %s must be denied after the edit allow, got %q", resource, got)
 		}
 	}
-	for _, workspaceGlob := range []string{".env", ".env.*", "*.pem", "*.key", "secrets/**", "credentials.json"} {
-		resource := "**/" + workspaceGlob
-		if got := effectOf(rules[allowIndex+1:], "edit", resource); got != "" {
-			t.Errorf("workspace glob %s must not be statically denied after edit allow, got %q", resource, got)
+	for _, ordinary := range []string{"*.pem", "secrets/**", "credentials.json", ".env.example"} {
+		resource := "**/" + ordinary
+		if got := effectOf(rules[allowIndex+1:], "edit", resource); got == "deny" {
+			t.Errorf("non-secret glob %s must not be denied after edit allow", resource)
 		}
 	}
 	for _, tool := range []string{"vfs_bind", "vfs_write", "vfs_delete", "subagent"} {
@@ -922,10 +922,10 @@ func TestRenderConfigGatesUnsandboxedShellsOnApproval(t *testing.T) {
 	agents := decodeConfig(t, artifact.Content).Agents
 	for _, id := range []string{"pm", "spec"} {
 		rules := agents[id].Permissions
-		if effectOf(rules, "shell", "*") != "ask" || effectOf(rules, "shell", "git *") != "allow" ||
-			effectOf(rules, "shell", "git push") != "deny" || effectOf(rules, "shell", "*takt-ai dispatch*") != "deny" ||
+		if effectOf(rules, "shell", "*") != "ask" || effectOf(rules, "shell", "git log") != "allow" ||
+			effectOf(rules, "shell", "git *") != "deny" || effectOf(rules, "shell", "*takt-ai dispatch*") != "deny" ||
 			effectOf(rules, "shell", "*takt-ai vfs*") != "deny" {
-			t.Errorf("%s shell rules = %v; want ask with git * allow, git push deny, and harness CLI denies after it", id, rules)
+			t.Errorf("%s shell rules = %v; want ask with read-only Git and harness CLI denies after it", id, rules)
 		}
 	}
 	if effect := effectOf(agents["verify"].Permissions, "shell", "*"); effect != "" {

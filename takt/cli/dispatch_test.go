@@ -972,6 +972,28 @@ func abandonUnreturnedDelegation(t *testing.T, bin string) {
 		t.Fatalf("unit was not delegated again: %+v", u)
 	}
 	s.refused(request{Action: "abandon", Session: rootSession, Dispatch: "unknown"})
+
+	// Named by unit, as the orchestrator spells it, the root's unsettled
+	// execution ends; a unit whose latest execution settled reports so; another
+	// root's unit of the same name is not this root's to end.
+	var outcome struct {
+		Dispatch string `json:"dispatch"`
+		Unit     string `json:"unit"`
+		Returned bool   `json:"returned"`
+	}
+	s.must(request{Action: "abandon", Session: rootSession, Event: " Brief "}).decode(t, &outcome)
+	if outcome.Dispatch != "retry-call" || outcome.Unit != "brief" || outcome.Returned {
+		t.Fatalf("abandon by unit = %+v, want retry-call ended", outcome)
+	}
+	if !s.projection().Executions["retry-call"].Settled {
+		t.Fatal("abandon by unit left retry-call unsettled")
+	}
+	outcome.Returned = false
+	s.must(request{Action: "abandon", Session: rootSession, Event: "brief"}).decode(t, &outcome)
+	if outcome.Dispatch != "retry-call" || !outcome.Returned {
+		t.Fatalf("repeated abandon by unit = %+v, want retry-call already returned", outcome)
+	}
+	s.refused(request{Action: "abandon", Session: "other-root", Event: "brief"})
 }
 
 func unplannedBound(t *testing.T, bin string) {

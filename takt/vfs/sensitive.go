@@ -26,19 +26,16 @@ import (
 
 // sensitiveClassifier is the single classifier for secret paths across VFS
 // reads, staging, claims, native inspection, path-guard, and shell confinement.
-// It consults the persisted startup scan result and home credential stores.
+// It evaluates the path itself against the static sensitive-path definition
+// (model.MatchesSensitivePath) and the user's home credential stores, so every
+// decision reads the current path and no snapshot.
 type sensitiveClassifier struct {
-	rootDir      string
-	homeDir      string
-	scannedLower map[string]bool
-	homeSecrets  []string
+	rootDir     string
+	homeDir     string
+	homeSecrets []string
 }
 
-func loadSensitiveClassifier(rootDir, stateDir string) (sensitiveClassifier, error) {
-	scanned, err := loadScannedSecrets(stateDir)
-	if err != nil {
-		return sensitiveClassifier{}, err
-	}
+func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
 	canonRoot := rootDir
 	if canonRoot != "" {
 		if resolved, rerr := canonicalPathInRoot("", canonRoot); rerr == nil && resolved != "" {
@@ -71,67 +68,55 @@ func loadSensitiveClassifier(rootDir, stateDir string) (sensitiveClassifier, err
 			}
 		}
 	}
-	return sensitiveClassifier{
-		rootDir:      canonRoot,
-		homeDir:      homeDir,
-		scannedLower: scanned,
-		homeSecrets:  homeSecrets,
-	}, nil
+	return sensitiveClassifier{rootDir: canonRoot, homeDir: homeDir, homeSecrets: homeSecrets}
 }
 
-// sensitiveInspection reports whether workspace-relative rel is secret under
-// the single classifier: recorded by the startup secret scan or located inside
-// a home credential store.
-func (c sensitiveClassifier) sensitiveInspection(rel string, dir bool) bool {
+// sensitiveInspection reports whether workspace-relative rel is secret.
+func (c sensitiveClassifier) sensitiveInspection(rel string) bool {
 	cleaned := path.Clean(filepath.ToSlash(rel))
 	if cleaned == "" || cleaned == "." {
 		return false
 	}
-	if !dir && c.scannedLower[strings.ToLower(cleaned)] {
+	if model.MatchesSensitivePath(cleaned) {
 		return true
 	}
-	if c.rootDir != "" {
-		abs := filepath.Join(c.rootDir, filepath.FromSlash(cleaned))
-		if c.isHomeSecretAbs(abs) {
-			return true
-		}
-	}
-	return false
+	return c.rootDir != "" && c.isHomeSecretAbs(filepath.Join(c.rootDir, filepath.FromSlash(cleaned)))
 }
 
-// sensitiveAbsolute reports whether a canonicalized absolute path is secret:
-// located inside a home credential store or a preexisting scanned workspace file.
-func (c sensitiveClassifier) sensitiveAbsolute(canonAbs string, dir bool) bool {
-	if canonAbs == "" {
+// sensitiveAbsolute reports whether absolute path abs is secret. Inside the
+// workspace only the workspace-relative part is matched, so the directories
+// holding the workspace never classify its files.
+func (c sensitiveClassifier) sensitiveAbsolute(abs string) bool {
+	if abs == "" {
 		return false
 	}
-	if c.isHomeSecretAbs(canonAbs) {
+	if c.isHomeSecretAbs(abs) {
 		return true
 	}
 	if c.rootDir != "" {
-		if rel, err := filepath.Rel(c.rootDir, canonAbs); err == nil && rel != "." && filepath.IsLocal(rel) {
-			return !dir && c.scannedLower[strings.ToLower(filepath.ToSlash(rel))]
+		if rel, err := filepath.Rel(c.rootDir, abs); err == nil && filepath.IsLocal(rel) {
+			return model.MatchesSensitivePath(filepath.ToSlash(rel))
 		}
 	}
-	return false
+	return model.MatchesSensitivePath(filepath.ToSlash(abs))
 }
 
-// sensitiveResource resolves an arbitrary resource path (workspace-relative,
-// absolute, or tilde-prefixed) and classifies it through the single classifier.
+// sensitiveResource classifies an arbitrary resource path (workspace-relative,
+// absolute, or tilde-prefixed) as requested and as resolved, so a symlink
+// neither hides a secret target nor launders a secret name.
 func (c sensitiveClassifier) sensitiveResource(raw string) (bool, error) {
+	lexical := expandTilde(raw, c.homeDir)
+	if !filepath.IsAbs(lexical) && c.rootDir != "" {
+		lexical = filepath.Join(c.rootDir, lexical)
+	}
+	if c.sensitiveAbsolute(filepath.Clean(lexical)) {
+		return true, nil
+	}
 	resolved, err := c.resolveResource(raw)
 	if err != nil {
 		return false, err
 	}
-	if c.isHomeSecretAbs(resolved) {
-		return true, nil
-	}
-	if c.rootDir != "" {
-		if rel, rerr := filepath.Rel(c.rootDir, resolved); rerr == nil && rel != "." && filepath.IsLocal(rel) {
-			return c.scannedLower[strings.ToLower(filepath.ToSlash(rel))], nil
-		}
-	}
-	return false, nil
+	return c.sensitiveAbsolute(resolved), nil
 }
 
 func (c sensitiveClassifier) resolveResource(raw string) (string, error) {
@@ -177,16 +162,6 @@ func pathWithinFold(target, base string) bool {
 	return strings.HasPrefix(t, b+"/")
 }
 
-func (f *FS) sensitiveClassifier() (sensitiveClassifier, error) {
-	return loadSensitiveClassifier(f.rootDir, f.stateDir)
-}
-
-// sensitiveInspection reports whether workspace-relative rel is secret under
-// the single classifier (persisted startup scan + home credential stores).
-func (f *FS) sensitiveInspection(rel string, dir bool) (bool, error) {
-	c, err := f.sensitiveClassifier()
-	if err != nil {
-		return false, err
-	}
-	return c.sensitiveInspection(rel, dir), nil
+func (f *FS) sensitiveClassifier() sensitiveClassifier {
+	return loadSensitiveClassifier(f.rootDir)
 }

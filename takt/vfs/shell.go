@@ -276,10 +276,7 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 	if err != nil {
 		return ShellPlan{}, err
 	}
-	classifier, err := f.sensitiveClassifier()
-	if err != nil {
-		return ShellPlan{}, err
-	}
+	classifier := f.sensitiveClassifier()
 	sensitiveWS, relExcludes := collectSensitiveWorkspacePaths(canonRoot, classifier)
 	if denyCodegraph {
 		relExcludes[model.CodegraphDirName] = true
@@ -396,6 +393,9 @@ func (f *FS) prepareShellLocked(agent, key AgentID, hostSession, index, command 
 		DenyReadPaths: denyReadPaths,
 		Env:           BuildSafeEnv(baseEnv, homeDir, scratch),
 		Command:       command,
+	}
+	if realHome != "" {
+		policy.SecretGlobRoots = []string{realHome}
 	}
 	specBytes, err := json.Marshal(policy)
 	if err != nil {
@@ -515,10 +515,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 		f.correlateShellLocked(start, key, c, callID)
 		f.finishLocked(&err)
 	}()
-	classifier, err := f.sensitiveClassifier()
-	if err != nil {
-		return result, err
-	}
+	classifier := f.sensitiveClassifier()
 	if !plan.Capture {
 		outboxFiles, harvestErr := harvestOutbox(callViewDir(base, "", index), classifier)
 		if harvestErr != nil {

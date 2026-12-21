@@ -113,7 +113,6 @@ function defaultReply({ kind, command, request }: Call, claims: unknown[]): Repl
   if (kind === "obs") return { out: "{}" }
   if (kind === "dispatch" && command.startsWith("validate_")) return json(null)
   if (kind === "dispatch") return json({ ok: true })
-  if (command === "scan-secrets") return json({ ok: true, paths: [] })
   if (command === "claims") return json({ ok: true, claims })
   if (command === "bind") return json({ ok: true, key: "author-1", attempt_id: "attempt-1", invariants_version: "inv-1", revision: 0, delta_hash: "d0" })
   // Each call's spec_path names its call, so a wrapper shows which plan it runs.
@@ -306,30 +305,12 @@ describe("setup guards", () => {
     } finally { await vfs.stop() }
   })
 
-  test("opened in the home directory, CodeGraph and startup secret scan stay off", async () => {
+  test("opened in the home directory, CodeGraph stays off", async () => {
     const vfs = await startVfs({ home: true })
     try {
       expect(String(vfs.warnings[0][0])).toContain(`open in the home directory (${homedir()})`)
       expect(vfs.actions("codegraph")).toEqual([])
-      expect(vfs.actions("vfs")).not.toContain("scan-secrets")
     } finally { await vfs.stop() }
-  })
-
-  test("startup scans workspace secrets synchronously and retains protection hooks on failure", async () => {
-    const vfs = await startVfs()
-    try {
-      const scanCall = vfs.calls.find((call) => call.kind === "vfs" && call.command === "scan-secrets")
-      expect(scanCall?.argv).toEqual(["__TAKT_AI_BINARY__", "vfs", "scan-secrets", "--workspace", WORKSPACE])
-      expect(scanCall?.options).toMatchObject({ cwd: WORKSPACE, stdin: "ignore" })
-    } finally { await vfs.stop() }
-
-    for (const reply of [{ code: 1, err: "gitleaks unavailable" }, { code: 1, out: "partial output" }, { code: 2 }]) {
-      const failed = await startVfs({ respond: (call) => call.kind === "vfs" && call.command === "scan-secrets" ? reply : undefined })
-      try {
-        expect(failed.errors.some(error => String(error[0]).includes("startup secret scan unavailable"))).toBe(true)
-        expect(must(failed.permission.get("evaluate"), "evaluate hooks").length).toBeGreaterThan(0)
-      } finally { await failed.stop() }
-    }
   })
 
   test("failed CodeGraph preparation retains the protection hooks and diagnostics", async () => {
@@ -463,7 +444,7 @@ describe("stateless VFS caller", () => {
       expect(vfs.requests("vfs", "discard")).toEqual([{ ...caller(orchestrator), author_key: "other-key" }])
 
       // Every caller-scoped VFS request carries the caller block and none of the removed fields.
-      const sent = vfs.calls.filter(call => call.kind === "vfs" && call.command !== "scan-secrets")
+      const sent = vfs.calls.filter(call => call.kind === "vfs")
       for (const { command, request } of sent) {
         for (const field of CALLER_FIELDS) expect(request).toHaveProperty(field)
         for (const field of REMOVED_FIELDS) if (!CLAIM_COMMANDS.includes(command) || !["agent_id", "specialist"].includes(field)) expect(request).not.toHaveProperty(field)
@@ -657,30 +638,30 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
-  test("dispatch_abandon resolves by unit name without user confirmation", async () => {
+  test("dispatch_abandon ends the unit the core resolves, without user confirmation", async () => {
     const created: Array<Record<string, unknown>> = []
     assertPermission = answering(created, () => "deny")
+    const outcomes: Record<string, Reply> = {
+      "Unit-Active": { out: JSON.stringify({ ok: true, dispatch: "root:c-active", unit: "unit-active", child: "child-active" }) },
+      "unit-done": { out: JSON.stringify({ ok: true, dispatch: "root:c-done", unit: "unit-done", child: "child-done", returned: true }) },
+      "unknown-unit": { code: 1, err: "unit unknown-unit names no ordinary delegation" },
+    }
     const vfs = await startVfs({
       sessions: { "child-active": { parentID: "root", title: "unit-active" }, "child-done": { parentID: "root", title: "unit-done" } },
-      history: {
-        executions: saved({
-          "root:c-active": { root: "root", unit: "unit-active", agent: "dev", child: "child-active" },
-          "root:c-done": { root: "root", unit: "unit-done", agent: "dev", child: "child-done", settled: true },
-          "other:c-other": { root: "other", unit: "unit-other", agent: "dev", child: "child-other" },
-        }),
-      },
+      respond: (call) => call.kind === "dispatch" && call.command === "abandon" ? outcomes[String(call.request.event)] : undefined,
     })
     try {
-      const ok = await vfs.run("dispatch_abandon", { unit: "unit-active" }, orchestrator)
+      // The unit travels as written: the core owns its spelling and the root filter.
+      const ok = await vfs.run("dispatch_abandon", { unit: "Unit-Active" }, orchestrator)
       expect(ok.content).toContain("Abandoned unit unit-active (dispatch root:c-active)")
       expect(created).toEqual([])
       expect(vfs.log.interrupts).toContain("child-active")
-      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:c-active", event: "unit-active" }])
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", event: "Unit-Active" }])
 
       const already = await vfs.run("dispatch_abandon", { unit: "unit-done" }, orchestrator)
       expect(already.content).toContain("Dispatch root:c-done already returned")
+      expect(vfs.log.interrupts).not.toContain("child-done")
 
-      await expect(vfs.run("dispatch_abandon", { unit: "unit-other" }, orchestrator)).rejects.toThrow("unit unit-other names no ordinary delegation")
       await expect(vfs.run("dispatch_abandon", { unit: "unknown-unit" }, orchestrator)).rejects.toThrow("unit unknown-unit names no ordinary delegation")
     } finally { await vfs.stop() }
   })
@@ -1513,6 +1494,12 @@ describe("path ownership", () => {
       expect(plain.effect).toBe("allow")
       expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
       expect(vfs.requests("vfs", "path-guard").every((request) => request.action === "read")).toBe(true)
+
+      // A read the native rules put to the user stays the user's decision.
+      const approved = { ...read([`${WORKSPACE}/.env`]), effect: "ask", agent: "takt" }
+      await vfs.fire(vfs.permission, "evaluate", approved)
+      expect(approved.effect).toBe("ask")
+      expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
     } finally { await vfs.stop() }
   })
 })
@@ -1536,7 +1523,7 @@ describe("claims and consolidation", () => {
       ended = true
       await vfs.run("claim_release", { claim_key: "k-active" }, orchestrator)
       await expect(vfs.run("claim_release", { claim_key: "k-active" }, dev)).rejects.toThrow("belongs to the orchestrator")
-      expect(vfs.actions("vfs")).toEqual(["scan-secrets", "release", "release"])
+      expect(vfs.actions("vfs")).toEqual(["release", "release"])
       expect(vfs.requests("vfs", "release")).toEqual([1, 2].map(() => ({
         ipc_version: IPC_VERSION, session_id: "root", caller_session: "root", caller_agent: ORCHESTRATOR, key: "k-active",
       })))
@@ -2408,7 +2395,7 @@ describe("delegated VFS context", () => {
       await vfs.fire(vfs.session, "context", root)
       expect(toolNames(root)).toHaveLength(VFS_TOOL_NAMES.length + 1)
       await vfs.fire(vfs.session, "context", { sessionID: "dispatch", agent: "dev", system: [] })
-      expect(vfs.actions("vfs")).toEqual(["scan-secrets", "claims"])
+      expect(vfs.actions("vfs")).toEqual(["claims"])
     } finally { await vfs.stop() }
   })
 })

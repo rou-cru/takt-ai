@@ -57,7 +57,6 @@ for (const reverse of [false, true]) {
     return omitMutationResult ? {} : { revision: 1, delta_hash: "identity-delta" }
   }
   let codegraphReady = false
-  let secretsScanned = false
   globalThis.Bun = {
     spawn(argv, options) {
       assert.equal(argv[0], "/test/takt-ai")
@@ -66,12 +65,6 @@ for (const reverse of [false, true]) {
         assert.equal(options.cwd, "/workspace")
         codegraphReady = true
         return { stdout: "", stderr: "", exited: Promise.resolve(0) }
-      }
-      if (argv[1] === "vfs" && argv[2] === "scan-secrets") {
-        assert.equal(options.stdin, "ignore")
-        assert.equal(options.cwd, "/workspace")
-        secretsScanned = true
-        return { stdout: JSON.stringify({ ok: true, paths: [] }), stderr: "", exited: Promise.resolve(0) }
       }
       if(argv[1]==="dispatch") {const r=JSON.parse(argv[argv.indexOf("--request")+1]);const a=owner.answer("dispatch",r.action,r);return {stdout:a?.out??"null",stderr:a?.err??"",exited:Promise.resolve(a?.code??0)}}
       if(argv[1]==="obs")return {stdin:{write(){},end(){}},stdout:"{}",stderr:"",exited:Promise.resolve(0)}
@@ -139,7 +132,6 @@ for (const reverse of [false, true]) {
       hook: async () => () => {},
       transform: async (callback) => {
         assert.equal(codegraphReady, true, "CodeGraph must be prepared before tools register")
-        assert.equal(secretsScanned, true, "startup secret scan must finish before tools register")
         callback({
           add: (definition) => { tools[definition.name] = definition },
           namespace() {}, list: () => [], get: () => undefined, update() {}, remove() {},

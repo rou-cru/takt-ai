@@ -20,11 +20,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
-
-	"golang.org/x/sys/unix"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
@@ -41,21 +38,13 @@ func syntheticPrivateKey() string {
 	return "-----BEGIN " + "RSA PRIVATE KEY-----\n" + strings.Repeat("MIIEpAIBAAKCAQEA", 5) + "\n-----END " + "RSA PRIVATE KEY-----\n"
 }
 
-func scanWorkspaceSecrets(t *testing.T, root, state string) []string {
-	t.Helper()
-	paths, err := vfs.ScanWorkspaceSecrets(root, state)
-	if err != nil {
-		t.Fatalf("ScanWorkspaceSecrets(%q, %q) error = %v", root, state, err)
-	}
-	return paths
-}
+func TestGuardPathReadClassifiesCurrentPaths(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	f, root, _ := newStore(t)
 
-func TestScanWorkspaceSecretsRulesAndPersistence(t *testing.T) {
-	f, root, state := newStore(t)
-
-	writeFile := func(rel string, body []byte) {
+	writeFile := func(p string, body []byte) {
 		t.Helper()
-		p := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -63,64 +52,50 @@ func TestScanWorkspaceSecretsRulesAndPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ws := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
 
-	// Preexisting workspace files carrying real secrets must be detected.
-	writeFile(".env", []byte(syntheticGitHubToken()))
-	writeFile("config/signing.pem", []byte(syntheticPrivateKey()))
-
-	// Non-secret files with historically blocked names must NOT be detected.
-	writeFile(".env.example", []byte("APP_ENV=development\nPORT=8080\n"))
-	writeFile("certs/certifi/cacert.pem", []byte("-----BEGIN CERTIFICATE-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A\n-----END CERTIFICATE-----\n"))
-	writeFile("secrets/readme.txt", []byte("No secrets stored here.\n"))
-	writeFile("credentials.json", []byte(`{"provider":"local","debug":true}`+"\n"))
-
-	// Skipped directories: .git and heavyIgnoredDirs.
-	writeFile(".git/secret.txt", []byte(syntheticGitHubToken()))
-	writeFile("node_modules/pkg/secret.env", []byte(syntheticGitHubToken()))
-	writeFile(".venv/lib/certifi/cacert.pem", []byte(syntheticGitHubToken()))
-	writeFile("vendor/lib/token.txt", []byte(syntheticGitHubToken()))
-
-	// Oversized file (> 1 MiB) is skipped.
-	oversized := append([]byte(syntheticGitHubToken()), bytes.Repeat([]byte("a"), 1<<20+128)...)
-	writeFile("oversized.txt", oversized)
-
-	// Symlink to a secret outside root is never followed.
-	outsideSecret := filepath.Join(t.TempDir(), "outside.env")
-	if err := os.WriteFile(outsideSecret, []byte(syntheticGitHubToken()), 0o600); err != nil {
+	// Secret names are denied wherever they live and whenever they appear:
+	// there is no startup snapshot to miss a later or skipped file.
+	writeFile(ws(".env"), []byte(syntheticGitHubToken()))
+	writeFile(ws("vendor/lib/.env.local"), []byte(syntheticGitHubToken()))
+	writeFile(ws("deploy/tls.key"), []byte(syntheticPrivateKey()))
+	writeFile(ws("oversized/.env"), bytes.Repeat([]byte("a"), 1<<20+128))
+	writeFile(filepath.Join(fakeHome, "production.key"), []byte(syntheticPrivateKey()))
+	writeFile(filepath.Join(fakeHome, "dotfiles", "aws-credentials"), []byte(syntheticGitHubToken()))
+	if err := os.MkdirAll(filepath.Join(fakeHome, ".aws"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outsideSecret, filepath.Join(root, "link-secret.env")); err != nil {
+	if err := os.Symlink(filepath.Join(fakeHome, "dotfiles", "aws-credentials"), filepath.Join(fakeHome, ".aws", "credentials")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(ws(".env"), ws("innocent.txt")); err != nil {
 		t.Fatal(err)
 	}
 
-	// Non-regular file (FIFO) is skipped without blocking.
-	if err := unix.Mkfifo(filepath.Join(root, "secret.fifo"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	got := scanWorkspaceSecrets(t, root, state)
-	want := []string{".env", "config/signing.pem"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("ScanWorkspaceSecrets() = %v; want %v", got, want)
-	}
-
-	info, err := os.Stat(filepath.Join(state, "secrets.json"))
-	if err != nil {
-		t.Fatalf("stat secrets.json: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Errorf("secrets.json perm = %o; want 0600", info.Mode().Perm())
-	}
-
-	// Files created AFTER startup scan are never added to the persisted store.
-	writeFile("post-scan.env", []byte(syntheticGitHubToken()))
+	// Templates and ordinary files with historically blocked names stay readable.
+	writeFile(ws(".env.example"), []byte("APP_ENV=development\n"))
+	writeFile(ws("certs/certifi/cacert.pem"), []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"))
+	writeFile(ws("credentials.json"), []byte(`{"provider":"local"}`+"\n"))
+	writeFile(ws("go.sum"), []byte("example.com/m v1.0.0 h1:abc=\n"))
+	writeFile(ws("app/.npmrc"), []byte("auto-install-peers=true\n"))
 
 	orch := orchestrator(testSession)
-	if err := f.GuardPath(orch, "read", []string{"post-scan.env"}); err != nil {
-		t.Errorf("GuardPath(read, post-scan.env) = %v; want nil", err)
+	for _, denied := range []string{".env", "vendor/lib/.env.local", "deploy/tls.key", "oversized/.env", "innocent.txt",
+		"~/production.key", filepath.Join(fakeHome, "production.key"), "~/.aws/credentials"} {
+		if err := f.GuardPath(orch, "read", []string{denied}); !errors.Is(err, vfs.ErrScopeDenied) {
+			t.Errorf("GuardPath(read, %s) = %v; want ErrScopeDenied", denied, err)
+		}
 	}
-	if err := f.GuardPath(orch, "read", []string{".env"}); !errors.Is(err, vfs.ErrScopeDenied) {
-		t.Errorf("GuardPath(read, .env) = %v; want ErrScopeDenied", err)
+	for _, allowed := range []string{".env.example", "certs/certifi/cacert.pem", "credentials.json", "go.sum", "app/.npmrc"} {
+		if err := f.GuardPath(orch, "read", []string{allowed}); err != nil {
+			t.Errorf("GuardPath(read, %s) = %v; want nil", allowed, err)
+		}
+	}
+
+	// A secret created after the store opened is denied as well.
+	writeFile(ws("later/.env"), []byte(syntheticGitHubToken()))
+	if err := f.GuardPath(orch, "read", []string{"later/.env"}); !errors.Is(err, vfs.ErrScopeDenied) {
+		t.Errorf("GuardPath(read, later/.env) = %v; want ErrScopeDenied", err)
 	}
 }
 
@@ -146,7 +121,7 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "plain.env"), []byte("APP_ENV=local\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "plain.txt"), []byte("APP_ENV=local\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "src"), 0o700); err != nil {
@@ -161,13 +136,12 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 	if err := os.Symlink(sshKey, filepath.Join(root, "ssh-link")); err != nil {
 		t.Fatal(err)
 	}
-	scanWorkspaceSecrets(t, root, state)
 
 	dev, _ := delegate(t, f, state, testSession, "dev", "unit", "src/app.go")
 	orch := orchestrator(testSession)
 	otherAgent := vfs.Caller{SessionID: testSession, HostSession: "other-host", Agent: "verify"}
 
-	// Read denies preexisting scanned secrets (direct, abs, symlink) and home credential stores.
+	// Read denies secret names (direct, abs, symlink) and home credential stores.
 	for _, denied := range []string{
 		".env",
 		filepath.Join(root, ".env"),
@@ -188,7 +162,7 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 	}
 
 	// Read allows non-sensitive workspace files, INCLUDING files held by another unit's write claim.
-	for _, allowed := range []string{"plain.env", "src/app.go", filepath.Join(root, "src", "app.go")} {
+	for _, allowed := range []string{"plain.txt", "src/app.go", filepath.Join(root, "src", "app.go")} {
 		if err := f.GuardPath(otherAgent, "read", []string{allowed}); err != nil {
 			t.Errorf("GuardPath(verify, read, %q) = %v; want nil", allowed, err)
 		}
@@ -198,18 +172,18 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 	}
 
 	// Edit allows orchestrator on unclaimed non-sensitive files, denies claimed files, and denies VFS authors.
-	if err := f.GuardPath(orch, "edit", []string{"plain.env"}); err != nil {
-		t.Errorf("GuardPath(orch, edit, plain.env) = %v; want nil", err)
+	if err := f.GuardPath(orch, "edit", []string{"plain.txt"}); err != nil {
+		t.Errorf("GuardPath(orch, edit, plain.txt) = %v; want nil", err)
 	}
 	if err := f.GuardPath(orch, "edit", []string{"src/app.go"}); err == nil || !strings.Contains(err.Error(), "held by claim_key") {
 		t.Errorf("GuardPath(orch, edit, claimed src/app.go) = %v; want claim refusal", err)
 	}
-	if err := f.GuardPath(dev, "edit", []string{"plain.env"}); err == nil || !strings.Contains(err.Error(), "VFS authors cannot use native edit") {
-		t.Errorf("GuardPath(dev, edit, plain.env) = %v; want VFS author refusal", err)
+	if err := f.GuardPath(dev, "edit", []string{"plain.txt"}); err == nil || !strings.Contains(err.Error(), "VFS authors cannot use native edit") {
+		t.Errorf("GuardPath(dev, edit, plain.txt) = %v; want VFS author refusal", err)
 	}
 
 	// Unsupported action is rejected.
-	if err := f.GuardPath(orch, "delete", []string{"plain.env"}); !errors.Is(err, vfs.ErrIdentity) {
+	if err := f.GuardPath(orch, "delete", []string{"plain.txt"}); !errors.Is(err, vfs.ErrIdentity) {
 		t.Errorf("GuardPath(orch, delete) = %v; want ErrIdentity", err)
 	}
 }
@@ -250,7 +224,6 @@ func TestSandboxAllowsToolchainAndVenvCABundles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	scanWorkspaceSecrets(t, root, state)
 
 	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
@@ -272,7 +245,7 @@ func TestSandboxAllowsToolchainAndVenvCABundles(t *testing.T) {
 		}
 	}
 
-	// HomeSecretPaths and preexisting scanned workspace secrets remain denied.
+	// HomeSecretPaths and secret-named workspace files remain denied.
 	for _, tc := range []struct {
 		name   string
 		caller vfs.Caller

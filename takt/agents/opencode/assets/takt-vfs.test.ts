@@ -72,7 +72,6 @@ describe("plugin setup", () => {
           if (argv[1] === "dispatch" && request.action === "switch") return JSON.stringify({ ok: true })
           if (argv[1] === "dispatch") return JSON.stringify({ ok: true })
           if (command === "shell-prepare" || command === "shell-continue") return JSON.stringify({ ok: true, shell: { decision: "ask", reason: "review each run", mode: "readonly", spec_path: "/private/tmp/spec.json", cwd: "/workspace", scratch: "/private/tmp", confirm: "/private/tmp/confirm", capture: false } })
-          if (command === "scan-secrets") return JSON.stringify({ ok: true, paths: [] })
           if (command === "path-guard") {
             if (request.action === "edit") return JSON.stringify({ ok: false, error: "src/held.ts is held by work unit unit-a" })
             return JSON.stringify({ ok: true })

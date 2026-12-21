@@ -75,25 +75,47 @@ func TestHomeSecretPaths(t *testing.T) {
 		t.Fatal("HomeSecretPaths() returned shared backing slice")
 	}
 
-	globs := model.HomeSecretResourceGlobs()
-	if len(globs) != len(paths) {
-		t.Fatalf("len(HomeSecretResourceGlobs()) = %d, want %d", len(globs), len(paths))
-	}
+	globs := model.SensitiveResourceGlobs()
 	if !slices.IsSorted(globs) {
-		t.Errorf("HomeSecretResourceGlobs() is not sorted: %v", globs)
+		t.Errorf("SensitiveResourceGlobs() is not sorted: %v", globs)
 	}
-	for _, want := range []string{".ssh/**", ".aws/**", ".docker/config.json", ".gitconfig", "Library/Keychains/**"} {
+	for _, want := range []string{".ssh/**", ".aws/**", ".docker/config.json", "Library/Keychains/**", "*.env", "*.env.*", "*.key"} {
 		if !slices.Contains(globs, want) {
-			t.Errorf("HomeSecretResourceGlobs() missing %q: %v", want, globs)
+			t.Errorf("SensitiveResourceGlobs() missing %q: %v", want, globs)
 		}
 	}
-	for _, absent := range []string{".env", ".env.*", "*.pem", "*.key", "secrets/**", "credentials.json"} {
+	for _, absent := range []string{"*.pem", "secrets/**", "credentials.json", ".gitconfig", ".npmrc"} {
 		if slices.Contains(globs, absent) {
-			t.Errorf("HomeSecretResourceGlobs() should not include workspace glob %q", absent)
+			t.Errorf("SensitiveResourceGlobs() should not include %q", absent)
 		}
 	}
 	globs[0] = "mutated"
-	if model.HomeSecretResourceGlobs()[0] == "mutated" {
-		t.Fatal("HomeSecretResourceGlobs() returned shared backing slice")
+	if model.SensitiveResourceGlobs()[0] == "mutated" {
+		t.Fatal("SensitiveResourceGlobs() returned shared backing slice")
+	}
+}
+
+func TestMatchesSensitivePath(t *testing.T) {
+	for p, want := range map[string]bool{
+		".env":                        true,
+		"app/.env.production":         true,
+		"/home/u/production.key":      true,
+		"/home/u/.ssh":                true,
+		"/home/u/.ssh/id_rsa":         true,
+		"repo/.aws/credentials":       true,
+		"/home/u/.docker/config.json": true,
+		".env.example":                false,
+		"certs/cacert.pem":            false,
+		"credentials.json":            false,
+		"secrets/readme.txt":          false,
+		"go.sum":                      false,
+		"app/.npmrc":                  false,
+		"docker/config.json":          false,
+		".sshd/config":                false,
+		"":                            false,
+	} {
+		if got := model.MatchesSensitivePath(p); got != want {
+			t.Errorf("MatchesSensitivePath(%q) = %v, want %v", p, got, want)
+		}
 	}
 }

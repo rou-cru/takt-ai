@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
@@ -416,7 +418,69 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 		}
 		b.WriteString(")\n")
 	}
+	writable := append([]string{canonScratch}, allowedWrite...)
+	if canonStage != "" {
+		writable = append(writable, canonStage)
+	}
+	secretRules, err := seatbeltSecretNameRules(p.SecretGlobRoots, writable)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(secretRules)
 	return b.String(), nil
+}
+
+// seatbeltSecretNameRules denies reads and writes of credential-named files
+// (model.SecretFileNames, minus its exemptions) at any depth under each root.
+// Seatbelt allows reads by default, so enumerating literal paths cannot cover
+// keys stored in arbitrary home subdirectories. The rule protects existing
+// user files, so it excludes the writable roots: what the command creates
+// there is its own, as under Landlock, whose grants carry no name patterns.
+func seatbeltSecretNameRules(roots, writable []string) (string, error) {
+	if len(roots) == 0 {
+		return "", nil
+	}
+	nameRegex := func(globs []string) (string, error) {
+		names := make([]string, 0, len(globs))
+		for _, g := range globs {
+			if strings.ContainsAny(g, "[]") {
+				return "", fmt.Errorf("vfs: unsupported secret glob %q", g)
+			}
+			re := regexp.QuoteMeta(g)
+			re = strings.ReplaceAll(re, `\*`, `[^/]*`)
+			re = strings.ReplaceAll(re, `\?`, `[^/]`)
+			names = append(names, re)
+		}
+		return strings.Join(names, "|"), nil
+	}
+	secret, err := nameRegex(model.SecretFileNames())
+	if err != nil {
+		return "", err
+	}
+	exempt, err := nameRegex(model.SecretFileExemptions())
+	if err != nil {
+		return "", err
+	}
+	var notWritable []string
+	for _, w := range writable {
+		notWritable = append(notWritable, fmt.Sprintf("(require-not (subpath %s))", sbplQuote(w)))
+	}
+	var rules []string
+	for _, root := range roots {
+		canon, err := canonicalPathInRoot("", root)
+		if err != nil || canon == "" {
+			canon = filepath.Clean(root)
+		}
+		if strings.ContainsAny(canon, `"`) {
+			return "", fmt.Errorf("vfs: secret name root %q cannot be expressed in a Seatbelt profile", canon)
+		}
+		prefix := "^" + regexp.QuoteMeta(canon) + "/(.*/)?("
+		match := fmt.Sprintf(`(regex #"%s%s)$")`, prefix, secret)
+		skip := fmt.Sprintf(`(require-not (regex #"%s%s)$"))`, prefix, exempt)
+		rules = append(rules, "  (require-all "+match+" "+skip+" "+strings.Join(notWritable, " ")+")")
+	}
+	body := strings.Join(rules, "\n")
+	return "(deny file-read*\n" + body + "\n)\n(deny file-write*\n" + body + "\n)\n", nil
 }
 
 func isDarwinDenied(p string, denySet map[string]bool) bool {

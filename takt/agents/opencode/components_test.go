@@ -78,19 +78,14 @@ func TestRenderConfigComponents(t *testing.T) {
 				if got := effectOf(rules, "read", "*"); got != "allow" {
 					t.Errorf("default read permission = %q, want allow", got)
 				}
-				for _, r := range rules {
-					if r.Action == "read" && r.Effect == "deny" {
-						t.Errorf("unexpected static read deny rule %+v; reads must reach permission.evaluate path-guard", r)
+				for _, glob := range model.SensitiveResourceGlobs() {
+					if got := effectOf(rules, "read", "**/"+glob); got != "deny" {
+						t.Errorf("sensitive path %s must be denied for read by default, got %q", glob, got)
 					}
 				}
-				for _, glob := range model.HomeSecretResourceGlobs() {
-					if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
-						t.Errorf("home secret path %s must be denied for edit, got %q", glob, got)
-					}
-				}
-				for _, workspaceGlob := range []string{".env", ".env.*", "*.pem", "*.key", "secrets/**", "credentials.json"} {
-					if got := effectOf(rules, "edit", "**/"+workspaceGlob); got != "" {
-						t.Errorf("workspace glob %s must not have a static edit deny rule, got %q", workspaceGlob, got)
+				for _, ordinary := range []string{"*.pem", "secrets/**", "credentials.json", ".env.example"} {
+					if got := effectOf(rules, "read", "**/"+ordinary); got == "deny" {
+						t.Errorf("non-secret glob %s must stay readable", ordinary)
 					}
 				}
 			}

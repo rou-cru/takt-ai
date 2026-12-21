@@ -18,21 +18,19 @@ package main_test
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-func TestVFSScanSecretsAndPathGuard(t *testing.T) {
+func TestVFSPathGuard(t *testing.T) {
 	bin := buildTaktAI(t)
 	s := newSession(t, bin)
 
-	// Prepare preexisting secret and non-secret workspace files plus a home secret.
-	secretToken := "GITHUB_TOKEN=" + "ghp_" + "aB3dE6gH9jK2mN5pQ8rS1tU4vW7xY0zA2bC4\n"
-	if err := os.WriteFile(filepath.Join(s.root, ".env"), []byte(secretToken), 0o600); err != nil {
+	// Prepare secret-named and ordinary workspace files plus a home secret.
+	if err := os.WriteFile(filepath.Join(s.root, ".env"), []byte("TOKEN=x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.root, "plain.env"), []byte("APP_ENV=dev\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root, "plain.txt"), []byte("APP_ENV=dev\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(s.root, "src"), 0o700); err != nil {
@@ -47,20 +45,6 @@ func TestVFSScanSecretsAndPathGuard(t *testing.T) {
 	}
 	if err := os.WriteFile(sshKey, []byte("home-secret\n"), 0o600); err != nil {
 		t.Fatal(err)
-	}
-
-	// 1. scan-secrets runs with --workspace/--state and no stdin, returning sorted paths.
-	scanRes := s.run("vfs", "scan-secrets", "--workspace", s.root, "--state", s.state)
-	if scanRes.code != 0 {
-		t.Fatalf("vfs scan-secrets exit %d: stdout=%s stderr=%s", scanRes.code, scanRes.stdout, scanRes.stderr)
-	}
-	var scanned struct {
-		OK    bool     `json:"ok"`
-		Paths []string `json:"paths"`
-	}
-	scanRes.decode(t, &scanned)
-	if !scanned.OK || !slices.Equal(scanned.Paths, []string{".env"}) {
-		t.Fatalf("scan-secrets = %+v; want ok=true paths=[.env]", scanned)
 	}
 
 	// 2. Assign src/held.go to dev so we can verify read-vs-edit claim behavior.
@@ -78,14 +62,14 @@ func TestVFSScanSecretsAndPathGuard(t *testing.T) {
 		t.Fatalf("assign failed: exit %d %s %s", assignRes.code, assignRes.stdout, assignRes.stderr)
 	}
 
-	// 3. path-guard read: denies scanned secrets and HomeSecretPaths, allows claimed & plain files.
+	// 3. path-guard read: denies secret names and HomeSecretPaths, allows claimed & plain files.
 	for _, tc := range []struct {
 		name  string
 		field string
 		path  string
 	}{
-		{"scanned-action", "action", ".env"},
-		{"scanned-tool", "tool", filepath.Join(s.root, ".env")},
+		{"name-action", "action", ".env"},
+		{"name-tool", "tool", filepath.Join(s.root, ".env")},
 		{"home-tilde", "action", "~/.ssh/id_rsa"},
 		{"home-abs", "action", sshKey},
 	} {
@@ -101,7 +85,7 @@ func TestVFSScanSecretsAndPathGuard(t *testing.T) {
 			t.Errorf("path-guard read(%s %q) succeeded unexpectedly: %s", tc.name, tc.path, res.stdout)
 		}
 	}
-	for _, allowed := range []string{"plain.env", "src/held.go"} {
+	for _, allowed := range []string{"plain.txt", "src/held.go"} {
 		res := s.vfs("path-guard", map[string]any{
 			"ipc_version":    vfsIPCVersion,
 			"session_id":     rootSession,
@@ -122,19 +106,19 @@ func TestVFSScanSecretsAndPathGuard(t *testing.T) {
 		"caller_session": rootSession,
 		"caller_agent":   "takt",
 		"action":         "edit",
-		"resources":      []string{"plain.env"},
+		"resources":      []string{"plain.txt"},
 	}); res.code != 0 || !strings.Contains(res.stdout, `"ok":true`) {
-		t.Errorf("path-guard edit(orch, plain.env) = exit %d stdout=%s stderr=%s; want ok", res.code, res.stdout, res.stderr)
+		t.Errorf("path-guard edit(orch, plain.txt) = exit %d stdout=%s stderr=%s; want ok", res.code, res.stdout, res.stderr)
 	}
 	for _, tc := range []struct {
 		name  string
 		agent string
 		path  string
 	}{
-		{"orch-scanned", "takt", ".env"},
+		{"orch-name", "takt", ".env"},
 		{"orch-home", "takt", "~/.ssh/id_rsa"},
 		{"orch-claimed", "takt", "src/held.go"},
-		{"dev-native", "dev", "plain.env"},
+		{"dev-native", "dev", "plain.txt"},
 	} {
 		res := s.vfs("path-guard", map[string]any{
 			"ipc_version":    vfsIPCVersion,
@@ -157,7 +141,7 @@ func TestVFSScanSecretsAndPathGuard(t *testing.T) {
 		"caller_agent":   "takt",
 		"action":         "read",
 		"tool":           "edit",
-		"resources":      []string{"plain.env"},
+		"resources":      []string{"plain.txt"},
 	}); res.code == 0 {
 		t.Errorf("path-guard with conflicting action/tool succeeded unexpectedly: %s", res.stdout)
 	}
@@ -166,7 +150,7 @@ func TestVFSScanSecretsAndPathGuard(t *testing.T) {
 		"session_id":     rootSession,
 		"caller_session": rootSession,
 		"caller_agent":   "takt",
-		"resources":      []string{"plain.env"},
+		"resources":      []string{"plain.txt"},
 	}); res.code == 0 || !strings.Contains(res.stderr, "unknown vfs command") {
 		t.Errorf("retired edit-guard = exit %d stderr=%q; want unknown vfs command", res.code, res.stderr)
 	}

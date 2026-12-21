@@ -40,25 +40,6 @@ func TestGitPermissionRules(t *testing.T) {
 		}
 	}
 
-	wantNonOrch := []model.GitPermissionRule{
-		{Pattern: "git *", Effect: model.GitEffectAllow},
-		{Pattern: "git push", Effect: model.GitEffectDeny},
-		{Pattern: "git push *", Effect: model.GitEffectDeny},
-		{Pattern: "git * push", Effect: model.GitEffectDeny},
-		{Pattern: "git * push *", Effect: model.GitEffectDeny},
-	}
-	for _, role := range []model.RoleClass{
-		"",
-		model.RoleDirectInterlocutor,
-		model.RolePlanningAuthor,
-		model.RoleExecution,
-		model.RoleVerification,
-		model.RoleQualityAssurance,
-		model.RoleMaintenance,
-	} {
-		got := model.GitPermissionRules(role)
-		if !slices.Equal(got, wantNonOrch) {
-			t.Fatalf("GitPermissionRules(%q) = %+v, want %+v", role, got, wantNonOrch)
-		}
-	}
+	// Per-role effects are asserted against host matching in
+	// takt/vfs/git_permissions_test.go.
 }

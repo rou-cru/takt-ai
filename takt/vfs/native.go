@@ -128,10 +128,7 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 	default:
 		return n, fmt.Errorf("%w: unsupported native inspection tool", ErrIdentity)
 	}
-	classifier, err := f.sensitiveClassifier()
-	if err != nil {
-		return n, err
-	}
+	classifier := f.sensitiveClassifier()
 	resolved, err := classifier.resolveResource(resource)
 	if err != nil {
 		return n, err
@@ -143,7 +140,7 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 		return n, err
 	}
 	if rel != "." && !filepath.IsLocal(rel) {
-		if classifier.sensitiveAbsolute(resolved, isDir) {
+		if classifier.sensitiveAbsolute(resolved) {
 			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
 		}
 		n.External = true
@@ -157,7 +154,7 @@ func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 		if err := f.validateInspectionPath(n.Path); err != nil {
 			return n, err
 		}
-		if classifier.sensitiveInspection(n.Path, isDir) {
+		if classifier.sensitiveInspection(n.Path) {
 			return n, fmt.Errorf("%w: sensitive path; use declared non-secret inputs", ErrScopeDenied)
 		}
 	}
@@ -287,10 +284,7 @@ func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error {
 }
 
 func (f *FS) guardSensitiveResourcesLocked(action string, resources []string) error {
-	classifier, err := f.sensitiveClassifier()
-	if err != nil {
-		return err
-	}
+	classifier := f.sensitiveClassifier()
 	for _, resource := range resources {
 		if strings.TrimSpace(resource) == "" {
 			continue
@@ -348,8 +342,18 @@ func (f *FS) releaseExitLocked(session string, key AgentID, b Identity) string {
 	case f.stagedLocked(key):
 		return fmt.Sprintf("it holds staged work: vfs_consolidate or vfs_discard author_key %s once its unit returns", key)
 	default:
-		return fmt.Sprintf("it holds no staged work: claim_release claim_key %s once its unit has ended; a running unit ends first with dispatch_abandon unit %s", key, b.WorkUnitID)
+		return fmt.Sprintf("it holds no staged work: claim_release claim_key %s once its unit has ended; while its unit runs, %s", key, runningUnitExit(session, b))
 	}
+}
+
+// runningUnitExit names how session's orchestrator sees b's running unit end:
+// dispatch_abandon reaches only the calling root's own units, so another
+// root's unit is left to that root.
+func runningUnitExit(session string, b Identity) string {
+	if b.SessionID == session {
+		return prompts.Default().MustRender("refusal.vfs.running_unit_exit_own", map[string]string{"unit": b.WorkUnitID})
+	}
+	return prompts.Default().MustRender("refusal.vfs.running_unit_exit_foreign", map[string]string{"root": b.SessionID})
 }
 
 // NativeInspectionCall identifies a durable native call for host reconciliation.

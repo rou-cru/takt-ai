@@ -236,23 +236,58 @@ func coordinateRoutine(fs *vfs.FS, h *history.History, entries []vfs.JournalEntr
 	return acknowledged, nil
 }
 
+// abandonOutcome reports which execution an abandonment ended, so the host
+// stops that child; Returned marks a unit whose latest execution had already
+// settled, which leaves nothing to end.
+type abandonOutcome struct {
+	OK       bool   `json:"ok"`
+	Dispatch string `json:"dispatch"`
+	Unit     string `json:"unit"`
+	Child    string `json:"child,omitempty"`
+	Returned bool   `json:"returned,omitempty"`
+}
+
+// abandonTarget names the execution an abandonment acts on: the exact
+// dispatch when the host names one, otherwise the calling root's execution of
+// unit r.Event (already normalized), the unsettled one first, else its latest.
+func abandonTarget(p history.Projection, r coordinationRequest) (history.Execution, bool) {
+	if r.Dispatch != "" {
+		d, ok := p.Executions[r.Dispatch]
+		return d, ok && d.Cycle == ""
+	}
+	var target history.Execution
+	found := false
+	for _, d := range p.Executions {
+		if d.Root != r.Session || d.Unit != r.Event || d.Cycle != "" {
+			continue
+		}
+		switch {
+		case !found, target.Settled && !d.Settled, target.Settled == d.Settled && d.Seq > target.Seq:
+			target, found = d, true
+		}
+	}
+	return target, found
+}
+
 // abandonExecution ends an ordinary delegation the host can no longer prove
 // terminated, on the orchestrator's decision or once its caller session is gone: its
 // unit's attempt ends interrupted and its slot is released; staged work stays.
 // A repeat is a no-op.
 func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
-	d, ok := h.Project().Executions[r.Dispatch]
-	if !ok || d.Cycle != "" {
-		name := r.Dispatch
-		if ok && d.Unit != "" {
-			name = d.Unit
+	d, ok := abandonTarget(h.Project(), r)
+	if !ok {
+		name := r.Event
+		if name == "" {
+			name = r.Dispatch
 		}
 		return nil, errors.New(prompts.Default().MustRender("refusal.vfs.dispatch_abandon_unknown", map[string]string{
 			"unit": name,
 		}))
 	}
+	outcome := abandonOutcome{OK: true, Dispatch: d.Dispatch, Unit: d.Unit, Child: d.Child}
 	if d.Settled {
-		return acknowledged, nil
+		outcome.Returned = true
+		return outcome, nil
 	}
 	u, _ := h.Project().Unit(d.Root, d.Unit)
 	if u.State != history.StateInFlight || u.Dispatch != d.Dispatch || u.AttemptID != d.Attempt {
@@ -260,14 +295,17 @@ func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry
 			return nil, err
 		}
 		fs.DropSessionScratch(d.Child)
-		return acknowledged, nil
+		return outcome, nil
 	}
 	if e := protocol.Record(h, journalRef(entries), d.Unit, d.Root, history.KindCancelRequested); e != nil {
 		return nil, e
 	}
 	finish := r
 	finish.Action, finish.Event, finish.Session, finish.Dispatch, finish.Attempt = "finish", d.Unit, d.Root, d.Dispatch, d.Attempt
-	return coordinateRoutine(fs, h, entries, finish)
+	if _, err := coordinateRoutine(fs, h, entries, finish); err != nil {
+		return nil, err
+	}
+	return outcome, nil
 }
 
 // ordinaryDispatchActions are the crew actions any orchestrator may take

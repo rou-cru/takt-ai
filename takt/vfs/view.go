@@ -150,7 +150,7 @@ func syncViewTree(
 			}
 			return nil
 		}
-		if excludes[rel] || classifier.sensitiveInspection(rel, d.IsDir()) {
+		if excludes[rel] || classifier.sensitiveInspection(rel) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
@@ -240,7 +240,7 @@ func syncViewTree(
 	}
 	defer func() { _ = stageRoot.Close() }()
 	for rel, content := range overlay {
-		if excludes[rel] || classifier.sensitiveInspection(rel, false) || configCarriesCredentials(content) {
+		if excludes[rel] || classifier.sensitiveInspection(rel) || configCarriesCredentials(content) {
 			baseline.Withheld = append(baseline.Withheld, rel)
 			continue
 		}
@@ -299,14 +299,8 @@ func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool, clas
 			if rel == model.OutboxDirName {
 				continue
 			}
-			isDir := entry.IsDir()
 			srcPath := filepath.Join(srcDir, name)
-			if entry.Type()&os.ModeSymlink != 0 {
-				if info, serr := os.Stat(srcPath); serr == nil && info.IsDir() {
-					isDir = true
-				}
-			}
-			if excludes[rel] || classifier.sensitiveInspection(rel, isDir) {
+			if excludes[rel] || classifier.sensitiveInspection(rel) {
 				continue
 			}
 			dstPath := filepath.Join(dstDir, name)
@@ -416,7 +410,7 @@ func harvestOutbox(stageDir string, classifier sensitiveClassifier) ([]outboxFil
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 		}
-		if classifier.sensitiveInspection(rel, false) || classifier.sensitiveInspection(rel, true) {
+		if classifier.sensitiveInspection(rel) {
 			return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
 		}
 		data, readErr := readRegularFile(p, rel)
@@ -643,7 +637,7 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
 			}
 			// Skip newly created ignored build/dependency trees (e.g. `npm ci` recreating node_modules).
-			if !intersectsScope(rel, scope) && !baseDirs[rel] && !classifier.sensitiveInspection(rel, true) {
+			if !intersectsScope(rel, scope) && !baseDirs[rel] && !classifier.sensitiveInspection(rel) {
 				if isEphemeralOutput(rel+"/") || ignore.ignored([]string{rel + "/"})[rel+"/"] {
 					return fs.SkipDir
 				}
@@ -704,13 +698,13 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 	if len(newFiles) > 0 {
 		var checkRels []string
 		for _, rel := range newFiles {
-			if !classifier.sensitiveInspection(rel, false) && !classifier.sensitiveInspection(rel, true) && !isEphemeralOutput(rel) {
+			if !classifier.sensitiveInspection(rel) && !isEphemeralOutput(rel) {
 				checkRels = append(checkRels, rel)
 			}
 		}
 		gitIgnored := ignore.ignored(checkRels)
 		for _, rel := range newFiles {
-			if !classifier.sensitiveInspection(rel, false) && !classifier.sensitiveInspection(rel, true) && (isEphemeralOutput(rel) || gitIgnored[rel]) {
+			if !classifier.sensitiveInspection(rel) && (isEphemeralOutput(rel) || gitIgnored[rel]) {
 				continue
 			}
 			addOutOfScope(rel)

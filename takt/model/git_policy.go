@@ -35,6 +35,23 @@ type GitPermissionRule struct {
 // commit and a hard reset are gated by option, not here.
 var orchestratorGatedGit = []string{"push", "rebase", "clean", "restore"}
 
+// readOnlyGitSubcommands never write to the repository, whatever their
+// arguments; subcommands that list or mutate by argument (branch, tag, stash,
+// reflog, config, remote, worktree) stay out.
+var readOnlyGitSubcommands = []string{
+	"diff", "log", "show", "blame", "status", "ls-tree", "ls-files", "rev-parse", "cat-file", "grep",
+	"shortlog", "describe", "merge-base", "rev-list", "for-each-ref", "check-ignore", "name-rev",
+}
+
+// gitWritingOptions are the options that make a read-only subcommand write a
+// file or run a program, so they do not inherit its read-only exemption.
+var gitWritingOptions = map[string][]string{
+	"diff": {"--output"},
+	"log":  {"--output"},
+	"show": {"--output"},
+	"grep": {"-O", "--open-files-in-pager"},
+}
+
 // gitSubcommandRules builds the four patterns matching sub both directly and
 // behind leading options such as -C or --no-pager.
 func gitSubcommandRules(sub, effect string) []GitPermissionRule {
@@ -46,15 +63,32 @@ func gitSubcommandRules(sub, effect string) []GitPermissionRule {
 	}
 }
 
+// readOnlyGitRules allows each read-only subcommand in its direct form. They
+// follow broader rules so the last match wins: an argument that merely names
+// a gated subcommand (git log --grep push) stays a read.
+func readOnlyGitRules() []GitPermissionRule {
+	rules := make([]GitPermissionRule, 0, 2*len(readOnlyGitSubcommands))
+	for _, sub := range readOnlyGitSubcommands {
+		rules = append(rules, GitPermissionRule{Pattern: "git " + sub, Effect: GitEffectAllow}, GitPermissionRule{Pattern: "git " + sub + " *", Effect: GitEffectAllow})
+	}
+	return rules
+}
+
 // GitPermissionRules is role's Git policy as native shell permission patterns,
-// ordered for a host where the last matching rule wins. Every role allows
-// "git *": non-orchestrator roles deny push in all four forms (local .git
-// mutations remain blocked by kernel confinement), while the orchestrator asks
-// only for orchestratorGatedGit, an amended commit, and a hard reset
-// (PR-VFS-GIT-5).
+// ordered for a host where the last matching rule wins. The policy follows
+// the role's execution boundary:
+//   - the orchestrator allows Git and asks only for orchestratorGatedGit, an
+//     amended commit and a hard reset (PR-VFS-GIT-5);
+//   - planning authors and direct interlocutors run their shell unconfined, so
+//     Git is denied except the read-only subcommands, and an option that makes
+//     one write keeps the deny;
+//   - every other role runs under kernel confinement, which blocks local .git
+//     mutations, so Git is allowed and only push, which leaves the boundary,
+//     is denied.
 func GitPermissionRules(role RoleClass) []GitPermissionRule {
-	rules := []GitPermissionRule{{Pattern: "git *", Effect: GitEffectAllow}}
-	if role == RoleOrchestrator {
+	switch role {
+	case RoleOrchestrator:
+		rules := []GitPermissionRule{{Pattern: "git *", Effect: GitEffectAllow}}
 		for _, sub := range orchestratorGatedGit {
 			rules = append(rules, gitSubcommandRules(sub, GitEffectAsk)...)
 		}
@@ -64,6 +98,16 @@ func GitPermissionRules(role RoleClass) []GitPermissionRule {
 			GitPermissionRule{Pattern: "git reset *--hard*", Effect: GitEffectAsk},
 			GitPermissionRule{Pattern: "git *reset *--hard*", Effect: GitEffectAsk},
 		)
+	case RolePlanningAuthor, RoleDirectInterlocutor:
+		rules := append([]GitPermissionRule{{Pattern: "git *", Effect: GitEffectDeny}}, readOnlyGitRules()...)
+		for _, sub := range readOnlyGitSubcommands {
+			for _, option := range gitWritingOptions[sub] {
+				rules = append(rules, GitPermissionRule{Pattern: "git " + sub + " *" + option + "*", Effect: GitEffectDeny})
+			}
+		}
+		return rules
+	default:
+		rules := append([]GitPermissionRule{{Pattern: "git *", Effect: GitEffectAllow}}, gitSubcommandRules("push", GitEffectDeny)...)
+		return append(rules, readOnlyGitRules()...)
 	}
-	return append(rules, gitSubcommandRules("push", GitEffectDeny)...)
 }

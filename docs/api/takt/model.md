@@ -15,10 +15,13 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func ArchifySkillDir\(root string\) string](<#ArchifySkillDir>)
 - [func CodegraphManagedPrefix\(root string\) string](<#CodegraphManagedPrefix>)
 - [func HomeSecretPaths\(\) \[\]string](<#HomeSecretPaths>)
-- [func HomeSecretResourceGlobs\(\) \[\]string](<#HomeSecretResourceGlobs>)
+- [func MatchesSensitivePath\(p string\) bool](<#MatchesSensitivePath>)
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
+- [func SecretFileExemptions\(\) \[\]string](<#SecretFileExemptions>)
+- [func SecretFileNames\(\) \[\]string](<#SecretFileNames>)
+- [func SensitiveResourceGlobs\(\) \[\]string](<#SensitiveResourceGlobs>)
 - [func StateRoot\(\) \(string, error\)](<#StateRoot>)
 - [func VFSErrorCodes\(\) map\[string\]string](<#VFSErrorCodes>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
@@ -243,16 +246,16 @@ CodegraphManagedPrefix is where Takt installs its own CodeGraph copy: \<root\>/.
 func HomeSecretPaths() []string
 ```
 
-HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths derived from homeSecretPatterns.
+HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths: every credential store plus the home\-only secret files.
 
-<a name="HomeSecretResourceGlobs"></a>
-## func HomeSecretResourceGlobs
+<a name="MatchesSensitivePath"></a>
+## func MatchesSensitivePath
 
 ```go
-func HomeSecretResourceGlobs() []string
+func MatchesSensitivePath(p string) bool
 ```
 
-HomeSecretResourceGlobs returns sorted, deduplicated home\-relative permission patterns \(retaining "/\*\*" on directory stores\) for host edit\-deny rules.
+MatchesSensitivePath reports whether slash path p \(relative or absolute\) is sensitive at any depth under SensitiveResourceGlobs, with the same "\*\*/\<glob\>" semantics as the host permission rules: a file named by a secret glob, or any path inside a credential store.
 
 <a name="MemoryPrefixedToolName"></a>
 ## func MemoryPrefixedToolName
@@ -280,6 +283,33 @@ func OpenCodePluginPath(home, file string) string
 ```
 
 OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it, so deployment and loading agree.
+
+<a name="SecretFileExemptions"></a>
+## func SecretFileExemptions
+
+```go
+func SecretFileExemptions() []string
+```
+
+SecretFileExemptions returns the file\-name globs that match SecretFileNames yet stay readable.
+
+<a name="SecretFileNames"></a>
+## func SecretFileNames
+
+```go
+func SecretFileNames() []string
+```
+
+SecretFileNames returns the credential\-bearing file\-name globs, for backends that express protection as name patterns.
+
+<a name="SensitiveResourceGlobs"></a>
+## func SensitiveResourceGlobs
+
+```go
+func SensitiveResourceGlobs() []string
+```
+
+SensitiveResourceGlobs returns the sorted permission patterns, relative to any directory, that every sensitive path at any depth matches: credential stores and credential\-bearing file names.
 
 <a name="StateRoot"></a>
 ## func StateRoot
@@ -369,7 +399,11 @@ type GitPermissionRule struct {
 func GitPermissionRules(role RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Every role allows "git \*": non\-orchestrator roles deny push in all four forms \(local .git mutations remain blocked by kernel confinement\), while the orchestrator asks only for orchestratorGatedGit, an amended commit, and a hard reset \(PR\-VFS\-GIT\-5\).
+GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. The policy follows the role's execution boundary:
+
+- the orchestrator allows Git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\);
+- planning authors and direct interlocutors run their shell unconfined, so Git is denied except the read\-only subcommands, and an option that makes one write keeps the deny;
+- every other role runs under kernel confinement, which blocks local .git mutations, so Git is allowed and only push, which leaves the boundary, is denied.
 
 <a name="InjectionResult"></a>
 ## type InjectionResult

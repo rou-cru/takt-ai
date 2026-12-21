@@ -113,8 +113,11 @@ func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 			t.Errorf("%s permission = %q", action, effectOf(agent.Permissions, action, "*"))
 		}
 	}
-	if slices.ContainsFunc(agent.Permissions, func(r rule) bool { return r.Action == "read" }) {
-		t.Errorf("orchestrator overrides inherited read protections")
+	// Its only read overrides turn the sensitive-path denies into approvals.
+	for _, r := range agent.Permissions {
+		if r.Action == "read" && r.Effect != "ask" && !slices.ContainsFunc(model.SecretFileExemptions(), func(name string) bool { return r.Resource == "**/"+name }) {
+			t.Errorf("orchestrator overrides inherited read protection %+v", r)
+		}
 	}
 	// Crew dispatch, GC and Git are the orchestrator's only shell overrides:
 	// dispatch asks the user, GC is denied, and Git carries the canonical
@@ -137,7 +140,9 @@ func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 		{"shell", "git clean *", "ask"},
 		{"shell", "git restore *", "ask"},
 		{"read", "*", "allow"},
-		{"edit", "**/.ssh/**", "deny"},
+		{"read", "**/.ssh/**", "deny"},
+		{"read", "**/*.env", "deny"},
+		{"edit", "*", "deny"},
 	} {
 		if got := effectOf(config.Permissions, tc.action, tc.resource); got != tc.want {
 			t.Errorf("%s %s = %q, want %q", tc.action, tc.resource, got, tc.want)

@@ -172,7 +172,7 @@ entries:
 
   - id: refusal.vfs.dispatch_abandon_unknown
     surface: refusal_guidance
-    owner: plugin/takt-vfs
+    owner: cli/dispatch
     audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
@@ -437,8 +437,28 @@ entries:
     correlates_with:
       - skills/takt-vfs-coordination/SKILL.md
       - skills/takt-failure-handling/SKILL.md
-    vars: [unit, agent, root, dispatch]
-    text: "its unit {{unit}} (agent {{agent}}, root {{root}}) is still running under dispatch {{dispatch}}; wait for its delivery or end it with dispatch_abandon unit {{unit}}, then claim_release again"
+    vars: [unit, agent, root, dispatch, exit]
+    text: "its unit {{unit}} (agent {{agent}}, root {{root}}) is still running under dispatch {{dispatch}}; {{exit}}, then claim_release again"
+
+  - id: refusal.vfs.running_unit_exit_own
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [unit]
+    text: "wait for its delivery or end it with dispatch_abandon unit {{unit}}"
+
+  - id: refusal.vfs.running_unit_exit_foreign
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+      - skills/takt-failure-handling/SKILL.md
+    vars: [root]
+    text: "it belongs to root {{root}}, whose orchestrator alone can end it; wait for its delivery there"
 
   - id: refusal.vfs.caller_delegation_mismatch
     surface: refusal_guidance

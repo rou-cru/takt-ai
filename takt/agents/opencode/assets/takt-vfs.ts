@@ -487,15 +487,6 @@ export default Plugin.define({
       } catch (error) {
         console.error("Takt CodeGraph preparation unavailable; protection hooks remain active", error)
       }
-      // Persist detected secret-bearing paths before permission hooks evaluate
-      // any read or edit against this workspace.
-      try {
-        const secrets = Bun.spawn([TAKT_AI, "vfs", "scan-secrets", "--workspace", workspace], { detached: true, cwd: workspace, stdin: "ignore", stdout: "pipe", stderr: "pipe" })
-        const [out, err, code] = await ipcOutput(secrets, "secret scan")
-        if (code !== 0) throw new Error(err.trim() || out.trim() || `exit ${code}`)
-      } catch (error) {
-        console.error("Takt startup secret scan unavailable; protection hooks remain active", error)
-      }
     }
 
     // Execution facts live in history. The plugin retains only outstanding host
@@ -1256,8 +1247,12 @@ export default Plugin.define({
 
     // Sensitive paths are denied for both reads and edits; native edits also
     // stay off VFS-claimed paths and VFS authors. Only ever tightens a decision.
+    // A read the native rules already put to the user ("ask") stays the user's
+    // call: path-guard covers what those rules cannot see (a symlink to a
+    // secret, a home-only credential file), not the user's own approval.
     await ctx.permission.hook("evaluate", async (event) => {
       if ((event.action !== "read" && event.action !== "edit") || event.effect === "deny" || !event.resources.some(resource => resource.length > 0)) return
+      if (event.action === "read" && event.effect === "ask") return
       const caller = event.source ? { sessionID: event.sessionID, agent: event.agent, id: event.source.id, messageID: event.source.messageID } : event
       try { await takt("path-guard", caller, { action: event.action, resources: event.resources }) }
       catch (error) {
@@ -1630,19 +1625,14 @@ export default Plugin.define({
           orchestratorOnly(c, "dispatch_abandon")
           const session = await rootSession(c.sessionID)
           if (c.sessionID !== session) throw new Error(renderPrompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_abandon" }))
-          const unit = stringArg(args, "unit").trim()
-          const matching = (await allExecutions()).executions.filter(d => d.root === session && d.unit === unit)
-          const d = matching.find(item => !item.settled)
-          if (!d) {
-            const settled = matching.reduce<Delegation | undefined>((latest, item) => (!latest || item.admitted_at >= latest.admitted_at ? item : latest), undefined)
-            if (settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: settled.dispatch }) }
-            throw new Error(renderPrompt("refusal.vfs.dispatch_abandon_unknown", { unit }))
-          }
-          const request = { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit }
+          // The core resolves the unit within this root, as it spells every
+          // unit name, and ends that execution; the host then stops its child.
           // The orchestrator's decision stands even when the host cannot confirm the stop.
-          const child = d.child
+          const d = responseObject(await governed(c, { action: "abandon", session, event: stringArg(args, "unit") }), "dispatch abandon")
+          if (!isString(d.dispatch) || !isString(d.unit)) throw new Error("takt-ai dispatch abandon response omitted dispatch or unit")
+          if (d.returned === true) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
+          const child = isString(d.child) && d.child ? d.child : ""
           const unstopped = child ? await stopChild(child).then(() => "", error => renderPrompt("directive.dispatch_abandon_unstopped", { session: child, error: error instanceof Error ? error.message : String(error) })) : ""
-          await governed(c, request)
           watching.delete(d.dispatch)
           return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch, unstopped }) }
         },

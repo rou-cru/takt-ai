@@ -107,9 +107,34 @@ func TestNoEditAllowReopensASecret(t *testing.T) {
 		if effectOf(rules, "edit", "*") != "allow" {
 			continue
 		}
-		for _, glob := range model.HomeSecretResourceGlobs() {
+		for _, glob := range model.SensitiveResourceGlobs() {
 			if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
 				t.Errorf("%s may edit %s: effect %q", spec.ID, glob, got)
+			}
+		}
+	}
+}
+
+// TestSensitiveReadsFollowTheRole checks that a specialist never reads a
+// sensitive path natively while the roles acting for the user read it once
+// the user approves, and that templates stay readable for everyone.
+func TestSensitiveReadsFollowTheRole(t *testing.T) {
+	r := renderCatalog(t)
+	global := r.config.Permissions
+	for _, spec := range r.specs {
+		rules := append(slices.Clone(global), r.config.Agents[spec.ID].Permissions...)
+		want := "deny"
+		if spec.Role == model.RoleOrchestrator || spec.Role == model.RolePlanningAuthor || spec.Role == model.RoleDirectInterlocutor {
+			want = "ask"
+		}
+		for _, glob := range model.SensitiveResourceGlobs() {
+			if got := effectOf(rules, "read", "**/"+glob); got != want {
+				t.Errorf("%s (%s) read %s: effect %q, want %q", spec.ID, spec.Role, glob, got, want)
+			}
+		}
+		for _, name := range model.SecretFileExemptions() {
+			if got := effectOf(rules, "read", "**/"+name); got != "allow" {
+				t.Errorf("%s read template %s: effect %q, want allow", spec.ID, name, got)
 			}
 		}
 	}

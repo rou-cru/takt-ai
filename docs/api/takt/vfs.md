@@ -17,7 +17,6 @@ Package vfs implements the Virtual File System, the transactional execution laye
 - [func GuardGitMutation\(role model.RoleClass\) error](<#GuardGitMutation>)
 - [func MemoryInvariant\(id int64\) string](<#MemoryInvariant>)
 - [func RequireVFSCapability\(instance string, capability model.VFSCapability\) error](<#RequireVFSCapability>)
-- [func ScanWorkspaceSecrets\(rootDir, stateDir string\) \(\[\]string, error\)](<#ScanWorkspaceSecrets>)
 - [func SpecialistRole\(instance string\) \(model.RoleClass, error\)](<#SpecialistRole>)
 - [func StateHash\(value any\) string](<#StateHash>)
 - [func ValidateReads\(selectors \[\]string\) error](<#ValidateReads>)
@@ -325,15 +324,6 @@ func RequireVFSCapability(instance string, capability model.VFSCapability) error
 ```
 
 RequireVFSCapability consults the canonical exact\-instance catalog grant. RoleClass describes the agent but never authorizes a VFS operation.
-
-<a name="ScanWorkspaceSecrets"></a>
-## func ScanWorkspaceSecrets
-
-```go
-func ScanWorkspaceSecrets(rootDir, stateDir string) ([]string, error)
-```
-
-ScanWorkspaceSecrets scans preexisting regular files in rootDir using Gitleaks's default ruleset and atomically persists the sorted workspace\- relative slash paths in stateDir as the single owner store. Files created after this startup scan are never added to the store.
 
 <a name="SpecialistRole"></a>
 ## func SpecialistRole
@@ -1353,8 +1343,13 @@ type SandboxPolicy struct {
     ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
     WritablePaths []string `json:"writable_paths,omitempty"`
     DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-    Env           []string `json:"env"`
-    Command       string   `json:"command"`
+    // SecretGlobRoots are directories under which every credential-named file
+    // (model.SecretFileNames) is denied at any depth. Backends that allow reads
+    // by default (Seatbelt) enforce them as path patterns; allow-list
+    // backends (Landlock) already deny paths outside their grants.
+    SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
+    Env             []string `json:"env"`
+    Command         string   `json:"command"`
 }
 ```
 
