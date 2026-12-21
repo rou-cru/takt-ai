@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -563,7 +564,8 @@ func (f *FS) verdictRequiredLocked(agent AgentID) bool {
 func GuardGitMutation(role model.RoleClass) error {
 	if role != model.RoleOrchestrator {
 		return fmt.Errorf("%w: %s", ErrGitMutationDenied, prompts.Default().MustRender("refusal.vfs.git_mutation_denied", map[string]string{
-			"role": strconv.Quote(string(role)),
+			"role":        strconv.Quote(string(role)),
+			"subcommands": strings.Join(model.ReadOnlyGitSubcommands(), ", "),
 		}))
 	}
 	return nil

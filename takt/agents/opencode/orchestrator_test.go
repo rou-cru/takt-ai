@@ -178,8 +178,8 @@ func TestOrchestratorSubagentPermissionExcludesMaintenanceAgents(t *testing.T) {
 }
 
 // TestMaintenanceAgentKeepsVFSButDeniesMutatingGit proves the collector (PR-CRW-16)
-// can drive the VFS CLI and tools while git push stays denied and git info
-// stays allowed.
+// can drive the VFS CLI and tools while mutating Git stays denied and read-only
+// Git stays allowed.
 func TestMaintenanceAgentKeepsVFSButDeniesMutatingGit(t *testing.T) {
 	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{
 		Agents: []opencode.AgentSpec{
@@ -190,8 +190,8 @@ func TestMaintenanceAgentKeepsVFSButDeniesMutatingGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := decodeConfig(t, artifact.Content).Agents["takt-gc"].Permissions
-	if effectOf(rules, "shell", "git *") != "allow" || effectOf(rules, "shell", "git push") != "deny" || effectOf(rules, "shell", "git * push *") != "deny" {
-		t.Errorf("shell rules = %v, want git * allowed and git push denied", rules)
+	if effectOf(rules, "shell", "git *") != "deny" || effectOf(rules, "shell", "git diff") != "allow" || effectOf(rules, "shell", "git diff *--output*") != "deny" {
+		t.Errorf("shell rules = %v, want mutating git denied, git diff allowed and its writing options denied", rules)
 	}
 	if effectOf(rules, "shell", "takt-ai vfs*") != "deny" {
 		t.Errorf("shell rules = %v, maintenance drives the VFS only through its tools", rules)

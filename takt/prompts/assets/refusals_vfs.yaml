@@ -570,8 +570,8 @@ entries:
     correlates_with:
       - shared/BASELINE.md
       - skills/takt-vfs-mutation/SKILL.md
-    vars: [role]
-    text: "role {{role}} cannot issue mutating git commands; use read-only git inspection and return any mutating git command to the orchestrator in your result"
+    vars: [role, subcommands]
+    text: "role {{role}} cannot issue mutating git commands; read-only git subcommands: {{subcommands}}; return any other git to the orchestrator in your result"
 
   - id: refusal.vfs.path_outside_scope
     surface: refusal_guidance

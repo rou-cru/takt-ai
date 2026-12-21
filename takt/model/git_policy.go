@@ -15,6 +15,8 @@
 
 package model
 
+import "slices"
+
 // Native shell permission effects projected from role-based Git policy.
 const (
 	GitEffectAllow = "allow"
@@ -63,31 +65,17 @@ func gitSubcommandRules(sub, effect string) []GitPermissionRule {
 	}
 }
 
-// readOnlyGitRules allows each read-only subcommand in its direct form. They
-// follow broader rules so the last match wins: an argument that merely names
-// a gated subcommand (git log --grep push) stays a read.
-func readOnlyGitRules() []GitPermissionRule {
-	rules := make([]GitPermissionRule, 0, 2*len(readOnlyGitSubcommands))
-	for _, sub := range readOnlyGitSubcommands {
-		rules = append(rules, GitPermissionRule{Pattern: "git " + sub, Effect: GitEffectAllow}, GitPermissionRule{Pattern: "git " + sub + " *", Effect: GitEffectAllow})
-	}
-	return rules
-}
-
 // GitPermissionRules is role's Git policy as native shell permission patterns,
-// ordered for a host where the last matching rule wins. The policy follows
-// the role's execution boundary:
+// ordered for a host where the last matching rule wins. Mutating Git belongs
+// to the orchestrator (PR-HAR-3):
 //   - the orchestrator allows Git and asks only for orchestratorGatedGit, an
 //     amended commit and a hard reset (PR-VFS-GIT-5);
-//   - planning authors and direct interlocutors run their shell unconfined, so
-//     Git is denied except the read-only subcommands, and an option that makes
-//     one write keeps the deny;
-//   - every other role runs under kernel confinement, which blocks local .git
-//     mutations, so Git is allowed and only push, which leaves the boundary,
-//     is denied.
+//   - every other role denies Git and re-allows each read-only subcommand in
+//     its direct form, so no leading option (-c, --config-env, -C) can turn an
+//     allowed command into another, and an option that makes one write keeps
+//     the deny. The policy holds whether or not the role's shell is confined.
 func GitPermissionRules(role RoleClass) []GitPermissionRule {
-	switch role {
-	case RoleOrchestrator:
+	if role == RoleOrchestrator {
 		rules := []GitPermissionRule{{Pattern: "git *", Effect: GitEffectAllow}}
 		for _, sub := range orchestratorGatedGit {
 			rules = append(rules, gitSubcommandRules(sub, GitEffectAsk)...)
@@ -98,16 +86,18 @@ func GitPermissionRules(role RoleClass) []GitPermissionRule {
 			GitPermissionRule{Pattern: "git reset *--hard*", Effect: GitEffectAsk},
 			GitPermissionRule{Pattern: "git *reset *--hard*", Effect: GitEffectAsk},
 		)
-	case RolePlanningAuthor, RoleDirectInterlocutor:
-		rules := append([]GitPermissionRule{{Pattern: "git *", Effect: GitEffectDeny}}, readOnlyGitRules()...)
-		for _, sub := range readOnlyGitSubcommands {
-			for _, option := range gitWritingOptions[sub] {
-				rules = append(rules, GitPermissionRule{Pattern: "git " + sub + " *" + option + "*", Effect: GitEffectDeny})
-			}
-		}
-		return rules
-	default:
-		rules := append([]GitPermissionRule{{Pattern: "git *", Effect: GitEffectAllow}}, gitSubcommandRules("push", GitEffectDeny)...)
-		return append(rules, readOnlyGitRules()...)
 	}
+	rules := []GitPermissionRule{{Pattern: "git *", Effect: GitEffectDeny}}
+	for _, sub := range readOnlyGitSubcommands {
+		rules = append(rules, GitPermissionRule{Pattern: "git " + sub, Effect: GitEffectAllow}, GitPermissionRule{Pattern: "git " + sub + " *", Effect: GitEffectAllow})
+		for _, option := range gitWritingOptions[sub] {
+			rules = append(rules, GitPermissionRule{Pattern: "git " + sub + " *" + option + "*", Effect: GitEffectDeny})
+		}
+	}
+	return rules
+}
+
+// ReadOnlyGitSubcommands returns the read-only git subcommands.
+func ReadOnlyGitSubcommands() []string {
+	return slices.Clone(readOnlyGitSubcommands)
 }
