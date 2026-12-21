@@ -540,6 +540,21 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a refusal names only delegations in the caller's root, regardless of lease ownership", async () => {
+    const vfs = await startVfs({
+      history: { leases: ["peer"], executions: saved({
+        "root:ours": { root: "root", unit: "qa", owner: "peer" },
+        "other:theirs": { root: "other", unit: "qa" },
+      }) },
+    })
+    try {
+      await declareNone(vfs, "qa")
+      const rejection = vfs.fire(vfs.tool, "execute.before", launch({ description: "qa", agent: RESULT_AGENT }))
+      await expect(rejection).rejects.toThrow("dispatch root:ours")
+      await expect(rejection).rejects.not.toThrow("other:theirs")
+    } finally { await vfs.stop() }
+  })
+
   const producerSessions = { "child-r": { parentID: "root", title: "unit-r" } }
   const admitProducer = async (vfs: Awaited<ReturnType<typeof startVfs>>, consumed?: number[]) => {
     await vfs.run("dispatch_inputs", consumed ? { work_unit_id: "unit-r", result_ids: consumed } : { work_unit_id: "unit-r", result_ids: [] }, orchestrator)
@@ -670,6 +685,56 @@ describe("delegation lifecycle", () => {
 
       await expect(vfs.run("dispatch_abandon", { unit: "unknown-unit" }, orchestrator)).rejects.toThrow("unit unknown-unit names no ordinary delegation")
       expect(vfs.requests("dispatch", "abandon")).toHaveLength(1)
+    } finally { await vfs.stop() }
+  })
+
+  test("an unconfirmed child stop leaves the dispatch available for retry", async () => {
+    let stopped = false
+    const vfs = await startVfs({
+      nativeCalls: { "root:r": "running" },
+      history: { executions: saved({ "root:r": { root: "root", unit: "qa", child: "child-r" } }) },
+      wait: async () => { if (!stopped) throw new Error("host unreachable") },
+    })
+    try {
+      await expect(vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)).rejects.toThrow("retry dispatch_abandon with unit qa")
+      expect(vfs.requests("dispatch", "abandon")).toEqual([])
+      expect(activeDispatches(vfs)).toEqual(["root:r"])
+      await vfs.run("deliver_result", { result_ids: [4] }, { sessionID: "child-r", agent: RESULT_AGENT })
+      expect(vfs.history.executions["root:r"].delivery).toEqual([4])
+      stopped = true
+      await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:r", event: "qa" }])
+    } finally { await vfs.stop() }
+  })
+
+  test("a child deleted while dispatch_abandon waits still settles without retry", async () => {
+    const vfs = await startVfs({
+      nativeCalls: { "root:r": "running" },
+      history: { executions: saved({ "root:r": { root: "root", unit: "qa", child: "child-r" } }) },
+      wait: async () => { throw { _tag: "SessionNotFoundError" } },
+    })
+    try {
+      const res = await vfs.run("dispatch_abandon", { unit: "qa" }, orchestrator)
+      expect(res.content).toContain("Abandoned unit qa (dispatch root:r)")
+      expect(vfs.requests("dispatch", "abandon")).toEqual([{ action: "abandon", session: "root", dispatch: "root:r", event: "qa" }])
+    } finally { await vfs.stop() }
+  })
+
+  test("a lost caller does not release its child until reconciliation confirms termination", async () => {
+    const missing = ["lost"]
+    const vfs = await startVfs({
+      missing, history: { executions: saved({ "lost:r": { root: "lost", unit: "qa", child: "child-r" } }) },
+      wait: async () => { throw new Error("host unreachable") },
+    })
+    try {
+      await declareNone(vfs, "fresh")
+      await vfs.fire(vfs.tool, "execute.before", launch({ description: "fresh", agent: RESULT_AGENT }))
+      expect(vfs.log.interrupts).toContain("child-r")
+      expect(vfs.requests("dispatch", "abandon")).toEqual([])
+      missing.push("child-r")
+      await declareNone(vfs, "next")
+      await vfs.fire(vfs.tool, "execute.before", { ...launch({ description: "next", agent: RESULT_AGENT }), id: "next" })
+      expect(vfs.requests("dispatch", "abandon")).toContainEqual({ action: "abandon", session: "lost", dispatch: "lost:r", event: "qa" })
     } finally { await vfs.stop() }
   })
 
@@ -1436,6 +1501,30 @@ describe("interlocutor switch", () => {
       expect(vfs.log.synthetics).toEqual([])
     } finally { await vfs.stop() }
   })
+
+  test("a lent session whose scratch cleanup fails still returns the interface to the root", async () => {
+    const vfs = await startVfs({
+      sessions: lent,
+      respond: (call) => {
+        if (call.kind === "dispatch" && call.command === "switch") return { out: "{}" }
+        if (call.kind === "dispatch" && call.command === "session_deleted") {
+          return {
+            code: 1,
+            out: JSON.stringify({ envelope: aborted, root: "root", child: "child", notice: ABORT_NOTICE }),
+            err: "session ended but scratch cleanup failed: permission denied",
+          }
+        }
+        return undefined
+      },
+    })
+    try {
+      await vfs.run("dispatch_switch", request, orchestrator)
+      vfs.publish({ id: "evt-dead", created: 1, type: "session.deleted", data: { sessionID: "child" } })
+      await until(() => vfs.log.synthetics.length > 0 && vfs.errors.length > 0)
+      expect(vfs.errors[0][0]).toBe("Takt session_deleted")
+      expect(vfs.log.synthetics).toEqual([{ sessionID: "root", text: ABORT_NOTICE }])
+    } finally { await vfs.stop() }
+  })
 })
 
 describe("path ownership", () => {
@@ -1502,11 +1591,16 @@ describe("path ownership", () => {
       expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
       expect(vfs.requests("vfs", "path-guard").every((request) => request.action === "read")).toBe(true)
 
-      // A read the native rules put to the user stays the user's decision.
-      const approved = { ...read([`${WORKSPACE}/.env`]), effect: "ask", agent: "takt" }
+      // Only the orchestrator can put a sensitive read to the user.
+      const approved = { ...read([`${WORKSPACE}/.env`]), effect: "ask", agent: ORCHESTRATOR }
       await vfs.fire(vfs.permission, "evaluate", approved)
       expect(approved.effect).toBe("ask")
       expect(vfs.requests("vfs", "path-guard")).toHaveLength(2)
+      for (const agent of ["pm", "qa", "dev"]) {
+        const requested = { ...approved, agent }
+        await vfs.fire(vfs.permission, "evaluate", requested)
+        expect(requested.effect).toBe("deny")
+      }
     } finally { await vfs.stop() }
   })
 })

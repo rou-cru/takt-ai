@@ -59,8 +59,8 @@ func permissionsConfig() []permissionRule {
 		{"shell", "git restore *", "ask"},
 	}
 	rules = append(rules, harnessCLIShellDenies()...)
-	// Sensitive paths are denied to every agent by default; the roles that act
-	// for the user turn the deny into an approval in agentPermissionRules().
+	// Sensitive paths are denied to every agent by default; only the orchestrator
+	// turns the deny into an approval in agentPermissionRules().
 	rules = append(rules, permissionRule{"read", allResources, "allow"})
 	rules = append(rules, sensitiveRules("read", "deny")...)
 	// Native write tools stay denied globally so VFS authors cannot bypass VFS

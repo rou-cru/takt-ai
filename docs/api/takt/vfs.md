@@ -51,7 +51,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) DiscardAs\(c Caller, author AgentID\) \(err error\)](<#FS.DiscardAs>)
   - [func \(f \*FS\) DiscardCycle\(cycleID string\) \(restored \[\]string, err error\)](<#FS.DiscardCycle>)
   - [func \(f \*FS\) DropCycleStaging\(cycle string\) \(err error\)](<#FS.DropCycleStaging>)
-  - [func \(f \*FS\) DropSessionScratch\(hostSession string\)](<#FS.DropSessionScratch>)
+  - [func \(f \*FS\) DropSessionScratch\(hostSession string\) error](<#FS.DropSessionScratch>)
   - [func \(f \*FS\) EndNativeInspection\(c Caller, callID string\) \(err error\)](<#FS.EndNativeInspection>)
   - [func \(f \*FS\) GuardNativeEdit\(session string, resources \[\]string\) error](<#FS.GuardNativeEdit>)
   - [func \(f \*FS\) GuardNativeEditFor\(caller Caller, resources \[\]string\) error](<#FS.GuardNativeEditFor>)
@@ -688,7 +688,7 @@ DropCycleStaging discards only bindings owned by the specified cycle. Consolidat
 ### func \(\*FS\) DropSessionScratch
 
 ```go
-func (f *FS) DropSessionScratch(hostSession string)
+func (f *FS) DropSessionScratch(hostSession string) error
 ```
 
 DropSessionScratch deletes hostSession's unbound shell scratch root once the host session ends.

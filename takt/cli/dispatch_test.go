@@ -1576,6 +1576,41 @@ func sessionCloseDropsScratch(t *testing.T, bin string) {
 	if _, err := os.Stat(deletedScratch); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("session_deleted left session scratch %s: %v", deletedScratch, err)
 	}
+
+	// A cleanup error is reported after termination, without reopening the slot.
+	s.must(request{Action: "inputs", Session: rootSession, Event: "cleanup"})
+	s.must(request{Action: "prepare", Session: rootSession, Event: "cleanup", Dispatch: "d-cleanup", Caller: rootSession, Agent: "pm", Child: "child-cleanup", Owner: "instance"})
+	scratch := createScratch(rootSession, "child-cleanup", "pm", "call-cleanup")
+	parent := filepath.Dir(scratch)
+	if err := os.Chmod(parent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	res := s.dispatch(request{Action: "abandon", Session: rootSession, Dispatch: "d-cleanup"})
+	if res.code == 0 || !strings.Contains(res.stderr, "scratch cleanup failed") || !s.projection().Executions["d-cleanup"].Settled {
+		t.Fatalf("expected settled dispatch with visible cleanup error, got %+v", res)
+	}
+
+	// A deleted interlocutor holder whose scratch cleanup fails still emits its return envelope on stdout.
+	s.must(request{Action: "switch", Session: rootSession, Child: "child-holder", Agent: "pm", Requirements: []int64{}})
+	holderScratch := createScratch(rootSession, "child-holder", "pm", "call-holder")
+	holderParent := filepath.Dir(holderScratch)
+	if err := os.Chmod(holderParent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(holderParent, 0o700) })
+	holderRes := s.dispatch(request{Action: "session_deleted", Child: "child-holder"})
+	if holderRes.code == 0 || !strings.Contains(holderRes.stderr, "scratch cleanup failed") {
+		t.Fatalf("expected non-zero scratch cleanup error on session_deleted, got %+v", holderRes)
+	}
+	var ret struct {
+		Root   string `json:"root"`
+		Child  string `json:"child"`
+		Notice string `json:"notice"`
+	}
+	if err := json.Unmarshal([]byte(holderRes.stdout), &ret); err != nil || ret.Root != rootSession || ret.Child != "child-holder" || ret.Notice == "" {
+		t.Fatalf("expected committed interlocutor return on stdout despite cleanup failure, got stdout=%q err=%v", holderRes.stdout, err)
+	}
 }
 
 func loadCoordinator(t *testing.T, root, state string) (*gc.Coordinator, error) {

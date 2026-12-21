@@ -200,7 +200,7 @@ func (c *ignoreClassifier) ignored(rels []string) map[string]bool {
 		stdin.WriteString(rel)
 		stdin.WriteByte(0)
 	}
-	out, err := hostGit(c.repo, stdin.Bytes(), nil, "check-ignore", "--no-index", "--stdin", "-z")
+	out, err := hostGit(c.repo, stdin.Bytes(), shellGitConfigEnv, "-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", "--stdin", "-z")
 	if err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
@@ -231,7 +231,7 @@ func (r *ignoreRules) materialize(parent string) (dir string, err error) {
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	if _, err = hostGit(dir, nil, nil, "init", "-q", "--template="); err != nil {
+	if _, err = hostGit(dir, nil, shellGitConfigEnv, "init", "-q", "--template="); err != nil {
 		return "", err
 	}
 	root, err := os.OpenRoot(dir)

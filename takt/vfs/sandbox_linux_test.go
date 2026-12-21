@@ -181,6 +181,13 @@ func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 		}
 	}
 
+	// An external toolchain grant must not expose credentials, even a
+	// template inside a credential store. The sibling launcher still runs.
+	writeProjected(t, ".aws/token.env.example", "BLOCKED=1")(roExtra)
+	writeProjected(t, "production.key", "BLOCKED=1")(roExtra)
+	if err := os.WriteFile(filepath.Join(roExtra, "launcher"), []byte("#!/bin/sh\necho launcher-ok\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("TAKT_TEST_HOST_SECRET", "super-secret-host-credential")
 	runFixtureCmd := func(id, command string) (int, string, error) {
 		t.Helper()
@@ -216,14 +223,15 @@ func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 	}
 
 	st, out, execErr := runFixtureCmd("allowed", fmt.Sprintf(
-		"cat ok.txt && echo '' && cat ok-link && echo '' && cat dir-link/in.txt && echo '' && cat %q && echo '' && printf rw-ok > %q && cat /proc/$PPID/environ | tr '\\0' '\\n'",
+		"%q && cat ok.txt && echo '' && cat ok-link && echo '' && cat dir-link/in.txt && echo '' && cat %q && echo '' && printf rw-ok > %q && cat /proc/$PPID/environ | tr '\\0' '\\n'",
+		filepath.Join(roExtra, "launcher"),
 		filepath.Join(roExtra, "skill.mjs"),
 		filepath.Join(rwAllowed, "out.txt"),
 	))
 	if execErr != nil || st != 0 {
 		t.Fatalf("ExecShell(allowed fixture) = (%d, %v): out=%q", st, execErr, out)
 	}
-	for _, want := range []string{"ws-ok", "sub-ok", "skill-ok"} {
+	for _, want := range []string{"launcher-ok", "ws-ok", "sub-ok", "skill-ok"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("ExecShell(allowed fixture) output missing %q: %q", want, out)
 		}
@@ -237,6 +245,8 @@ func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 		"cat secdir/.env",
 		"cat secdir-link/.env",
 		"cat ext-link",
+		fmt.Sprintf("cat %q", filepath.Join(roExtra, ".aws/token.env.example")),
+		fmt.Sprintf("cat %q", filepath.Join(roExtra, "production.key")),
 		fmt.Sprintf("cat %q", filepath.Join(roBlocked, "cred.json")),
 		fmt.Sprintf("printf x > %q", filepath.Join(rwOverlappingDeny, "escape")),
 	} {

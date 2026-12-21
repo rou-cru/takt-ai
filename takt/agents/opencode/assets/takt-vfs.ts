@@ -297,6 +297,15 @@ export class VFSRefusal extends Error {
     this.response = response
   }
 }
+// CommittedDispatchError carries a coordination response already committed in
+// history when post-commit cleanup (such as scratch deletion) exited non-zero.
+class CommittedDispatchError extends Error {
+  readonly response: DispatchResponse
+  constructor(message: string, response: DispatchResponse) {
+    super(message)
+    this.response = response
+  }
+}
 const DISPATCH_ANSWERS = new Set(["prepare", "execution", "executions", "attach_child", "resolve", "inputs", "deliver", "interlocutor"])
 // dispatchResponse returns result when it is the shape `dispatch` answers action with; null acknowledges a switch or result validation.
 function dispatchResponse(result: Record<string, unknown>, action: unknown): DispatchResponse | undefined {
@@ -565,7 +574,7 @@ export default Plugin.define({
     // interrupted, after its child is stopped.
     async function settle(d: Delegation, state: "gone" | "error" | "completed") {
       if (state !== "gone") return endDelegation(d.dispatch, d)
-      if (d.child) await stopChild(d.child).catch(error => console.error("Takt callerless child stop", d.dispatch, error))
+      if (d.child) await stopChild(d.child)
       await dispatchAction({ action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit })
     }
     const reconcileNativeInspection = async (call: Inspection) => {
@@ -1048,7 +1057,20 @@ export default Plugin.define({
         detached:true, stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: workspace,
       })
       const [out, err, code] = await ipcOutput(proc, verb.join(" "), 60_000)
-      if (code !== 0) throw new Error(`${verb.join(" ")} ${asString(request.action, "unknown")}: ${err || out}`)
+      if (code !== 0) {
+        const message = `${verb.join(" ")} ${asString(request.action, "unknown")}: ${err || out}`
+        if (out.trim()) {
+          let committed: { value: DispatchResponse } | undefined
+          try {
+            const parsed: unknown = JSON.parse(out)
+            if (!isResponseObject(parsed) || parsed.ok !== false) {
+              committed = { value: parseCoordinationResponse(parsed, verb, request.action) }
+            }
+          } catch { /* Non-JSON or uncommitted output stays a plain coordination error. */ }
+          if (committed !== undefined) throw new CommittedDispatchError(message, committed.value)
+        }
+        throw new Error(message)
+      }
       const parsed: unknown = JSON.parse(out)
       if (isResponseObject(parsed) && parsed.ok === false) throw new VFSRefusal(asString(parsed.error, "coordination refused"), vfsResponse(parsed, false))
       return parseCoordinationResponse(parsed, verb, request.action)
@@ -1060,24 +1082,31 @@ export default Plugin.define({
       const session = asString(request.session, "")
       const event = asString(request.event, "")
       const agent = asString(request.agent, "harness")
+      const recordTransition = (result: DispatchResponse) => {
+        // Only a unit transition carries the slots held and the states it moved
+        // between; other actions report none rather than an invented value.
+        const transition: Record<string, unknown> = result !== null && isResponseObject(result) ? result : {}
+        observe("dispatch", "takt.orchestration", agent, session, {
+          decision: action, dispatch_id: event, reason_code: "dispatch_completed",
+          ...(typeof transition.in_flight === "number" ? { parallelism: transition.in_flight } : {}),
+        }, event)
+        if (["admit", "launch", "finish"].includes(action)) {
+          observe("unit_lifecycle", "takt.orchestration", agent, session, {
+            transition: action, from_state: asString(transition.from_state, ""), to_state: asString(transition.to_state, ""), specialist: agent, reason_code: "dispatch_completed",
+          }, event)
+        }
+      }
       let result: DispatchResponse
       try {
         result = await spawnCoordination(["dispatch"], request)
       } catch (e) {
+        if (e instanceof CommittedDispatchError) {
+          recordTransition(e.response)
+          throw e
+        }
         throw refused("dispatch_refused", agent, session, e instanceof Error ? e : new Error(String(e)), event)
       }
-      // Only a unit transition carries the slots held and the states it moved
-      // between; other actions report none rather than an invented value.
-      const transition: Record<string, unknown> = result !== null && isResponseObject(result) ? result : {}
-      observe("dispatch", "takt.orchestration", agent, session, {
-        decision: action, dispatch_id: event, reason_code: "dispatch_completed",
-        ...(typeof transition.in_flight === "number" ? { parallelism: transition.in_flight } : {}),
-      }, event)
-      if (["admit", "launch", "finish"].includes(action)) {
-        observe("unit_lifecycle", "takt.orchestration", agent, session, {
-          transition: action, from_state: asString(transition.from_state, ""), to_state: asString(transition.to_state, ""), specialist: agent, reason_code: "dispatch_completed",
-        }, event)
-      }
+      recordTransition(result)
       return result
     }
     // stopChild interrupts a child and reports whether it still exists, so a
@@ -1086,14 +1115,14 @@ export default Plugin.define({
       const signal = AbortSignal.any([abort.signal, hostWaits.signal, AbortSignal.timeout(60_000)])
       try {
         await ctx.session.get({ sessionID: id }, { signal })
+        await ctx.session.interrupt({ sessionID: id }, { signal })
+        // An interrupt request is not proof that a lane stopped.
+        await ctx.session.wait({ sessionID: id }, { signal })
+        return true
       } catch (error) {
         if (notFound(error)) return false
         throw error
       }
-      await ctx.session.interrupt({ sessionID: id }, { signal })
-      // An interrupt request is not proof that a lane stopped.
-      await ctx.session.wait({ sessionID: id }, { signal })
-      return true
     }
     // createChildSession and promptChild spin up and seed the interlocutor
     // switch's lent session.
@@ -1184,7 +1213,7 @@ export default Plugin.define({
         if (responseObject(prepared,"dispatch prepare").launchable !== true) throw new Error(renderPrompt("refusal.vfs.already_prepared", { delegation }))
       } catch (error) {
         const cause = error instanceof Error ? error : new Error(String(error))
-        const held = await unsettledExecutions().catch(() => [])
+        const held = (await unsettledExecutions().catch(() => [])).filter(d => d.root === root)
         if (held.length) cause.message += unsettledNotice(held)
         throw refused(cause instanceof VFSRefusal && cause.response.error_code === ERROR_CODES.missing_claim ? "missing_claim" : "admission_denied", specialist, root, cause, unit)
       }
@@ -1247,12 +1276,10 @@ export default Plugin.define({
 
     // Sensitive paths are denied for both reads and edits; native edits also
     // stay off VFS-claimed paths and VFS authors. Only ever tightens a decision.
-    // A read the native rules already put to the user ("ask") stays the user's
-    // call: path-guard covers what those rules cannot see (a symlink to a
-    // secret, a home-only credential file), not the user's own approval.
+    // Only the orchestrator may ask the user to approve a sensitive read.
     await ctx.permission.hook("evaluate", async (event) => {
       if ((event.action !== "read" && event.action !== "edit") || event.effect === "deny" || !event.resources.some(resource => resource.length > 0)) return
-      if (event.action === "read" && event.effect === "ask") return
+      if (event.action === "read" && event.effect === "ask" && event.agent === ORCHESTRATOR_ID) return
       const caller = event.source ? { sessionID: event.sessionID, agent: event.agent, id: event.source.id, messageID: event.source.messageID } : event
       try { await takt("path-guard", caller, { action: event.action, resources: event.resources }) }
       catch (error) {
@@ -1405,12 +1432,17 @@ export default Plugin.define({
       await releaseShellSession(sessionID, false).catch(error => console.error("Takt shell release", error))
       const ended = await executionFor(sessionID)
       if (ended) await reconcileStoredDelegations()
+      const deliverReturn = (reply: DispatchResponse) =>
+        reply !== null && isInterlocutorReturn(reply) && reply.root ? returnInterface(reply.root, reply) : undefined
       // The core decides from its history whether the session held a root.
       await dispatchAction({ action: "session_deleted", child: sessionID })
-        .then(reply => {
-          if (reply !== null && isInterlocutorReturn(reply) && reply.root) return returnInterface(reply.root, reply)
+        .then(deliverReturn)
+        .catch(async error => {
+          console.error("Takt session_deleted", error)
+          if (error instanceof CommittedDispatchError) {
+            await deliverReturn(error.response)?.catch(e => console.error("Takt session_deleted", e))
+          }
         })
-        .catch(error => console.error("Takt session_deleted", error))
     }
 
     await ctx.tool.transform(async (editor) => {
@@ -1628,15 +1660,23 @@ export default Plugin.define({
           // The core resolves the unit within this root, as it spells every
           // unit name; the host stops that execution's child before the core
           // ends that exact dispatch, the order settle() follows.
-          // The orchestrator's decision stands even when the host cannot confirm the stop.
           const d = delegationOf(await dispatchAction({ action: "execution", session, event: stringArg(args, "unit") }))
           if (!d) throw new Error("takt-ai dispatch execution response omitted the delegation")
           if (d.settled) return { content: renderPrompt("directive.dispatch_abandon_already_returned", { dispatch: d.dispatch }) }
-          const child = d.child
-          const unstopped = child ? await stopChild(child).then(() => "", error => renderPrompt("directive.dispatch_abandon_unstopped", { session: child, error: error instanceof Error ? error.message : String(error) })) : ""
-          await governed(c, { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit })
-          watching.delete(d.dispatch)
-          return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch, unstopped }) }
+          if (d.child) {
+            try { await stopChild(d.child) }
+            catch (error) {
+              throw new Error(renderPrompt("directive.dispatch_abandon_unstopped", {
+                unit: d.unit, session: d.child, error: error instanceof Error ? error.message : String(error),
+              }), { cause: error })
+            }
+          }
+          try {
+            await governed(c, { action: "abandon", session: d.root, dispatch: d.dispatch, event: d.unit })
+          } finally {
+            watching.delete(d.dispatch)
+          }
+          return { content: renderPrompt("directive.dispatch_abandon_ok", { unit: d.unit, dispatch: d.dispatch }) }
         },
       })
 

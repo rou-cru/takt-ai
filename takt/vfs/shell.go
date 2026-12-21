@@ -133,15 +133,20 @@ func (f *FS) dropAuthorRootLocked(key AgentID) {
 
 // DropSessionScratch deletes hostSession's unbound shell scratch root once the
 // host session ends.
-func (f *FS) DropSessionScratch(hostSession string) {
+func (f *FS) DropSessionScratch(hostSession string) error {
 	if hostSession == "" {
-		return
+		return nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if base, err := f.shellBase(); err == nil {
-		_ = os.RemoveAll(sessionRoot(base, hostSession))
+	base, err := f.shellBase()
+	if err != nil {
+		return fmt.Errorf("session ended but cannot locate scratch: %w", err)
 	}
+	if err := os.RemoveAll(sessionRoot(base, hostSession)); err != nil {
+		return fmt.Errorf("session ended but scratch cleanup failed: %w", err)
+	}
+	return nil
 }
 
 type shellCall struct {

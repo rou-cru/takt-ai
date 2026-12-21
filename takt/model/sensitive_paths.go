@@ -83,6 +83,10 @@ type SensitivePathRule struct {
 // exempt templates, then the credential stores, so a template name never
 // reopens a file inside a store.
 func SensitivePathRules() []SensitivePathRule {
+	return slices.Clone(sensitivePathRules)
+}
+
+var sensitivePathRules = func() []SensitivePathRule {
 	rules := make([]SensitivePathRule, 0, len(secretFileNames)+len(secretFileExemptions)+len(credentialStores))
 	for _, glob := range secretFileNames {
 		rules = append(rules, SensitivePathRule{Glob: glob})
@@ -94,7 +98,7 @@ func SensitivePathRules() []SensitivePathRule {
 		rules = append(rules, SensitivePathRule{Glob: glob})
 	}
 	return rules
-}
+}()
 
 // SecretFileNames returns the credential-bearing file-name globs, for
 // backends that express protection as name patterns.
@@ -112,30 +116,18 @@ func SecretFileExemptions() []string {
 // sensitive at any depth: SensitivePathRules evaluated with the host
 // permission rules' "**/<glob>" semantics, the last match deciding.
 func MatchesSensitivePath(p string) bool {
-	parts := strings.Split(strings.Trim(path.Clean(p), "/"), "/")
-	if len(parts) == 0 || parts[0] == "" || parts[0] == "." {
-		return false
-	}
-	sensitive := false
-	for _, rule := range SensitivePathRules() {
-		if matchesAtAnyDepth(rule.Glob, parts) {
-			sensitive = !rule.Exempt
-		}
-	}
-	return sensitive
-}
-
-// matchesAtAnyDepth reports whether glob matches the path's last elements or,
-// for a "/**" store, itself or any ancestor run of elements.
-func matchesAtAnyDepth(glob string, parts []string) bool {
-	pattern, store := strings.CutSuffix(glob, "/**")
-	n := strings.Count(pattern, "/") + 1
-	for end := n; end <= len(parts); end++ {
-		if !store && end != len(parts) {
-			continue
-		}
-		if ok, _ := path.Match(pattern, strings.Join(parts[end-n:end], "/")); ok {
-			return true
+	// Stores are literal paths. Match at component boundaries without
+	// splitting and rejoining every ancestor for each file in a read grant.
+	clean := "/" + strings.Trim(path.Clean(p), "/")
+	base := path.Base(clean)
+	for _, rule := range slices.Backward(sensitivePathRules) {
+		if strings.Contains(rule.Glob, "/") {
+			name, tree := strings.CutSuffix(rule.Glob, "/**")
+			if strings.HasSuffix(clean, "/"+name) || tree && strings.Contains(clean, "/"+name+"/") {
+				return !rule.Exempt
+			}
+		} else if ok, _ := path.Match(rule.Glob, base); ok {
+			return !rule.Exempt
 		}
 	}
 	return false

@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -517,11 +518,12 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, ownShel
 	if denyCodegraph {
 		add(filepath.Join(rootDir, model.CodegraphDirName))
 	}
-	// Hide sibling agents' staged views, calls, and session scratches from
-	// other specialists. Strict ancestors of ownShellDirs are descended so
-	// sibling sessions or calls under unbound/ stay denied on Seatbelt as well
-	// as Landlock; owned directories themselves are never walked.
-	if shellBase != "" {
+	// Seatbelt denies the whole shell tree, including future sessions. Its
+	// profile carves out only this call and scratch. Landlock partitions
+	// overlapping grants around existing siblings.
+	if shellBase != "" && runtime.GOOS == "darwin" {
+		add(filepath.Dir(shellBase))
+	} else if shellBase != "" {
 		ownCanons := make([]string, 0, len(ownShellDirs))
 		for _, own := range ownShellDirs {
 			if own == "" {

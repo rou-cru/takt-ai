@@ -115,16 +115,15 @@ func TestNoEditAllowReopensASecret(t *testing.T) {
 	}
 }
 
-// TestSensitiveReadsFollowTheRole checks that a specialist never reads a
-// sensitive path natively while the roles acting for the user read it once
-// the user approves, and that templates stay readable for everyone.
+// Only the orchestrator may ask to read a sensitive path. Templates stay
+// readable for everyone outside credential stores.
 func TestSensitiveReadsFollowTheRole(t *testing.T) {
 	r := renderCatalog(t)
 	global := r.config.Permissions
 	for _, spec := range r.specs {
 		rules := append(slices.Clone(global), r.config.Agents[spec.ID].Permissions...)
 		want := "deny"
-		if spec.Role == model.RoleOrchestrator || spec.Role == model.RolePlanningAuthor || spec.Role == model.RoleDirectInterlocutor {
+		if spec.Role == model.RoleOrchestrator {
 			want = "ask"
 		}
 		for _, rule := range model.SensitivePathRules() {

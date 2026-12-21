@@ -365,15 +365,21 @@ func TestShellScratchAndViewLastUntilWorkEnds(t *testing.T) {
 	if otherUnbound.Scratch == unbound1.Scratch {
 		t.Fatalf("distinct host sessions shared unbound scratch %s", otherUnbound.Scratch)
 	}
-	f.DropSessionScratch("")
-	f.DropSessionScratch(testSession)
+	if err := f.DropSessionScratch(""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.DropSessionScratch(testSession); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(unbound1.Scratch); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unbound scratch after DropSessionScratch: %v; want removed", err)
 	}
 	if _, err := os.Stat(otherUnbound.Scratch); err != nil {
 		t.Fatalf("sibling session scratch removed by DropSessionScratch(%s): %v", testSession, err)
 	}
-	f.DropSessionScratch(otherSession.HostSession)
+	if err := f.DropSessionScratch(otherSession.HostSession); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestShellStagedInputToOutboxPersistsAfterCompletion(t *testing.T) {

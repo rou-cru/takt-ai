@@ -197,6 +197,41 @@ func TestShellHarvestUsesPrepareTimeIgnoreRules(t *testing.T) {
 	}
 }
 
+func TestShellHarvestIgnoresOnlyProjectRules(t *testing.T) {
+	for _, source := range []string{"empty", "configured", "default"} {
+		t.Run(source, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("XDG_CONFIG_HOME", home)
+			f, root, state := newStore(t)
+			if source != "empty" {
+				initGitWorkspace(t, root)
+				writeProjected(t, ".git/info/exclude", "local.txt\n")(root)
+			}
+			if source == "configured" {
+				writeProjected(t, ".gitconfig", "[core]\n excludesFile = ~/global\n")(home)
+				writeProjected(t, "global", "host.txt\n")(home)
+			} else {
+				writeProjected(t, "git/ignore", "host.txt\n")(home)
+			}
+			c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+			plan, err := f.PrepareShell(c, "build", "true")
+			if err != nil {
+				t.Fatal(err)
+			}
+			shellRun(t, plan, "0", func(dir string) {
+				writeProjected(t, "host.txt", "generated")(dir)
+				if source != "empty" {
+					writeProjected(t, "local.txt", "generated")(dir)
+				}
+			})
+			if res, err := f.CompleteShell(c, "build"); err != nil || !slices.Equal(res.Reverted, []string{"host.txt"}) {
+				t.Fatalf("CompleteShell = %+v, %v; only host.txt should be reverted", res, err)
+			}
+		})
+	}
+}
+
 func TestShellRepositoryCredentialsStayOutOfConfinedGit(t *testing.T) {
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
@@ -237,6 +272,10 @@ func TestShellRepositoryCredentialsStayOutOfConfinedGit(t *testing.T) {
 func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
 	fakeHome := t.TempDir()
 	t.Setenv("HOME", fakeHome)
+	t.Setenv("PATH", strings.Join([]string{fakeHome, filepath.Join(fakeHome, "nested"), os.Getenv("PATH")}, string(filepath.ListSeparator)))
+	writeProjected(t, "production.key", "home-secret")(fakeHome)
+	writeProjected(t, "nested/.env.example", "template")(fakeHome)
+	writeProjected(t, "nested/.env.local", "home-secret")(fakeHome)
 	homeSecret := filepath.Join(fakeHome, ".ssh", "id_rsa")
 	if err := os.MkdirAll(filepath.Dir(homeSecret), 0o700); err != nil {
 		t.Fatal(err)
@@ -277,6 +316,14 @@ func TestShellReadOnlyToolchainKeepsSiblingsOfDeniedFiles(t *testing.T) {
 	}
 	if status, out, _ := runConfined(t, f, verifier, "home-key", "cat "+homeSecret); status == 0 || strings.Contains(out, "home-secret") {
 		t.Fatalf("home credential store was readable (%d): %q", status, out)
+	}
+	for _, rel := range []string{"production.key", "nested/.env.local"} {
+		if status, out, _ := runConfined(t, f, verifier, "path-"+filepath.Base(rel), "cat "+filepath.Join(fakeHome, rel)); status == 0 || strings.Contains(out, "home-secret") {
+			t.Fatalf("PATH grant exposed %s (%d): %q", rel, status, out)
+		}
+	}
+	if status, out, serr := runConfined(t, f, verifier, "template", "cat "+filepath.Join(fakeHome, "nested/.env.example")); status != 0 || out != "template" {
+		t.Fatalf("template unreadable (%d): %q, %q", status, out, serr)
 	}
 }
 
@@ -671,9 +718,13 @@ func TestShellSiblingSessionScratchIsolated(t *testing.T) {
 		t.Fatalf("bound author read unbound session A scratch (%d): out=%q", status, out)
 	}
 
-	f.DropSessionScratch(sessA.HostSession)
+	if err := f.DropSessionScratch(sessA.HostSession); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(planA.Scratch); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("session A scratch after DropSessionScratch: %v; want removed", err)
 	}
-	f.DropSessionScratch(sessB.HostSession)
+	if err := f.DropSessionScratch(sessB.HostSession); err != nil {
+		t.Fatal(err)
+	}
 }

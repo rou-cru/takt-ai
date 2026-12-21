@@ -296,9 +296,6 @@ func agentPermissionRules(spec AgentSpec, maintenance []string, archifyEnabled b
 		rules = append(rules, permissionRule{"edit", allResources, "allow"})
 		rules = append(rules, sensitiveRules("edit", "deny")...)
 		rules = append(rules, permissionRule{"edit", eventStoreResource, "deny"})
-		// Like the orchestrator, these user-facing roles read a sensitive path
-		// once the user approves; specialists keep the global deny.
-		rules = append(rules, sensitiveRules("read", "ask")...)
 	}
 	// Recording, reading, and listing sessions are open to every crew agent; the
 	// session lifecycle belongs to the orchestrator and the roles holding the

@@ -330,12 +330,25 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	canonCall, err := canonicalPathInRoot("", filepath.Dir(p.ConfirmPath))
+	if err != nil {
+		return "", err
+	}
+	var shells []string
+	var denied []string
 	denySet := make(map[string]bool, len(p.DenyReadPaths))
 	for _, raw := range p.DenyReadPaths {
-		if canon, cerr := canonicalPathInRoot("", raw); cerr == nil && canon != "" {
+		canon, cerr := canonicalPathInRoot("", raw)
+		if cerr != nil {
+			canon = filepath.Clean(raw)
+		}
+		if pathUnder(canonCall, canon) && pathUnder(canonScratch, canon) {
+			shells = append(shells, canon)
+			continue
+		}
+		if !denySet[canon] {
 			denySet[canon] = true
-		} else {
-			denySet[filepath.Clean(raw)] = true
+			denied = append(denied, canon)
 		}
 	}
 
@@ -398,25 +411,16 @@ func buildSeatbeltProfile(p SandboxPolicy) (string, error) {
 		fmt.Fprintf(&b, "(deny file-read-data (require-all (subpath %s) %s))\n", sbplQuote(canonWS), strings.Join(exempt, " "))
 	}
 
-	if len(p.DenyReadPaths) > 0 {
-		b.WriteString("(deny file-read*\n")
-		for _, raw := range p.DenyReadPaths {
-			canon, cerr := canonicalPathInRoot("", raw)
-			if cerr != nil {
-				canon = filepath.Clean(raw)
-			}
-			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canon))
-		}
-		b.WriteString(")\n")
-		b.WriteString("(deny file-write*\n")
-		for _, raw := range p.DenyReadPaths {
-			canon, cerr := canonicalPathInRoot("", raw)
-			if cerr != nil {
-				canon = filepath.Clean(raw)
-			}
-			fmt.Fprintf(&b, "  (subpath %s)\n", sbplQuote(canon))
-		}
-		b.WriteString(")\n")
+	// A sibling may start after the profile is installed. Exempt only this
+	// call (view and isolated home) and its persistent scratch, never a
+	// shared parent such as unbound/sessions.
+	// Leave ancestor metadata visible for path resolution (e.g. git status).
+	for _, tree := range shells {
+		fmt.Fprintf(&b, "(deny file-read-data file-write* (require-all (subpath %s) (require-not (subpath %s)) (require-not (subpath %s))))\n",
+			sbplQuote(tree), sbplQuote(canonCall), sbplQuote(canonScratch))
+	}
+	for _, path := range denied {
+		fmt.Fprintf(&b, "(deny file-read* file-write* (subpath %s))\n", sbplQuote(path))
 	}
 	writable := append([]string{canonScratch}, allowedWrite...)
 	if canonStage != "" {

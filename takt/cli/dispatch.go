@@ -192,6 +192,20 @@ func abortDeletedHolder(h *history.History, ref string, r coordinationRequest) (
 	return out, nil
 }
 
+// cleanupError wraps a post-commit scratch cleanup failure so runDispatch
+// still encodes the committed response on stdout before exiting non-zero.
+type cleanupError struct{ err error }
+
+func (e cleanupError) Error() string { return e.err.Error() }
+func (e cleanupError) Unwrap() error { return e.err }
+
+func wrapCleanup(err error) error {
+	if err == nil {
+		return nil
+	}
+	return cleanupError{err: err}
+}
+
 // acknowledged answers a dispatch action that has nothing to report beyond its success.
 var acknowledged = struct {
 	OK bool `json:"ok"`
@@ -229,7 +243,7 @@ func coordinateRoutine(fs *vfs.FS, h *history.History, entries []vfs.JournalEntr
 			return nil, err
 		}
 		if d, ok := p.Executions[unit.Dispatch]; ok {
-			fs.DropSessionScratch(d.Child)
+			return acknowledged, wrapCleanup(fs.DropSessionScratch(d.Child))
 		}
 		return acknowledged, nil
 	}
@@ -260,9 +274,9 @@ func unitExecution(p history.Projection, r coordinationRequest) (history.Executi
 	return target, nil
 }
 
-// abandonExecution ends an ordinary delegation the host can no longer prove
-// terminated, on the orchestrator's decision once the host stopped its child,
-// or once its caller session is gone: its unit's attempt ends interrupted and
+// abandonExecution ends an ordinary delegation after the host confirms the
+// child stopped or is absent, on the orchestrator's decision or because the
+// caller session is gone. Its unit's attempt ends interrupted and
 // its slot is released; staged work stays. A repeat is a no-op.
 func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, r coordinationRequest) (any, error) {
 	d, ok := h.Project().Executions[r.Dispatch]
@@ -279,8 +293,7 @@ func abandonExecution(fs *vfs.FS, h *history.History, entries []vfs.JournalEntry
 		if err := h.ExecutionFact(d, history.KindExecutionEnded, "", "", nil); err != nil {
 			return nil, err
 		}
-		fs.DropSessionScratch(d.Child)
-		return acknowledged, nil
+		return acknowledged, wrapCleanup(fs.DropSessionScratch(d.Child))
 	}
 	if e := protocol.Record(h, journalRef(entries), d.Unit, d.Root, history.KindCancelRequested); e != nil {
 		return nil, e
@@ -355,7 +368,8 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 	before, _ := h.Project().Unit(req.Session, req.Event)
 	from := before.State
 	result, e := coordinate(context.Background(), fs, h, *workspace, req)
-	if e != nil {
+	var cleanErr cleanupError
+	if e != nil && !errors.As(e, &cleanErr) {
 		if handled, err := refuseForRecovery(stdout, fs); handled {
 			return err
 		}
@@ -371,7 +385,10 @@ func runDispatch(args []string, stdout, stderr io.Writer) (err error) {
 		now, _ := after.Unit(req.Session, req.Event)
 		result = lifecycleResponse{true, after.InFlight(), from, now.State}
 	}
-	return json.NewEncoder(stdout).Encode(result)
+	if encErr := json.NewEncoder(stdout).Encode(result); encErr != nil {
+		return errors.Join(e, encErr)
+	}
+	return e
 }
 
 // normalizeUnitNames spells every unit name an ordinary request carries the
@@ -553,7 +570,7 @@ func coordinate(ctx context.Context, fs *vfs.FS, h *history.History, workspace s
 		"session_deleted": func() (any, error) {
 			out, err := abortDeletedHolder(h, ref, r)
 			if err == nil {
-				fs.DropSessionScratch(r.Child)
+				err = wrapCleanup(fs.DropSessionScratch(r.Child))
 			}
 			return out, err
 		},

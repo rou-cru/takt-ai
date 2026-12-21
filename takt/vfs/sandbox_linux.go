@@ -41,6 +41,7 @@ import (
 	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
@@ -451,17 +452,11 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		roFiles = append(roFiles, files...)
 		readDirOnly = append(readDirOnly, listOnly...)
 	}
-	// A staged shell reads the workspace through its view: system, PATH and
-	// toolchain grants are partitioned around the workspace, and only the
-	// view's links into it, the read-only paths inside it, are granted there.
-	outside := denySet
-	if p.Mode == SandboxModeStaged {
-		outside = maps.Clone(denySet)
-		outside[canonWS] = true
-	}
-	for _, root := range systemReadRoots(p.Env) {
-		grantRead(root, outside)
-	}
+	// The workspace has its own classification and grants, even when a PATH
+	// or toolchain entry is an ancestor of it.
+	outside := maps.Clone(denySet)
+	outside[canonWS] = true
+	sysRoots, roots := systemReadRoots(p.Env)
 	for _, rawRO := range p.ReadOnlyPaths {
 		canonRO, rerr := canonicalPathInRoot("", rawRO)
 		if rerr != nil || canonRO == "" {
@@ -473,8 +468,30 @@ func buildLandlockPlan(p SandboxPolicy) (landlockPlan, error) {
 		if pathUnder(canonRO, canonWS) && canonRO != canonWS {
 			grantRead(canonRO, denySet)
 		} else {
-			grantRead(canonRO, outside)
+			roots = append(roots, canonRO)
 		}
+	}
+	// Classify each external tree before granting it. A second grant for
+	// a nested PATH entry must not reopen a denied descendant.
+	slices.Sort(roots)
+	var covered []string
+	for _, root := range roots {
+		if root == "/" || isDeniedPath(root, outside) || slices.ContainsFunc(covered, func(parent string) bool { return pathUnder(root, parent) }) {
+			continue
+		}
+		covered = append(covered, root)
+		if !slices.ContainsFunc(sysRoots, func(sys string) bool { return pathUnder(root, sys) }) {
+			_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+				if err != nil || outside[p] || model.MatchesSensitivePath(p) {
+					outside[p] = true
+					if d != nil && d.IsDir() {
+						return fs.SkipDir
+					}
+				}
+				return nil
+			})
+		}
+		grantRead(root, outside)
 	}
 	if p.Mode != SandboxModeStaged {
 		grantRead(canonWS, denySet)
@@ -533,18 +550,18 @@ func landlockRules(plan landlockPlan) []landlock.Rule {
 	return rules
 }
 
-// systemReadRoots returns the canonical, existing system and PATH
-// directories every confined shell may read.
-func systemReadRoots(env []string) []string {
+// systemReadRoots returns the canonical, existing base OS trees and the full
+// set of system and PATH directories every confined shell may read.
+func systemReadRoots(env []string) (sysRoots, out []string) {
 	baseDirs := []string{"/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/etc", "/opt", "/proc", "/sys", "/dev", "/run/systemd/resolve"}
+	sysCount := len(baseDirs)
 	for _, entry := range env {
 		if k, v, ok := strings.Cut(entry, "="); ok && k == "PATH" {
 			baseDirs = append(baseDirs, filepath.SplitList(v)...)
 		}
 	}
 	seen := make(map[string]bool)
-	var out []string
-	for _, raw := range baseDirs {
+	for i, raw := range baseDirs {
 		if raw == "" {
 			continue
 		}
@@ -556,10 +573,12 @@ func systemReadRoots(env []string) []string {
 			continue
 		}
 		seen[canon] = true
+		if i < sysCount {
+			sysRoots = append(sysRoots, canon)
+		}
 		out = append(out, canon)
 	}
-	slices.Sort(out)
-	return out
+	return sysRoots, out
 }
 
 // allowedReadPaths splits root into readable directories, readable files,
