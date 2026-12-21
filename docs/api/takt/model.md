@@ -19,9 +19,9 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
+- [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
 - [func SecretFileExemptions\(\) \[\]string](<#SecretFileExemptions>)
 - [func SecretFileNames\(\) \[\]string](<#SecretFileNames>)
-- [func SensitiveResourceGlobs\(\) \[\]string](<#SensitiveResourceGlobs>)
 - [func StateRoot\(\) \(string, error\)](<#StateRoot>)
 - [func VFSErrorCodes\(\) map\[string\]string](<#VFSErrorCodes>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
@@ -35,6 +35,8 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [type RoleClass](<#RoleClass>)
   - [func \(r RoleClass\) HoldsInterface\(\) bool](<#RoleClass.HoldsInterface>)
   - [func \(r RoleClass\) Valid\(\) bool](<#RoleClass.Valid>)
+- [type SensitivePathRule](<#SensitivePathRule>)
+  - [func SensitivePathRules\(\) \[\]SensitivePathRule](<#SensitivePathRules>)
 - [type VFSCapability](<#VFSCapability>)
   - [func \(c VFSCapability\) Valid\(\) bool](<#VFSCapability.Valid>)
 
@@ -255,7 +257,7 @@ HomeSecretPaths returns sorted, deduplicated literal home\-relative credential p
 func MatchesSensitivePath(p string) bool
 ```
 
-MatchesSensitivePath reports whether slash path p \(relative or absolute\) is sensitive at any depth under SensitiveResourceGlobs, with the same "\*\*/\<glob\>" semantics as the host permission rules: a file named by a secret glob, or any path inside a credential store.
+MatchesSensitivePath reports whether slash path p \(relative or absolute\) is sensitive at any depth: SensitivePathRules evaluated with the host permission rules' "\*\*/\<glob\>" semantics, the last match deciding.
 
 <a name="MemoryPrefixedToolName"></a>
 ## func MemoryPrefixedToolName
@@ -284,6 +286,15 @@ func OpenCodePluginPath(home, file string) string
 
 OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it, so deployment and loading agree.
 
+<a name="ReadOnlyGitSubcommands"></a>
+## func ReadOnlyGitSubcommands
+
+```go
+func ReadOnlyGitSubcommands() []string
+```
+
+ReadOnlyGitSubcommands returns the read\-only git subcommands.
+
 <a name="SecretFileExemptions"></a>
 ## func SecretFileExemptions
 
@@ -301,15 +312,6 @@ func SecretFileNames() []string
 ```
 
 SecretFileNames returns the credential\-bearing file\-name globs, for backends that express protection as name patterns.
-
-<a name="SensitiveResourceGlobs"></a>
-## func SensitiveResourceGlobs
-
-```go
-func SensitiveResourceGlobs() []string
-```
-
-SensitiveResourceGlobs returns the sorted permission patterns, relative to any directory, that every sensitive path at any depth matches: credential stores and credential\-bearing file names.
 
 <a name="StateRoot"></a>
 ## func StateRoot
@@ -399,11 +401,10 @@ type GitPermissionRule struct {
 func GitPermissionRules(role RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. The policy follows the role's execution boundary:
+GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Mutating Git belongs to the orchestrator \(PR\-HAR\-3\):
 
 - the orchestrator allows Git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\);
-- planning authors and direct interlocutors run their shell unconfined, so Git is denied except the read\-only subcommands, and an option that makes one write keeps the deny;
-- every other role runs under kernel confinement, which blocks local .git mutations, so Git is allowed and only push, which leaves the boundary, is denied.
+- every other role denies Git and re\-allows each read\-only subcommand in its direct form, so no leading option \(\-c, \-\-config\-env, \-C\) can turn an allowed command into another, and an option that makes one write keeps the deny. The policy holds whether or not the role's shell is confined.
 
 <a name="InjectionResult"></a>
 ## type InjectionResult
@@ -485,6 +486,27 @@ func (r RoleClass) Valid() bool
 ```
 
 Valid guards dispatch by rejecting unknown classes early instead of failing mid\-run.
+
+<a name="SensitivePathRule"></a>
+## type SensitivePathRule
+
+SensitivePathRule is one sensitive\-path permission pattern, relative to any directory: Exempt marks a template that stays readable.
+
+```go
+type SensitivePathRule struct {
+    Glob   string
+    Exempt bool
+}
+```
+
+<a name="SensitivePathRules"></a>
+### func SensitivePathRules
+
+```go
+func SensitivePathRules() []SensitivePathRule
+```
+
+SensitivePathRules returns the sensitive\-path patterns ordered for a host where the last matching rule wins: credential\-bearing file names, then their exempt templates, then the credential stores, so a template name never reopens a file inside a store.
 
 <a name="VFSCapability"></a>
 ## type VFSCapability
