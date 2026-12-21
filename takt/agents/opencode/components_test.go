@@ -78,9 +78,9 @@ func TestRenderConfigComponents(t *testing.T) {
 				if got := effectOf(rules, "read", "*"); got != "allow" {
 					t.Errorf("default read permission = %q, want allow", got)
 				}
-				for _, glob := range model.SensitiveResourceGlobs() {
-					if got := effectOf(rules, "read", "**/"+glob); got != "deny" {
-						t.Errorf("sensitive path %s must be denied for read by default, got %q", glob, got)
+				for _, rule := range model.SensitivePathRules() {
+					if got := effectOf(rules, "read", "**/"+rule.Glob); !rule.Exempt && got != "deny" {
+						t.Errorf("sensitive path %s must be denied for read by default, got %q", rule.Glob, got)
 					}
 				}
 				for _, ordinary := range []string{"*.pem", "secrets/**", "credentials.json", ".env.example"} {

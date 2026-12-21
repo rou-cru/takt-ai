@@ -51,7 +51,8 @@ var homeOnlySecretFiles = []string{".config/git/config", ".gitconfig", ".netrc",
 
 // secretFileNames are credential-bearing file names protected at any depth,
 // inside the workspace and outside it; the dotenv globs are OpenCode's own
-// defaults.
+// defaults. Only names that are credentials by definition belong here; a name
+// ordinary work also uses (certificates, CA bundles) never does (PR-HAR-39).
 var secretFileNames = []string{"*.env", "*.env.*", "*.key"}
 
 // secretFileExemptions match secretFileNames but are templates that carry no
@@ -70,13 +71,29 @@ func HomeSecretPaths() []string {
 	return slices.Compact(out)
 }
 
-// SensitiveResourceGlobs returns the sorted permission patterns, relative to
-// any directory, that every sensitive path at any depth matches: credential
-// stores and credential-bearing file names.
-func SensitiveResourceGlobs() []string {
-	out := append(slices.Clone(credentialStores), secretFileNames...)
-	slices.Sort(out)
-	return slices.Compact(out)
+// SensitivePathRule is one sensitive-path permission pattern, relative to
+// any directory: Exempt marks a template that stays readable.
+type SensitivePathRule struct {
+	Glob   string
+	Exempt bool
+}
+
+// SensitivePathRules returns the sensitive-path patterns ordered for a host
+// where the last matching rule wins: credential-bearing file names, then their
+// exempt templates, then the credential stores, so a template name never
+// reopens a file inside a store.
+func SensitivePathRules() []SensitivePathRule {
+	rules := make([]SensitivePathRule, 0, len(secretFileNames)+len(secretFileExemptions)+len(credentialStores))
+	for _, glob := range secretFileNames {
+		rules = append(rules, SensitivePathRule{Glob: glob})
+	}
+	for _, glob := range secretFileExemptions {
+		rules = append(rules, SensitivePathRule{Glob: glob, Exempt: true})
+	}
+	for _, glob := range credentialStores {
+		rules = append(rules, SensitivePathRule{Glob: glob})
+	}
+	return rules
 }
 
 // SecretFileNames returns the credential-bearing file-name globs, for
@@ -92,31 +109,33 @@ func SecretFileExemptions() []string {
 }
 
 // MatchesSensitivePath reports whether slash path p (relative or absolute) is
-// sensitive at any depth under SensitiveResourceGlobs, with the same
-// "**/<glob>" semantics as the host permission rules: a file named by a
-// secret glob, or any path inside a credential store.
+// sensitive at any depth: SensitivePathRules evaluated with the host
+// permission rules' "**/<glob>" semantics, the last match deciding.
 func MatchesSensitivePath(p string) bool {
 	parts := strings.Split(strings.Trim(path.Clean(p), "/"), "/")
 	if len(parts) == 0 || parts[0] == "" || parts[0] == "." {
 		return false
 	}
-	for _, glob := range secretFileExemptions {
-		if ok, _ := path.Match(glob, parts[len(parts)-1]); ok {
-			return false
+	sensitive := false
+	for _, rule := range SensitivePathRules() {
+		if matchesAtAnyDepth(rule.Glob, parts) {
+			sensitive = !rule.Exempt
 		}
 	}
-	for _, glob := range SensitiveResourceGlobs() {
-		pattern, store := strings.CutSuffix(glob, "/**")
-		n := strings.Count(pattern, "/") + 1
-		// A file glob matches the path's last elements; a credential store
-		// matches itself or any ancestor run of elements.
-		for end := n; end <= len(parts); end++ {
-			if !store && end != len(parts) {
-				continue
-			}
-			if ok, _ := path.Match(pattern, strings.Join(parts[end-n:end], "/")); ok {
-				return true
-			}
+	return sensitive
+}
+
+// matchesAtAnyDepth reports whether glob matches the path's last elements or,
+// for a "/**" store, itself or any ancestor run of elements.
+func matchesAtAnyDepth(glob string, parts []string) bool {
+	pattern, store := strings.CutSuffix(glob, "/**")
+	n := strings.Count(pattern, "/") + 1
+	for end := n; end <= len(parts); end++ {
+		if !store && end != len(parts) {
+			continue
+		}
+		if ok, _ := path.Match(pattern, strings.Join(parts[end-n:end], "/")); ok {
+			return true
 		}
 	}
 	return false

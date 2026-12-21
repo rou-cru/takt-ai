@@ -268,6 +268,8 @@ func TestVFSPathsRefuseSecrets(t *testing.T) {
 		"cmd/.env.local":   syntheticGitHubToken(),
 		"deploy/tls.key":   syntheticPrivateKey(),
 		"secrets/prod.key": syntheticGitHubToken(),
+		// A template name does not reopen a file inside a credential store.
+		"repo/.aws/token.env.example": syntheticGitHubToken(),
 	}
 	for rel, content := range preexisting {
 		p := filepath.Join(root, filepath.FromSlash(rel))
@@ -285,7 +287,7 @@ func TestVFSPathsRefuseSecrets(t *testing.T) {
 		}
 	}
 	// Templates and non-secret files stay claimable.
-	for i, rel := range []string{".env.example", "certifi/cacert.pem", "credentials.json"} {
+	for i, rel := range []string{".env.example", "config.env.example", "certifi/cacert.pem", "credentials.json"} {
 		unit := "allowed-" + string(rune('a'+i))
 		if _, err := f.AssignScope(vfs.Identity{SessionID: testSession, WorkUnitID: unit, AgentID: "dev", Specialist: "dev"}, []string{rel}); err != nil {
 			t.Errorf("AssignScope(%q) = %v, want nil", rel, err)

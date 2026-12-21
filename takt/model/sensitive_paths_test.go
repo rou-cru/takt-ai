@@ -75,23 +75,29 @@ func TestHomeSecretPaths(t *testing.T) {
 		t.Fatal("HomeSecretPaths() returned shared backing slice")
 	}
 
-	globs := model.SensitiveResourceGlobs()
-	if !slices.IsSorted(globs) {
-		t.Errorf("SensitiveResourceGlobs() is not sorted: %v", globs)
+	rules := model.SensitivePathRules()
+	var globs []string
+	for _, rule := range rules {
+		if !rule.Exempt {
+			globs = append(globs, rule.Glob)
+		}
 	}
 	for _, want := range []string{".ssh/**", ".aws/**", ".docker/config.json", "Library/Keychains/**", "*.env", "*.env.*", "*.key"} {
 		if !slices.Contains(globs, want) {
-			t.Errorf("SensitiveResourceGlobs() missing %q: %v", want, globs)
+			t.Errorf("SensitivePathRules() missing %q: %v", want, globs)
 		}
 	}
 	for _, absent := range []string{"*.pem", "secrets/**", "credentials.json", ".gitconfig", ".npmrc"} {
 		if slices.Contains(globs, absent) {
-			t.Errorf("SensitiveResourceGlobs() should not include %q", absent)
+			t.Errorf("SensitivePathRules() should not include %q", absent)
 		}
 	}
-	globs[0] = "mutated"
-	if model.SensitiveResourceGlobs()[0] == "mutated" {
-		t.Fatal("SensitiveResourceGlobs() returned shared backing slice")
+	// A template is exempt after the names it matches and before the stores,
+	// so the last match never reopens a file inside a store.
+	exempt := slices.IndexFunc(rules, func(r model.SensitivePathRule) bool { return r.Exempt })
+	if exempt < 0 || slices.ContainsFunc(rules[:exempt], func(r model.SensitivePathRule) bool { return strings.HasSuffix(r.Glob, "/**") }) ||
+		!slices.ContainsFunc(rules[exempt:], func(r model.SensitivePathRule) bool { return r.Glob == ".aws/**" }) {
+		t.Errorf("SensitivePathRules() order = %v, want names, then templates, then stores", rules)
 	}
 }
 
@@ -105,6 +111,9 @@ func TestMatchesSensitivePath(t *testing.T) {
 		"repo/.aws/credentials":       true,
 		"/home/u/.docker/config.json": true,
 		".env.example":                false,
+		"config.env.example":          false,
+		"repo/.aws/token.env.example": true,
+		"/home/u/.ssh/id.env.example": true,
 		"certs/cacert.pem":            false,
 		"credentials.json":            false,
 		"secrets/readme.txt":          false,

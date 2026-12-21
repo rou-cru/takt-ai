@@ -107,9 +107,9 @@ func TestNoEditAllowReopensASecret(t *testing.T) {
 		if effectOf(rules, "edit", "*") != "allow" {
 			continue
 		}
-		for _, glob := range model.SensitiveResourceGlobs() {
-			if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
-				t.Errorf("%s may edit %s: effect %q", spec.ID, glob, got)
+		for _, rule := range model.SensitivePathRules() {
+			if got := effectOf(rules, "edit", "**/"+rule.Glob); !rule.Exempt && got != "deny" {
+				t.Errorf("%s may edit %s: effect %q", spec.ID, rule.Glob, got)
 			}
 		}
 	}
@@ -127,17 +127,37 @@ func TestSensitiveReadsFollowTheRole(t *testing.T) {
 		if spec.Role == model.RoleOrchestrator || spec.Role == model.RolePlanningAuthor || spec.Role == model.RoleDirectInterlocutor {
 			want = "ask"
 		}
-		for _, glob := range model.SensitiveResourceGlobs() {
-			if got := effectOf(rules, "read", "**/"+glob); got != want {
-				t.Errorf("%s (%s) read %s: effect %q, want %q", spec.ID, spec.Role, glob, got, want)
+		for _, rule := range model.SensitivePathRules() {
+			ruleWant := want
+			if rule.Exempt {
+				ruleWant = "allow"
+			}
+			if got := effectOf(rules, "read", "**/"+rule.Glob); got != ruleWant {
+				t.Errorf("%s (%s) read %s: effect %q, want %q", spec.ID, spec.Role, rule.Glob, got, ruleWant)
 			}
 		}
-		for _, name := range model.SecretFileExemptions() {
-			if got := effectOf(rules, "read", "**/"+name); got != "allow" {
-				t.Errorf("%s read template %s: effect %q, want allow", spec.ID, name, got)
+		// The rendered rules decide a concrete path as the model's matcher
+		// does, a template inside a credential store included.
+		for _, p := range []string{"/w/.env", "/w/config.env.example", "/w/repo/.aws/token.env.example", "/w/certs/cacert.pem", "/home/u/.ssh/id_rsa"} {
+			got := pathEffect(rules, "read", p)
+			if model.MatchesSensitivePath(p) != (got == want) || (got != want && got != "allow") {
+				t.Errorf("%s (%s) read %s: effect %q, model sensitive %v", spec.ID, spec.Role, p, got, model.MatchesSensitivePath(p))
 			}
 		}
 	}
+}
+
+// pathEffect evaluates rules against a concrete resource with last-match-wins
+// wildcard matching, "*" spanning any characters as in OpenCode's patterns.
+func pathEffect(rules []rule, action, resource string) string {
+	effect := ""
+	for _, r := range rules {
+		pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(r.Resource), regexp.QuoteMeta("*"), ".*") + "$"
+		if r.Action == action && regexp.MustCompile(pattern).MatchString(resource) {
+			effect = r.Effect
+		}
+	}
+	return effect
 }
 
 var toolMention = regexp.MustCompile(`\b([a-z]+_[a-z_]+)\b`)

@@ -345,17 +345,19 @@ func modelRef(spec AgentSpec) any {
 // The trailing glob covers SQLite's -wal, -shm and -journal siblings, which hold recent rows.
 var eventStoreResource = "**/" + model.StateDirName + "/" + model.EventStoreFileName + "*"
 
-// sensitiveRules follows a blanket allow for action: the last match wins, so
-// every sensitive path (model.SensitiveResourceGlobs) takes effect, and only
-// the exempt templates return to allow.
+// sensitiveRules follows a blanket allow for action and projects
+// model.SensitivePathRules in their order, so the last match decides as the
+// model's matcher does: an exempt template returns to allow, except inside a
+// credential store.
 func sensitiveRules(action, effect string) []permissionRule {
-	globs := model.SensitiveResourceGlobs()
-	rules := make([]permissionRule, 0, len(globs)+len(model.SecretFileExemptions()))
-	for _, glob := range globs {
-		rules = append(rules, permissionRule{action, "**/" + glob, effect})
-	}
-	for _, name := range model.SecretFileExemptions() {
-		rules = append(rules, permissionRule{action, "**/" + name, "allow"})
+	canonical := model.SensitivePathRules()
+	rules := make([]permissionRule, 0, len(canonical))
+	for _, rule := range canonical {
+		ruleEffect := effect
+		if rule.Exempt {
+			ruleEffect = "allow"
+		}
+		rules = append(rules, permissionRule{action, "**/" + rule.Glob, ruleEffect})
 	}
 	return rules
 }
