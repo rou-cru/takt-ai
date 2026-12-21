@@ -52,7 +52,7 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-QA-15 | `mutation analyst` evaluates `Q2` fault detection by running targeted mutants over code backing must-not-fail rows the test plan assigns to mutation in an isolated copy outside the project, filtering out equivalent mutants. |
+| PR-QA-15 | `mutation analyst` evaluates `Q2` fault detection over its mutation scope: the rows the test plan assigns to mutation, or, without a test plan, the critical behaviors its assignment names. It runs targeted mutants over the code backing that scope in an isolated copy outside the project, filtering out equivalent mutants; a re-run replays every survivor of the earlier report, so none leaves the scope unresolved. |
 | PR-QA-16 | Surviving mutants route to `test author` (never `dev`). Strengthened tests must compile, pass repeatedly on the original implementation, and increase coverage or kill surviving mutants within atomically declared strengthening-round membership (`PR-HAR-29`). Failed original baselines route to implementation repair instead. |
 
 ### 1.7 Exploration and Non-functional Analysis
