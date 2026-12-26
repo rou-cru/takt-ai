@@ -19,22 +19,24 @@ preserves findings and never infers permission to repair.
 | To assess, test or harden an existing deliverable with QA planned | 1. Assess |
 | As the acceptance tail with QA planned | 4. Accept |
 
-The tail requires the test plan and matrix from invariant planning. Inside SDD, Accept runs for each vertical slice
+The tail requires the test plan and matrix from invariant planning. Q2 acceptance tests belong to every
+SDD slice, so a slice's tests are already authored when its tail starts at Accept; only a standalone
+QA objective, which is no slice, lets the plan's quadrant selection decide whether Author runs. For a plan cut into vertical slices, Accept runs for each slice
 with that slice's story; Critique, Strengthen and Close run for must-not-fail stories or at the
 objective's close.
 
 ## States
 
-| State | Delegate, with inputs by ID | Ends when | Next |
+| State | Delegate, with inputs | Ends when | Next |
 | --- | --- | --- | --- |
 | 1. Assess | Nothing; read current entries | Specification settled (a Takt memory entry or a repository artifact of equivalent rigor) | Missing plan or matrix → 2; plan selects Q2 → 3; otherwise → 4 |
 | | | Required specification missing | Return the missing invariant to Takt; do not infer it |
 | 2. Plan | `qa`: specification, frozen contracts, PRD, analyst facts, existing test policy | Policy when authored, plan, matrix and applicable environment requirements delivered; a diagnostic blocker is also a real result | Q2 selected → 3; otherwise → 4; blocker → outcomes |
-| 3. Author | `tpm`: plan and matrix, always assigning each matrix row its owning node; creating test-author assignments only when Q2 is selected. Then `test` per assignment: plan, specification, contracts and matrix, with disjoint test-file claims | Each delta consolidates, after its phase gate when the plan sets one; acceptance Verify (4) runs it | 4; gate failure or blocker → outcomes |
-| 4. Accept | Before Verify, confirm every matrix row has its owning DAG node. If any are missing, delegate `tpm` only that mapping with the existing WBS and matrix; do not repeat decomposition. Then existing `verify`, without author_keys, on the materialized workspace: specification, plan and matrix | Acceptance report and per-row matrix evidence, including failed or unverified checks | Inside SDD, a slice whose story is not must-not-fail while the objective is not closing → back to SDD's slice control point; eligible critique → 5; otherwise → 7; failures/blockers → outcomes, alongside any eligible critique |
+| 3. Author | `tpm`: plan and matrix, always assigning each matrix row its owning node and creating the test-author assignments. Then `test` per assignment: plan, specification, contracts and matrix, with disjoint test-file claims | Each delta consolidates, after its phase gate when the plan sets one; acceptance Verify (4) runs it | 4; gate failure or blocker → outcomes |
+| 4. Accept | Before Verify, confirm every matrix row has its owning DAG node. If any are missing, delegate `tpm` only that mapping with the existing WBS and matrix; do not repeat decomposition. Then existing `verify`, without author_keys, on the materialized workspace: specification, plan and matrix | Acceptance report and per-row matrix evidence, including failed or unverified checks | a slice whose story is not must-not-fail while the objective is not closing → the tail ends there and Takt evaluates the slice; eligible critique → 5; otherwise → 7; failures/blockers → outcomes, alongside any eligible critique |
 | 5. Critique | Independent assignments concurrently by default: `mutation` only with Q2 selected, the evaluated scope's rows the test plan assigns to mutation (the current slice's assigned rows during a slice, or all assigned rows at objective closure) and an executable green original suite, consuming plan, matrix and acceptance report; `explorer` for selected Q3, consuming plan and acceptance report; `quality` for selected Q4, consuming plan, specification and acceptance report | Reports or diagnostic blockers delivered | Eligible survivor → 6; findings/blockers → outcomes; otherwise → 7 |
-| 6. Strengthen | `test`: plan, specification, contracts, matrix and mutation report, with its existing author_key when continuing staged work. Authoring → Verify gate → consolidation → `mutation` on the evaluated scope's mutation-assigned rows, consuming plan, matrix and prior mutation report, whose every recorded killed and surviving mutant it replays | No survivor left on an evaluated row the test plan assigns to mutation, or {{policy.qa_rounds}} rounds admitted | Survivor with budget → next round; exhausted → 7 with residual risk; baseline/gate failure or blocker → outcomes |
-| 7. Close | At objective closure, `qa`: independent acceptance evidence, specification, plan and matrix, and selected mutation, exploration and quality reports, all by ID and evaluated scope. At a non-objective slice, nothing; retain the slice's evidence by ID and evaluated scope | Objective: test completion report delivered. Slice: its scoped evidence retained, with no completion report. Unmet criteria remain unmet | Inside SDD at a non-objective slice → back to SDD's slice control point; otherwise → 8 |
+| 6. Strengthen | `test`: plan, specification, contracts, matrix and mutation report, with its existing author_key when continuing staged work. Authoring → Verify gate → consolidation → `mutation` on the evaluated scope's mutation-assigned rows, consuming plan, matrix and prior mutation report | No survivor left on an evaluated row the test plan assigns to mutation, or {{policy.qa_rounds}} rounds admitted | Survivor with budget → next round; exhausted → 7 with residual risk; baseline/gate failure or blocker → outcomes |
+| 7. Close | At objective closure, `qa`: independent acceptance evidence, specification, plan and matrix, and selected mutation, exploration and quality reports, each with its evaluated scope. At a non-objective slice, nothing; retain the slice's evidence by ID and evaluated scope | Objective: test completion report delivered. Slice: its scoped evidence retained, with no completion report. Unmet criteria remain unmet | At a non-objective slice → the tail ends there and Takt evaluates the slice; otherwise → 8 |
 | 8. Report | Nothing | Consume the test completion report by ID; state unmet criteria, unchecked work and every residual risk | Audit/report closed, not necessarily product accepted |
 
 Critique entry criteria apply per assignment: a failed suite bars mutation, not an independent
@@ -51,7 +53,7 @@ Close/Report without repair.
   checkpoint.
 
 Commit the states that run from Author (or Accept without Q2) through Close before delegation;
-inside SDD they are nodes of its DAG. Strengthen is forward correction, not reversible recovery.
+they are nodes of the committed plan. Strengthen is forward correction, not reversible recovery.
 Before **each** round, use `dispatch_commit` with a new version and the standing `base_version`,
 plus `qa_round: { objective, units }`: the stable acceptance objective and that round's test-author
 units only, not gates or mutation. Give post-repair Accept and Mutation units new names so the revised DAG stays acyclic. The first admitted author unit consumes one round; siblings,
@@ -61,7 +63,7 @@ At the bound, continue to Close/Report with residual risk or propose a finite
 
 ## Outcomes
 
-| Outcome | Destination | Inputs by ID |
+| Outcome | Destination | Inputs |
 | --- | --- | --- |
 | Build, lint, Q1/Q2 or end-to-end failure; failed exploration or Q4 failure with executable measurement evidence, in a delivery/hardening objective | One `fix` per localized code defect, `dev` when defects correlate; contract owner for a contradiction; data owner for missing prerequisites | The finding that localizes it and applicable contracts |
 | The same failure in an assessment-only objective | Retain finding; run critiques whose own entry holds, skip the rest; Close/Report, never inferred repair | Reports retained for closure |

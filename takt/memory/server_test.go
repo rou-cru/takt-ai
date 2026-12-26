@@ -3,7 +3,6 @@ package memory_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net"
@@ -17,7 +16,6 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	_ "modernc.org/sqlite"
 
 	"github.com/rou-cru/takt-ai/takt/internal/flock"
 	"github.com/rou-cru/takt-ai/takt/memory"
@@ -116,7 +114,11 @@ func text(t *testing.T, res *mcp.CallToolResult) string {
 	if len(res.Content) == 0 {
 		t.Fatal("result has no content")
 	}
-	return res.Content[0].(*mcp.TextContent).Text
+	content, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("result content is %T, not text", res.Content[0])
+	}
+	return content.Text
 }
 
 func status(t *testing.T, r *running) memory.StatusOutput {
@@ -167,19 +169,12 @@ func TestNotReadyWithoutStoreThenInit(t *testing.T) {
 	}
 }
 
-func TestNewerStoreReported(t *testing.T) {
+func TestStatusReportsWhyEntriesStayUncovered(t *testing.T) {
+	t.Setenv("HOME", t.TempDir()) // no embedding model installed there
 	dir := shortDir(t)
 	initStore(t, dir)
-	db, err := sql.Open("sqlite", filepath.Join(dir, memory.StoreFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("PRAGMA user_version = 999"); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
 	st := status(t, start(t, dir))
-	if st.State != memory.StateNewerStore || !strings.Contains(st.Reason, "newer") {
+	if st.State != memory.StateReady || !strings.Contains(st.EmbeddingError, "embedding model") {
 		t.Fatalf("status %+v", st)
 	}
 }
@@ -217,6 +212,29 @@ func TestCrewRecordNeedsBindingThenIsAccepted(t *testing.T) {
 	found := call(t, crew, memory.ToolSearch, map[string]any{"query": "alpha", "scope": "workspace"}, crewMeta("s1"))
 	if found.IsError || !strings.Contains(text(t, found), "#1") {
 		t.Fatalf("search: %s", text(t, found))
+	}
+}
+
+func TestRecordTellsTheAuthorTheTitleTheHarnessSet(t *testing.T) {
+	dir := shortDir(t)
+	initStore(t, dir)
+	r := start(t, dir)
+	crew, admin := r.connect(t, memory.PathCrew), r.connect(t, memory.PathAdmin)
+	for _, agent := range []string{"qa", "tpm"} {
+		bind := map[string]any{"host_session": agent, "agent": agent, "claimed_root": agent, "workspace": "ws"}
+		if res := call(t, admin, memory.AdminBind, bind, nil); res.IsError {
+			t.Fatalf("bind %s: %s", agent, text(t, res))
+		}
+	}
+	root := map[string]any{"nature": "hypothesis", "scope": "workspace", "title": "Traceability Matrix: ship it", "content": "root"}
+	if got := text(t, call(t, crew, memory.ToolRecord, root, crewMeta("qa"))); got != "Recorded #1" {
+		t.Fatalf("root: %q", got)
+	}
+	column := map[string]any{"nature": "hypothesis", "scope": "workspace", "title": "mine", "content": "column",
+		"relates_to": map[string]any{"id": 1, "relation": "supplements"}}
+	want := "Recorded #2; the matrix title was set to `Traceability Matrix: ship it: Owning node`."
+	if got := text(t, call(t, crew, memory.ToolRecord, column, crewMeta("tpm"))); got != want {
+		t.Fatalf("column: got %q, want %q", got, want)
 	}
 }
 
@@ -295,8 +313,9 @@ func TestToolsMatchTheCallerFacingTexts(t *testing.T) {
 			}
 			checkDescriptions("", schema.Properties)
 			if tool.Name == memory.ToolRecord {
-				if !slices.Equal(schema.Properties["nature"].Enum, memory.Natures) {
-					t.Fatalf("record nature enum = %v, want %v", schema.Properties["nature"].Enum, memory.Natures)
+				wantNatures := []string{"proposal", "decision", "observation", "hypothesis"}
+				if !slices.Equal(schema.Properties["nature"].Enum, wantNatures) {
+					t.Fatalf("record nature enum = %v, want %v", schema.Properties["nature"].Enum, wantNatures)
 				}
 				if len(schema.Properties["relates_to"].Properties) != 2 {
 					t.Fatalf("record relates_to properties = %v, want id and relation", schema.Properties["relates_to"].Properties)

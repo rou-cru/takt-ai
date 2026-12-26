@@ -22,7 +22,7 @@ import (
 // consumer).
 func planned(session, unit, version, contract string, prereqs []string) history.Entry {
 	return history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: session, WorkUnitID: unit,
-		NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, Cause: history.CauseNone, PlanVersion: version, Contract: contract, Prerequisites: prereqs}
+		AttemptID: history.FirstAttempt, Cause: history.CauseNone, PlanVersion: version, Contract: contract, Prerequisites: prereqs}
 }
 
 // withdrawn builds a history.KindWithdrawn entry the way dispatch.Revise records one.
@@ -33,12 +33,12 @@ func withdrawn(session, unit string) history.Entry {
 
 // revised builds a history.KindRevised entry the way dispatch.Revise records one.
 func revised(session, base, version, classification string) history.Entry {
-	return history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindRevised, SessionID: session, WorkUnitID: session,
-		AttemptID: history.FirstAttempt, Cause: history.CauseNone, BaseVersion: base, PlanVersion: version, Classification: classification}
+	return history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindRevised, SessionID: session,
+		Cause: history.CauseNone, BaseVersion: base, PlanVersion: version, Classification: classification}
 }
 
-func activityRecord(session, id string, kind history.NodeKind, start bool, outcome history.Outcome) history.Entry {
-	e := history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindActivityFinished, SessionID: session, ActivityID: id, NodeKind: kind, Cause: history.CauseNone, Outcome: outcome}
+func activityRecord(session, id string, start bool, outcome history.Outcome) history.Entry {
+	e := history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindActivityFinished, SessionID: session, ActivityID: id, Cause: history.CauseNone, Outcome: outcome}
 	if start {
 		e.Kind = history.KindActivityStarted
 	}
@@ -71,7 +71,6 @@ func TestBuildSnapshotShapeAcrossARevision(t *testing.T) {
 	}
 	got := history.BuildSnapshot(h.Entries())
 	want := history.Snapshot{
-		SchemaVersion:      history.SnapshotSchemaVersion,
 		ProjectionRevision: len(entries),
 		HistoryPosition:    len(entries),
 		SessionID:          "root",
@@ -84,9 +83,9 @@ func TestBuildSnapshotShapeAcrossARevision(t *testing.T) {
 			// withdrawal, and history.Snapshot maps Project's history.Unit fields 1:1 rather
 			// than inventing a "withdrawal clears prerequisites" rule of
 			// its own.
-			{ID: "api", NodeKind: history.NodeKindDelegated, SessionID: "root", AttemptID: history.FirstAttempt, State: history.StateWithdrawn, Contract: "api contract", Prerequisites: []string{"storage"}, Layer: 1},
-			{ID: "api-v2", NodeKind: history.NodeKindDelegated, SessionID: "root", AttemptID: history.FirstAttempt, State: history.StatePlanned, Contract: "api contract v2", Prerequisites: []string{"storage"}, Layer: 1},
-			{ID: "storage", NodeKind: history.NodeKindDelegated, SessionID: "root", AttemptID: history.FirstAttempt, State: history.StateSettled, Outcome: history.OutcomeCompleted, Launched: true, Contract: "storage contract"},
+			{ID: "api", SessionID: "root", AttemptID: history.FirstAttempt, State: history.StateWithdrawn, Contract: "api contract", Prerequisites: []string{"storage"}, Layer: 1},
+			{ID: "api-v2", SessionID: "root", AttemptID: history.FirstAttempt, State: history.StatePlanned, Contract: "api contract v2", Prerequisites: []string{"storage"}, Layer: 1},
+			{ID: "storage", SessionID: "root", AttemptID: history.FirstAttempt, State: history.StateSettled, Outcome: history.OutcomeCompleted, Launched: true, Contract: "storage contract"},
 		},
 		Edges:      []history.Edge{{From: "storage", To: "api"}, {From: "storage", To: "api-v2"}},
 		Activities: []history.ActivityNode{},
@@ -260,62 +259,42 @@ func TestBuildSnapshotEmptyHistoryIsExplicit(t *testing.T) {
 // TestSnapshotWireNames proves the JSON form carries the PRD_DAG_TUI.md §8
 // snake_case names while the in-memory projection values stay as they are.
 func TestSnapshotWireNames(t *testing.T) {
-	node := history.Node{ID: "a", NodeKind: history.NodeKindDelegated, State: history.StateInFlight, Flight: history.FlightRunning}
+	node := history.Node{ID: "a", State: history.StateInFlight, Flight: history.FlightRunning}
 	raw, err := json.Marshal(node)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"node_kind":"delegated"`) || !strings.Contains(string(raw), `"state":"in_flight"`) || !strings.Contains(string(raw), `"flight":"observed_running"`) {
-		t.Fatalf("wire form %s; want node_kind / in_flight / observed_running", raw)
+	if !strings.Contains(string(raw), `"state":"in_flight"`) || !strings.Contains(string(raw), `"flight":"observed_running"`) {
+		t.Fatalf("wire form %s; want in_flight / observed_running", raw)
 	}
 }
 
-func TestBuildSnapshotNodeKindsPreserveIdentityAndPrerequisites(t *testing.T) {
+func TestBuildSnapshotPreservesIdentityAndPrerequisites(t *testing.T) {
 	entries := []history.Entry{
-		func() history.Entry {
-			e := planned("root", "delegated", "v1", "child work", nil)
-			e.NodeKind = history.NodeKindDelegated
-			return e
-		}(),
+		planned("root", "delegated", "v1", "child work", nil),
 		planned("root", "dependent", "v1", "depends on delegated work", []string{"delegated"}),
 		revised("root", "v1", "v2", history.ClassificationTactical),
 	}
 	got := history.BuildSnapshot(entries)
-	kinds := make(map[string]history.NodeKind, len(got.Nodes))
+	ids := make([]string, 0, len(got.Nodes))
 	for _, node := range got.Nodes {
-		kinds[node.ID] = node.NodeKind
+		ids = append(ids, node.ID)
 	}
-	wantKinds := map[string]history.NodeKind{
-		"delegated": history.NodeKindDelegated,
-		"dependent": history.NodeKindDelegated,
-	}
-	if !reflect.DeepEqual(kinds, wantKinds) {
-		t.Fatalf("node kinds %v; want %v", kinds, wantKinds)
+	if want := []string{"delegated", "dependent"}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("node ids %v; want %v", ids, want)
 	}
 	wantEdges := []history.Edge{{From: "delegated", To: "dependent"}}
 	if !reflect.DeepEqual(got.Edges, wantEdges) {
 		t.Fatalf("edges %+v; want %+v", got.Edges, wantEdges)
-	}
-	if _, found := kinds["root"]; found {
-		t.Fatalf("plan/session identity was invented as a node: %v", kinds)
-	}
-}
-
-func TestWorkUnitEntriesRejectActivityNodeKinds(t *testing.T) {
-	h := open(t, filepath.Join(t.TempDir(), "state"))
-	e := planned("root", "orchestrator", "v1", "not a work-unit activity", nil)
-	e.NodeKind = history.NodeKindOrchestrator
-	if err := h.Append(e); err == nil {
-		t.Fatal("work-unit entry accepted the orchestrator activity kind")
 	}
 }
 
 func TestUnmonitoredActivityStaysInFlightAndSerializes(t *testing.T) {
 	h := open(t, filepath.Join(t.TempDir(), "state"))
 	const id = "orchestrator-activity-3b1d"
-	lost := activityRecord("root", id, history.NodeKindOrchestrator, true, "")
+	lost := activityRecord("root", id, true, "")
 	lost.Kind, lost.Author = history.KindUnmonitored, history.AuthorOf(history.KindUnmonitored)
-	for _, e := range []history.Entry{activityRecord("root", id, history.NodeKindOrchestrator, true, ""), lost} {
+	for _, e := range []history.Entry{activityRecord("root", id, true, ""), lost} {
 		if err := h.Append(e); err != nil {
 			t.Fatal(err)
 		}
@@ -329,11 +308,11 @@ func TestUnmonitoredActivityStaysInFlightAndSerializes(t *testing.T) {
 		t.Fatalf("snapshot = %+v; want one unmonitored activity and no node", snapshot)
 	}
 	raw, err := json.Marshal(snapshot.Activities[0])
-	if err != nil || string(raw) != `{"activity_id":"`+id+`","node_kind":"orchestrator","state":"in_flight","flight":"unmonitored"}` {
+	if err != nil || string(raw) != `{"activity_id":"`+id+`","state":"in_flight","flight":"unmonitored"}` {
 		t.Fatalf("activity wire = %s, %v", raw, err)
 	}
 	// The activity still ends normally: losing capture settles nothing.
-	if err := h.Append(activityRecord("root", id, history.NodeKindOrchestrator, false, history.OutcomeCompleted)); err != nil {
+	if err := h.Append(activityRecord("root", id, false, history.OutcomeCompleted)); err != nil {
 		t.Fatal(err)
 	}
 	if a = h.Project().Activities[id]; a.State != history.StateSettled || a.Flight != "" || a.Outcome != history.OutcomeCompleted {
@@ -359,10 +338,10 @@ func TestSnapshotProjectsActivitiesSeparateFromWorkUnits(t *testing.T) {
 		observed(t, "base", history.KindLaunched, ""),
 		observed(t, "base", history.KindTerminated, history.OutcomeCompleted),
 		observed(t, "later", history.KindAdmitted, ""), // uncovered delegation: no declared prerequisites
-		activityRecord("root", directID, history.NodeKindOrchestrator, true, ""),
-		activityRecord("root", directID, history.NodeKindOrchestrator, false, history.OutcomeCompleted),
-		activityRecord("root", otherID, history.NodeKindOrchestrator, true, ""),
-		activityRecord("root", otherID, history.NodeKindOrchestrator, false, history.OutcomeInterrupted),
+		activityRecord("root", directID, true, ""),
+		activityRecord("root", directID, false, history.OutcomeCompleted),
+		activityRecord("root", otherID, true, ""),
+		activityRecord("root", otherID, false, history.OutcomeInterrupted),
 	}
 	for _, e := range entries {
 		if err := h.Append(e); err != nil {
@@ -379,7 +358,7 @@ func TestSnapshotProjectsActivitiesSeparateFromWorkUnits(t *testing.T) {
 	if _, found := p.Units[history.UnitKey("root", otherID)]; found {
 		t.Fatalf("activity was folded into work units: %v", p.Units)
 	}
-	if len(p.Activities) != 2 || p.Activities[directID].NodeKind != history.NodeKindOrchestrator || p.Activities[otherID].NodeKind != history.NodeKindOrchestrator {
+	if len(p.Activities) != 2 {
 		t.Fatalf("activities %+v; want two direct activities", p.Activities)
 	}
 	for _, e := range h.Entries() {
@@ -391,11 +370,6 @@ func TestSnapshotProjectsActivitiesSeparateFromWorkUnits(t *testing.T) {
 	snapshot := history.BuildSnapshot(h.Entries())
 	if len(snapshot.Nodes) != 3 {
 		t.Fatalf("work nodes=%+v; activities must stay outside nodes", snapshot.Nodes)
-	}
-	for _, node := range snapshot.Nodes {
-		if node.NodeKind != history.NodeKindDelegated {
-			t.Fatalf("delegated unit %q got kind %q", node.ID, node.NodeKind)
-		}
 	}
 	if len(snapshot.Activities) != 2 || snapshot.Activities[0].ActivityID != otherID || snapshot.Activities[1].ActivityID != directID {
 		t.Fatalf("snapshot activities %+v; activity IDs must be retained and sorted", snapshot.Activities)

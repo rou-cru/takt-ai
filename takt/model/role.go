@@ -17,6 +17,7 @@ package model
 
 import (
 	"fmt"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"slices"
 )
 
@@ -55,16 +56,19 @@ var roleClasses = []RoleClass{
 // Valid guards dispatch by rejecting unknown classes early instead of failing mid-run.
 func (r RoleClass) Valid() bool { return slices.Contains(roleClasses, r) }
 
+// ReadOnly marks the roles that never write the project, so their verdicts stay independent of the code they judge.
+func (r RoleClass) ReadOnly() bool { return r == RoleVerification || r == RoleQualityAssurance }
+
 // HoldsInterface marks who may speak with the user so only one role can hold the conversation.
 func (r RoleClass) HoldsInterface() bool { return r == RoleDirectInterlocutor }
 
 // ValidateRoleClass fails fast on missing or unknown classes so bad configs surface before dispatch.
 func ValidateRoleClass(subject string, r RoleClass) error {
-	if r == "" {
-		return fmt.Errorf("%s: missing role class; a specialist without a declared class cannot be dispatched", subject)
+	if r == Empty {
+		return fmt.Errorf(texts.ModelRoleClassMissingFmt, subject)
 	}
 	if !r.Valid() {
-		return fmt.Errorf("%s: unknown role class %q; must be one of %v", subject, r, roleClasses)
+		return fmt.Errorf(texts.ModelRoleClassUnknownFmt, subject, r, roleClasses)
 	}
 	return nil
 }

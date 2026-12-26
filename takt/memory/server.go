@@ -15,6 +15,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/memory/embed"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Request paths of the service. The path selects the principal: /crew and
@@ -40,10 +41,9 @@ const (
 // refuse, so a caller reports the failure instead of recording into a store
 // that cannot take it.
 const (
-	StateReady      = "ready"
-	StateNoStore    = "no_store"
-	StateCorrupt    = "corrupt"
-	StateNewerStore = "newer_store"
+	StateReady   = "ready"
+	StateNoStore = "no_store"
+	StateCorrupt = "corrupt"
 )
 
 // StatusOutput is what `status` reports in every state, so doctor and
@@ -56,6 +56,9 @@ type StatusOutput struct {
 	Reason  string `json:"reason,omitempty"`
 	Covered int64  `json:"covered"`
 	Total   int64  `json:"total"`
+	// EmbeddingError is why entries can stay uncovered: the model failed to load, or the last
+	// embedding run failed. Empty when neither did.
+	EmbeddingError string `json:"embedding_error,omitempty"`
 }
 
 // DescribeInput names the entries `describe` reports on; an unknown ID is
@@ -113,11 +116,13 @@ type CloseInput struct {
 }
 
 // service holds what the tools read: the store when there is one, the readiness it came from, and
-// the model. mu guards store, state, and reason; every tool reads them under it (STR-15).
+// the model. mu guards store, state, reason, and embedErr; every tool reads them under it (STR-15).
 type service struct {
-	dir      string
-	version  string
-	model    *embed.Model
+	dir     string
+	version string
+	model   *embed.Model
+	// modelErr is why model is nil; Serve sets it before any request or worker runs.
+	modelErr error
 	embedNow func()
 	// shutdown ends Serve gracefully: in-flight requests, the reply to the shutdown request included,
 	// finish before the listener closes.
@@ -127,21 +132,28 @@ type service struct {
 	store  *Store
 	state  string
 	reason string
+	// embedErr is the failure of the last embedding run, cleared by the next run that succeeds.
+	embedErr error
 }
 
-// openLocked opens the store and records the readiness the attempt ends in. A newer or corrupt
+// setEmbedErr records the outcome of an embedding run for `status`.
+func (s *service) setEmbedErr(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.embedErr = err
+}
+
+// openLocked opens the store and records the readiness the attempt ends in. A corrupt
 // store leaves the service not ready with its own state; any other failure is returned.
 // The caller holds mu for writing.
 func (s *service) openLocked() error {
 	st, err := Open(s.dir)
 	switch {
 	case err == nil:
-		s.store, s.state, s.reason = st, StateReady, ""
+		s.store, s.state, s.reason = st, StateReady, model.Empty
 		return nil
 	case errors.Is(err, ErrNoStore):
 		s.state = StateNoStore
-	case errors.Is(err, ErrNewerStore):
-		s.state = StateNewerStore
 	case errors.Is(err, ErrCorrupt):
 		s.state = StateCorrupt
 	default:
@@ -165,9 +177,9 @@ func (s *service) ready() (*Store, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.store == nil {
-		return nil, refusePrompt("refusal.memory.not_ready", map[string]string{
-			"state":  s.state,
-			"reason": s.reason,
+		return nil, refusePrompt(promptNotReady, map[string]string{
+			prompts.VarState:  s.state,
+			prompts.VarReason: s.reason,
 		})
 	}
 	return s.store, nil
@@ -181,20 +193,20 @@ func identityFrom(principal string, meta map[string]any) (Identity, error) {
 	text := func(key string) string {
 		v, ok := meta[key].(string)
 		if !ok {
-			return ""
+			return model.Empty
 		}
 		return v
 	}
 	if principal == PrincipalCrew {
 		host := text(MetaHostSession)
-		if host == "" {
-			return Identity{}, refusePrompt("refusal.memory.no_host_session", nil)
+		if host == model.Empty {
+			return Identity{}, refusePrompt(promptNoHostSession, nil)
 		}
 		return Identity{Principal: principal, HostSession: host}, nil
 	}
 	session := text(MetaExternalSession)
-	if session == "" {
-		return Identity{}, refusePrompt("refusal.memory.no_session_key", nil)
+	if session == model.Empty {
+		return Identity{}, refusePrompt(promptNoSessionKey, nil)
 	}
 	return Identity{Principal: principal, HostSession: session, Workspace: text(MetaExternalWorkspace)}, nil
 }
@@ -257,6 +269,9 @@ func (s *service) status(ctx context.Context) (StatusOutput, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := StatusOutput{Version: s.version, State: s.state, Reason: s.reason}
+	if err := errors.Join(s.modelErr, s.embedErr); err != nil {
+		out.EmbeddingError = err.Error()
+	}
 	if s.store == nil {
 		return out, nil
 	}
@@ -285,27 +300,30 @@ func (s *service) initStore(ctx context.Context) (StatusOutput, error) {
 }
 
 func formatRecorded(r RecordResult) string {
-	return prompts.Default().MustRender("directive.memory.recorded", map[string]string{
-		"id": strconv.FormatInt(r.ID, 10),
-	})
+	vars := map[string]string{prompts.VarID: strconv.FormatInt(r.ID, 10)}
+	if r.Retitled {
+		vars[prompts.VarTitle] = r.Title
+		return prompts.Default().MustRender(promptRecordedRetitled, vars)
+	}
+	return prompts.Default().MustRender(promptRecorded, vars)
 }
 
 func formatPending(previous string) string {
-	if previous == "" {
-		return prompts.Default().MustRender("directive.memory.continue_withdrawn", nil)
+	if previous == model.Empty {
+		return prompts.Default().MustRender(promptContinueWithdrawn, nil)
 	}
-	return prompts.Default().MustRender("directive.memory.continue_pending", map[string]string{
-		"previous": previous,
+	return prompts.Default().MustRender(promptContinuePending, map[string]string{
+		prompts.VarPrevious: previous,
 	})
 }
 
 func formatClose(c RecordedClose) string {
-	return prompts.Default().MustRender("directive.memory.session_closed", map[string]string{
-		"session":   c.Session,
-		"first":     strconv.FormatInt(c.FirstSequence, 10),
-		"last":      strconv.FormatInt(c.LastSequence, 10),
-		"objective": c.Objective,
-		"state":     c.State,
+	return prompts.Default().MustRender(promptSessionClosed, map[string]string{
+		prompts.VarSession:   c.Session,
+		prompts.VarFirst:     strconv.FormatInt(c.FirstSequence, 10),
+		prompts.VarLast:      strconv.FormatInt(c.LastSequence, 10),
+		prompts.VarObjective: c.Objective,
+		prompts.VarState:     c.State,
 	})
 }
 
@@ -315,7 +333,7 @@ func toolText(tools []Tool, name string) Tool {
 			return t
 		}
 	}
-	panic("memory: no tool text for " + name)
+	panic(texts.MemoryNoToolTextPrefix + name)
 }
 
 // schemaProperty resolves the schema a dotted argument path names, entering
@@ -323,13 +341,13 @@ func toolText(tools []Tool, name string) Tool {
 // field.
 func schemaProperty(root *jsonschema.Schema, path string) (*jsonschema.Schema, error) {
 	cur := root
-	for _, part := range strings.Split(path, ".") {
+	for _, part := range strings.Split(path, argPathSeparator) {
 		if cur.Items != nil {
 			cur = cur.Items
 		}
 		next, ok := cur.Properties[part]
 		if !ok {
-			return nil, fmt.Errorf("tool argument %q has no field in its input type", path)
+			return nil, fmt.Errorf(texts.MemoryToolArgNoFieldFmt, path)
 		}
 		cur = next
 	}
@@ -339,19 +357,19 @@ func schemaProperty(root *jsonschema.Schema, path string) (*jsonschema.Schema, e
 // inputSchema infers the schema from the argument type, attaches parameter
 // descriptions from the prompt registry, and adds enums the library cannot
 // take from a tag.
-func inputSchema[In any](toolName string, enums map[string][]string) (*jsonschema.Schema, error) {
+func inputSchema[In any](toolName string, enums map[string][]any) (*jsonschema.Schema, error) {
 	s, err := jsonschema.For[In](nil)
 	if err != nil {
 		return nil, err
 	}
 	spec, ok := prompts.Default().Tool(toolName)
 	if !ok {
-		panic("memory: no tool prompt spec for " + toolName)
+		panic(texts.MemoryNoToolSpecPrefix + toolName)
 	}
 	for param, desc := range spec.Params {
 		p, err := schemaProperty(s, param)
 		if err != nil {
-			panic("memory: tool " + toolName + ": " + err.Error())
+			panic(texts.MemoryToolPanicPrefix + toolName + texts.DetailSep + err.Error())
 		}
 		p.Description = desc
 	}
@@ -360,27 +378,20 @@ func inputSchema[In any](toolName string, enums map[string][]string) (*jsonschem
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range values {
-			p.Enum = append(p.Enum, v)
-		}
+		p.Enum = append(p.Enum, values...)
 	}
 	return s, nil
 }
 
-func addMemoryTool[In any](srv *mcp.Server, s *service, principal string, name string, enums map[string][]string, call memoryCall[In]) error {
+func addMemoryTool[In any](srv *mcp.Server, s *service, principal string, name string, enums map[string][]any, call memoryCall[In]) error {
 	t := toolText(Tools, name)
 	schema, err := inputSchema[In](t.Name, enums)
 	if err != nil {
-		return fmt.Errorf("tool %s: %w", name, err)
+		return fmt.Errorf(texts.MemoryToolFmt, name, err)
 	}
 	mcp.AddTool(srv, &mcp.Tool{Name: t.Name, Description: t.Description, InputSchema: schema}, memoryTool(s, principal, call))
 	return nil
 }
-
-var (
-	scopes = []string{ScopeWorkspace, ScopeGlobal}
-	modes  = []string{ModeLexical, ModeSemantic}
-)
 
 // newMemoryServer builds the MCP server of /crew or /external: the same six tools for either principal.
 func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
@@ -388,11 +399,11 @@ func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
 	for _, add := range []func() error{
 		func() error {
 			return addMemoryTool(srv, s, principal, ToolRecord,
-				map[string][]string{"nature": Natures, "scope": scopes, "relates_to.relation": Relations},
+				map[string][]any{argNature: enumValues(Natures), argScope: enumValues(scopes), argRelatesToRelation: enumValues(Relations)},
 				func(ctx context.Context, st *Store, id Identity, in RecordArgs) (string, error) {
 					res, err := st.Record(ctx, id, in)
 					if err != nil {
-						return "", err
+						return model.Empty, err
 					}
 					s.embedNow()
 					return formatRecorded(res), nil
@@ -400,11 +411,11 @@ func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
 		},
 		func() error {
 			return addMemoryTool(srv, s, principal, ToolSearch,
-				map[string][]string{"mode": modes, "scope": scopes},
+				map[string][]any{argMode: enumValues(modes), argScope: enumValues(scopes)},
 				func(ctx context.Context, st *Store, id Identity, in SearchArgs) (string, error) {
 					res, err := st.Search(ctx, id, in, s.model)
 					if err != nil {
-						return "", err
+						return model.Empty, err
 					}
 					return res.Text(), nil
 				})
@@ -414,7 +425,7 @@ func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
 				func(ctx context.Context, st *Store, _ Identity, in ReadInput) (string, error) {
 					res, err := st.Read(ctx, in.ID, in.Section)
 					if err != nil {
-						return "", err
+						return model.Empty, err
 					}
 					return res.Text(), nil
 				})
@@ -424,7 +435,7 @@ func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
 				func(ctx context.Context, st *Store, id Identity, in SessionsInput) (string, error) {
 					list, err := st.Sessions(ctx, id, in.Query, in.AllWorkspaces, in.Limit)
 					if err != nil {
-						return "", err
+						return model.Empty, err
 					}
 					return FormatSessions(list), nil
 				})
@@ -434,7 +445,7 @@ func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
 				func(ctx context.Context, st *Store, id Identity, in ContinueInput) (string, error) {
 					previous, err := st.ContinueSession(ctx, id, in.PreviousSessionID)
 					if err != nil {
-						return "", err
+						return model.Empty, err
 					}
 					return formatPending(previous), nil
 				})
@@ -444,7 +455,7 @@ func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
 				func(ctx context.Context, st *Store, id Identity, in CloseInput) (string, error) {
 					c, err := st.CloseSession(ctx, id, in.Objective, in.State)
 					if err != nil {
-						return "", err
+						return model.Empty, err
 					}
 					return formatClose(c), nil
 				})
@@ -461,8 +472,8 @@ func (s *service) newMemoryServer(principal string) (*mcp.Server, error) {
 func (s *service) newAdminServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: ServerKey, Version: s.version}, nil)
 	text := func(name string) *mcp.Tool { return &mcp.Tool{Name: name} }
-	mcp.AddTool(srv, text(AdminBind), adminTool(s, func(ctx context.Context, st *Store, in BindArgs) (struct{}, error) {
-		return struct{}{}, st.Bind(ctx, in)
+	mcp.AddTool(srv, text(AdminBind), adminTool(s, func(ctx context.Context, st *Store, in BindArgs) (BindResult, error) {
+		return st.Bind(ctx, in)
 	}))
 	mcp.AddTool(srv, text(AdminDescribe), adminTool(s, func(ctx context.Context, st *Store, in DescribeInput) (DescribeResult, error) {
 		res, err := st.Describe(ctx, in.IDs)

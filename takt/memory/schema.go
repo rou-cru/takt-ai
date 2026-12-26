@@ -6,17 +6,15 @@ import (
 	"fmt"
 )
 
-// schemaVersion is stored in user_version and is the only version this build
-// opens; a store with a larger value is refused (PR-MSV-36).
-const schemaVersion = 1
-
 // ftsTokenizer is shared by every full-text index, so one query tokenizes the
 // same way against every partition.
 const ftsTokenizer = "tokenize = 'unicode61 remove_diacritics 2'"
 
 // schemaStatements lists the tables of the store in creation order, because
 // indexes and the current set refer to tables created before them; timestamps
-// are Unix milliseconds.
+// are Unix milliseconds. The closed sets (nature, tier, relation kind) are
+// CHECK constraints built from the Go lists, so the store refuses a value the
+// decoders could not produce.
 var schemaStatements = []string{
 	`CREATE TABLE entries (
 		id INTEGER PRIMARY KEY,
@@ -24,25 +22,24 @@ var schemaStatements = []string{
 		writer_host_session TEXT NOT NULL,
 		author TEXT NOT NULL,
 		workspace TEXT NOT NULL,
-		tier TEXT NOT NULL,
-		nature TEXT NOT NULL,
+		tier TEXT NOT NULL CHECK (tier IN (` + sqlList(scopes) + `)),
+		nature TEXT NOT NULL CHECK (nature IN (` + sqlList(Natures) + `)),
 		title TEXT NOT NULL,
 		body TEXT NOT NULL,
 		evidence TEXT NOT NULL,
 		user_order INTEGER NOT NULL,
-		grant TEXT NOT NULL,
 		created_at INTEGER NOT NULL
 	)`,
 	`CREATE TABLE relations (
 		source INTEGER NOT NULL,
 		target INTEGER NOT NULL,
-		kind TEXT NOT NULL
+		kind TEXT NOT NULL CHECK (kind IN (` + sqlList(Relations) + `))
 	)`,
 	`CREATE INDEX relations_target ON relations (target)`,
 	`CREATE INDEX relations_source ON relations (source)`,
 	`CREATE TABLE partitions (
 		id INTEGER PRIMARY KEY,
-		tier TEXT NOT NULL,
+		tier TEXT NOT NULL CHECK (tier IN (` + sqlList(scopes) + `)),
 		workspace_key TEXT NOT NULL,
 		UNIQUE (tier, workspace_key)
 	)`,
@@ -85,24 +82,22 @@ var schemaStatements = []string{
 	)`,
 }
 
-// applySchema creates every table and stamps the schema version, so verify
-// can refuse a store another build made.
+// applySchema creates every table.
 func applySchema(ctx context.Context, tx *sql.Tx) error {
 	for _, stmt := range schemaStatements {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion))
-	return err
+	return nil
 }
 
 // createPartition gives a tier and workspace key their own partition and
 // full-text tables over title and body, named by partition ID, so one
 // workspace never matches another's query. It runs in the caller's write
 // transaction.
-func createPartition(ctx context.Context, tx *sql.Tx, tier, workspaceKey string) (int64, error) {
-	res, err := tx.ExecContext(ctx, `INSERT INTO partitions (tier, workspace_key) VALUES (?, ?)`, tier, workspaceKey)
+func createPartition(ctx context.Context, tx *sql.Tx, tier Scope, workspaceKey string) (int64, error) {
+	res, err := tx.ExecContext(ctx, sqlInsertPartition, tier, workspaceKey)
 	if err != nil {
 		return 0, err
 	}
@@ -110,8 +105,8 @@ func createPartition(ctx context.Context, tx *sql.Tx, tier, workspaceKey string)
 	if err != nil {
 		return 0, err
 	}
-	for _, kind := range []string{"current", "superseded"} {
-		ddl := fmt.Sprintf(`CREATE VIRTUAL TABLE fts_%s_%d USING fts5(title, body, %s)`, kind, id, ftsTokenizer)
+	for _, kind := range []string{kindCurrent, kindSuperseded} {
+		ddl := fmt.Sprintf(sqlCreateFTS, kind, id, ftsTokenizer)
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return 0, err
 		}

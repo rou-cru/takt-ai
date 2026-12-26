@@ -72,6 +72,30 @@ entries:
     vars: [dispatch]
     text: "Dispatch {{dispatch}} already returned"
 
+  - id: directive.dispatch_abandon_reason_no_child
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    text: "native subagent launch has not reported a child session yet"
+
+  - id: directive.dispatch_abandon_reason_running
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    text: "child session or its background jobs are still running after interrupt"
+
+  - id: directive.dispatch_abandon_no_session
+    surface: tool_output_directive
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+    text: "unattached launch"
+
   - id: directive.dispatch_abandon_pending
     surface: tool_output_directive
     owner: plugin/takt-vfs
@@ -79,7 +103,7 @@ entries:
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
     vars: [unit, dispatch, session, reason, bound]
-    text: "Cancellation pending for unit {{unit}} (dispatch {{dispatch}}, session {{session}}): could not confirm termination ({{reason}}). Its slot and write scope remain reserved while the harness finishes cancellation automatically; do not repeat dispatch_abandon or investigate. Continue independent ready units, propose dispatch_exception on {{bound}} if the concurrency ceiling blocks independent work, or report the blocked unit to the user."
+    text: "Cancellation pending for unit {{unit}} (dispatch {{dispatch}}, session {{session}}): could not confirm termination ({{reason}}). Its slot and write scope stay reserved until cancellation completes by itself; do not repeat dispatch_abandon or investigate. Continue independent ready units, propose dispatch_exception on {{bound}} if the concurrency ceiling blocks independent work, or report the blocked unit to the user."
 
   - id: directive.dispatch_abandon_ok
     surface: tool_output_directive
@@ -185,6 +209,15 @@ entries:
       - skills/takt-memory-contract/SKILL.md
     vars: [id]
     text: "Recorded #{{id}}"
+
+  - id: directive.memory.recorded_retitled
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    vars: [id, title]
+    text: "Recorded #{{id}}; the matrix title was set to `{{title}}`."
 
   - id: directive.memory.continue_withdrawn
     surface: tool_output_directive

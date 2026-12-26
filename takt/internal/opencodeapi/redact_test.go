@@ -18,7 +18,7 @@ func TestRedactErrorNil(t *testing.T) {
 func TestRedactErrorUnchangedWhenNothingSensitive(t *testing.T) {
 	original := errors.New("connection refused")
 	got := opencodeapi.RedactError(original)
-	if got != original {
+	if !errors.Is(got, original) {
 		t.Errorf("RedactError with no sensitive content should return the original error unchanged, got %v", got)
 	}
 }

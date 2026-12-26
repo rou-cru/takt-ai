@@ -42,7 +42,7 @@ decides what a rule means.
 
 ## 0. Operative Definitions
 
-These terms appear inside rules. They carry exactly these meanings and no others.
+These terms appear inside rules. They carry exactly these meanings and no others; `objective` alone keeps the meaning your PERSONA gives it.
 
 | Term | Definition |
 |---|---|
@@ -57,8 +57,8 @@ These terms appear inside rules. They carry exactly these meanings and no others
 | **Implementation edge** | The consumer needs the other node's file content written to disk, or shares mutable state with it. |
 | **Critical path** | The longest remaining downstream chain from a node to the terminal node, measured in nodes. |
 | **Vertical slice** | Everything one user story, or one split of it, needs across the layers, ending in a functional result its independent test demonstrates. A functional result the specifications name that no user story covers takes a story's place, here and wherever this guide says story. |
-| **Objective** | One layer's part of a slice's functionality. |
-| **Sub-objective** | A contract-aligned split of a voluminous objective. |
+| **Layer objective** | One layer's part of a slice's functionality. |
+| **Sub-objective** | A contract-aligned split of a voluminous layer objective. |
 
 ---
 
@@ -91,8 +91,8 @@ contracts. Resolve shared access before dispatch rather than relying on reverts 
    in-flight nodes never have overlapping writable paths.
 4. **Frozen Contracts Before Dispatch:** A node may run in parallel only if every type,
    signature, schema, and public interface it consumes is frozen in its contract.
-5. **One Integration Gate per Slice:** Appliers run no checks against staged work and never
-   invoke global test runners, full workspace builds, or whole-repo linters, as this causes
+5. **One Integration Gate per Slice:** Appliers run only bounded checks in their staged view (build, lint and the tests
+   covering the files they changed) and never invoke global test runners, full workspace builds, or whole-repo linters, as this causes
    tool, cache, and artifact collisions in a shared workspace. Full build, lint, and
    end-to-end tests run exclusively in one Verify unit per vertical slice, on the materialized
    workspace after that slice's writers finish, and it runs the slice's independent test, plus the story's own on a split story's last slice.
@@ -188,7 +188,7 @@ when it is by layer, makes the DAG serial by construction; no serialization matr
 - **Cut into vertical slices, one per user story.** A story needing more than one slice gets
   more than one, each ending in something functional; a story is never forced into one
   overloaded slice, and no slice is called complete while its result does not work.
-- **Cut each slice into objectives and assign them by volume.** Small ones go together to one
+- **Cut each slice into layer objectives and assign them by volume.** Small ones go together to one
   agent; a voluminous one splits into sub-objectives across agents. Disjoint assignments run concurrently; a strong
   dependency between them stays an edge (§6).
 - **Never cut a layer across stories.** "All the types", "the whole API layer", "all the

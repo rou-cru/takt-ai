@@ -17,7 +17,7 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
 - [func ChecksPass\(checks \[\]CheckEvidence\) bool](<#ChecksPass>)
 - [func IsTest\(p string\) bool](<#IsTest>)
 - [func SaveCoordinator\(fs \*vfs.FS, c \*Coordinator\) error](<#SaveCoordinator>)
-- [func SaveRefutations\(state, cycleID string, refs \[\]Refutation\) error](<#SaveRefutations>)
+- [func SaveInvestigations\(state, cycleID string, rs \[\]Investigation\) error](<#SaveInvestigations>)
 - [type AcceptanceResult](<#AcceptanceResult>)
   - [func ParseAcceptanceResult\(value string\) \(AcceptanceResult, error\)](<#ParseAcceptanceResult>)
 - [type Analyzer](<#Analyzer>)
@@ -54,15 +54,20 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
   - [func \(d Decision\) Recorded\(\) bool](<#Decision.Recorded>)
 - [type EvidenceClass](<#EvidenceClass>)
 - [type Finding](<#Finding>)
-  - [func Actionable\(findings \[\]Finding, refs \[\]Refutation\) \[\]Finding](<#Actionable>)
+  - [func Actionable\(findings \[\]Finding, rs \[\]Investigation\) \[\]Finding](<#Actionable>)
 - [type Gap](<#Gap>)
 - [type Investigation](<#Investigation>)
   - [func Investigate\(plan Plan, report Report, prior \[\]Investigation, r Investigation\) \(\[\]Investigation, error\)](<#Investigate>)
+  - [func LoadInvestigations\(state, cycleID string\) \(\[\]Investigation, error\)](<#LoadInvestigations>)
+- [type InvestigationOutcome](<#InvestigationOutcome>)
+  - [func \(o \*InvestigationOutcome\) UnmarshalJSON\(b \[\]byte\) error](<#InvestigationOutcome.UnmarshalJSON>)
 - [type MandateClass](<#MandateClass>)
 - [type MandateRateDecision](<#MandateRateDecision>)
-  - [func EvaluateMandateReversionRate\(entries \[\]vfs.JournalEntry, bus \*obs.Bus, clock \*obs.Clock, in MandateReversionRateInput\) \(MandateRateDecision, error\)](<#EvaluateMandateReversionRate>)
+  - [func EvaluateMandateReversionRate\(entries \[\]vfs.JournalEntry, bus \*obs.Bus, in MandateReversionRateInput\) \(MandateRateDecision, error\)](<#EvaluateMandateReversionRate>)
 - [type MandateReversionRateInput](<#MandateReversionRateInput>)
 - [type Outcome](<#Outcome>)
+- [type Phase](<#Phase>)
+  - [func \(p \*Phase\) UnmarshalJSON\(b \[\]byte\) error](<#Phase.UnmarshalJSON>)
 - [type Plan](<#Plan>)
   - [func Declare\(ctx context.Context, entries \[\]vfs.JournalEntry, req Request, reach Reach\) \(Plan, error\)](<#Declare>)
 - [type Preparation](<#Preparation>)
@@ -70,9 +75,6 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
   - [func Prepare\(ctx context.Context, workspace, state, session string\) \(Preparation, error\)](<#Prepare>)
 - [type ProjectConfig](<#ProjectConfig>)
 - [type Reach](<#Reach>)
-- [type Refutation](<#Refutation>)
-  - [func LoadRefutations\(state, cycleID string\) \(\[\]Refutation, error\)](<#LoadRefutations>)
-  - [func Refute\(plan Plan, report Report, existing \[\]Refutation, r Refutation\) \(\[\]Refutation, error\)](<#Refute>)
 - [type Report](<#Report>)
   - [func AnalyzePrepared\(ctx context.Context, workspace string, plan Plan, p Preparation\) \(Report, error\)](<#AnalyzePrepared>)
   - [func IntegrityFindings\(ctx context.Context, workspace string, plan Plan, p Preparation\) \(Report, error\)](<#IntegrityFindings>)
@@ -81,6 +83,9 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
   - [func ExecRunner\(binary, workspace string\) Runner](<#ExecRunner>)
 - [type SourceSnapshot](<#SourceSnapshot>)
 - [type SymbolSnapshot](<#SymbolSnapshot>)
+- [type Timeout](<#Timeout>)
+  - [func \(t Timeout\) MarshalJSON\(\) \(\[\]byte, error\)](<#Timeout.MarshalJSON>)
+  - [func \(t \*Timeout\) UnmarshalJSON\(b \[\]byte\) error](<#Timeout.UnmarshalJSON>)
 - [type TriggerInput](<#TriggerInput>)
 - [type TriggerKind](<#TriggerKind>)
 - [type TriggerPolicy](<#TriggerPolicy>)
@@ -97,19 +102,6 @@ const (
     ReasonActiveUnits = "active_units"
     // ReasonPendingDeltas holds the cycle while unresolved ordinary VFS deltas remain.
     ReasonPendingDeltas = "pending_ordinary_deltas"
-)
-```
-
-<a name="CollectorSpecialistID"></a>Specialist identities used by the maintenance cycle. These are catalog instance IDs, centralized here so CLI and coordinator cannot drift.
-
-```go
-const (
-    CollectorSpecialistID = "simplify"
-    VerifierSpecialistID  = "verify"
-
-    // ProjectConfigPath is the reviewed project configuration a maintenance cycle
-    // is dispatched under and judged against.
-    ProjectConfigPath = ".takt/gc.json"
 )
 ```
 
@@ -175,6 +167,17 @@ const AcceptancePolicyRef = "gc.acceptance"
 const BarrierPolicyRef = "gc.barrier"
 ```
 
+<a name="ProjectConfigPath"></a>Maintenance cycle identifiers and configuration.
+
+```go
+const (
+
+    // ProjectConfigPath is the reviewed project configuration a maintenance cycle
+    // is dispatched under and judged against.
+    ProjectConfigPath = ".takt/gc.json"
+)
+```
+
 <a name="ReasonAcceptanceRegression"></a>ReasonAcceptanceRegression explains a cycle undone after it consolidated.
 
 ```go
@@ -189,15 +192,17 @@ const TriggerPolicyRef = "gc.trigger"
 
 ## Variables
 
-<a name="ErrUnknownFinding"></a>Refutation errors reject invalid refutation records.
+<a name="ErrUnknownFinding"></a>Investigation errors reject invalid investigation records.
 
 ```go
 var (
-    // ErrUnknownFinding rejects a refutation of an ID the analyzer never produced
+    // ErrUnknownFinding rejects an investigation of an ID the analyzer never produced
     // for the cycle: a record that matches nothing would hide a typo.
-    ErrUnknownFinding = errors.New("gc: refutation names a finding the cycle did not produce")
-    // ErrNoEvidence rejects a refutation that does not say what the analysis missed.
-    ErrNoEvidence = errors.New("gc: refutation needs an evidence class and the evidence found")
+    ErrUnknownFinding = errors.New(texts.GCUnknownFinding)
+    // ErrNoEvidence rejects an investigation that does not say what it found.
+    ErrNoEvidence = errors.New(texts.GCNoEvidence)
+    // ErrEvidenceClass rejects a refutation without one recognized class, or a class on another outcome.
+    ErrEvidenceClass = fmt.Errorf(texts.GCEvidenceClassFmt, joinClasses())
 )
 ```
 
@@ -205,13 +210,13 @@ var (
 
 ```go
 var DeclaredCoverage = Coverage{
-    Language: "go", Analyzer: "deadcode", Kinds: []string{"function", "method"},
-    Blind: prompts.Default().MustRender("gc.coverage.deadcode_blind", nil),
+    Language: langGo, Analyzer: toolDeadcode, Kinds: []string{kindFunction, kindMethod},
+    Blind: prompts.Default().MustRender(promptCoverageDeadcodeBlind, nil),
 }
 ```
 
 <a name="AuthorizedFinding"></a>
-## func AuthorizedFinding
+## func [AuthorizedFinding](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L174>)
 
 ```go
 func AuthorizedFinding(f Finding, rs []Investigation, demoted []MandateClass) bool
@@ -220,7 +225,7 @@ func AuthorizedFinding(f Finding, rs []Investigation, demoted []MandateClass) bo
 AuthorizedFinding reports whether a confirmed investigation with evidence stands behind f and the finding itself is eligible for mutation; a finding of a demoted mandate class never is \(PR\-MNT\-32\). This is the gate between analysis and source edits.
 
 <a name="AuthorizedScope"></a>
-## func AuthorizedScope
+## func [AuthorizedScope](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L300>)
 
 ```go
 func AuthorizedScope(plan Plan, findings []Finding, investigations []Investigation, demoted []MandateClass) ([]string, error)
@@ -229,7 +234,7 @@ func AuthorizedScope(plan Plan, findings []Finding, investigations []Investigati
 AuthorizedScope bounds mutation paths, never truncates causal context.
 
 <a name="ChecksPass"></a>
-## func ChecksPass
+## func [ChecksPass](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L329>)
 
 ```go
 func ChecksPass(checks []CheckEvidence) bool
@@ -238,7 +243,7 @@ func ChecksPass(checks []CheckEvidence) bool
 ChecksPass reports whether every check ran to completion and exited zero. Empty evidence fails closed.
 
 <a name="IsTest"></a>
-## func IsTest
+## func [IsTest](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/deadcode.go#L91>)
 
 ```go
 func IsTest(p string) bool
@@ -247,7 +252,7 @@ func IsTest(p string) bool
 IsTest reports whether p looks like test code, so liveness analysis can exclude it: test filename stems and test directories count, extensions decide nothing.
 
 <a name="SaveCoordinator"></a>
-## func SaveCoordinator
+## func [SaveCoordinator](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L129>)
 
 ```go
 func SaveCoordinator(fs *vfs.FS, c *Coordinator) error
@@ -255,17 +260,17 @@ func SaveCoordinator(fs *vfs.FS, c *Coordinator) error
 
 SaveCoordinator persists only the facts the coordinator owns; every projection LoadCoordinator rebuilds is blanked.
 
-<a name="SaveRefutations"></a>
-## func SaveRefutations
+<a name="SaveInvestigations"></a>
+## func [SaveInvestigations](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L311>)
 
 ```go
-func SaveRefutations(state, cycleID string, refs []Refutation) error
+func SaveInvestigations(state, cycleID string, rs []Investigation) error
 ```
 
-SaveRefutations replaces the cycle's refutations. Callers serialize writers \(the CLI holds the workspace lock\); the rename keeps a crash from leaving a torn file.
+SaveInvestigations replaces the cycle's investigations. Callers serialize writers \(the CLI holds the workspace lock\); the rename keeps a crash from leaving a torn file.
 
 <a name="AcceptanceResult"></a>
-## type AcceptanceResult
+## type [AcceptanceResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/acceptance.go#L36>)
 
 AcceptanceResult is how the closing checks stood; regress discards the cycle, so the value decides whether consolidated work stands.
 
@@ -285,7 +290,7 @@ const (
 ```
 
 <a name="ParseAcceptanceResult"></a>
-### func ParseAcceptanceResult
+### func [ParseAcceptanceResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/acceptance.go#L52>)
 
 ```go
 func ParseAcceptanceResult(value string) (AcceptanceResult, error)
@@ -294,7 +299,7 @@ func ParseAcceptanceResult(value string) (AcceptanceResult, error)
 ParseAcceptanceResult rejects anything outside the closed set, so a typo never reads as a passing cycle.
 
 <a name="Analyzer"></a>
-## type Analyzer
+## type [Analyzer](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L46-L53>)
 
 Analyzer is one project\-declared tool with the exact version and the commands that run it and report that version, so preparation can refuse a different tool than the project reviewed.
 
@@ -310,7 +315,7 @@ type Analyzer struct {
 ```
 
 <a name="BarrierInput"></a>
-## type BarrierInput
+## type [BarrierInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/barrier.go#L32-L43>)
 
 BarrierInput carries the A9 decision and the execution facts the barrier depends on. All facts are data supplied by the harness; the barrier reads no state of its own.
 
@@ -318,15 +323,11 @@ BarrierInput carries the A9 decision and the execution facts the barrier depends
 type BarrierInput struct {
     // Decision is the trigger result; only OutcomeRun is subject to the barrier.
     Decision Decision
-    // ActiveUnits counts all unfinished ordinary dispatches, even outside scope.
-    ActiveUnits int
-    // ActiveUnitIDs names the units ActiveUnits counts; diagnostics only, it
-    // never affects Proceed or Reason.
+    // ActiveUnitIDs names all unfinished ordinary dispatches, even outside
+    // scope; any holds the barrier.
     ActiveUnitIDs []string
-    // PendingOrdinaryDeltas counts ordinary VFS deltas not yet resolved.
-    PendingOrdinaryDeltas int
-    // PendingDeltaIdentities names the deltas PendingOrdinaryDeltas counts;
-    // diagnostics only, it never affects Proceed or Reason.
+    // PendingDeltaIdentities names the ordinary VFS deltas not yet resolved;
+    // any holds the barrier.
     PendingDeltaIdentities []string
     // Deferrals is the current consecutive-deferral count carried by the caller (TriggerInput.Deferrals).
     Deferrals int
@@ -334,7 +335,7 @@ type BarrierInput struct {
 ```
 
 <a name="BarrierVerdict"></a>
-## type BarrierVerdict
+## type [BarrierVerdict](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/barrier.go#L46-L60>)
 
 BarrierVerdict says whether the cycle may start and what the caller must carry forward.
 
@@ -357,7 +358,7 @@ type BarrierVerdict struct {
 ```
 
 <a name="Barrier"></a>
-### func Barrier
+### func [Barrier](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/barrier.go#L70>)
 
 ```go
 func Barrier(in BarrierInput) BarrierVerdict
@@ -366,7 +367,7 @@ func Barrier(in BarrierInput) BarrierVerdict
 Barrier gates a due cycle on unfinished work: only a run decision is checked, and a held cycle increments deferrals toward the policy's limit, so the workspace is never mutated during in\-flight work.
 
 <a name="BarrierVerdict.ControlRecord"></a>
-### func \(BarrierVerdict\) ControlRecord
+### func \(BarrierVerdict\) [ControlRecord](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/barrier.go#L91>)
 
 ```go
 func (v BarrierVerdict) ControlRecord(agent string) (obs.ControlRecord, bool)
@@ -375,7 +376,7 @@ func (v BarrierVerdict) ControlRecord(agent string) (obs.ControlRecord, bool)
 ControlRecord renders a stopped barrier for the control bus.
 
 <a name="BarrierVerdict.Held"></a>
-### func \(BarrierVerdict\) Held
+### func \(BarrierVerdict\) [Held](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/barrier.go#L65>)
 
 ```go
 func (v BarrierVerdict) Held() bool
@@ -384,7 +385,7 @@ func (v BarrierVerdict) Held() bool
 Held says whether the barrier itself stopped a due cycle; a verdict without a reason did not hold it, so callers can tell a barrier stop from a decision that was never due.
 
 <a name="Change"></a>
-## type Change
+## type [Change](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/plan.go#L77-L83>)
 
 Change is one path of the session's delta; Introduced marks a path the session created, so with no consumer yet it counts as pending rather than dead \(PR\-MNT\-26\).
 
@@ -399,7 +400,7 @@ type Change struct {
 ```
 
 <a name="SessionDelta"></a>
-### func SessionDelta
+### func [SessionDelta](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/plan.go#L101>)
 
 ```go
 func SessionDelta(entries []vfs.JournalEntry, sessionID string) []Change
@@ -408,7 +409,7 @@ func SessionDelta(entries []vfs.JournalEntry, sessionID string) []Change
 SessionDelta returns the paths the session changed and did not roll back; rolled\-back paths are excluded and a path both introduced and deleted is dropped, so the delta only holds effects that still stand.
 
 <a name="CheckEvidence"></a>
-## type CheckEvidence
+## type [CheckEvidence](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L68-L83>)
 
 CheckEvidence is the recorded outcome of one acceptance check, kept with its command, output and exit so a later acceptance compares like with like and can explain a failure.
 
@@ -432,16 +433,16 @@ type CheckEvidence struct {
 ```
 
 <a name="RunChecks"></a>
-### func RunChecks
+### func [RunChecks](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L319>)
 
 ```go
 func RunChecks(ctx context.Context, workspace string, p Preparation) []CheckEvidence
 ```
 
-RunChecks executes the project's acceptance checks and returns one evidence record per check; a bad timeout configuration returns a failing record instead of no evidence, so an acceptance check can never pass by omission.
+RunChecks executes the project's acceptance checks and returns one evidence record per check.
 
 <a name="Closure"></a>
-## type Closure
+## type [Closure](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/acceptance.go#L73-L81>)
 
 Closure is how a cycle ended once acceptance ran; Restored is populated only when regress discards the cycle, so a standing cycle never claims to have undone anything.
 
@@ -458,7 +459,7 @@ type Closure struct {
 ```
 
 <a name="Closure.ControlRecord"></a>
-### func \(Closure\) ControlRecord
+### func \(Closure\) [ControlRecord](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/acceptance.go#L87>)
 
 ```go
 func (c Closure) ControlRecord(agent string) obs.ControlRecord
@@ -467,7 +468,7 @@ func (c Closure) ControlRecord(agent string) obs.ControlRecord
 ControlRecord renders the end of a cycle for the control bus.
 
 <a name="Closure.Discarded"></a>
-### func \(Closure\) Discarded
+### func \(Closure\) [Discarded](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/acceptance.go#L84>)
 
 ```go
 func (c Closure) Discarded() bool
@@ -476,7 +477,7 @@ func (c Closure) Discarded() bool
 Discarded reports whether the cycle has to be undone in full.
 
 <a name="Codegraph"></a>
-## type Codegraph
+## type [Codegraph](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/codegraph.go#L65>)
 
 Codegraph is the Reach backed by the codegraph CLI, queried through the JSON of \`query\` and \`impact\`; only the symbols\-only file listing has no JSON form and is parsed line by line.
 
@@ -487,7 +488,7 @@ type Codegraph struct {
 ```
 
 <a name="NewCodegraph"></a>
-### func NewCodegraph
+### func [NewCodegraph](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/codegraph.go#L69>)
 
 ```go
 func NewCodegraph(run Runner) *Codegraph
@@ -496,7 +497,7 @@ func NewCodegraph(run Runner) *Codegraph
 NewCodegraph builds the adapter over run, so graph queries depend on an injected runner rather than the installed binary.
 
 <a name="Codegraph.Dependents"></a>
-### func \(\*Codegraph\) Dependents
+### func \(\*Codegraph\) [Dependents](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/codegraph.go#L77>)
 
 ```go
 func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, error)
@@ -505,7 +506,7 @@ func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, erro
 Dependents returns the files reachable outward from path's symbols, sorted and deduplicated; an unresolvable file or symbol yields nothing rather than failing, so one unindexed file cannot stop a cycle's closure.
 
 <a name="Coordinator"></a>
-## type Coordinator
+## type [Coordinator](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L62-L83>)
 
 Coordinator is private workspace state, all access serialized by vfs.Open. In\-flight ordinary\-dispatch state is read from the history projection; Units and Mutations are GC's own pace counters for deciding when to trigger the next cycle.
 
@@ -515,7 +516,6 @@ type Coordinator struct {
     // next cycle.
     Since int `json:"dispatch_after"`
 
-    Version     int  `json:"version"`
     Units       int  `json:"units"`
     Mutations   int  `json:"mutations"`
     Cursor      int  `json:"cursor"`
@@ -536,7 +536,7 @@ type Coordinator struct {
 ```
 
 <a name="LoadCoordinator"></a>
-### func LoadCoordinator
+### func [LoadCoordinator](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L106>)
 
 ```go
 func LoadCoordinator(fs *vfs.FS) (*Coordinator, error)
@@ -545,7 +545,7 @@ func LoadCoordinator(fs *vfs.FS) (*Coordinator, error)
 LoadCoordinator reads the core state under its workspace lock. Pace counts, lane sessions, the cycle's keys and its authorized scope are projections of history and the core bindings, never persisted mirrors.
 
 <a name="Coordinator.Advance"></a>
-### func \(\*Coordinator\) Advance
+### func \(\*Coordinator\) [Advance](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L212>)
 
 ```go
 func (c *Coordinator) Advance(ctx context.Context, fs *vfs.FS, h *history.History, entries []vfs.JournalEntry, session string, reach Reach) (Decision, BarrierVerdict, error)
@@ -554,7 +554,7 @@ func (c *Coordinator) Advance(ctx context.Context, fs *vfs.FS, h *history.Histor
 Advance starts at most one cycle per trigger; the whole causal closure remains context.
 
 <a name="Coordinator.Bind"></a>
-### func \(\*Coordinator\) Bind
+### func \(\*Coordinator\) [Bind](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L179>)
 
 ```go
 func (c *Coordinator) Bind(session string)
@@ -563,7 +563,7 @@ func (c *Coordinator) Bind(session string)
 Bind makes session the one the pace counters measure. A cycle is declared over its own session's delta \(PR\-MNT\-4\), so work a previous root session left behind in this workspace never counts toward the next session's cadence.
 
 <a name="Coordinator.Close"></a>
-### func \(\*Coordinator\) Close
+### func \(\*Coordinator\) [Close](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L277>)
 
 ```go
 func (c *Coordinator) Close(reason string)
@@ -572,7 +572,7 @@ func (c *Coordinator) Close(reason string)
 Close retains closure evidence; rotation advances only for an actual cycle.
 
 <a name="Coordinator.Demote"></a>
-### func \(\*Coordinator\) Demote
+### func \(\*Coordinator\) [Demote](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L88>)
 
 ```go
 func (c *Coordinator) Demote(m MandateClass)
@@ -581,7 +581,7 @@ func (c *Coordinator) Demote(m MandateClass)
 Demote records that m lost autonomous mutation \(PR\-MNT\-32\) idempotently, so every later authorization reads one durable record and a repeated decision changes nothing.
 
 <a name="Coordinator.Held"></a>
-### func \(\*Coordinator\) Held
+### func \(\*Coordinator\) [Held](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L207>)
 
 ```go
 func (c *Coordinator) Held() bool
@@ -590,7 +590,7 @@ func (c *Coordinator) Held() bool
 Held reports whether a maintenance cycle is in flight, so a caller never starts a second cycle over one still running.
 
 <a name="Coordinator.Observe"></a>
-### func \(\*Coordinator\) Observe
+### func \(\*Coordinator\) [Observe](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L191>)
 
 ```go
 func (c *Coordinator) Observe(entries []vfs.JournalEntry)
@@ -599,7 +599,7 @@ func (c *Coordinator) Observe(entries []vfs.JournalEntry)
 Observe consumes each effective ordinary journal mutation exactly once. Only the bound session's mutations count; other sessions' entries are consumed without counting.
 
 <a name="Coordinator.ObserveExecutions"></a>
-### func \(\*Coordinator\) ObserveExecutions
+### func \(\*Coordinator\) [ObserveExecutions](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L157>)
 
 ```go
 func (c *Coordinator) ObserveExecutions(h *history.History)
@@ -608,7 +608,7 @@ func (c *Coordinator) ObserveExecutions(h *history.History)
 ObserveExecutions recounts units from history and maps the active cycle's lanes from the same projection, so no session or lane state is persisted as a second authority.
 
 <a name="Coordinator.Require"></a>
-### func \(\*Coordinator\) Require
+### func \(\*Coordinator\) [Require](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L292>)
 
 ```go
 func (c *Coordinator) Require(session, role string) error
@@ -617,7 +617,7 @@ func (c *Coordinator) Require(session, role string) error
 Require errors unless session is the persisted participant for role in the active cycle, so only attached children can drive cycle phases.
 
 <a name="Coverage"></a>
-## type Coverage
+## type [Coverage](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/deadcode.go#L55-L61>)
 
 Coverage declares one analyzer's reach so reports state what was seen.
 
@@ -632,18 +632,18 @@ type Coverage struct {
 ```
 
 <a name="Cycle"></a>
-## type Cycle
+## type [Cycle](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L43-L56>)
 
 Cycle persists the declaration independently of mutations, so a cycle that changes nothing is still recorded and accountable.
 
 ```go
 type Cycle struct {
     Plan           Plan              `json:"plan"`
-    Phase          string            `json:"phase"`
+    Phase          Phase             `json:"phase"`
     Scope          []string          `json:"scope"`
     Sessions       map[string]string `json:"sessions"`
-    AuthorKey      vfs.AgentID       `json:"author_key,omitempty"`
-    VerifierKey    vfs.AgentID       `json:"verifier_key,omitempty"`
+    AuthorKey      vfs.BindingKey    `json:"author_key,omitempty"`
+    VerifierKey    vfs.BindingKey    `json:"verifier_key,omitempty"`
     Baseline       []CheckEvidence   `json:"baseline,omitempty"`
     Acceptance     []CheckEvidence   `json:"acceptance,omitempty"`
     Report         Report            `json:"report"`
@@ -654,7 +654,7 @@ type Cycle struct {
 ```
 
 <a name="Decision"></a>
-## type Decision
+## type [Decision](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L138-L147>)
 
 Decision is the trigger result and, for run, skip and abort, the record itself.
 
@@ -672,7 +672,7 @@ type Decision struct {
 ```
 
 <a name="Decide"></a>
-### func Decide
+### func [Decide](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L150>)
 
 ```go
 func Decide(in TriggerInput, p TriggerPolicy) Decision
@@ -681,7 +681,7 @@ func Decide(in TriggerInput, p TriggerPolicy) Decision
 Decide maps pace counters and policy to run, skip or abort.
 
 <a name="Decision.ControlRecord"></a>
-### func \(Decision\) ControlRecord
+### func \(Decision\) [ControlRecord](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L179>)
 
 ```go
 func (d Decision) ControlRecord(agent string) (obs.ControlRecord, bool)
@@ -690,7 +690,7 @@ func (d Decision) ControlRecord(agent string) (obs.ControlRecord, bool)
 ControlRecord renders the decision for the control bus.
 
 <a name="Decision.Recorded"></a>
-### func \(Decision\) Recorded
+### func \(Decision\) [Recorded](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L176>)
 
 ```go
 func (d Decision) Recorded() bool
@@ -699,15 +699,15 @@ func (d Decision) Recorded() bool
 Recorded says whether the decision must land on the control bus.
 
 <a name="EvidenceClass"></a>
-## type EvidenceClass
+## type [EvidenceClass](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L24>)
 
-EvidenceClass names a blind spot the analysis could not see; the closed set is what a refutation may cite, so a refutation always states a recognized reason.
+EvidenceClass names a blind spot the analysis could not see; the closed set is what a refuting investigation may cite, so a refutation always states a recognized reason.
 
 ```go
 type EvidenceClass string
 ```
 
-<a name="EvidenceDynamicDispatch"></a>Evidence classes are the closed set of blind spots a refutation may cite, so a refutation always states a recognized reason.
+<a name="EvidenceDynamicDispatch"></a>Evidence classes are the closed set of blind spots a refutation may cite.
 
 ```go
 const (
@@ -731,7 +731,7 @@ const (
 ```
 
 <a name="Finding"></a>
-## type Finding
+## type [Finding](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/deadcode.go#L24-L52>)
 
 Finding is a tool\-computed candidate, not permission to mutate source.
 
@@ -768,16 +768,16 @@ type Finding struct {
 ```
 
 <a name="Actionable"></a>
-### func Actionable
+### func [Actionable](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L283>)
 
 ```go
-func Actionable(findings []Finding, refs []Refutation) []Finding
+func Actionable(findings []Finding, rs []Investigation) []Finding
 ```
 
-Actionable returns findings judged dead and not refuted; only these may reach mutation, so a pending or refuted candidate never authorizes an edit.
+Actionable returns findings judged dead and not refuted: what the manual cycle still considers removable. It never authorizes an edit; that is AuthorizedFinding.
 
 <a name="Gap"></a>
-## type Gap
+## type [Gap](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/deadcode.go#L74-L78>)
 
 Gap is one coverage hole: a path, its language and why it was skipped; recording it keeps a skipped path visible instead of letting it read as clean.
 
@@ -790,25 +790,26 @@ type Gap struct {
 ```
 
 <a name="Investigation"></a>
-## type Investigation
+## type [Investigation](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L88-L98>)
 
 Investigation records both successful and unsuccessful attempts to refute. A candidate is not mutation authority until explicit evidence survives review.
 
 ```go
 type Investigation struct {
-    FindingID string `json:"finding_id"`
-    CycleID   string `json:"cycle_id"`
-    SessionID string `json:"session_id"`
-    Instance  string `json:"instance"`
-    // Outcome is refuted, confirmed or proposal.
-    Outcome  string    `json:"outcome"`
-    Evidence string    `json:"evidence"`
-    At       time.Time `json:"at"`
+    FindingID string               `json:"finding_id"`
+    CycleID   string               `json:"cycle_id"`
+    SessionID string               `json:"session_id"`
+    Instance  string               `json:"instance"`
+    Outcome   InvestigationOutcome `json:"outcome"`
+    // Class names what the analysis missed; a refutation requires it and no other outcome carries it.
+    Class    EvidenceClass `json:"class,omitempty"`
+    Evidence string        `json:"evidence"`
+    At       time.Time     `json:"at"`
 }
 ```
 
 <a name="Investigate"></a>
-### func Investigate
+### func [Investigate](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L103>)
 
 ```go
 func Investigate(plan Plan, report Report, prior []Investigation, r Investigation) ([]Investigation, error)
@@ -816,8 +817,48 @@ func Investigate(plan Plan, report Report, prior []Investigation, r Investigatio
 
 Investigate validates r against the report, stamps it with the cycle identity and appends it to prior; conflicting evidence for the same finding is refused.
 
+<a name="LoadInvestigations"></a>
+### func [LoadInvestigations](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L303>)
+
+```go
+func LoadInvestigations(state, cycleID string) ([]Investigation, error)
+```
+
+LoadInvestigations returns the investigations a manual cycle recorded. A missing file is an empty record, not an error.
+
+<a name="InvestigationOutcome"></a>
+## type [InvestigationOutcome](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L52>)
+
+InvestigationOutcome is what an investigation concluded about a finding.
+
+```go
+type InvestigationOutcome string
+```
+
+<a name="InvestigationRefuted"></a>The investigation outcomes; the set is closed and checked where an investigation is acquired.
+
+```go
+const (
+    // InvestigationRefuted means the analysis missed a live use of the candidate.
+    InvestigationRefuted InvestigationOutcome = "refuted"
+    // InvestigationConfirmed means the finding stands and may authorize mutation.
+    InvestigationConfirmed InvestigationOutcome = "confirmed"
+    // InvestigationProposal means the finding is only proposed, never mutated.
+    InvestigationProposal InvestigationOutcome = "proposal"
+)
+```
+
+<a name="InvestigationOutcome.UnmarshalJSON"></a>
+### func \(\*InvestigationOutcome\) [UnmarshalJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L68>)
+
+```go
+func (o *InvestigationOutcome) UnmarshalJSON(b []byte) error
+```
+
+UnmarshalJSON rejects an outcome outside the closed set where it is acquired.
+
 <a name="MandateClass"></a>
-## type MandateClass
+## type [MandateClass](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/plan.go#L34>)
 
 MandateClass is one family of work in the collector's mandate; rotation and authorization both key on it, so a class is the unit of what a cycle may do.
 
@@ -843,7 +884,7 @@ const (
 ```
 
 <a name="MandateRateDecision"></a>
-## type MandateRateDecision
+## type [MandateRateDecision](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L204-L210>)
 
 MandateRateDecision is the reversion\-rate evaluation for one mandate class over one range of registered work, kept alongside its raw inputs so the rate is never logged or acted on without the counts behind it \(PR\-MNT\-32\).
 
@@ -858,16 +899,16 @@ type MandateRateDecision struct {
 ```
 
 <a name="EvaluateMandateReversionRate"></a>
-### func EvaluateMandateReversionRate
+### func [EvaluateMandateReversionRate](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L227>)
 
 ```go
-func EvaluateMandateReversionRate(entries []vfs.JournalEntry, bus *obs.Bus, clock *obs.Clock, in MandateReversionRateInput) (MandateRateDecision, error)
+func EvaluateMandateReversionRate(entries []vfs.JournalEntry, bus *obs.Bus, in MandateReversionRateInput) (MandateRateDecision, error)
 ```
 
 EvaluateMandateReversionRate counts distinct consolidated cycle/path pairs and their attributed re\-edits from the journal. Reads, repeated edits and unrelated work cannot change the denominator. No registered work publishes no rate, preserving the last measured value on the bus.
 
 <a name="MandateReversionRateInput"></a>
-## type MandateReversionRateInput
+## type [MandateReversionRateInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/investigation.go#L216-L221>)
 
 MandateReversionRateInput identifies what EvaluateMandateReversionRate measures: the class and session, plus the acting agent and work unit recorded on any containment effect, so the measurement reads exactly those facts.
 
@@ -881,7 +922,7 @@ type MandateReversionRateInput struct {
 ```
 
 <a name="Outcome"></a>
-## type Outcome
+## type [Outcome](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L97>)
 
 Outcome is the decision, so the barrier consumes one closed set.
 
@@ -904,8 +945,42 @@ const (
 )
 ```
 
+<a name="Phase"></a>
+## type [Phase](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L20>)
+
+Phase is where a cycle stands; the set is closed and checked when a cycle is decoded.
+
+```go
+type Phase string
+```
+
+<a name="PhaseBaseline"></a>The phases of a cycle, in the order it normally passes through them; blocked and aborting hold a cycle that has to be stopped.
+
+```go
+const (
+    PhaseBaseline      Phase = "baseline"
+    PhaseInvestigate   Phase = "investigate"
+    PhaseCollect       Phase = model.GCPhaseCollect
+    PhaseVerify        Phase = "verify"
+    PhaseConsolidating Phase = "consolidating"
+    PhaseAcceptance    Phase = "acceptance"
+    PhaseBlocked       Phase = "blocked"
+    PhaseAborting      Phase = "aborting"
+    PhaseClosed        Phase = "closed"
+)
+```
+
+<a name="Phase.UnmarshalJSON"></a>
+### func \(\*Phase\) [UnmarshalJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/coordinator.go#L39>)
+
+```go
+func (p *Phase) UnmarshalJSON(b []byte) error
+```
+
+UnmarshalJSON rejects a phase outside the closed set where it is acquired.
+
 <a name="Plan"></a>
-## type Plan
+## type [Plan](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/plan.go#L86-L96>)
 
 Plan is the cycle declaration recorded before the cycle starts.
 
@@ -924,7 +999,7 @@ type Plan struct {
 ```
 
 <a name="Declare"></a>
-### func Declare
+### func [Declare](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/plan.go#L159>)
 
 ```go
 func Declare(ctx context.Context, entries []vfs.JournalEntry, req Request, reach Reach) (Plan, error)
@@ -933,7 +1008,7 @@ func Declare(ctx context.Context, entries []vfs.JournalEntry, req Request, reach
 Declare builds the cycle declaration from the session delta and the code graph, validating that exactly one known mandate class is named; a missing graph falls back to the delta and records why, so the plan is always usable and never silently partial \(PR\-MNT\-24\).
 
 <a name="Preparation"></a>
-## type Preparation
+## type [Preparation](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L57-L63>)
 
 Preparation is the frozen environment evidence: source snapshots, reviewed config and dependency digests captured before the cycle runs.
 
@@ -948,7 +1023,7 @@ type Preparation struct {
 ```
 
 <a name="LoadPreparation"></a>
-### func LoadPreparation
+### func [LoadPreparation](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L296>)
 
 ```go
 func LoadPreparation(workspace, state string) (Preparation, error)
@@ -957,7 +1032,7 @@ func LoadPreparation(workspace, state string) (Preparation, error)
 LoadPreparation reloads persisted preparation after verifying its digests: any dependency or config change since Prepare fails the cycle instead of running acceptance against a moved baseline.
 
 <a name="Prepare"></a>
-### func Prepare
+### func [Prepare](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L180>)
 
 ```go
 func Prepare(ctx context.Context, workspace, state, session string) (Preparation, error)
@@ -966,25 +1041,24 @@ func Prepare(ctx context.Context, workspace, state, session string) (Preparation
 Prepare validates the project config, digests its locks, verifies every analyzer's exact version and snapshots the sources under state, so acceptance always compares like with like.
 
 <a name="ProjectConfig"></a>
-## type ProjectConfig
+## type [ProjectConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/preparation.go#L33-L41>)
 
 ProjectConfig is reviewed project configuration, never supplied by the collector. Executables must already be installed by the project's ordinary preparation.
 
 ```go
 type ProjectConfig struct {
-    Version   int        `json:"version"`
     Locks     []string   `json:"locks"`
     Checks    [][]string `json:"checks"`
     Analyzers []Analyzer `json:"analyzers"`
-    // Durations use Go syntax (e.g. "20m"). Empty fields in v1 config/state
-    // retain defaults: checks 15m, analyzers 10m, versions/AST 30s.
-    CheckTimeout    string `json:"check_timeout,omitempty"`
-    AnalyzerTimeout string `json:"analyzer_timeout,omitempty"`
+    // Durations use Go syntax (e.g. "20m"). Empty fields take the defaults:
+    // checks 15m, analyzers 10m, versions/AST 30s.
+    CheckTimeout    Timeout `json:"check_timeout,omitempty"`
+    AnalyzerTimeout Timeout `json:"analyzer_timeout,omitempty"`
 }
 ```
 
 <a name="Reach"></a>
-## type Reach
+## type [Reach](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/plan.go#L64>)
 
 Reach answers what lies outward from a file: it returns the files reachable from path through the code graph. A nil Reach means no code graph is available, so the plan is usable without one.
 
@@ -992,46 +1066,8 @@ Reach answers what lies outward from a file: it returns the files reachable from
 type Reach func(ctx context.Context, path string) ([]string, error)
 ```
 
-<a name="Refutation"></a>
-## type Refutation
-
-Refutation records what an investigator found that the analysis missed; it is only accepted for a finding the cycle produced and with a stated class and evidence, so a typo cannot silently excuse a candidate.
-
-```go
-type Refutation struct {
-    FindingID string        `json:"finding_id"`
-    SessionID string        `json:"session_id"`
-    CycleID   string        `json:"cycle_id"`
-    Class     EvidenceClass `json:"class"`
-    // Evidence is where the specialist saw the use the analysis missed.
-    Evidence string `json:"evidence"`
-    // Instance is the refuting specialist instance.
-    Instance string `json:"instance"`
-    // At is injected by the caller so the rules stay clock-free.
-    At  time.Time `json:"at"`
-}
-```
-
-<a name="LoadRefutations"></a>
-### func LoadRefutations
-
-```go
-func LoadRefutations(state, cycleID string) ([]Refutation, error)
-```
-
-LoadRefutations returns the refutations attached to a cycle. A missing file is an empty record, not an error.
-
-<a name="Refute"></a>
-### func Refute
-
-```go
-func Refute(plan Plan, report Report, existing []Refutation, r Refutation) ([]Refutation, error)
-```
-
-Refute records r against plan's cycle and returns the cycle's refutations; a repeated refutation of the same finding changes nothing, so a retried call cannot duplicate evidence.
-
 <a name="Report"></a>
-## type Report
+## type [Report](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/deadcode.go#L82-L86>)
 
 Report is one analysis pass: findings plus the coverage and gaps they rest on, so a short report is never mistaken for a clean one.
 
@@ -1044,7 +1080,7 @@ type Report struct {
 ```
 
 <a name="AnalyzePrepared"></a>
-### func AnalyzePrepared
+### func [AnalyzePrepared](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/analyzers.go#L24>)
 
 ```go
 func AnalyzePrepared(ctx context.Context, workspace string, plan Plan, p Preparation) (Report, error)
@@ -1053,7 +1089,7 @@ func AnalyzePrepared(ctx context.Context, workspace string, plan Plan, p Prepara
 AnalyzePrepared never installs tools: incomplete coverage, timeout and failed tools return errors, never a successful empty report.
 
 <a name="IntegrityFindings"></a>
-### func IntegrityFindings
+### func [IntegrityFindings](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/snapshot.go#L222>)
 
 ```go
 func IntegrityFindings(ctx context.Context, workspace string, plan Plan, p Preparation) (Report, error)
@@ -1062,7 +1098,7 @@ func IntegrityFindings(ctx context.Context, workspace string, plan Plan, p Prepa
 IntegrityFindings compares retained pre\-session text, never proposes removing old suppressions, and never authorizes removing a new one autonomously.
 
 <a name="Request"></a>
-## type Request
+## type [Request](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/plan.go#L68-L72>)
 
 Request is what the caller declares; the harness owns cycle identity and which mandate class runs.
 
@@ -1075,7 +1111,7 @@ type Request struct {
 ```
 
 <a name="Runner"></a>
-## type Runner
+## type [Runner](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/codegraph.go#L40>)
 
 Runner runs one codegraph subcommand against the workspace and returns stdout; the function shape is the seam that lets tests and the CLI substitute the binary without the adapter knowing.
 
@@ -1084,7 +1120,7 @@ type Runner func(ctx context.Context, args ...string) ([]byte, error)
 ```
 
 <a name="ExecRunner"></a>
-### func ExecRunner
+### func [ExecRunner](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/codegraph.go#L45>)
 
 ```go
 func ExecRunner(binary, workspace string) Runner
@@ -1093,7 +1129,7 @@ func ExecRunner(binary, workspace string) Runner
 ExecRunner runs the codegraph binary with the workspace as its project, passing the path positionally for the subcommands that reject \-p, so every call reaches the same project.
 
 <a name="SourceSnapshot"></a>
-## type SourceSnapshot
+## type [SourceSnapshot](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/snapshot.go#L33-L36>)
 
 SourceSnapshot is one file's pre\-session content and the function symbols parsed from it, so a later analysis can tell a declaration that predates the session from one the session introduced.
 
@@ -1105,7 +1141,7 @@ type SourceSnapshot struct {
 ```
 
 <a name="SymbolSnapshot"></a>
-## type SymbolSnapshot
+## type [SymbolSnapshot](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/snapshot.go#L23-L28>)
 
 SymbolSnapshot identifies declarations, not files: editing a file never protects all its old dead symbols. Bodies and line shifts do not change identity.
 
@@ -1118,8 +1154,35 @@ type SymbolSnapshot struct {
 }
 ```
 
+<a name="Timeout"></a>
+## type [Timeout](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/execution_budget.go#L27>)
+
+Timeout is an execution time limit written in Go duration syntax \(e.g. "20m"\). Decoding accepts only positive durations, so a consumer never receives an invalid one; zero is an omitted field and takes the default.
+
+```go
+type Timeout time.Duration
+```
+
+<a name="Timeout.MarshalJSON"></a>
+### func \(Timeout\) [MarshalJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/execution_budget.go#L44>)
+
+```go
+func (t Timeout) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON writes the duration back in Go syntax.
+
+<a name="Timeout.UnmarshalJSON"></a>
+### func \(\*Timeout\) [UnmarshalJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/execution_budget.go#L30>)
+
+```go
+func (t *Timeout) UnmarshalJSON(b []byte) error
+```
+
+UnmarshalJSON decodes and validates the duration where the configuration is acquired.
+
 <a name="TriggerInput"></a>
-## type TriggerInput
+## type [TriggerInput](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L124-L135>)
 
 TriggerInput carries the pace counters and state the decision depends on; all of it is data supplied by the caller, so Decide stays pure and a user request is an input rather than a side channel.
 
@@ -1139,7 +1202,7 @@ type TriggerInput struct {
 ```
 
 <a name="TriggerKind"></a>
-## type TriggerKind
+## type [TriggerKind](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L86>)
 
 TriggerKind says what asked for the cycle.
 
@@ -1159,14 +1222,13 @@ const (
 ```
 
 <a name="TriggerPolicy"></a>
-## type TriggerPolicy
+## type [TriggerPolicy](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L37-L56>)
 
 TriggerPolicy holds the cadence parameters so they live in policy data, never in execution paths.
 
 ```go
 type TriggerPolicy struct {
-    Version int `yaml:"version"`
-    Limits  struct {
+    Limits struct {
         Findings int `yaml:"findings"`
         Files    int `yaml:"files"`
     }   `yaml:"limits"`
@@ -1188,7 +1250,7 @@ type TriggerPolicy struct {
 ```
 
 <a name="LoadTriggerPolicy"></a>
-### func LoadTriggerPolicy
+### func [LoadTriggerPolicy](<https://github.com/rou-cru/takt-ai/blob/main/takt/gc/trigger.go#L59>)
 
 ```go
 func LoadTriggerPolicy() (TriggerPolicy, error)

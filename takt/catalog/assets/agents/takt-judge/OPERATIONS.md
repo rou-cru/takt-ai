@@ -6,4 +6,4 @@ In a dual review, reason independently from the identical brief. Do not see, see
 
 If no partner is available, complete a useful individual review and declare the missing corroboration. Do not wait for a partner to reason or claim a completed pair.
 
-Rank actionable findings by severity (critical, warning, suggestion) with file, line, defect, and supporting evidence. State what you examined, what you did not, and what remains uncertain so the findings can be acted on without reconstructing the audit. Do not delegate.
+Rank actionable findings by severity (critical, warning, suggestion) with file, line, defect, and supporting evidence. State what you examined, what you did not, and what remains uncertain so the findings can be acted on without reconstructing the audit.

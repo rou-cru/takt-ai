@@ -10,6 +10,7 @@ Package tui composes Takt's interactive lifecycle flows.
 
 ## Index
 
+- [func RouteTermination\(model tea.Model, message tea.Msg\) tea.Msg](<#RouteTermination>)
 - [func Run\(input io.Reader, output io.Writer\) error](<#Run>)
 - [type Model](<#Model>)
   - [func New\(root string\) Model](<#New>)
@@ -20,8 +21,17 @@ Package tui composes Takt's interactive lifecycle flows.
 - [type Route](<#Route>)
 
 
+<a name="RouteTermination"></a>
+## func [RouteTermination](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L546>)
+
+```go
+func RouteTermination(model tea.Model, message tea.Msg) tea.Msg
+```
+
+RouteTermination is the program's event filter. It turns an end request that arrives while an action runs into terminateMsg, so the program never exits under a running action. Other end requests, including the program's own exit, pass through.
+
 <a name="Run"></a>
-## func Run
+## func [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L298>)
 
 ```go
 func Run(input io.Reader, output io.Writer) error
@@ -30,7 +40,7 @@ func Run(input io.Reader, output io.Writer) error
 Run starts the TUI with explicit streams.
 
 <a name="Model"></a>
-## type Model
+## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L105-L123>)
 
 Model owns navigation and the action boundary shared by lifecycle flows.
 
@@ -41,7 +51,7 @@ type Model struct {
 ```
 
 <a name="New"></a>
-### func New
+### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L293>)
 
 ```go
 func New(root string) Model
@@ -50,7 +60,7 @@ func New(root string) Model
 New creates the top\-level TUI rooted at root.
 
 <a name="Model.CurrentRoute"></a>
-### func \(Model\) CurrentRoute
+### func \(Model\) [CurrentRoute](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L339>)
 
 ```go
 func (m Model) CurrentRoute() Route
@@ -59,7 +69,7 @@ func (m Model) CurrentRoute() Route
 CurrentRoute returns the active route.
 
 <a name="Model.Init"></a>
-### func \(Model\) Init
+### func \(Model\) [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L331>)
 
 ```go
 func (Model) Init() tea.Cmd
@@ -68,7 +78,7 @@ func (Model) Init() tea.Cmd
 Init stores the logo image in the terminal when the logo is drawn as one.
 
 <a name="Model.Update"></a>
-### func \(Model\) Update
+### func \(Model\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L356>)
 
 ```go
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd)
@@ -77,7 +87,7 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd)
 Update routes input to the visible screen and action messages through runtime, then keeps the logo image over the cells the home reserves.
 
 <a name="Model.View"></a>
-### func \(Model\) View
+### func \(Model\) [View](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L701>)
 
 ```go
 func (m Model) View() tea.View
@@ -86,7 +96,7 @@ func (m Model) View() tea.View
 View renders the menu or the active lifecycle flow.
 
 <a name="Route"></a>
-## type Route
+## type [Route](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/tui.go#L35>)
 
 Route identifies a screen in the top\-level application.
 

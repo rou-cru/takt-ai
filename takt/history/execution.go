@@ -6,6 +6,19 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
+)
+
+// Prompt registry ids of the execution refusals the dispatch IPC returns to the orchestrator.
+const (
+	refusalChildExecutesAnother  = "refusal.history.child_executes_another"
+	refusalExecutionStale        = "refusal.history.execution_stale"
+	refusalInputsExclusive       = "refusal.history.inputs_exclusive"
+	refusalNoActiveDelegation    = "refusal.history.no_active_delegation"
+	refusalPreparationIncomplete = "refusal.history.preparation_incomplete"
 )
 
 const (
@@ -62,79 +75,107 @@ type Execution struct {
 	Model string `json:"model,omitempty"`
 	// Substitute marks a Takt substitute filling the instance's seat.
 	Substitute bool `json:"substitute,omitempty"`
-	// Owner is the harness instance that prepared or attached this execution;
-	// empty for one recorded before owners were.
+	// Owner is the harness instance that prepared or attached this execution.
 	Owner string `json:"owner,omitempty"`
 }
 
+// executionKind reports whether k is an execution fact, the kinds executionFolds folds.
 func executionKind(k Kind) bool {
-	switch k {
-	case KindInputs, KindExecution, KindChild, KindDelivery, KindLane, KindPrompt, KindExecutionEnded, KindPrepared, KindLease, KindLaneStopped:
-		return true
-	}
-	return false
+	_, ok := executionFolds[k]
+	return ok
 }
+
+// validateExecution applies the rule of the execution fact's kind: a lease
+// names its owner, a root-bound fact names its root, inputs declare their
+// consumption, and every other fact names the exact dispatch and attempt.
 func (e Entry) validateExecution() error {
-	if e.SessionID == "" && e.Kind != KindLease {
-		return errors.New("history: execution root required")
+	switch {
+	case e.Kind == KindLease:
+		return e.validateLease()
+	case e.SessionID == model.Empty:
+		return errors.New(texts.HistoryExecutionRootRequired)
+	case e.Kind == KindInputs:
+		return e.validateInputs()
 	}
-	if e.Kind == KindLease {
-		if e.Author != AuthorHarness || e.Owner == "" || e.CreatedAt <= 0 {
-			return errors.New("history: a lease names its harness instance and renewal time")
-		}
-		return nil
-	}
-	if e.Kind == KindInputs {
-		if e.Author != AuthorOrchestrator || e.WorkUnitID == "" || (len(e.ResultIDs) > 0 || len(e.Undelivered) > 0) == e.None {
-			return errors.New("history: declare either consumed result_ids or units, or none: true, exactly one")
-		}
-		return nil
-	}
-	if e.Author != AuthorHarness || e.Dispatch == "" || e.AttemptID == "" || e.WorkUnitID == "" {
-		return errors.New("history: exact dispatch and attempt required")
+	return e.validateDispatchFact()
+}
+
+func (e Entry) validateLease() error {
+	if e.Author != AuthorHarness || e.Owner == model.Empty || e.CreatedAt <= 0 {
+		return errors.New(texts.HistoryLeaseIncomplete)
 	}
 	return nil
 }
+
+func (e Entry) validateInputs() error {
+	if e.Author != AuthorOrchestrator || e.WorkUnitID == model.Empty || (len(e.ResultIDs) > 0 || len(e.Undelivered) > 0) == e.None {
+		return errors.New(prompts.Default().MustRender(refusalInputsExclusive, nil))
+	}
+	return nil
+}
+
+func (e Entry) validateDispatchFact() error {
+	if e.Author != AuthorHarness || e.Dispatch == model.Empty || e.AttemptID == model.Empty || e.WorkUnitID == model.Empty {
+		return errors.New(texts.HistoryDispatchFactIncomplete)
+	}
+	return nil
+}
+
+// executionFolds maps each execution fact to its fold: the one table that says which kinds are
+// execution facts and what each does to the projection.
+var executionFolds = map[Kind]func(p *Projection, e Entry){
+	KindLease:          foldLease,
+	KindInputs:         foldInputs,
+	KindExecution:      foldAdmission,
+	KindLane:           foldAdmission,
+	KindPrepared:       onExecution(func(d Execution, _ Entry) Execution { d.Ready = true; return d }),
+	KindChild:          onExecution(func(d Execution, e Entry) Execution { d.Child = e.Child; return d }),
+	KindDelivery:       onExecution(foldDelivery),
+	KindPrompt:         onExecution(func(d Execution, e Entry) Execution { d.Prompted = e.Phase; return d }),
+	KindLaneStopped:    onExecution(func(d Execution, _ Entry) Execution { d.Terminated = true; return d }),
+	KindExecutionEnded: onExecution(func(d Execution, _ Entry) Execution { d.Settled = true; return d }),
+}
+
 func (p *Projection) foldExecution(e Entry) {
-	if e.Kind == KindLease {
-		p.Leases[e.Owner] = max(p.Leases[e.Owner], e.CreatedAt)
+	executionFolds[e.Kind](p, e)
+}
+
+// onExecution folds a fact into the execution of its dispatch.
+func onExecution(f func(d Execution, e Entry) Execution) func(p *Projection, e Entry) {
+	return func(p *Projection, e Entry) {
+		p.Executions[e.Dispatch] = f(p.Executions[e.Dispatch], e)
+	}
+}
+
+func foldLease(p *Projection, e Entry) {
+	p.Leases[e.Owner] = max(p.Leases[e.Owner], e.CreatedAt)
+}
+
+func foldInputs(p *Projection, e Entry) {
+	key := UnitKey(e.SessionID, e.WorkUnitID)
+	p.Inputs[key] = slices.Clone(e.ResultIDs)
+	p.Undelivered[key] = slices.Clone(e.Undelivered)
+}
+
+// foldAdmission keeps the first execution of a dispatch.
+func foldAdmission(p *Projection, e Entry) {
+	if p.Executions[e.Dispatch].Dispatch != model.Empty {
 		return
 	}
-	if e.Kind == KindInputs {
-		key := UnitKey(e.SessionID, e.WorkUnitID)
-		p.Inputs[key] = slices.Clone(e.ResultIDs)
-		p.Undelivered[key] = slices.Clone(e.Undelivered)
-		return
-	}
-	d := p.Executions[e.Dispatch]
-	switch e.Kind {
-	case KindExecution, KindLane:
-		if d.Dispatch != "" {
-			return
+	p.Executions[e.Dispatch] = Execution{Dispatch: e.Dispatch, Root: e.SessionID, Unit: e.WorkUnitID, Attempt: e.AttemptID, Agent: e.Agent, Caller: e.Caller, Child: e.Child, AdmittedAt: e.CreatedAt, Seq: e.Seq, Inputs: append([]int64{}, p.Inputs[UnitKey(e.SessionID, e.WorkUnitID)]...), Undelivered: slices.Clone(p.Undelivered[UnitKey(e.SessionID, e.WorkUnitID)]), Cycle: e.CycleID, Role: e.Role, Owner: e.Owner, Model: e.Model, Substitute: e.Substitute}
+}
+
+func foldDelivery(d Execution, e Entry) Execution {
+	for _, id := range e.ResultIDs {
+		if !slices.Contains(d.Delivery, id) {
+			d.Delivery = append(d.Delivery, id)
 		}
-		d = Execution{Dispatch: e.Dispatch, Root: e.SessionID, Unit: e.WorkUnitID, Attempt: e.AttemptID, Agent: e.Agent, Caller: e.Caller, Child: e.Child, AdmittedAt: e.CreatedAt, Seq: e.Seq, Inputs: append([]int64{}, p.Inputs[UnitKey(e.SessionID, e.WorkUnitID)]...), Undelivered: slices.Clone(p.Undelivered[UnitKey(e.SessionID, e.WorkUnitID)]), Cycle: e.CycleID, Role: e.Role, Owner: e.Owner, Model: e.Model, Substitute: e.Substitute}
-	case KindPrepared:
-		d.Ready = true
-	case KindChild:
-		d.Child = e.Child
-	case KindDelivery:
-		for _, id := range e.ResultIDs {
-			if !slices.Contains(d.Delivery, id) {
-				d.Delivery = append(d.Delivery, id)
-			}
-			if !e.Blocker && !slices.Contains(d.Result, id) {
-				d.Result = append(d.Result, id)
-			}
+		if !e.Blocker && !slices.Contains(d.Result, id) {
+			d.Result = append(d.Result, id)
 		}
-		d.Blocker = e.Blocker
-	case KindPrompt:
-		d.Prompted = e.Phase
-	case KindLaneStopped:
-		d.Terminated = true
-	case KindExecutionEnded:
-		d.Settled = true
 	}
-	p.Executions[e.Dispatch] = d
+	d.Blocker = e.Blocker
+	return d
 }
 
 // Orphaned reports whether d's owner has stopped renewing its lease by now, so
@@ -144,20 +185,20 @@ func (p Projection) Orphaned(d Execution, now time.Time) bool {
 }
 
 // LeaseLapsed reports whether harness instance owner has stopped renewing its
-// lease by now. Work recorded without an owner has none to wait for.
+// lease by now.
 func (p Projection) LeaseLapsed(owner string, now time.Time) bool {
 	renewed, ok := p.Leases[owner]
-	return owner == "" || !ok || now.Sub(time.UnixMilli(renewed)) > LeaseTTL
+	return !ok || now.Sub(time.UnixMilli(renewed)) > LeaseTTL
 }
 
 // ExecutionForChild never uses a host title as authority. Titles only propose
 // the initial association, recorded by AttachChild under the workspace lock.
 func (p Projection) ExecutionForChild(child, agent string) (Execution, bool) {
-	if child == "" {
+	if child == model.Empty {
 		return Execution{}, false
 	}
 	for _, d := range p.Executions {
-		if !d.Settled && d.Child == child && (agent == "" || d.Agent == agent) {
+		if !d.Settled && d.Child == child && (agent == model.Empty || d.Agent == agent) {
 			return d, true
 		}
 	}
@@ -171,7 +212,7 @@ func (p Projection) ReturnedExecution(child string) (Execution, bool) {
 	var latest Execution
 	found := false
 	for _, d := range p.Executions {
-		if d.Settled && d.Cycle == "" && child != "" && d.Child == child && (!found || d.Seq > latest.Seq) {
+		if d.Settled && d.Cycle == model.Empty && child != model.Empty && d.Child == child && (!found || d.Seq > latest.Seq) {
 			latest, found = d, true
 		}
 	}
@@ -184,7 +225,7 @@ func (p Projection) Delivered(root, unit string) ([]int64, bool) {
 	var latest Execution
 	found := false
 	for _, d := range p.Executions {
-		if d.Root == root && d.Unit == unit && d.Cycle == "" && len(d.Result) > 0 && !d.Blocker && (!found || d.Seq > latest.Seq) {
+		if d.Root == root && d.Unit == unit && d.Cycle == model.Empty && len(d.Result) > 0 && !d.Blocker && (!found || d.Seq > latest.Seq) {
 			latest, found = d, true
 		}
 	}
@@ -205,7 +246,10 @@ func (h *History) Deliver(d Execution, ids []int64, blocker bool) error {
 func (h *History) appendExecutionFact(d Execution, e Entry) error {
 	current, ok := h.Project().Executions[d.Dispatch]
 	if !ok || current.Root != d.Root || current.Unit != d.Unit || current.Attempt != d.Attempt || current.Settled {
-		return fmt.Errorf("dispatch: %s attempt %s no longer runs; resume the current delegation", d.Dispatch, d.Attempt)
+		return errors.New(prompts.Default().MustRender(refusalExecutionStale, map[string]string{
+			prompts.VarDispatch: d.Dispatch,
+			prompts.VarAttempt:  d.Attempt,
+		}))
 	}
 	e.Author, e.SessionID, e.WorkUnitID, e.AttemptID, e.Dispatch, e.Cause = AuthorHarness, d.Root, d.Unit, d.Attempt, d.Dispatch, CauseNone
 	return h.Append(e)
@@ -213,24 +257,29 @@ func (h *History) appendExecutionFact(d Execution, e Entry) error {
 func (h *History) AttachChild(dispatch, child, agent string) (Execution, error) {
 	p := h.Project()
 	d, ok := p.Executions[dispatch]
-	if !ok || d.Settled || d.Agent != agent || child == "" {
-		return Execution{}, fmt.Errorf("dispatch: %s has no active %s delegation; retry the same subagent call", dispatch, agent)
+	if !ok || d.Settled || d.Agent != agent || child == model.Empty {
+		return Execution{}, errors.New(prompts.Default().MustRender(refusalNoActiveDelegation, map[string]string{
+			prompts.VarDispatch: dispatch,
+			prompts.VarAgent:    agent,
+		}))
 	}
-	if !d.Ready && d.Cycle == "" {
-		return Execution{}, fmt.Errorf("dispatch: %s preparation incomplete; retry the same subagent call before launching", dispatch)
+	if !d.Ready && d.Cycle == model.Empty {
+		return Execution{}, errors.New(prompts.Default().MustRender(refusalPreparationIncomplete, map[string]string{
+			prompts.VarDispatch: dispatch,
+		}))
 	}
-	if d.Child != "" {
+	if d.Child != model.Empty {
 		if d.Child == child {
 			return d, nil
 		}
-		return Execution{}, errors.New("dispatch: another child already holds this dispatch")
+		return Execution{}, errors.New(texts.HistoryDispatchChildHeld)
 	}
 	for _, old := range p.Executions {
-		if old.Child == child && (old.Dispatch != dispatch && (!old.Settled || old.Cycle != "")) {
-			return Execution{}, errors.New("dispatch: child already executes another dispatch; resume its exact delegation")
+		if old.Child == child && (old.Dispatch != dispatch && (!old.Settled || old.Cycle != model.Empty)) {
+			return Execution{}, errors.New(prompts.Default().MustRender(refusalChildExecutesAnother, nil))
 		}
 	}
-	if err := h.ExecutionFact(d, KindChild, child, "", nil); err != nil {
+	if err := h.ExecutionFact(d, KindChild, child, model.Empty, nil); err != nil {
 		return Execution{}, err
 	}
 	d.Child = child
@@ -244,55 +293,85 @@ func (p Projection) NextAttempt(root, unit string) string {
 		if u.State != StateSettled {
 			return FirstAttempt
 		}
-		n, err := strconv.Atoi(u.AttemptID)
-		if err != nil {
-			return FirstAttempt
-		}
-		return strconv.Itoa(n + 1)
+		return strconv.Itoa(attemptNumber(u.AttemptID) + 1)
 	}
 	n := 0
 	for _, d := range p.Executions {
 		if d.Root == root && d.Unit == unit {
-			a, _ := strconv.Atoi(d.Attempt)
-			n = max(n, a)
+			n = max(n, attemptNumber(d.Attempt))
 		}
 	}
 	return strconv.Itoa(n + 1)
 }
 
+// parseAttempt reads an attempt identity: a canonical positive decimal. Append
+// and replay refuse any other, so a recorded attempt is always a number.
+func parseAttempt(a string) (int, error) {
+	n, err := strconv.Atoi(a)
+	if err != nil || n < 1 || strconv.Itoa(n) != a {
+		return 0, fmt.Errorf(texts.HistoryAttemptInvalidFmt, a)
+	}
+	return n, nil
+}
+
+// attemptNumber is the number of an attempt that append or replay already
+// accepted; one that was not is a broken record, not a value to default.
+func attemptNumber(a string) int {
+	n, err := parseAttempt(a)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
 // LaneUnit is the work unit and catalog agent of a maintenance cycle's lane
 // for role: the collector runs as the cycle itself, the verifier as its own unit.
 func LaneUnit(cycle, role string) (unit, agent string) {
-	if role == "verifier" {
-		return cycle + "/verify", "verify"
+	if role == model.LaneRoleVerifier {
+		return cycle + model.Slash + model.LaneAgentVerifier, model.LaneAgentVerifier
 	}
-	return cycle, "simplify"
+	return cycle, model.LaneAgentCollector
 }
 
 // AttachMaintenance records a native lane under the cycle the core authorized
 // and holds each child to one role, so the collector and verifier never share
 // a session and each lane stays resumable on its own.
 func (h *History) AttachMaintenance(root, cycle, role, child, owner string) error {
-	if cycle == "" || root == "" || child == "" || (role != "collector" && role != "verifier") {
-		return errors.New("gc: no active cycle or valid child role")
+	if cycle == model.Empty || root == model.Empty || child == model.Empty || (role != model.LaneRoleCollector && role != model.LaneRoleVerifier) {
+		return errors.New(texts.GCNoActiveCycleOrRole)
 	}
 	for _, d := range h.Project().Executions {
-		if d.Child == child && (d.Cycle != cycle || d.Role != role) && (!d.Settled || d.Cycle != "") {
-			return errors.New("gc: child already belongs to another dispatch; use the current lane session")
+		attached, err := checkLane(d, cycle, role, child)
+		if err != nil {
+			return err
 		}
-		if d.Settled || d.Cycle != cycle {
-			continue
-		}
-		if d.Role == role {
-			if d.Child == child {
-				return nil
-			}
-			return errors.New("gc: child already attached; resume the existing session")
-		}
-		if d.Child == child {
-			return errors.New("gc: independent child sessions required")
+		if attached {
+			return nil
 		}
 	}
 	unit, agent := LaneUnit(cycle, role)
-	return h.Append(Entry{Author: AuthorHarness, Kind: KindLane, SessionID: root, WorkUnitID: unit, AttemptID: h.Project().NextAttempt(root, unit), Dispatch: cycle + "/" + role, Agent: agent, Caller: root, Child: child, CycleID: cycle, Role: role, Owner: owner, CreatedAt: time.Now().UnixMilli(), Cause: CauseNone})
+	return h.Append(Entry{Author: AuthorHarness, Kind: KindLane, SessionID: root, WorkUnitID: unit, AttemptID: h.Project().NextAttempt(root, unit), Dispatch: cycle + model.Slash + role, Agent: agent, Caller: root, Child: child, CycleID: cycle, Role: role, Owner: owner, CreatedAt: time.Now().UnixMilli(), Cause: CauseNone})
+}
+
+// checkLane compares one recorded execution with the lane being attached. It
+// refuses a child that belongs to another dispatch or to the cycle's other
+// lane, and a lane already held by another child; attached reports that the
+// lane already holds this very child.
+func checkLane(d Execution, cycle, role, child string) (attached bool, err error) {
+	if d.Child == child && (d.Cycle != cycle || d.Role != role) && (!d.Settled || d.Cycle != model.Empty) {
+		return false, errors.New(texts.HistoryLaneChildElsewhere)
+	}
+	if d.Settled || d.Cycle != cycle {
+		return false, nil
+	}
+	if d.Role == role {
+		if d.Child == child {
+			return true, nil
+		}
+		return false, errors.New(texts.HistoryLaneAlreadyAttached)
+	}
+	if d.Child == child {
+		return false, errors.New(texts.HistoryLaneSessionsDistinct)
+	}
+	return false, nil
 }

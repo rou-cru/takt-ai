@@ -19,15 +19,16 @@ package obs
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // ─── Envelope ────────────────────────────────────────────────────────────────
-
-// SchemaVersion pins the envelope shape so old and new readers never misread events.
-const SchemaVersion = "2.0.0"
 
 // SourcePlane names where an event came from so mixed signals stay separable.
 type SourcePlane string
@@ -63,6 +64,8 @@ const (
 	// EventUnitLifecycle marks work-unit transitions, so progress is measurable without reading reports.
 	EventUnitLifecycle EventClass = "unit_lifecycle"
 	// EventToolActivity marks platform tool use, so liveness is observable without tool arguments.
+	// Its work_unit_id correlation and call_id attribute identify the tool execution
+	// it records, which is one action of that unit's recovery budget (PR-OBS-PRG-2).
 	EventToolActivity EventClass = "tool_activity"
 	// EventStreamLiveness marks the state of a capture stream, so a lost stream is never read as an empty or completed session.
 	EventStreamLiveness EventClass = "stream_liveness"
@@ -89,21 +92,21 @@ const (
 // allowedAttributes is exhaustive: every class has a closed, scalar-only
 // attribute contract. Unknown classes fail before anything reaches storage.
 var allowedAttributes = map[EventClass][]string{
-	EventVFSDelta:           {"operation"},
-	EventCollision:          {"owning_agent", "path"},
-	EventDispatch:           {"decision", "specialist", "dispatch_id", "reason_code", "parallelism"},
-	EventUnitLifecycle:      {"transition", "from_state", "to_state", "specialist", "reason_code"},
-	EventToolActivity:       {"platform", "tool", "phase", "outcome", "duration_ms", "path", "path_hash"},
-	EventStreamLiveness:     {"stream", "state"},
-	EventModelUsage:         {"provider", "model", "message_id", "usage_event_id", "input_tokens", "output_tokens", "reasoning_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd"},
-	EventGCFindingUnapplied: {"finding_kind", "target", "count", "cycle_id", "mandate_class"},
-	EventProblemRate:        {"signal", "count", "denominator", "rate"},
-	EventCycleReedit:        {"cycle_id", "mandate_class", "path_hash"},
-	EventControlThrottle:    {"policy_ref", "triggering_condition"},
-	EventControlContain:     {"policy_ref", "triggering_condition"},
-	EventControlRollback:    {"policy_ref", "triggering_condition"},
-	EventControlGate:        {"policy_ref", "triggering_condition"},
-	EventControlEscalate:    {"policy_ref", "triggering_condition"},
+	EventVFSDelta:           {AttrOperation},
+	EventCollision:          {AttrOwningAgent, AttrPath},
+	EventDispatch:           {AttrDecision, AttrSpecialist, AttrDispatchID, AttrReasonCode, AttrParallelism},
+	EventUnitLifecycle:      {AttrTransition, AttrFromState, AttrToState, AttrSpecialist, AttrReasonCode},
+	EventToolActivity:       {AttrPlatform, AttrTool, AttrCallID, AttrPhase, AttrOutcome, AttrDurationMS, AttrPath, AttrPathHash},
+	EventStreamLiveness:     {AttrStream, AttrState},
+	EventModelUsage:         {AttrProvider, AttrModel, AttrMessageID, AttrUsageEventID, AttrInputTokens, AttrOutputTokens, AttrReasoningTokens, AttrCacheReadTokens, AttrCacheWriteTokens, AttrCostUSD},
+	EventGCFindingUnapplied: {AttrFindingKind, AttrTarget, AttrCount, AttrCycleID, AttrMandateClass},
+	EventProblemRate:        {AttrSignal, AttrCount, AttrDenominator, AttrRate},
+	EventCycleReedit:        {AttrCycleID, AttrMandateClass, AttrPathHash},
+	EventControlThrottle:    {AttrPolicyRef, AttrTriggeringCondition},
+	EventControlContain:     {AttrPolicyRef, AttrTriggeringCondition},
+	EventControlRollback:    {AttrPolicyRef, AttrTriggeringCondition},
+	EventControlGate:        {AttrPolicyRef, AttrTriggeringCondition},
+	EventControlEscalate:    {AttrPolicyRef, AttrTriggeringCondition},
 }
 
 // Stream liveness states are the closed set a capture stream can report, so a loss is named, never inferred.
@@ -121,6 +124,47 @@ const (
 // streamStates lists every state a stream_liveness event may carry.
 var streamStates = []string{StreamEOF, StreamInactive, StreamDisconnected, StreamClosed}
 
+// wireNames keys the source planes, event classes, stream states and the
+// harness authority by the name the plugins read each under.
+var wireNames = map[string]string{
+	"plane_vfs":           string(PlaneVFS),
+	"plane_orchestration": string(PlaneOrchestration),
+	"plane_platform":      string(PlanePlatform),
+	"plane_lifecycle":     string(PlaneLifecycle),
+	"plane_harness":       string(PlaneHarness),
+	"plane_control":       string(PlaneControl),
+
+	"event_vfs_delta":            string(EventVFSDelta),
+	"event_vfs_collision":        string(EventCollision),
+	"event_dispatch":             string(EventDispatch),
+	"event_unit_lifecycle":       string(EventUnitLifecycle),
+	"event_tool_activity":        string(EventToolActivity),
+	"event_stream_liveness":      string(EventStreamLiveness),
+	"event_model_usage":          string(EventModelUsage),
+	"event_gc_finding_unapplied": string(EventGCFindingUnapplied),
+	"event_problem_rate":         string(EventProblemRate),
+	"event_cycle_reedit":         string(EventCycleReedit),
+	"event_control_throttle":     string(EventControlThrottle),
+	"event_control_contain":      string(EventControlContain),
+	"event_control_rollback":     string(EventControlRollback),
+	"event_control_gate":         string(EventControlGate),
+	"event_control_escalate":     string(EventControlEscalate),
+
+	"stream_eof":          StreamEOF,
+	"stream_inactive":     StreamInactive,
+	"stream_disconnected": StreamDisconnected,
+	"stream_closed":       StreamClosed,
+
+	"harness": HarnessAuthority,
+}
+
+// WireNames returns the observability vocabulary injected into the plugins
+// that emit events: source planes, event classes, stream states and the
+// harness authority.
+func WireNames() map[string]string {
+	return maps.Clone(wireNames)
+}
+
 // CorrelationIDs links one event to its session and work so scattered signals stay joinable.
 type CorrelationIDs struct {
 	// SessionID links the event to its run, so multi-session logs never mix.
@@ -135,10 +179,6 @@ type CorrelationIDs struct {
 
 // Envelope carries one normalized event without content so telemetry stays safe to keep and share.
 type Envelope struct {
-	// SchemaVersion tags the shape, so readers can reject unknown versions fast.
-	SchemaVersion string `json:"schema_version"`
-	// SessionTimestamp holds elapsed time for analysis, never budget enforcement.
-	SessionTimestamp SessionTime `json:"session_timestamp"`
 	// WallTimestamp holds wall-clock time, so cross-system correlation stays possible.
 	WallTimestamp time.Time `json:"wall_timestamp"`
 	// Source names the origin plane, so mixed signals stay separable.
@@ -154,7 +194,7 @@ type Envelope struct {
 }
 
 // ErrContentForbidden fails validation when content slips in, so leaks surface immediately.
-var ErrContentForbidden = errors.New("obs: envelope must not carry file contents, prompts, responses, or secrets")
+var ErrContentForbidden = errors.New(texts.ObsContentForbidden)
 
 // forbiddenAttributeKeys blocks risky keys as defense-in-depth so one missed caller cannot leak content.
 var forbiddenAttributeKeys = map[string]bool{
@@ -171,78 +211,52 @@ var forbiddenAttributeKeys = map[string]bool{
 
 // Validate rejects content leaks and missing owners so bad events fail before reaching the stream.
 func (e *Envelope) Validate() error {
-	if e.SchemaVersion != SchemaVersion {
-		return fmt.Errorf("obs: unsupported envelope SchemaVersion %q; expected %s", e.SchemaVersion, SchemaVersion)
-	}
-	if e.Authority == "" {
-		return errors.New("obs: envelope Authority is required")
+	if e.Authority == model.Empty {
+		return errors.New(texts.ObsAuthorityRequired)
 	}
 	for k := range e.Attributes {
 		if forbiddenAttributeKeys[k] {
-			return fmt.Errorf("%w: attribute %q is forbidden", ErrContentForbidden, k)
+			return fmt.Errorf(texts.ObsAttributeForbiddenFmt, ErrContentForbidden, k)
 		}
 	}
 	switch e.Source {
 	case PlaneVFS, PlaneOrchestration, PlanePlatform, PlaneLifecycle, PlaneHarness, PlaneControl:
 	default:
-		return fmt.Errorf("obs: unknown source plane %q", e.Source)
+		return fmt.Errorf(texts.ObsUnknownPlaneFmt, e.Source)
 	}
 	allowed, ok := allowedAttributes[e.EventClass]
 	if !ok {
-		return fmt.Errorf("obs: unknown event class %q", e.EventClass)
+		return fmt.Errorf(texts.ObsUnknownClassFmt, e.EventClass)
 	}
 	for k, v := range e.Attributes {
 		if !slices.Contains(allowed, k) {
-			return fmt.Errorf("obs: attribute %q is not allowed for class %q", k, e.EventClass)
+			return fmt.Errorf(texts.ObsAttributeNotAllowedFmt, k, e.EventClass)
 		}
 		// Scalars only: a nested value would smuggle content past the key check.
 		switch v.(type) {
 		case string, bool, int, int32, int64, uint, uint32, uint64, float32, float64:
 		default:
-			return fmt.Errorf("obs: attribute %q of class %q must be a scalar", k, e.EventClass)
+			return fmt.Errorf(texts.ObsAttributeNotScalarFmt, k, e.EventClass)
 		}
 	}
 	if e.EventClass == EventStreamLiveness {
-		if _, ok := e.Attributes["stream"].(string); !ok {
-			return errors.New("obs: stream_liveness needs the attribute \"stream\"")
+		if _, ok := e.Attributes[AttrStream].(string); !ok {
+			return errors.New(texts.ObsStreamAttributeRequired)
 		}
-		if state, ok := e.Attributes["state"].(string); !ok || !slices.Contains(streamStates, state) {
-			return fmt.Errorf("obs: stream_liveness state %v must be one of %v", e.Attributes["state"], streamStates)
+		if state, ok := e.Attributes[AttrState].(string); !ok || !slices.Contains(streamStates, state) {
+			return fmt.Errorf(texts.ObsStreamStateFmt, e.Attributes[AttrState], streamStates)
 		}
 	}
 	return nil
 }
 
-// NewEnvelope builds a pre-stamped envelope so callers cannot forget versions or timestamps.
-func NewEnvelope(clock *Clock, source SourcePlane, agent string) Envelope {
+// NewEnvelope builds a pre-stamped envelope so callers cannot forget timestamps.
+func NewEnvelope(source SourcePlane, agent string) Envelope {
 	return Envelope{
-		SchemaVersion:    SchemaVersion,
-		SessionTimestamp: clock.Now(),
-		WallTimestamp:    time.Now(),
-		Source:           source,
-		Authority:        agent,
+		WallTimestamp: time.Now(),
+		Source:        source,
+		Authority:     agent,
 	}
-}
-
-// ─── Session Clock ───────────────────────────────────────────────────────────
-
-// SessionTime counts elapsed time for analysis, not action-denominated budgets.
-type SessionTime = time.Duration
-
-// Clock owns monotonic session time for duration measurements.
-type Clock struct {
-	// start anchors the session, immutable so reads need no lock.
-	start time.Time
-}
-
-// NewClock starts a session clock so all later budgets share one origin.
-func NewClock() *Clock {
-	return &Clock{start: time.Now()}
-}
-
-// Now reads elapsed session time so callers share one consistent clock.
-func (c *Clock) Now() SessionTime {
-	return time.Since(c.start)
 }
 
 // ─── Control Actions ─────────────────────────────────────────────────────────
@@ -296,8 +310,6 @@ type ControlRecord struct {
 	ActingAgent string `json:"acting_agent"`
 	// Correlations links session, work and journal entry, so decisions stay joinable to events and file operations.
 	Correlations CorrelationIDs `json:"correlations"`
-	// Timestamp marks session time, so ordering stays reproducible.
-	Timestamp SessionTime `json:"timestamp"`
 }
 
 // Validate rejects incomplete decisions so every recorded action stays auditable.
@@ -305,10 +317,10 @@ func (r *ControlRecord) Validate() error {
 	switch r.ActionClass {
 	case ActionObserve, ActionThrottle, ActionContain, ActionRollback, ActionGate, ActionEscalate:
 	default:
-		return fmt.Errorf("obs: unknown action class %q", r.ActionClass)
+		return fmt.Errorf(texts.ObsUnknownActionFmt, r.ActionClass)
 	}
-	if r.TriggeringCondition == "" || r.PolicyRef == "" || r.ActingAgent == "" {
-		return errors.New("obs: control record needs TriggeringCondition, PolicyRef and ActingAgent")
+	if r.TriggeringCondition == model.Empty || r.PolicyRef == model.Empty || r.ActingAgent == model.Empty {
+		return errors.New(texts.ObsControlRecordIncomplete)
 	}
 	return nil
 }
@@ -317,31 +329,19 @@ func (r *ControlRecord) Validate() error {
 
 // Bus keeps one ordered stream plus decisions so control stays deterministic and local.
 type Bus struct {
-	// mu guards the store and the degraded posture, so concurrent sensors cannot reorder events.
+	// mu guards the store, so concurrent sensors cannot reorder events.
 	mu sync.Mutex
-
-	// clock stamps events, shared so events and decisions use one time.
-	clock *Clock
 
 	// store persists what the bus publishes, so signals outlive the process; nil keeps the bus memory-only.
 	store *Store
 
 	// sessionID ties events together, so multi-session logs never mix.
 	sessionID string
-
-	// degraded flags control-plane outage, so callers can fall back safely.
-	degraded bool
-
-	// degradedReason explains the outage, so fallback stays explainable.
-	degradedReason string
 }
 
 // NewBus creates one bus per session so events never leak across runs.
-func NewBus(sessionID string, clock *Clock) *Bus {
-	return &Bus{
-		clock:     clock,
-		sessionID: sessionID,
-	}
+func NewBus(sessionID string) *Bus {
+	return &Bus{sessionID: sessionID}
 }
 
 // AttachStore persists everything published from now on, so a bus outlives its process.
@@ -363,7 +363,7 @@ func (b *Bus) Publish(e Envelope) error {
 
 // publishLocked writes the event and its watch record so nothing enters without an audit trail.
 func (b *Bus) publishLocked(e Envelope) error {
-	if e.Correlations.SessionID == "" {
+	if e.Correlations.SessionID == model.Empty {
 		e.Correlations.SessionID = b.sessionID
 	}
 	watch := ControlRecord{
@@ -372,26 +372,34 @@ func (b *Bus) publishLocked(e Envelope) error {
 		PolicyRef:           PolicyObserve,
 		ActingAgent:         e.Authority,
 		Correlations:        e.Correlations,
-		Timestamp:           b.clock.Now(),
 	}
-	if b.store != nil {
-		if _, err := b.store.AppendEvent(e); err != nil {
-			return err
-		}
-		if _, err := b.store.AppendAction(watch); err != nil {
-			return err
-		}
+	if b.store == nil {
+		return nil
 	}
-	return nil
+	return b.store.appendObserved(e, watch)
 }
 
-// Degrade marks the control plane as unavailable. The fallback posture is the
-// static deterministic budgets defined elsewhere.
-func (b *Bus) Degrade(reason string) {
+// HarnessAuthority is the acting agent of records the harness itself raises.
+const HarnessAuthority = "harness"
+
+// ControlBusStream names the control bus in its own stream_liveness events, so
+// a degraded bus is told apart from a lost capture stream.
+const ControlBusStream = "control_bus"
+
+// Degrade records that the control plane lost signal (PR-OBS-BUS-5): a
+// disconnected control_bus liveness event, which StoreHealth counts as
+// unmonitored execution. The fallback posture is the static deterministic
+// budgets defined elsewhere. It fails when the event itself cannot be recorded.
+func (b *Bus) Degrade() error {
+	env := NewEnvelope(PlaneControl, HarnessAuthority)
+	env.EventClass = EventStreamLiveness
+	env.Attributes = map[string]any{AttrStream: ControlBusStream, AttrState: StreamDisconnected}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.degraded = true
-	b.degradedReason = reason
+	if b.store == nil {
+		return errors.New(texts.ObsNoStoreForDegrade)
+	}
+	return b.publishLocked(env)
 }
 
 // SessionID returns the session identifier for this bus instance.
@@ -401,8 +409,8 @@ func (b *Bus) SessionID() string { return b.sessionID }
 
 // PublishVFSEvent constructs and publishes an envelope referencing a VFS
 // journal entry by ref, describing it through attributes without content.
-func PublishVFSEvent(bus *Bus, clock *Clock, agent, journalRef, workUnitID string, attributes map[string]any) error {
-	env := NewEnvelope(clock, PlaneVFS, agent)
+func PublishVFSEvent(bus *Bus, agent, journalRef, workUnitID string, attributes map[string]any) error {
+	env := NewEnvelope(PlaneVFS, agent)
 	env.EventClass = EventVFSDelta
 	env.Correlations = CorrelationIDs{
 		SessionID:       bus.SessionID(),
@@ -415,16 +423,16 @@ func PublishVFSEvent(bus *Bus, clock *Clock, agent, journalRef, workUnitID strin
 
 // PublishCollisionEvent publishes a cross-agent write collision intercepted
 // by the VFS.
-func PublishCollisionEvent(bus *Bus, clock *Clock, attemptingAgent, owningAgent, path, workUnitID string) error {
-	env := NewEnvelope(clock, PlaneVFS, attemptingAgent)
+func PublishCollisionEvent(bus *Bus, attemptingAgent, owningAgent, path, workUnitID string) error {
+	env := NewEnvelope(PlaneVFS, attemptingAgent)
 	env.EventClass = EventCollision
 	env.Correlations = CorrelationIDs{
 		SessionID:  bus.SessionID(),
 		WorkUnitID: workUnitID,
 	}
 	env.Attributes = map[string]any{
-		"owning_agent": owningAgent,
-		"path":         path,
+		AttrOwningAgent: owningAgent,
+		AttrPath:        path,
 	}
 	return bus.Publish(env)
 }
@@ -432,17 +440,17 @@ func PublishCollisionEvent(bus *Bus, clock *Clock, attemptingAgent, owningAgent,
 // PublishCycleReeditEvent publishes the PR-MNT-31 event for a path a maintenance
 // cycle already consolidated that is edited again, attributing the reversion to
 // that cycle and its mandate class instead of leaving it unattributed.
-func PublishCycleReeditEvent(bus *Bus, clock *Clock, agent, cycleID, mandateClass, pathHash, workUnitID string) error {
-	env := NewEnvelope(clock, PlaneVFS, agent)
+func PublishCycleReeditEvent(bus *Bus, agent, cycleID, mandateClass, pathHash, workUnitID string) error {
+	env := NewEnvelope(PlaneVFS, agent)
 	env.EventClass = EventCycleReedit
 	env.Correlations = CorrelationIDs{
 		SessionID:  bus.SessionID(),
 		WorkUnitID: workUnitID,
 	}
 	env.Attributes = map[string]any{
-		"cycle_id":      cycleID,
-		"mandate_class": mandateClass,
-		"path_hash":     pathHash,
+		AttrCycleID:      cycleID,
+		AttrMandateClass: mandateClass,
+		AttrPathHash:     pathHash,
 	}
 	return bus.Publish(env)
 }
@@ -450,18 +458,18 @@ func PublishCycleReeditEvent(bus *Bus, clock *Clock, agent, cycleID, mandateClas
 // PublishProblemRateEvent publishes the PR-MNT-9 derivation: the raw signal count and the recorded-work
 // denominator it was divided by travel with the rate, so a level change can be checked against both
 // (PR-MNT-11) and a replay of the same interval reproduces them.
-func PublishProblemRateEvent(bus *Bus, clock *Clock, agent, signal string, count, denominator int64, rate float64, workUnitID string) error {
-	env := NewEnvelope(clock, PlaneHarness, agent)
+func PublishProblemRateEvent(bus *Bus, agent, signal string, count, denominator int64, rate float64, workUnitID string) error {
+	env := NewEnvelope(PlaneHarness, agent)
 	env.EventClass = EventProblemRate
 	env.Correlations = CorrelationIDs{
 		SessionID:  bus.SessionID(),
 		WorkUnitID: workUnitID,
 	}
 	env.Attributes = map[string]any{
-		"signal":      signal,
-		"count":       count,
-		"denominator": denominator,
-		"rate":        rate,
+		AttrSignal:      signal,
+		AttrCount:       count,
+		AttrDenominator: denominator,
+		AttrRate:        rate,
 	}
 	return bus.Publish(env)
 }
@@ -470,20 +478,20 @@ func PublishProblemRateEvent(bus *Bus, clock *Clock, agent, signal string, count
 // action beyond OBSERVE (THROTTLE, CONTAIN, ROLLBACK, GATE, ESCALATE). Deciding
 // when to act belongs to takt/gc; this only makes the chosen action observable
 // on the bus.
-func PublishControlEffectEvent(bus *Bus, clock *Clock, action ActionClass, agent, policyRef, triggeringCondition, workUnitID string) error {
+func PublishControlEffectEvent(bus *Bus, action ActionClass, agent, policyRef, triggeringCondition, workUnitID string) error {
 	class, ok := controlEffectEvents[action]
 	if !ok {
-		return fmt.Errorf("obs: %q has no control effect event", action)
+		return fmt.Errorf(texts.ObsNoControlEffectFmt, action)
 	}
-	env := NewEnvelope(clock, PlaneControl, agent)
+	env := NewEnvelope(PlaneControl, agent)
 	env.EventClass = class
 	env.Correlations = CorrelationIDs{
 		SessionID:  bus.SessionID(),
 		WorkUnitID: workUnitID,
 	}
 	env.Attributes = map[string]any{
-		"policy_ref":           policyRef,
-		"triggering_condition": triggeringCondition,
+		AttrPolicyRef:           policyRef,
+		AttrTriggeringCondition: triggeringCondition,
 	}
 	return bus.Publish(env)
 }

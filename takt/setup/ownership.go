@@ -26,11 +26,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rou-cru/takt-ai/takt/internal/artifacts"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
-
-// OwnershipManifestVersion is the schema this build writes; other versions are never misread.
-const OwnershipManifestVersion = 1
 
 // OwnershipManifestFilename is where Takt records every file it manages,
 // which is what sync and uninstall read to decide what to preserve, restore
@@ -49,21 +47,9 @@ const (
 	TargetSkills OwnershipTarget = "skills"
 )
 
-// ownershipTargets is the set of identifiers Uninstall and ownership accept,
-// so an unknown target is refused instead of silently uninstalling nothing.
-var ownershipTargets = map[OwnershipTarget]bool{
-	TargetOpenCode: true,
-	TargetSkills:   true,
-}
-
-// OwnershipTargetFor converts an agent or ownership target identifier to an ownership target.
-// It returns an error for unsupported identifiers.
-func OwnershipTargetFor(id string) (OwnershipTarget, error) {
-	if target := OwnershipTarget(id); ownershipTargets[target] {
-		return target, nil
-	}
-	return "", fmt.Errorf("unsupported target %q", id)
-}
+// known reports whether t is one of the two targets plans and ownership
+// accept, so an unknown target is refused.
+func (t OwnershipTarget) known() bool { return t == TargetOpenCode || t == TargetSkills }
 
 // OwnershipEntry records one managed file with the digest Takt wrote, what it
 // overwrote, and who owns it, so sync and uninstall can tell an untouched
@@ -87,7 +73,7 @@ type OwnershipEntry struct {
 	// name), the JSON fields Takt last wrote into this file. For a JSON config
 	// Takt owns these fields, not the file: changes are decided per field
 	// against them (filemerge.ApplyFields) and anything else is the user's.
-	// Empty for a file Takt owns whole, or one recorded before field ownership.
+	// Empty for a file Takt owns whole.
 	Applied map[string]json.RawMessage `json:"applied,omitempty"`
 }
 
@@ -97,8 +83,6 @@ const DeployWriter = "deploy"
 // OwnershipManifest is the single source of truth for which files Takt owns beneath a deployment root.
 // Sync and uninstall consume it to decide what to preserve, restore, or remove.
 type OwnershipManifest struct {
-	// Version is the schema version; only OwnershipManifestVersion loads.
-	Version int `json:"version"`
 	// Entries maps slash-relative paths to their ownership records.
 	Entries map[string]OwnershipEntry `json:"entries"`
 }
@@ -106,15 +90,15 @@ type OwnershipManifest struct {
 // NewOwnershipEntry creates a validated ownership entry and digests its managed content.
 // Targets must be supported and unique; pre-existing files must carry their prior hash.
 func NewOwnershipEntry(managedPath string, content []byte, mode os.FileMode, preExisting bool, priorSHA256, backupPath string, targets ...OwnershipTarget) (OwnershipEntry, error) {
-	clean, err := artifacts.NormalizeRelPath(managedPath)
+	clean, err := model.NormalizeRelPath(managedPath)
 	if err != nil {
-		return OwnershipEntry{}, fmt.Errorf("invalid ownership entry path %q: %w", managedPath, err)
+		return OwnershipEntry{}, fmt.Errorf(texts.SetupOwnershipEntryPathInvalidFmt, managedPath, err)
 	}
 	if len(content) == 0 {
-		return OwnershipEntry{}, fmt.Errorf("ownership entry %q requires managed content", clean)
+		return OwnershipEntry{}, fmt.Errorf(texts.SetupOwnershipEntryNoContentFmt, clean)
 	}
 	if mode == 0 {
-		return OwnershipEntry{}, fmt.Errorf("ownership entry %q requires a non-zero file mode", clean)
+		return OwnershipEntry{}, fmt.Errorf(texts.SetupOwnershipEntryNoModeFmt, clean)
 	}
 	entry := OwnershipEntry{
 		Path:        clean,
@@ -133,15 +117,15 @@ func NewOwnershipEntry(managedPath string, content []byte, mode os.FileMode, pre
 }
 
 func setPriorHash(entry *OwnershipEntry, path string, preExisting bool, priorSHA256 string) error {
-	if priorSHA256 == "" {
+	if priorSHA256 == model.Empty {
 		if preExisting {
-			return fmt.Errorf("ownership entry %q pre-existing requires a valid prior SHA-256", path)
+			return fmt.Errorf(texts.SetupOwnershipEntryPreExistingSHAFmt, path)
 		}
 		return nil
 	}
 	prior, err := hex.DecodeString(priorSHA256)
 	if err != nil || len(prior) != sha256.Size {
-		return fmt.Errorf("ownership entry %q requires a valid prior SHA-256", path)
+		return fmt.Errorf(texts.SetupOwnershipEntryPriorSHAFmt, path)
 	}
 	entry.PriorSHA256 = priorSHA256
 	return nil
@@ -150,17 +134,17 @@ func setPriorHash(entry *OwnershipEntry, path string, preExisting bool, priorSHA
 func setOwnershipTargets(entry *OwnershipEntry, path string, targets []OwnershipTarget) error {
 	seen := make(map[OwnershipTarget]bool, len(targets))
 	for _, target := range targets {
-		if !ownershipTargets[target] {
-			return fmt.Errorf("ownership entry %q has unknown target %q", path, target)
+		if !target.known() {
+			return fmt.Errorf(texts.SetupOwnershipEntryUnknownTargetFmt, path, target)
 		}
 		if seen[target] {
-			return fmt.Errorf("ownership entry %q duplicates target %q", path, target)
+			return fmt.Errorf(texts.SetupOwnershipEntryDuplicateTargetFmt, path, target)
 		}
 		seen[target] = true
 		entry.Targets = append(entry.Targets, target)
 	}
 	if len(entry.Targets) == 0 {
-		return fmt.Errorf("ownership entry %q requires at least one target", path)
+		return fmt.Errorf(texts.SetupOwnershipEntryNoTargetFmt, path)
 	}
 	slices.Sort(entry.Targets)
 	return nil
@@ -168,43 +152,33 @@ func setOwnershipTargets(entry *OwnershipEntry, path string, targets []Ownership
 
 // NewOwnershipManifest returns an empty manifest ready for Add calls.
 func NewOwnershipManifest() *OwnershipManifest {
-	return &OwnershipManifest{
-		Version: OwnershipManifestVersion,
-		Entries: make(map[string]OwnershipEntry),
-	}
+	return &OwnershipManifest{Entries: make(map[string]OwnershipEntry)}
 }
 
 // Add inserts entries, replacing any entry already recorded for the same path.
-// Entries must come from NewOwnershipEntry; only a mismatched manifest version is rejected.
-func (m *OwnershipManifest) Add(entries ...OwnershipEntry) error {
-	if m.Version != OwnershipManifestVersion {
-		return fmt.Errorf("cannot add entries to ownership manifest version %d", m.Version)
-	}
+// Entries must come from NewOwnershipEntry.
+func (m *OwnershipManifest) Add(entries ...OwnershipEntry) {
 	for _, entry := range entries {
 		m.Entries[entry.Path] = entry
 	}
-	return nil
 }
 
 // Save writes the manifest beneath rootDir with deterministic bytes, so identical state saves identically.
 func (m *OwnershipManifest) Save(rootDir string) error {
-	return saveRecord(rootDir, OwnershipManifestFilename, "ownership manifest", m)
+	return saveRecord(rootDir, OwnershipManifestFilename, texts.SetupOwnershipManifestLabel, m)
 }
 
-// LoadOwnershipManifest reads and validates the manifest: a foreign version,
-// malformed JSON, or an entry path that escapes the deployment root is an
+// LoadOwnershipManifest reads and validates the manifest: malformed JSON, or
+// an entry path that escapes the deployment root is an
 // error, so later phases never act on paths outside root.
 func LoadOwnershipManifest(rootDir string) (*OwnershipManifest, error) {
 	raw, err := os.ReadFile(filepath.Join(rootDir, OwnershipManifestFilename))
 	if err != nil {
-		return nil, fmt.Errorf("load ownership manifest: %w", err)
+		return nil, fmt.Errorf(texts.SetupOwnershipManifestLoadFmt, err)
 	}
 	var manifest OwnershipManifest
 	if err := json.Unmarshal(raw, &manifest); err != nil {
-		return nil, fmt.Errorf("parse ownership manifest: %w", err)
-	}
-	if manifest.Version != OwnershipManifestVersion {
-		return nil, fmt.Errorf("unsupported ownership manifest version %d (this build supports version %d)", manifest.Version, OwnershipManifestVersion)
+		return nil, fmt.Errorf(texts.SetupOwnershipManifestParseFmt, err)
 	}
 	if manifest.Entries == nil {
 		manifest.Entries = make(map[string]OwnershipEntry)
@@ -215,12 +189,12 @@ func LoadOwnershipManifest(rootDir string) (*OwnershipManifest, error) {
 	// root, since they join the key to root without further checks.
 	for entryPath, entry := range manifest.Entries {
 		if _, err := SafeJoin(rootDir, entryPath); err != nil {
-			return nil, fmt.Errorf("load ownership manifest: entry path %q escapes deployment root: %w", entryPath, err)
+			return nil, fmt.Errorf(texts.SetupOwnershipManifestEscapeFmt, entryPath, err)
 		}
 		// An invalid installed digest is recorded as unknown (empty), never as a value to compare.
 		entry.SHA256 = strings.ToLower(entry.SHA256)
 		if decoded, err := hex.DecodeString(entry.SHA256); err != nil || len(decoded) != sha256.Size {
-			entry.SHA256 = ""
+			entry.SHA256 = model.Empty
 		}
 		manifest.Entries[entryPath] = entry
 	}
@@ -230,25 +204,25 @@ func LoadOwnershipManifest(rootDir string) (*OwnershipManifest, error) {
 // SafeJoin joins root with a slash-relative path, guaranteed to stay inside root.
 // It rejects escapes and symlink-ancestor exits, so crafted manifest keys can never address outside files.
 func SafeJoin(root, rel string) (string, error) {
-	if strings.TrimSpace(rel) == "" {
-		return "", fmt.Errorf("safe join: empty relative path")
+	if strings.TrimSpace(rel) == model.Empty {
+		return model.Empty, fmt.Errorf(texts.SetupSafeJoinEmpty)
 	}
 	if filepath.IsAbs(rel) {
-		return "", fmt.Errorf("safe join: absolute path not allowed: %q", rel)
+		return model.Empty, fmt.Errorf(texts.SetupSafeJoinAbsoluteFmt, rel)
 	}
 	cleanRel := filepath.Clean(rel)
 	for _, part := range strings.Split(cleanRel, string(filepath.Separator)) {
-		if part == ".." {
-			return "", fmt.Errorf("safe join: relative path escapes root: %q", rel)
+		if part == model.ParentDir {
+			return model.Empty, fmt.Errorf(texts.SetupSafeJoinEscapeFmt, rel)
 		}
 	}
 	rootReal, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", fmt.Errorf("safe join: cannot resolve root %q: %w", root, err)
+		return model.Empty, fmt.Errorf(texts.SetupSafeJoinRootFmt, root, err)
 	}
 	joined := filepath.Join(rootReal, cleanRel)
 	if err := verifyNoSymlinkEscape(joined, rootReal); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return joined, nil
 }
@@ -261,7 +235,7 @@ func verifyNoSymlinkEscape(joined, rootReal string) error {
 	for {
 		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 			if !isWithin(resolved, rootReal) {
-				return fmt.Errorf("safe join: parent directory %q escapes deployment root via symlink", dir)
+				return fmt.Errorf(texts.SetupSafeJoinSymlinkFmt, dir)
 			}
 		}
 		if dir == rootReal {
@@ -282,7 +256,7 @@ func isWithin(path, root string) bool {
 	if err != nil {
 		return false
 	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	return rel == model.CurrentDir || (rel != model.ParentDir && !strings.HasPrefix(rel, model.ParentDir+string(filepath.Separator)))
 }
 
 // managedState is a managed destination's state relative to the content Takt installed.
@@ -306,16 +280,16 @@ func managedFileState(destination string, entry OwnershipEntry) (managedState, [
 		return managedMissing, nil, nil
 	}
 	if err != nil {
-		return 0, nil, fmt.Errorf("inspect managed file %q: %w", entry.Path, err)
+		return 0, nil, fmt.Errorf(texts.SetupManagedFileInspectFmt, entry.Path, err)
 	}
 	if !info.Mode().IsRegular() {
 		return managedNotRegular, nil, nil
 	}
 	current, err := os.ReadFile(destination)
 	if err != nil {
-		return 0, nil, fmt.Errorf("inspect managed file %q: %w", entry.Path, err)
+		return 0, nil, fmt.Errorf(texts.SetupManagedFileInspectFmt, entry.Path, err)
 	}
-	if entry.SHA256 != "" && hashOf(current) == entry.SHA256 {
+	if entry.SHA256 != model.Empty && hashOf(current) == entry.SHA256 {
 		return managedUnchanged, current, nil
 	}
 	return managedChanged, current, nil
@@ -327,7 +301,7 @@ func managedFileState(destination string, entry OwnershipEntry) (managedState, [
 func managedRegularState(destination string, entry OwnershipEntry) (managedState, []byte, error) {
 	state, current, err := managedFileState(destination, entry)
 	if err == nil && state == managedNotRegular {
-		return 0, nil, fmt.Errorf("inspect managed file %q: destination is not a regular file", entry.Path)
+		return 0, nil, fmt.Errorf(texts.SetupManagedFileNotRegularFmt, entry.Path)
 	}
 	return state, current, err
 }

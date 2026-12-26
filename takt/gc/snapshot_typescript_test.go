@@ -16,19 +16,16 @@
 package gc_test
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"github.com/rou-cru/takt-ai/takt/gc"
 )
 
-// TestReadTypeScriptSymbolsKeepsExportsAndFilenames checks that exported
+// TestPrepareSnapshotsTypeScriptExportsAndFilenames checks that exported
 // variables and locally re-exported names keep their export protection, and
 // that a filename starting with a dash stays a filename, never a Node option.
-func TestReadTypeScriptSymbolsKeepsExportsAndFilenames(t *testing.T) {
+func TestPrepareSnapshotsTypeScriptExportsAndFilenames(t *testing.T) {
 	typescript, err := filepath.Abs("../agents/opencode/assets/node_modules/typescript")
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +36,7 @@ func TestReadTypeScriptSymbolsKeepsExportsAndFilenames(t *testing.T) {
 	if _, err := os.Stat(typescript); err != nil {
 		t.Skip("plugin dependencies are not installed")
 	}
-	workspace := t.TempDir()
+	workspace := writeWorkspace(t, fixtureConfig())
 	if err := os.MkdirAll(filepath.Join(workspace, "node_modules"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -47,13 +44,12 @@ func TestReadTypeScriptSymbolsKeepsExportsAndFilenames(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := "export const a = () => 1\nconst b = 2\nlet c = 3\nexport { c }\n"
-	if err := os.WriteFile(filepath.Join(workspace, "-x.ts"), []byte(source), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	symbols, err := gc.ReadSymbols(context.Background(), workspace, "-x.ts", "typescript")
+	writeFixture(t, workspace, "-x.ts", source)
+	sources, err := snapshotOf(t, workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
+	symbols := sources["-x.ts"].Symbols
 	want := map[string]bool{"a": true, "b": false, "c": true}
 	for _, s := range symbols {
 		if exported, ok := want[s.Name]; !ok || exported != s.Exported {

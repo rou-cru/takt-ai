@@ -14,22 +14,23 @@ import (
 	"os"
 
 	"github.com/rou-cru/takt-ai/takt/codegraph"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // runCodegraph prepares the active OpenCode workspace before its MCP server
 // can expose CodeGraph tools.
 func runCodegraph(args []string) error {
-	if len(args) != 1 || args[0] != "ensure-index" {
-		return errors.New("usage: takt-ai codegraph ensure-index")
+	if len(args) != 1 || args[0] != model.IPCCodegraphEnsureIndex {
+		return errors.New(texts.CodeGraphEnsureIndexUsage)
 	}
 	workspace, err := os.Getwd()
 	if err != nil {
-		return fmt.Errorf("resolve CodeGraph workspace: %w", err)
+		return fmt.Errorf(texts.CodeGraphResolveWorkspaceFmt, err)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return fmt.Errorf(texts.ResolveHomeDirFmt, err)
 	}
 	binary, found := codegraph.Resolve(home)
 	if !found {

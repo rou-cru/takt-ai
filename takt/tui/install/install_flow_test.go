@@ -1,6 +1,7 @@
 package install_test
 
 import (
+	"context"
 	"os"
 	"path"
 	"path/filepath"
@@ -9,7 +10,6 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
@@ -23,21 +23,12 @@ var (
 	enterKey = tea.KeyPressMsg{Code: tea.KeyEnter}
 )
 
-func viewText(m install.Model) string {
-	sized, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	view, _ := sized.(install.Model)
-	return ansi.Strip(view.View().Content)
-}
-
 // nonJSONManagedPath selects a non-mergeable artifact from the path-sorted
 // install plan. The ownership manifest also contains runtime binaries, which
 // are not part of the plan checked for installation conflicts.
 func nonJSONManagedPath(t *testing.T) string {
 	t.Helper()
-	plans, _, err := setup.BuildTargetPlans(setuputil.TestPlanRequest())
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
+	plans := setuputil.TargetPlans(t, setuputil.TestPlanRequest())
 	for _, plan := range plans {
 		for _, artifact := range plan.Artifacts {
 			if !strings.HasSuffix(artifact.Path, ".json") {
@@ -64,27 +55,27 @@ func TestInstallConflictFlow(t *testing.T) {
 
 	// The flow prepares the default plan on open and lands on the decision
 	// the pre-existing file needs.
-	m := install.New(root)
+	m := open(t, install.New(root))
 	if m.Step() != install.StepConflicts {
 		t.Fatalf("Step() on open = %v, want StepConflicts (check that %q is really a conflict)", m.Step(), conflictPath)
 	}
-	if got := viewText(m); !strings.Contains(got, conflictPath) {
+	if got := testutil.ViewText(m); !strings.Contains(got, conflictPath) {
 		t.Fatalf("conflicts View() = %q, want it to name %q", got, conflictPath)
 	}
 
 	// Choose "restore Takt's version" for the one conflict (row 1): Down
 	// moves onto it and Enter records it; as the last file, it advances.
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	m = next.(install.Model)
+	m = testutil.As[install.Model](t, next)
 	next, _ = m.Update(enterKey)
-	m = next.(install.Model)
+	m = testutil.As[install.Model](t, next)
 	if m.Step() != install.StepReview {
 		t.Fatalf("Step() after resolving the conflict = %v, want StepReview", m.Step())
 	}
 
 	// Footer starts on the commit action; confirm it.
 	restoring, cmd := m.Update(enterKey)
-	m = restoring.(install.Model)
+	m = testutil.As[install.Model](t, restoring)
 	if cmd == nil {
 		t.Fatal("confirming the review produced no command")
 	}
@@ -104,17 +95,16 @@ func TestInstallConflictFlow(t *testing.T) {
 		t.Fatalf("request.PreservePaths = %v, want it to exclude %q: choosing restore means Takt's version overwrites it, nothing is preserved", request.PreservePaths, conflictPath)
 	}
 
-	result, err := runtime.NewAdapterFor(lifecycle.Runtime{Model: testutil.FakeModel(t), Archify: testutil.FakeArchify(t)}).Execute(request)
-	if err != nil {
-		t.Fatalf("Adapter.Execute() error = %v", err)
+	resultMsg, ok := runtime.NewAdapterFor(lifecycle.Runtime{Model: testutil.FakeModel(t), Archify: testutil.FakeArchify(t)}).Command(context.Background(), request)().(runtime.ActionResultMsg)
+	if !ok || resultMsg.Err != nil {
+		t.Fatalf("install command message = %#v, want a successful runtime.ActionResultMsg", resultMsg)
 	}
 	backup := path.Join(setup.BackupDir, conflictPath)
-	if !slices.Contains(result.BackedUp, setup.Backup{Path: conflictPath, Copy: backup}) {
-		t.Fatalf("result.BackedUp = %v, want %q copied to %q", result.BackedUp, conflictPath, backup)
+	if !slices.Contains(resultMsg.Result.BackedUp, setup.Backup{Path: conflictPath, Copy: backup}) {
+		t.Fatalf("result.BackedUp = %v, want %q copied to %q", resultMsg.Result.BackedUp, conflictPath, backup)
 	}
-	resultMsg := runtime.ActionResultMsg{Request: request, Result: result}
 	next, _ = m.Update(resultMsg)
-	m = next.(install.Model)
+	m = testutil.As[install.Model](t, next)
 	if m.Step() != install.StepResult {
 		t.Fatalf("Step() after the result = %v, want StepResult", m.Step())
 	}
@@ -123,7 +113,7 @@ func TestInstallConflictFlow(t *testing.T) {
 	}
 	// Replacing the pre-existing file is never silent: the summary names it
 	// and where its earlier content was copied.
-	if got := viewText(m); !strings.Contains(got, conflictPath) || !strings.Contains(got, setup.BackupDir) {
+	if got := testutil.ViewText(m); !strings.Contains(got, conflictPath) || !strings.Contains(got, setup.BackupDir) {
 		t.Errorf("result View() = %q, want it to name the backed-up %q and %q", got, conflictPath, setup.BackupDir)
 	}
 	if !setup.IsInstalled(root) {
@@ -161,26 +151,35 @@ func TestInRootSymlinkSkillAllowsKeepAndBlocksRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := install.New(root)
+	m := open(t, install.New(root))
 	if m.Step() != install.StepConflicts {
 		t.Fatalf("Step() = %v, want StepConflicts for symlinked path %q", m.Step(), conflictPath)
 	}
 
 	// Selecting "restore Takt's version" (Down + Enter) blocks advancing and shows the symlink error.
 	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	next, _ = next.(install.Model).Update(enterKey)
-	blocked := next.(install.Model)
+	current, ok := next.(install.Model)
+	if !ok {
+		t.Fatalf("Update returned %T, want install.Model", next)
+	}
+	next, _ = current.Update(enterKey)
+	blocked := testutil.As[install.Model](t, next)
 	if blocked.Step() != install.StepConflicts {
 		t.Fatalf("Step() = %v, want StepConflicts when restoring symlinked path", blocked.Step())
 	}
-	if view := viewText(blocked); !testutil.Shows(view, "contains a symlink") {
+	if view := testutil.ViewText(blocked); !testutil.Shows(view, "contains a symlink") {
 		t.Fatalf("conflicts view missing symlink block message:\n%s", view)
 	}
 
 	// Switching back to Keep (Up + Enter) unblocks advancing to StepReview.
 	next, _ = blocked.Update(tea.KeyPressMsg{Code: tea.KeyUp})
-	next, _ = next.(install.Model).Update(enterKey)
-	if next.(install.Model).Step() != install.StepReview {
-		t.Fatalf("Step() = %v, want StepReview when keeping symlinked path", next.(install.Model).Step())
+	unblocked, ok := next.(install.Model)
+	if !ok {
+		t.Fatalf("Update returned %T, want install.Model", next)
+	}
+	next, _ = unblocked.Update(enterKey)
+	reviewed, ok := next.(install.Model)
+	if !ok || reviewed.Step() != install.StepReview {
+		t.Fatalf("Step() = %v, want StepReview when keeping symlinked path", next)
 	}
 }

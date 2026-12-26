@@ -25,14 +25,16 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
-// usageObs lists valid obs commands so callers can recover after a mistake.
-const usageObs = "usage: takt-ai obs ingest --workspace <dir> < event.json"
-
-// obsIPCVersion is the wire contract version of obs ingest, independent of the vfs one so each can evolve alone.
-const obsIPCVersion = 1
+// Obs command line: the ingest flag set, and the member of its JSON answer besides keyOK.
+const (
+	obsIngestFlagSet = model.IPCCommandObs + model.Space + model.IPCObsIngest
+	obsKeyID         = "id"
+)
 
 // obsIngestPlanes fixes which plane may emit each class the plugin is allowed to send; every other class
 // (vfs_*, control, harness, lifecycle) is produced inside Takt and is rejected here.
@@ -47,7 +49,6 @@ var obsIngestPlanes = map[obs.EventClass]obs.SourcePlane{
 
 // obsIngestRequest is the strict stdin contract of obs ingest: identity and class plus content-free attributes.
 type obsIngestRequest struct {
-	IPCVersion int            `json:"ipc_version"`
 	SessionID  string         `json:"session_id"`
 	WorkUnitID string         `json:"work_unit_id"`
 	AttemptID  string         `json:"attempt_id"`
@@ -69,21 +70,17 @@ func runObs(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error
 	}
 	req, err := decodeStrict[obsIngestRequest](stdin)
 	if err != nil {
-		return fmt.Errorf("obs: invalid input: %w", err)
-	}
-	if req.IPCVersion != obsIPCVersion {
-		return fmt.Errorf("obs: ipc_version %d unsupported (want %d)", req.IPCVersion, obsIPCVersion)
+		return fmt.Errorf(texts.ObsInvalidInputFmt, err)
 	}
 	class := obs.EventClass(req.EventClass)
 	plane, ok := obsIngestPlanes[class]
 	if !ok {
-		return fmt.Errorf("obs: event_class %q cannot be ingested (dispatch, unit_lifecycle, tool_activity, model_usage, stream_liveness)", req.EventClass)
+		return fmt.Errorf(texts.ObsClassNotIngestibleFmt, req.EventClass)
 	}
 	if obs.SourcePlane(req.Source) != plane {
-		return fmt.Errorf("obs: source %q does not match class %q (want %q)", req.Source, req.EventClass, plane)
+		return fmt.Errorf(texts.ObsSourceMismatchFmt, req.Source, req.EventClass, plane)
 	}
 	env := obs.Envelope{
-		SchemaVersion: obs.SchemaVersion,
 		WallTimestamp: time.Now(),
 		Source:        plane,
 		Authority:     req.Agent,
@@ -101,21 +98,21 @@ func runObs(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(stdout).Encode(map[string]any{"ok": true, "id": id})
+	return json.NewEncoder(stdout).Encode(map[string]any{keyOK: true, obsKeyID: id})
 }
 
 func parseObsWorkspace(args []string, stderr io.Writer) (string, error) {
-	if len(args) == 0 || args[0] != "ingest" {
-		return "", errors.New(usageObs)
+	if len(args) == 0 || args[0] != model.IPCObsIngest {
+		return model.Empty, errors.New(texts.ObsUsage)
 	}
-	flags := flag.NewFlagSet("obs ingest", flag.ContinueOnError)
+	flags := flag.NewFlagSet(obsIngestFlagSet, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	workspace := flags.String("workspace", "", "existing workspace directory holding the event store")
+	workspace := flags.String(model.FlagWorkspace, model.Empty, texts.ObsFlagWorkspaceUsage)
 	if err := flags.Parse(args[1:]); err != nil {
-		return "", err
+		return model.Empty, err
 	}
-	if flags.NArg() != 0 || *workspace == "" {
-		return "", errors.New("obs: --workspace is required; no positional arguments")
+	if flags.NArg() != 0 || *workspace == model.Empty {
+		return model.Empty, errors.New(texts.ObsWorkspaceRequired)
 	}
 	return *workspace, nil
 }
@@ -123,7 +120,7 @@ func parseObsWorkspace(args []string, stderr io.Writer) (string, error) {
 func requireObsWorkspace(workspace string) error {
 	info, err := os.Stat(workspace)
 	if err != nil || !info.IsDir() {
-		return fmt.Errorf("obs: workspace %q is not an existing directory", workspace)
+		return fmt.Errorf(texts.ObsWorkspaceNotDirFmt, workspace)
 	}
 	return nil
 }

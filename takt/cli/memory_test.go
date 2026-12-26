@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -83,7 +84,11 @@ func (s *session) crewCall(host, tool string, args map[string]any) string {
 	if err != nil || res.IsError {
 		s.t.Fatalf("%s as %s: %v %+v", tool, host, err, res)
 	}
-	return res.Content[0].(*mcp.TextContent).Text
+	content, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		s.t.Fatalf("%s as %s: content is %T, not text", tool, host, res.Content[0])
+	}
+	return content.Text
 }
 
 // bindRoot binds host as the root crew session of its own conversation.
@@ -301,6 +306,39 @@ func failedSwitchBind(t *testing.T, bin string) {
 	s.rejected(request{Action: "switch", Session: rootSession, Child: "lent", Agent: "pm", Requirements: []int64{draft}})
 	if s.count(history.KindInterlocutorSwitched) != 0 {
 		t.Fatal("a refused switch was recorded")
+	}
+}
+
+// hungMemoryService: a memory service that accepts the connection and never
+// answers holds the dispatch command no longer than its bound, and the refusal
+// names the retry instead of the service's own error.
+func hungMemoryService(t *testing.T, bin string) {
+	s := newSession(t, bin)
+	dir, err := os.MkdirTemp("/tmp", "tkt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ln, err := net.Listen("unix", filepath.Join(dir, memory.SocketFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	s.env = append(s.env, memory.EnvDir+"="+dir)
+	started := time.Now()
+	res := s.rejected(request{Action: "validate_switch", Session: rootSession, Agent: "pm", Requirements: []int64{1}})
+	requireNamed(t, res, "did not answer within 10 s", "retry the same call")
+	if took := time.Since(started); took > 25*time.Second {
+		t.Fatalf("the refusal took %s; the command held the workspace past its bound", took)
 	}
 }
 

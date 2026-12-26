@@ -46,7 +46,14 @@ func tokenizerDoc(vocab map[string]int) map[string]any {
 }
 
 // tokenizerModel returns the "model" object of a tokenizer document.
-func tokenizerModel(doc map[string]any) map[string]any { return doc["model"].(map[string]any) }
+func tokenizerModel(t *testing.T, doc map[string]any) map[string]any {
+	t.Helper()
+	model, ok := doc["model"].(map[string]any)
+	if !ok {
+		t.Fatalf("tokenizer model is %T, not an object", doc["model"])
+	}
+	return model
+}
 
 // tensor returns a safetensors header entry.
 func tensor(dtype string, shape []int, end int) map[string]any {
@@ -130,22 +137,22 @@ func TestLoadRejectsModelFilesThatAreMissing(t *testing.T) {
 
 // TestLoadRejectsABrokenTokenizer changes one thing at a time in a valid tokenizer.json.
 func TestLoadRejectsABrokenTokenizer(t *testing.T) {
-	cases := map[string]func(doc map[string]any){
-		"not a normalizer BERT uses": func(doc map[string]any) { doc["normalizer"] = map[string]any{"type": "Lowercase"} },
-		"not a pre-tokenizer BERT uses": func(doc map[string]any) {
+	cases := map[string]func(t *testing.T, doc map[string]any){
+		"not a normalizer BERT uses": func(t *testing.T, doc map[string]any) { doc["normalizer"] = map[string]any{"type": "Lowercase"} },
+		"not a pre-tokenizer BERT uses": func(t *testing.T, doc map[string]any) {
 			doc["pre_tokenizer"] = map[string]any{"type": "Whitespace"}
 		},
-		"not WordPiece":              func(doc map[string]any) { tokenizerModel(doc)["type"] = "BPE" },
-		"unknown token not in vocab": func(doc map[string]any) { tokenizerModel(doc)["unk_token"] = "<missing>" },
-		"no word limit":              func(doc map[string]any) { tokenizerModel(doc)["max_input_chars_per_word"] = 0 },
-		"special token not in vocab": func(doc map[string]any) {
+		"not WordPiece":              func(t *testing.T, doc map[string]any) { tokenizerModel(t, doc)["type"] = "BPE" },
+		"unknown token not in vocab": func(t *testing.T, doc map[string]any) { tokenizerModel(t, doc)["unk_token"] = "<missing>" },
+		"no word limit":              func(t *testing.T, doc map[string]any) { tokenizerModel(t, doc)["max_input_chars_per_word"] = 0 },
+		"special token not in vocab": func(t *testing.T, doc map[string]any) {
 			doc["added_tokens"] = []any{map[string]any{"content": "[MASK]", "special": true}}
 		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			doc := tokenizerDoc(map[string]int{unknownToken: 0, "a": 1})
-			mutate(doc)
+			mutate(t, doc)
 			if _, err := embed.Load(writeModelFiles(t, doc, twoVectorWeights(t))); err == nil {
 				t.Fatal("the model loaded")
 			}

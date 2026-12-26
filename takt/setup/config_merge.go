@@ -17,7 +17,6 @@ package setup
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,6 +28,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Field ownership: in a JSON config Takt owns the fields it writes, recorded
@@ -39,7 +39,7 @@ import (
 // isMergeableConfig reports whether a deployed file is a JSON config Takt
 // owns by field instead of whole. OpenCode only deploys JSON configs.
 func isMergeableConfig(path string) bool {
-	return strings.HasSuffix(path, ".json")
+	return strings.HasSuffix(path, model.JSONExt)
 }
 
 // The user changes a deployment meets in a JSON config are decided by one of
@@ -53,17 +53,12 @@ var (
 )
 
 // plannedConfig applies artifact's fields under its policy in wins. A config
-// wins does not name restores what the operation changes, and every field
-// when its fields are unknown, since such a file is decided whole.
+// wins does not name restores what the operation changes.
 func plannedConfig(rootDir string, artifact Artifact, entry OwnershipEntry, wins map[string]filemerge.TaktWins, snapshots map[string][]byte) (appliedConfig, error) {
 	if policy, named := wins[artifact.Path]; named {
 		return fieldAppliedConfig(rootDir, artifact, entry, policy, snapshots)
 	}
-	applied, err := fieldAppliedConfig(rootDir, artifact, entry, restoreChanged, snapshots)
-	if err != nil || !applied.unknown {
-		return applied, err
-	}
-	return fieldAppliedConfig(rootDir, artifact, entry, restoreAll, snapshots)
+	return fieldAppliedConfig(rootDir, artifact, entry, restoreChanged, snapshots)
 }
 
 // appliedConfig is a planned JSON config with Takt's fields applied onto the
@@ -75,10 +70,6 @@ type appliedConfig struct {
 	// SHA-256 is read; otherwise the rendered content deploys whole.
 	merged bool
 	read   string
-	// unknown reports a file Takt last wrote before it recorded fields, and the
-	// user changed since: which fields are Takt's is unknown, so the file is
-	// decided whole.
-	unknown bool
 }
 
 // fieldAppliedConfig applies artifact's fields onto the JSON config on disk
@@ -99,71 +90,18 @@ func fieldAppliedConfig(rootDir string, artifact Artifact, entry OwnershipEntry,
 			return plain, nil
 		}
 		if err != nil {
-			return appliedConfig{}, fmt.Errorf("read existing config %q: %w", artifact.Path, err)
+			return appliedConfig{}, fmt.Errorf(texts.SetupConfigReadExistingFmt, artifact.Path, err)
 		}
 	}
 	if !isJSONObject(live) {
 		return plain, nil
 	}
-	last, known, err := deployBaseline(rootDir, artifact, entry, live)
+	applied, conflicts, err := filemerge.ApplyFields(live, entry.Applied[DeployWriter], artifact.Content, taktWins)
 	if err != nil {
-		return appliedConfig{}, err
-	}
-	applied, conflicts, err := filemerge.ApplyFields(live, last, artifact.Content, taktWins)
-	if err != nil {
-		return appliedConfig{}, fmt.Errorf("apply Takt's fields to %q: %w", artifact.Path, err)
+		return appliedConfig{}, fmt.Errorf(texts.SetupConfigApplyFieldsFmt, artifact.Path, err)
 	}
 	artifact.Content = applied
-	return appliedConfig{artifact: artifact, conflicts: conflicts, merged: true, read: hashOf(live), unknown: !known}, nil
-}
-
-// deployBaseline returns the fields Takt's deployment last wrote to live, the
-// JSON config at artifact.Path, and whether they are known. A file Takt does
-// not manage has none yet. An entry recorded before Takt recorded fields
-// holds none either. While live is still what Takt last wrote, every field of
-// it that the installed plan or this one renders is Takt's, as it stands. Once
-// the user changed live they are unknown: the installed plan's rendering
-// stands in, so each user change still surfaces as a conflict.
-func deployBaseline(rootDir string, artifact Artifact, entry OwnershipEntry, live []byte) ([]byte, bool, error) {
-	if fields, recorded := entry.Applied[DeployWriter]; recorded || entry.SHA256 == "" {
-		return fields, true, nil
-	}
-	installed, err := installedRender(rootDir, artifact.Path)
-	if err != nil {
-		return nil, false, err
-	}
-	if hashOf(live) != entry.SHA256 && installed != nil {
-		return installed, false, nil
-	}
-	fields, err := filemerge.ProjectFields(live, installed, artifact.Content)
-	if err != nil {
-		return nil, false, fmt.Errorf("read Takt's fields in %q: %w", artifact.Path, err)
-	}
-	return fields, hashOf(live) == entry.SHA256, nil
-}
-
-// installedRender renders path for the recorded installation, or nil when
-// none is recorded.
-func installedRender(rootDir, path string) ([]byte, error) {
-	request, err := LoadInstalledConfig(rootDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	plans, _, err := BuildTargetPlans(request)
-	if err != nil {
-		return nil, fmt.Errorf("render the installed plan: %w", err)
-	}
-	for _, plan := range plans {
-		for _, artifact := range plan.Artifacts {
-			if artifact.Path == path {
-				return artifact.Content, nil
-			}
-		}
-	}
-	return nil, nil
+	return appliedConfig{artifact: artifact, conflicts: conflicts, merged: true, read: hashOf(live)}, nil
 }
 
 // isJSONObject reports whether content holds a non-empty JSON object Takt
@@ -188,26 +126,19 @@ func fieldOwned(rootDir string, artifact Artifact, manifest *OwnershipManifest) 
 		return false, nil
 	}
 	applied, err := fieldAppliedConfig(rootDir, artifact, entry, nil, nil)
-	return applied.merged && !applied.unknown, err
+	return applied.merged, err
 }
 
 // deployPolicy turns the paths the user keeps into what a deployment leaves
 // alone: a JSON config whose fields Takt can tell apart keeps the user's
-// changes while the rest of Takt's fields apply (a nil policy in wins), and
-// any other kept file is skipped. A sync keeps every user change in each
+// changes while the rest of Takt's fields apply (a nil policy in wins), an
+// unmanaged one keeps only its servers from adoption, and any other kept file
+// is skipped. A sync keeps every user change in each
 // managed file, while a deleted one stays deployable.
 func deployPolicy(rootDir string, manifest *OwnershipManifest, artifacts []Artifact, syncing bool, preserve []string) (map[string]bool, map[string]filemerge.TaktWins, error) {
 	skip := map[string]bool{}
 	wins := map[string]filemerge.TaktWins{}
-	keep := func(artifact Artifact) error {
-		owned, err := fieldOwned(rootDir, artifact, manifest)
-		if owned {
-			wins[artifact.Path] = nil
-		} else {
-			skip[artifact.Path] = true
-		}
-		return err
-	}
+	keep := func(artifact Artifact) error { return keepArtifact(rootDir, manifest, artifact, skip, wins) }
 	planned := map[string]Artifact{}
 	for _, artifact := range artifacts {
 		planned[artifact.Path] = artifact
@@ -231,19 +162,45 @@ func deployPolicy(rootDir string, manifest *OwnershipManifest, artifacts []Artif
 		if !managed || decided || skip[artifact.Path] {
 			continue
 		}
-		state, _, err := managedRegularState(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)), entry)
+		kept, err := syncKeeps(rootDir, artifact, entry)
 		if err != nil {
 			return nil, nil, err
 		}
-		// A config's recorded digest covers user values an earlier sync kept,
-		// so an unchanged one is kept too.
-		if state == managedChanged || state == managedUnchanged && isMergeableConfig(artifact.Path) {
+		if kept {
 			if err := keep(artifact); err != nil {
 				return nil, nil, err
 			}
 		}
 	}
 	return skip, wins, nil
+}
+
+// keepArtifact records in skip or wins what keeping artifact leaves alone (see
+// deployPolicy).
+func keepArtifact(rootDir string, manifest *OwnershipManifest, artifact Artifact, skip map[string]bool, wins map[string]filemerge.TaktWins) error {
+	if _, managed := manifest.Entries[artifact.Path]; !managed && isMergeableConfig(artifact.Path) && liveJSONObject(rootDir, artifact.Path) {
+		// Its only conflict is the servers an injection would adopt
+		// (addMCPAdoptions): keeping them leaves Takt's fields to deploy.
+		return nil
+	}
+	owned, err := fieldOwned(rootDir, artifact, manifest)
+	if owned {
+		wins[artifact.Path] = nil
+	} else {
+		skip[artifact.Path] = true
+	}
+	return err
+}
+
+// syncKeeps reports whether a sync keeps the managed artifact as it stands on
+// disk: the user changed it, or it is a config, whose recorded digest covers
+// user values an earlier sync kept, so an unchanged one is kept too.
+func syncKeeps(rootDir string, artifact Artifact, entry OwnershipEntry) (bool, error) {
+	state, _, err := managedRegularState(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)), entry)
+	if err != nil {
+		return false, err
+	}
+	return state == managedChanged || state == managedUnchanged && isMergeableConfig(artifact.Path), nil
 }
 
 // PlannedChanges classifies each planned artifact against disk without
@@ -268,98 +225,78 @@ func PlannedChanges(rootDir string, plans []TargetPlan, syncing bool) (add, modi
 		if skip[artifact.Path] {
 			continue
 		}
-		current, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)))
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			add = append(add, artifact.Path)
-			continue
-		case err != nil:
-			_, managed := manifest.Entries[artifact.Path]
-			if !managed && !isMergeableConfig(artifact.Path) {
-				if inRootCurrent, readErr := readInRootRegularFile(rootDir, artifact.Path); readErr == nil {
-					if !bytes.Equal(inRootCurrent, artifact.Content) {
-						modify = append(modify, artifact.Path)
-					}
-					continue
-				}
-			}
-			// The deployment refuses what it cannot read, so the preview does too.
-			return nil, nil, nil, fmt.Errorf("inspect %q: %w", artifact.Path, err)
-		}
-		entry := manifest.Entries[artifact.Path]
-		planned, err := plannedConfig(rootDir, artifact, entry, wins, nil)
+		change, err := plannedChangeOf(rootDir, artifact, manifest, wins, syncing)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if !bytes.Equal(current, planned.artifact.Content) {
+		if change.add {
+			add = append(add, artifact.Path)
+		}
+		if change.modify {
 			modify = append(modify, artifact.Path)
 		}
-		if syncing || !planned.merged || planned.unknown {
-			continue
-		}
-		kept, err := fieldAppliedConfig(rootDir, artifact, entry, nil, nil)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		if !bytes.Equal(current, kept.artifact.Content) {
+		if change.keptModify {
 			keptModify = append(keptModify, artifact.Path)
 		}
 	}
 	return add, modify, keptModify, nil
 }
 
+// plannedChange is how a deployment changes one artifact on disk.
+type plannedChange struct {
+	// add reports the path is absent; modify that a present file would change;
+	// keptModify that a merged config still changes when the user keeps their
+	// conflicting fields.
+	add, modify, keptModify bool
+}
+
+// plannedChangeOf classifies artifact against disk under the policy wins sets.
+func plannedChangeOf(rootDir string, artifact Artifact, manifest *OwnershipManifest, wins map[string]filemerge.TaktWins, syncing bool) (plannedChange, error) {
+	current, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(artifact.Path)))
+	if errors.Is(err, os.ErrNotExist) {
+		return plannedChange{add: true}, nil
+	}
+	if err != nil {
+		modified, err := inspectUnreadable(rootDir, artifact, manifest, err)
+		return plannedChange{modify: modified}, err
+	}
+	entry := manifest.Entries[artifact.Path]
+	planned, err := plannedConfig(rootDir, artifact, entry, wins, nil)
+	if err != nil {
+		return plannedChange{}, err
+	}
+	change := plannedChange{modify: !bytes.Equal(current, planned.artifact.Content)}
+	if syncing || !planned.merged {
+		return change, nil
+	}
+	kept, err := fieldAppliedConfig(rootDir, artifact, entry, nil, nil)
+	if err != nil {
+		return plannedChange{}, err
+	}
+	change.keptModify = !bytes.Equal(current, kept.artifact.Content)
+	return change, nil
+}
+
+// inspectUnreadable decides an artifact whose path ReadRegularFile refused
+// with readErr. An unmanaged file other than a mergeable config can still be
+// read inside the root, and then changes only when it differs. The deployment
+// refuses anything else it cannot read, so the preview does too.
+func inspectUnreadable(rootDir string, artifact Artifact, manifest *OwnershipManifest, readErr error) (bool, error) {
+	_, managed := manifest.Entries[artifact.Path]
+	if !managed && !isMergeableConfig(artifact.Path) {
+		if inRootCurrent, err := readInRootRegularFile(rootDir, artifact.Path); err == nil {
+			return !bytes.Equal(inRootCurrent, artifact.Content), nil
+		}
+	}
+	return false, fmt.Errorf(texts.SetupConfigInspectFmt, artifact.Path, readErr)
+}
+
 // releasesFields reports whether uninstalling item removes Takt's fields
 // from a JSON config instead of handling the file whole: always for a config
 // Takt owns by field, since its recorded digest also covers what the user
-// kept there, so restoring the whole backup could discard it, and for a legacy
-// unrecorded OpenCode config that still holds Takt-injected MCP servers.
+// kept there, so restoring the whole backup could discard it.
 func releasesFields(root string, item uninstallPlanEntry) bool {
-	if item.action == actionKeep {
-		return false
-	}
-	if len(item.entry.Applied) > 0 {
-		return liveJSONObject(root, item.path)
-	}
-	if item.path != model.OpenCodeConfigRelativePath {
-		return false
-	}
-	if !item.entry.PreExisting {
-		if outcome, err := classifyRemoval(root, item); err == nil && outcome == removalClean {
-			return false
-		}
-	} else if restorablePreExisting(root, item.entry) {
-		return false
-	}
-	live, err := filemerge.ReadRegularFile(filepath.Join(root, filepath.FromSlash(item.path)))
-	if err != nil {
-		return false
-	}
-	return hasLegacyMCPServers(live)
-}
-
-func legacyMCPServers() []string {
-	return []string{model.MemoryServerKey, string(model.ComponentCodegraph)}
-}
-
-func hasLegacyMCPServers(live []byte) bool {
-	object, err := filemerge.ParseJSONObject(live)
-	if err != nil {
-		return false
-	}
-	mcp, hasMCP := object[model.MCPKeyOpenCode].(map[string]any)
-	if !hasMCP {
-		return false
-	}
-	servers, hasServers := mcp[model.MCPServersKeyOpenCode].(map[string]any)
-	if !hasServers {
-		return false
-	}
-	for _, server := range legacyMCPServers() {
-		if _, ok := servers[server].(map[string]any); ok {
-			return true
-		}
-	}
-	return false
+	return len(item.entry.Applied) > 0 && liveJSONObject(root, item.path)
 }
 
 // releasedConfig is a managed JSON config with Takt's fields released.
@@ -384,7 +321,7 @@ func releaseConfigFields(root, destination string, entry OwnershipEntry) (releas
 		return releasedConfig{emptied: true}, nil
 	}
 	if err != nil {
-		return releasedConfig{}, fmt.Errorf("read managed config %q: %w", entry.Path, err)
+		return releasedConfig{}, fmt.Errorf(texts.SetupConfigReadManagedFmt, entry.Path, err)
 	}
 	prior, err := priorContent(root, entry)
 	if err != nil {
@@ -396,39 +333,16 @@ func releaseConfigFields(root, destination string, entry OwnershipEntry) (releas
 	if isJSONObject(prior) {
 		priorFields = prior
 	}
-	released := live
-	for _, writer := range slices.Sorted(maps.Keys(entry.Applied)) {
-		if writer == DeployWriter {
-			continue
-		}
-		if released, err = filemerge.ReleaseEntry(released, entry.Applied[writer], priorFields, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, writer); err != nil {
-			return releasedConfig{}, fmt.Errorf("release the %s server from %q: %w", writer, entry.Path, err)
-		}
-	}
-	if entry.Path == model.OpenCodeConfigRelativePath {
-		for _, server := range legacyMCPServers() {
-			if _, recorded := entry.Applied[server]; recorded {
-				continue
-			}
-			shape, marshalErr := json.Marshal(map[string]any{model.MCPKeyOpenCode: map[string]any{model.MCPServersKeyOpenCode: map[string]any{server: map[string]any{}}}})
-			if marshalErr != nil {
-				return releasedConfig{}, marshalErr
-			}
-			projected, projErr := filemerge.ProjectFields(released, shape)
-			if projErr != nil {
-				return releasedConfig{}, fmt.Errorf("read the %s server in %q: %w", server, entry.Path, projErr)
-			}
-			if released, err = filemerge.ReleaseEntry(released, projected, priorFields, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, server); err != nil {
-				return releasedConfig{}, fmt.Errorf("release the %s server from %q: %w", server, entry.Path, err)
-			}
-		}
+	released, err := releaseInjectedServers(live, entry, priorFields)
+	if err != nil {
+		return releasedConfig{}, err
 	}
 	previous, err := filemerge.ProjectFields(priorFields, entry.Applied[DeployWriter])
 	if err != nil {
-		return releasedConfig{}, fmt.Errorf("read the backup of %q: %w", entry.Path, err)
+		return releasedConfig{}, fmt.Errorf(texts.SetupConfigReadBackupFmt, entry.Path, err)
 	}
 	if released, _, err = filemerge.ApplyFields(released, entry.Applied[DeployWriter], previous, nil); err != nil {
-		return releasedConfig{}, fmt.Errorf("release Takt's fields from %q: %w", entry.Path, err)
+		return releasedConfig{}, fmt.Errorf(texts.SetupConfigReleaseFieldsFmt, entry.Path, err)
 	}
 	remaining, err := filemerge.ParseJSONObject(released)
 	if err != nil {
@@ -447,11 +361,27 @@ func releaseConfigFields(root, destination string, entry OwnershipEntry) (releas
 	}, nil
 }
 
+// releaseInjectedServers releases the server entry each injecting writer
+// registered in live, whole, giving back the one priorFields held.
+func releaseInjectedServers(live []byte, entry OwnershipEntry, priorFields []byte) ([]byte, error) {
+	released := live
+	for _, writer := range slices.Sorted(maps.Keys(entry.Applied)) {
+		if writer == DeployWriter {
+			continue
+		}
+		var err error
+		if released, err = filemerge.ReleaseEntry(released, entry.Applied[writer], priorFields, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, writer); err != nil {
+			return nil, fmt.Errorf(texts.SetupConfigReleaseServerFmt, writer, entry.Path, err)
+		}
+	}
+	return released, nil
+}
+
 // priorContent reads the backup of a pre-existing file's content before the
 // takeover, verified against its recorded digest, or nil when Takt created
 // the file or the backup is gone or no longer what was taken over.
 func priorContent(root string, entry OwnershipEntry) ([]byte, error) {
-	if !entry.PreExisting || entry.BackupPath == "" {
+	if !entry.PreExisting || entry.BackupPath == model.Empty {
 		return nil, nil
 	}
 	backup, err := SafeJoin(root, filepath.FromSlash(entry.BackupPath))
@@ -463,7 +393,7 @@ func priorContent(root string, entry OwnershipEntry) ([]byte, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read the backup of %q: %w", entry.Path, err)
+		return nil, fmt.Errorf(texts.SetupConfigReadBackupFmt, entry.Path, err)
 	}
 	if hashOf(content) != entry.PriorSHA256 {
 		return nil, nil
@@ -480,9 +410,9 @@ func sameJSON(object map[string]any, content []byte) bool {
 
 // preservedConfigReason says why a released config stays: it held the
 // user's content before Takt, or the user added content Takt does not own.
-func preservedConfigReason(entry OwnershipEntry) string {
+func preservedConfigReason(entry OwnershipEntry) Reason {
 	if entry.PreExisting {
-		return "pre-existing"
+		return ReasonPreExisting
 	}
-	return "user-content"
+	return ReasonUserContent
 }

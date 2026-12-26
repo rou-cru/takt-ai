@@ -12,12 +12,59 @@ Package texts is the single canonical source \(STR\-1\) for human\-facing Applic
 
 - [Constants](<#constants>)
 - [func CapabilityName\(id string\) string](<#CapabilityName>)
-- [func DriftLabel\(reason string\) \(label, severity, explanation string\)](<#DriftLabel>)
 - [func IntegrationLabel\(baseName string\) string](<#IntegrationLabel>)
 - [func OperationActionLabel\(action string\) string](<#OperationActionLabel>)
 
 
 ## Constants
+
+<a name="ArchifyReadPackageFmt"></a>Archify installed\-version and verification errors.
+
+```go
+const (
+    ArchifyReadPackageFmt        = "read archify %s: %w"
+    ArchifyParsePackageFmt       = "parse archify %s: %w"
+    ArchifyPackageNoVersionFmt   = "archify %s has no version"
+    ArchifyNotFoundFmt           = "archify >= %s not found under %s"
+    ArchifyDoctorFailedFmt       = "archify doctor failed: %w"
+    ArchifyDoctorFailedOutputFmt = "archify doctor failed: %w: %s"
+)
+```
+
+<a name="ArchifyInspectTreeFmt"></a>Archify extracted\-tree receipt and removal errors.
+
+```go
+const (
+    ArchifyInspectTreeFmt       = "inspect archify tree at %s: %w"
+    ArchifyTreeNotReceiptFmt    = "archify tree at %s is not the one its recorded receipt lists"
+    ArchifyTreeEntryUnlistable  = "archify tree entry is not a regular file or directory"
+    ArchifyRecordReceiptFmt     = "record archify receipt: %w"
+    ArchifyDirUnsatisfiedFmt    = "archify directory %s already exists and does not satisfy >= %s"
+    ArchifyInspectDirFmt        = "inspect %s: %w"
+    ArchifyInstallSkillFmt      = "install archify skill: %w"
+    ArchifyPrepareSkillsDirFmt  = "prepare skills dir: %w"
+    ArchifyCreateStagingDirFmt  = "create archify staging dir: %w"
+    ArchifyPrepareStagedDirFmt  = "prepare staged archify dir: %w"
+    ArchifyArchiveNoPayloadFmt  = "archify archive lacks valid >= %s payload"
+    ArchifyArchiveUnsafePathFmt = "unsafe archify archive path %q"
+    ArchifyArchiveSymlinkFmt    = "archify archive symlink refused: %q"
+    ArchifyArchiveUnexpectedFmt = "unexpected archify archive entry %q"
+    ArchifyArchiveUnsafeTgtFmt  = "unsafe archify archive target %q"
+)
+```
+
+<a name="ArchifyDownloadFmt"></a>Archify archive download and integrity errors.
+
+```go
+const (
+    ArchifyDownloadFmt        = "download archify archive: %w"
+    ArchifyDownloadHTTPFmt    = "download archify archive %s: HTTP %d"
+    ArchifyReadArchiveFmt     = "read archify archive: %w"
+    ArchifyArchiveSizeFmt     = "archify archive has %d bytes, want %d"
+    ArchifyArchiveChecksumFmt = "archify archive checksum mismatch: got %s, want %s"
+    ArchifyOpenZipFmt         = "open archify zip: %w"
+)
+```
 
 <a name="Brand"></a>
 
@@ -31,11 +78,6 @@ const (
     ArchifyLabel = "Archify"
     // CodeGraphLabel is the CodeGraph capability display name.
     CodeGraphLabel = "CodeGraph"
-    // Context7Label is the Context7 capability display name.
-    Context7Label = "Context7"
-
-    // ListSeparator joins inline summary tokens.
-    ListSeparator = " · "
 )
 ```
 
@@ -64,6 +106,71 @@ const (
     CapabilitySkills       = "Skills"
     CapabilityPlugins      = "Plugins"
     CapabilityReload       = "OpenCode reload"
+)
+```
+
+<a name="CatalogPolicyYAMLFmt"></a>Admission policy parsing and placeholder resolution errors.
+
+```go
+const (
+    CatalogPolicyYAMLFmt           = "admission policy YAML: %w"
+    CatalogPolicyLimitFmt          = "admission policy: %s is %d, a limit must be positive; set a positive value for %s in admission_policy.yaml"
+    CatalogPolicyUnresolvedNearFmt = "unresolved policy placeholder near %q"
+)
+```
+
+<a name="CatalogCapabilitiesYAMLFmt"></a>Capabilities manifest validation errors and the reason a selection drops a component.
+
+```go
+const (
+    CatalogCapabilitiesYAMLFmt        = "capabilities YAML: %w"
+    CatalogCapabilitiesNone           = "capabilities: no components"
+    CatalogCapabilityMissingIDFmt     = "capabilities entry %d: missing id"
+    CatalogCapabilityDuplicateIDFmt   = "capabilities entry %d: duplicate id %q"
+    CatalogCapabilityMissingNameFmt   = "capabilities entry %q: missing name"
+    CatalogCapabilityMissingDescFmt   = "capabilities entry %q: missing description"
+    CatalogCapabilityUnknownDepFmt    = "capabilities entry %q depends on unknown component %q"
+    CatalogCapabilitiesNoneSelectable = "capabilities: no selectable components"
+    CatalogCapabilityRequiresFmt      = "requires %s, which is not selected"
+)
+```
+
+<a name="CatalogFileNotRegularFmt"></a>Catalog file and skill package validation errors.
+
+```go
+const (
+    CatalogFileNotRegularFmt      = "catalog file %q is not regular"
+    CatalogInvalidPathFmt         = "invalid catalog path %q"
+    CatalogMissingFileFmt         = "missing or empty catalog file %q"
+    CatalogSkillNoFrontmatterFmt  = "missing skill frontmatter %q"
+    CatalogInvalidSkillPackageFmt = "invalid skill package %q"
+    CatalogInvalidSkillIDFmt      = "invalid skill identity %q"
+    CatalogSkillUnknownCompFmt    = "skill %q references unknown component %q"
+    CatalogSkillCoreCompFmt       = "skill %q references core component %q"
+)
+```
+
+<a name="CatalogUnexpectedAgentFileFmt"></a>Agent definition validation and composition errors.
+
+```go
+const (
+    CatalogUnexpectedAgentFileFmt  = "unexpected agent file %q"
+    CatalogInvalidAgentDefFmt      = "invalid or duplicate agent definition %q"
+    CatalogInvalidAgentInstanceFmt = "invalid or duplicate agent instance %q"
+    CatalogAgentUnknownGroupFmt    = "agent %q: unknown group %q"
+    CatalogAgentUndeclaredNameFmt  = "agent %q display names declare undeclared instance %q"
+    CatalogInstanceEmptyNameFmt    = "agent instance %q: empty display name"
+    CatalogInstanceMissingNameFmt  = "agent instance %q: missing display name"
+    CatalogAgentUndeclaredVFSFmt   = "agent %q VFS capabilities declare undeclared instance %q"
+    CatalogInstanceVFSNotListFmt   = "agent instance %q: VFS capabilities must be an explicit list (use [] for no VFS access)"
+    CatalogInstanceVFSMissingFmt   = "agent instance %q: missing explicit VFS capability"
+    CatalogInstanceVFSRoleFmt      = "agent instance %q: role class %s may not hold VFS capability %q; it may hold only %v"
+    CatalogInstanceVFSUnknownFmt   = "agent instance %q: unknown VFS capability %q"
+    CatalogInstanceVFSDuplicateFmt = "agent instance %q: duplicate VFS capability %q"
+    CatalogAgentMissingSkillFmt    = "agent %q references missing skill %q"
+    CatalogAgentNoOperationsFmt    = "agent %q requires operations"
+    CatalogAgentEscapesFmt         = "agent %q escapes its package: %q"
+    CatalogReadContextFmt          = "read context file %q for agent %q: %w"
 )
 ```
 
@@ -132,6 +239,7 @@ Commands:
     CLIUninstallPreserveFmt   = "  [preserve] %s — %s (%s)\n"
     CLIUninstallRestoreFmt    = "  [restore] %s — content from before " + Brand + " was installed\n"
     CLIUninstallCompleteFmt   = "Uninstall complete: %d removed, %d preserved.\n"
+    CLIUninstallIncompleteFmt = "Uninstall incomplete: %d removed, %d preserved, %d not finished.\n"
     CLIPartialFailedFmt       = "%s failed after applying partial work: %v\n"
     CLIDeploymentSummaryFmt   = "%s %s: %d changed, %d unchanged.\n"
 
@@ -144,7 +252,6 @@ Commands:
     CLITagPreserved  = "preserved"
     CLITagRestored   = "restored"
     CLITagChanged    = "changed"
-    CLITagAction     = "action"
     CLITagIncomplete = "incomplete"
     CLITagRetained   = "retained"
     CLITagApplied    = "applied"
@@ -163,6 +270,119 @@ Commands:
 )
 ```
 
+<a name="CLISetupCancelled"></a>Setup command errors and the wraps around its I/O.
+
+```go
+const (
+    CLISetupCancelled                 = "setup cancelled"
+    CLIOpenInputFmt                   = "open input: %w"
+    CLIWriteNoticeFmt                 = "write notice: %w"
+    CLIWriteWarningFmt                = "write warning: %w"
+    CLIWriteOutputFmt                 = "write output: %w"
+    CLIPlanFailedFmt                  = "plan %s: %w"
+    CLISetupFailedFmt                 = "setup %s: %w"
+    CLIRestoreFailedFmt               = "restore: %w"
+    CLIUninstallInspectMemoryDirsFmt  = "setup uninstall: inspect memory directories beside %s: %w"
+    CLIUninstallInspectMemoryStoreFmt = "setup uninstall: inspect memory store %s: %w"
+    CLIMultipleJSONValues             = "multiple JSON values"
+    CLIRenderPlanUnsupportedFmt       = "render plan: unsupported plan type %T"
+    CLIRenderResultUnsupportedFmt     = "render result: unsupported result type %T"
+)
+```
+
+<a name="FlagWorkspaceUsage"></a>Flag help shared by takt\-ai commands.
+
+```go
+const (
+    FlagWorkspaceUsage      = "workspace"
+    FlagWorkspaceStoreUsage = "workspace governed by the store"
+    FlagRequestUsage        = "harness JSON request"
+)
+```
+
+<a name="CodeGraphPrepareInstallDirFmt"></a>CodeGraph managed install and version probe errors.
+
+```go
+const (
+    CodeGraphPrepareInstallDirFmt = "prepare codegraph install dir: %w"
+    CodeGraphNpmInstallFmt        = "install codegraph %s with npm: %w: %s"
+    CodeGraphNotUsableFmt         = "codegraph %s not usable after npm install at %s"
+    CodeGraphWriteProjectFmt      = "write codegraph %s: %w"
+    CodeGraphVersionFailedFmt     = "codegraph version command failed: %w"
+    CodeGraphVersionEmpty         = "codegraph version returned empty output"
+)
+```
+
+<a name="CodeGraphBinaryRequired"></a>CodeGraph workspace index errors.
+
+```go
+const (
+    CodeGraphBinaryRequired      = "codegraph binary is required"
+    CodeGraphWorkspaceRequired   = "workspace directory is required"
+    CodeGraphCompareHomeFmt      = "compare CodeGraph workspace with home directory: %w"
+    CodeGraphHomeRefusedFmt      = "refusing to initialize CodeGraph in home directory %s; open a specific project directory"
+    CodeGraphCheckIndexFmt       = "check CodeGraph index for %s: %w: %s"
+    CodeGraphInitIndexFmt        = "initialize CodeGraph index for %s: %w: %s"
+    CodeGraphVerifyIndexFmt      = "verify CodeGraph index for %s: %w: %s"
+    CodeGraphStillUninitFmt      = "verify CodeGraph index for %s: CodeGraph still reports the workspace as not initialized"
+    CodeGraphResolveWorkspaceFmt = "resolve CodeGraph workspace: %w"
+    CodeGraphEnsureIndexUsage    = "usage: takt-ai codegraph ensure-index"
+)
+```
+
+<a name="DispatchWrapFmt"></a>Dispatch protocol wraps: a unit\-name refusal and the crew catalog load.
+
+```go
+const (
+    DispatchWrapFmt            = "dispatch: %w"
+    DispatchLoadCrewCatalogFmt = "load crew catalog: %w"
+)
+```
+
+<a name="DispatchIdentityRequired"></a>Dispatch admission, lifecycle and contest errors.
+
+```go
+const (
+    DispatchIdentityRequired        = "dispatch: identity required"
+    DispatchContestIdentityRequired = "dispatch: contest identity required"
+    DispatchLaunchNotInFlight       = "dispatch: launch requires an admitted unit in flight"
+    DispatchNothingUncertain        = "dispatch: nothing uncertain to reconcile"
+)
+```
+
+<a name="DispatchCommitIncomplete"></a>Plan commitment and revision errors.
+
+```go
+const (
+    DispatchCommitIncomplete          = "dispatch: a commitment records an identified baseline version and its work"
+    DispatchPrerequisiteCycle         = "dispatch: committed prerequisites form a cycle"
+    DispatchUnitIncomplete            = "dispatch: every committed unit needs an identity and a contract"
+    DispatchDuplicateIdentityFmt      = "dispatch: duplicate identity in commitment: %s"
+    DispatchUnknownPrerequisiteFmt    = "dispatch: unknown prerequisite identity: %s"
+    DispatchRevisionIncomplete        = "dispatch: a revision identifies its session, expected base version and new version"
+    DispatchStaleBaseVersion          = "dispatch: revision declares a stale base version"
+    DispatchAddedAndWithdrawnFmt      = "dispatch: %s is both added and withdrawn in one revision"
+    DispatchWithdrawNotPlannedFmt     = "dispatch: %s is not planned; only still-planned work may be withdrawn"
+    DispatchPrerequisiteNotSettledFmt = "dispatch: %s depends on %s, which is withdrawn or not settled; a new declaration depends only on planned or settled work"
+    DispatchQARoundIncomplete         = "dispatch: qa_round requires a stable acceptance objective and authoring units"
+    DispatchQARoundUnitsInvalid       = "dispatch: qa_round units must be distinct and nonempty"
+    DispatchQARoundUnitMemberFmt      = "dispatch: qa_round unit %q already belongs to round %s; membership is immutable"
+)
+```
+
+<a name="DispatchFlagsRequired"></a>Dispatch command flags, request and control errors of \`takt\-ai dispatch\`.
+
+```go
+const (
+    DispatchFlagsRequired            = "dispatch: --workspace --request required"
+    DispatchNotDispatchActionFmt     = "dispatch: %q is not a dispatch action; a GC cycle action goes through `takt-ai gc coordinate`"
+    DispatchUnknownActionFmt         = "dispatch: unknown action %q"
+    DispatchAwaitChildQuiescent      = "dispatch: await native child idle or deletion"
+    DispatchStopRequiresCancellation = "dispatch: interrupt and abandonment require pending cancellation"
+    DispatchLeaseOwnerRequired       = "dispatch: owner is required: a lease names the harness instance that holds it"
+)
+```
+
 <a name="DoctorHeader"></a>Doctor report formatting, health check details, remedies, and sandbox confinement copy.
 
 ```go
@@ -178,6 +398,8 @@ const (
     DoctorStatusDegraded  = "degraded"
     DoctorStatusUnhealthy = "unhealthy"
     DoctorStatusLineFmt   = "Status:  %s\n"
+    // DoctorUnhealthy is the error doctor returns when at least one check failed.
+    DoctorUnhealthy = "doctor: unhealthy"
 
     // Control plane event store checks.
     DoctorEventStoreUnusablePrefix   = "event store is unusable: "
@@ -187,6 +409,8 @@ const (
     DoctorEventStoreChmodRemedyFmt   = "Run 'chmod 600 %s'"
     DoctorEventStoreEmpty            = "event store is intact, with no events recorded"
     DoctorEventStoreIntactFmt        = "event store is intact: %d recorded, last at %s"
+    DoctorControlBusDegradedFmt      = "the control bus lost signal %d time(s) in the latest session: execution around each loss ran unmonitored under static limits"
+    DoctorControlBusDegradedRemedy   = "Check free disk space and permissions of the event store, then start a new session; the VFS journal kept recording the work done meanwhile"
 
     // PATH tool checks.
     DoctorToolNotFoundFmt         = "%s not found in PATH"
@@ -207,7 +431,6 @@ const (
 
     // Managed binary and CodeGraph checks.
     DoctorBinaryMissingFmt         = "no %s %s or newer on PATH or at %s"
-    DoctorBinaryFoundFmt           = "%s found at %s"
     DoctorBinaryVersionFmt         = "%s version: %s"
     DoctorBinaryReinstallRemedyFmt = "Reinstall or update the %s binary"
     DoctorDetailRemedySep          = " — "
@@ -223,14 +446,14 @@ const (
     DoctorArchifyUnchangedSuffix    = ": this copy matches the tree " + Brand + " extracted, so 'takt-ai setup sync' would keep it as is"
     DoctorArchifyStallRemedy        = "Check why Node.js on PATH stalls running the " + ArchifyLabel + " doctor probe"
     DoctorArchifyNodeRemedy         = "Ensure Node.js >= 18 is on PATH and runs the " + ArchifyLabel + " doctor probe"
-    DoctorArchifyStallSeparatelyFmt = "%s. Separately, %s"
-    DoctorArchifyStallSuspectFmt    = "%s; if the copy is at fault, %s"
+    DoctorArchifyStallManifestFmt   = DoctorArchifyStallRemedy + ". Separately: " + DoctorArchifyManifestRemedyFmt
+    DoctorArchifyStallUnmanagedFmt  = DoctorArchifyStallRemedy + ". If the copy is at fault: " + DoctorArchifyUnmanagedRemedyFmt
     DoctorArchifyNodePrefixFmt      = "Ensure Node.js >= 18 is on PATH. %s"
 
     // Memory service doctor remedies (details are shared in verify.go).
     DoctorMemoryStartInitRemedy = "Run 'takt-ai memory start --init'"
     DoctorMemorySocketRemedyFmt = "Stop whatever holds %s, then run 'takt-ai memory start'"
-    DoctorMemoryUpdateRemedy    = "Update " + Brand + " to a release at least as new as the store"
+    DoctorMemoryEmbeddingRemedy = "Run 'takt-ai setup sync' to restore the embedding model"
 
     // OpenCode version and plugin checks.
     DoctorOpenCodeUpgradeRemedy         = "Upgrade " + OpenCodeLabel + ", then run 'takt-ai setup sync'"
@@ -243,6 +466,8 @@ const (
     DoctorPluginMemoryDeploys           = "the plugin that binds each crew memory call to its session and agent"
     DoctorPluginDAGLabel                = "DAG plugin"
     DoctorPluginDAGDeploys              = "the DAG view plugin"
+    DoctorPluginSharedLabel             = "Plugin helpers"
+    DoctorPluginSharedDeploys           = "the helper module every Takt plugin imports"
     DoctorPluginNotInstalledFmt         = "%s not installed"
     DoctorPluginDeployRemedyFmt         = "Run 'takt-ai setup sync' to deploy %s"
     DoctorPluginNotRegularFmt           = "%s is not a regular file"
@@ -272,6 +497,337 @@ const (
 )
 ```
 
+<a name="FileMergeReadLastFieldsFmt"></a>JSON field merge failures.
+
+```go
+const (
+    FileMergeReadLastFieldsFmt     = "read previously applied fields: %w"
+    FileMergeReadNextFieldsFmt     = "read fields to apply: %w"
+    FileMergeWriteFieldsFmt        = "write applied fields: %w"
+    FileMergeReadProjectedFmt      = "read projected fields: %w"
+    FileMergeReadReleasedFmt       = "read released fields: %w"
+    FileMergeReadPriorFmt          = "read prior content: %w"
+    FileMergeEditNoHolderFmt       = "edit %s: no object holds %q"
+    FileMergeEditParentNotObjFmt   = "edit %s: its parent is not an object"
+    FileMergeReadOpenCodeConfigFmt = "read opencode config %q: %w"
+    FileMergeMCPConfigFmt          = "merge opencode %s mcp config: %w"
+)
+```
+
+<a name="FileMergeInvalidJSONFmt"></a>Invalid JSON reasons; a rejected root is named by its kind, never its content.
+
+```go
+const (
+    FileMergeInvalidJSONFmt   = "invalid JSON at line %d, column %d: %s"
+    FileMergeTrailingData     = "data after the top-level value"
+    FileMergeRootNotObjectFmt = "root is %s, not an object"
+    FileMergeDuplicateKeyFmt  = "duplicate object key %q"
+    FileMergeKindNull         = "null"
+    FileMergeKindArray        = "an array"
+    FileMergeKindString       = "a string"
+    FileMergeKindBoolean      = "a boolean"
+    FileMergeKindNumber       = "a number"
+)
+```
+
+<a name="FileMergeOpenParentFmt"></a>Atomic file write and read failures.
+
+```go
+const (
+    FileMergeOpenParentFmt        = "open parent directory %q: %w"
+    FileMergeSyncParentFmt        = "sync parent directory %q: %w"
+    FileMergeContentTooLargeFmt   = "content of %d bytes for %q exceeds the %d bytes a managed file may hold"
+    FileMergeReadExistingFmt      = "read existing file %q: %w"
+    FileMergeStageTempFmt         = "stage temp file for %q: %w"
+    FileMergeReplaceFmt           = "replace %q atomically: %w"
+    FileMergeSyncParentForFmt     = "sync parent directory for %q: %w"
+    FileMergeSymlinkRefusedFmt    = "refusing to read symlink %q"
+    FileMergeNotRegularFmt        = "refusing to read %q: not a regular file"
+    FileMergeFileTooLargeFmt      = "file %q exceeds max atomic compare size %d bytes"
+    FileMergeCreateParentsFmt     = "create parent directories for %q: %w"
+    FileMergeStatParentFmt        = "stat parent directory for %q: %w"
+    FileMergeResolveParentFmt     = "resolving symlink parent %q for %q: %w"
+    FileMergeStatSymlinkTargetFmt = "stat symlink target %q for %q: %w"
+    FileMergeParentNotDirFmt      = "parent path %q for %q is not a directory"
+    FileMergeRelaxParentFmt       = "relax parent directory permissions for %q: %w"
+)
+```
+
+<a name="GCClosureRecordFmt"></a>GC control\-record triggering conditions written to the event store.
+
+```go
+const (
+    GCClosureRecordFmt          = "gc cycle %s (cycle=%s mandate=%s acceptance=%s)"
+    GCTriggerRecordFmt          = "gc cycle %s (trigger=%s units=%d mutations=%d)"
+    GCCycleRecordFmt            = "gc cycle %s (cycle=%s mandate=%s)"
+    GCRecordReasonPrefix        = " reason="
+    GCRecordRestoredFmt         = " restored=%d"
+    GCBarrierRecordFmt          = "gc barrier stopped (trigger=%s units=%d mutations=%d deferrals=%d) reason=%s"
+    GCBarrierBlockingUnitsFmt   = " blocking_units=%v"
+    GCBarrierBlockingDeltasFmt  = " blocking_deltas=%v"
+    GCMandateReversionRecordFmt = "gc mandate %s reversion rate %.2f (reversions=%d registered_work=%d) exceeds threshold %g (policy %s, min_registered_work=%d)"
+)
+```
+
+<a name="GCUnknownAcceptanceResultFmt"></a>GC cycle acceptance, membership and timeout validation errors.
+
+```go
+const (
+    GCUnknownAcceptanceResultFmt = "gc: unknown acceptance result %q (valid: %s)"
+    GCInvalidMemberFmt           = "gc: invalid %s %q"
+    GCMemberPhase                = "phase"
+    GCMemberInvestigationOutcome = "investigation outcome"
+    GCInvalidTimeoutFmt          = "gc: invalid execution timeout %q; use a positive duration"
+)
+```
+
+<a name="GCUnsupportedAnalyzerFmt"></a>GC analyzer output parsing errors.
+
+```go
+const (
+    GCUnsupportedAnalyzerFmt           = "unsupported analyzer %q"
+    GCESLintParseFailureFmt            = "eslint parse failure: %s"
+    GCPylintAnalysisFailureFmt         = "pylint analysis failure: %s"
+    GCDeadcodeMissingIdentity          = "deadcode: missing function identity or position"
+    GCUnrecognizedVultureDiagnosticFmt = "unrecognized vulture diagnostic: %s"
+)
+```
+
+<a name="GCNoPreparedAnalyzerFmt"></a>GC analysis run errors.
+
+```go
+const (
+    GCNoPreparedAnalyzerFmt     = "gc: no prepared %s analyzer for %s"
+    GCGoDeadCodeAnalyzerCount   = "gc: Go dead-code requires exactly one production deadcode analyzer"
+    GCAnalysisFailedFmt         = "gc: %s analysis failed (exit %d): %s"
+    GCInvalidAnalyzerOutputFmt  = "gc: invalid %s output: %w"
+    GCFailedWithoutFindingsFmt  = "gc: %s failed without findings: %s"
+    GCInvalidFindingLocationFmt = "gc: %s output has invalid finding location"
+    GCOutputEscapesWorkspaceFmt = "gc: %s output escapes workspace: %q"
+    GCFindingOutsideClosureFmt  = "gc: finding outside causal closure: %s"
+    GCNotCycleParticipant       = "gc: caller is not the persisted cycle participant"
+    GCCycleIdentifiersRequired  = "gc: session and cycle identifiers are required"
+    GCUnknownMandateFmt         = "gc: unknown mandate class %q: a cycle declares exactly one"
+    GCSnapshotTooLargeFmt       = "gc: snapshot file exceeds 2 MiB: %s"
+    GCASTSnapshotFmt            = "gc: AST snapshot %s: %w"
+    GCASTDependencyFailedFmt    = "project AST dependency absent or failed: %s"
+    GCCodegraphCommandFmt       = "codegraph %s: %w"
+    GCCodegraphImpactFmt        = "codegraph impact: %w"
+    GCCodegraphQueryFmt         = "codegraph query: %w"
+)
+```
+
+<a name="GCUnknownFinding"></a>GC investigation errors.
+
+```go
+const (
+    GCUnknownFinding              = "gc: investigation names a finding the cycle did not produce"
+    GCNoEvidence                  = "gc: investigation needs evidence, an instance and a time"
+    GCEvidenceClassFmt            = "gc: a refuted investigation names one evidence class (%s); confirmed and proposal name none"
+    GCDuplicateInvestigation      = "gc: duplicate investigation"
+    GCInvalidInvestigationOutcome = "gc: invalid investigation outcome"
+)
+```
+
+<a name="GCConfigRequiredFmt"></a>GC project preparation errors and evidence.
+
+```go
+const (
+    GCConfigRequiredFmt         = "gc preparation: reviewed .takt/gc.json required: %w"
+    GCConfigParseFmt            = "gc preparation: parse .takt/gc.json: %w"
+    GCConfigIncomplete          = "gc preparation: project locks, acceptance checks and analyzers required"
+    GCProjectPathRelative       = "gc: project path must be relative"
+    GCMissingCommand            = "missing command"
+    GCAnalyzerVersionRequired   = "gc preparation: analyzer commands and exact version required"
+    GCGoDeathRequiresDeadcode   = "gc: Go death requires go tool deadcode"
+    GCProductionDeadcodeCommand = "gc: production deadcode command must use exactly -json ./... (no -test or filters)"
+    GCAnalyzerIncompatibleFmt   = "gc preparation: %s absent or incompatible (want %s): %s"
+    GCMissingAnalyzer           = "gc: missing analyzer"
+    GCAnalyzerNotLocal          = "gc: analyzers must use project-local executables or go tool; global tools and package downloads are forbidden"
+    GCNotPreparedFmt            = "gc: project not prepared: %w"
+    GCPreparationChangedFmt     = "gc: prepared dependency/configuration changed: %s; ordinary preparation required"
+    GCEmptyPreparation          = "gc: empty preparation evidence"
+)
+```
+
+<a name="GCTriggerPolicyYAMLFmt"></a>GC trigger policy validation errors.
+
+```go
+const (
+    GCTriggerPolicyYAMLFmt   = "gc trigger policy YAML: %w"
+    GCTriggerCadenceInvalid  = "gc trigger policy: cadence parameters must be positive"
+    GCTriggerDemotionInvalid = "gc trigger policy: demotion needs a reversion rate in (0, 1) and a positive minimum registered work"
+)
+```
+
+<a name="GCUsage"></a>GC CLI usage, flag help and invocation errors.
+
+```go
+const (
+    GCUsage                   = "usage: takt-ai gc plan|findings|refute|acceptance --workspace <dir> --state <private-dir> --session <id> --cycle <id> --mandate dead-code|complexity|duplication|documentation|analyzer-integrity; refute also takes --finding <id> --class <evidence-class> --evidence <text> --instance <id>; acceptance takes --cycle <id> --result pass|regress"
+    GCStateHelp               = "existing private VFS state directory"
+    GCSessionHelp             = "session whose delta the cycle covers"
+    GCCycleHelp               = "identifier of the cycle being declared"
+    GCMandateHelp             = "the single mandate class of the cycle"
+    GCRootHelp                = "install root where setup placed codegraph (default: home)"
+    GCFindingHelp             = "refute: ID of the finding the investigation refuted"
+    GCClassHelp               = "refute: what the analysis could not see"
+    GCEvidenceHelp            = "refute: where the missed use was found"
+    GCInstanceHelp            = "refute: the refuting specialist instance"
+    GCResultHelp              = "acceptance: how the checks stood, pass or regress"
+    GCRequiredFlags           = "gc: --workspace and --state are required; no positional arguments"
+    GCStoreRequiredFmt        = "gc: existing store required: %w"
+    GCManagedFindings         = "gc: managed cycles record findings and investigations through the coordinator"
+    GCManagedAcceptance       = "gc: managed cycles require independent coordinator acceptance evidence"
+    GCPreparationOtherSession = "gc: preparation belongs to another session"
+    GCAcceptanceCycleRequired = "gc acceptance: --cycle is required"
+)
+```
+
+<a name="GCCoordinateStateHelp"></a>GC coordinate CLI flag help, request errors and telemetry warnings.
+
+```go
+const (
+    GCCoordinateStateHelp     = "private state"
+    GCCoordinateRequiredFlags = "gc coordinate: --workspace --state --request required"
+    GCCoordinateNotCycleFmt   = "gc coordinate: %q is not a GC cycle action"
+    GCTelemetryUnavailableFmt = "gc telemetry unavailable: %v; execution history and VFS remain authoritative\n"
+    GCStaleLaneTermination    = "gc: stale lane termination; stop and observe the current cycle's exact sessions through host controls"
+    GCActiveLanesFmt          = "gc: cycle %s still has active native lanes %v; stop these exact sessions through host controls and observe termination before abort or admission; resources remain held"
+    GCNoActiveCycleOrRole     = "gc: no active cycle or valid child role"
+    GCLaneOwnerRequired       = "gc: owner is required: a lane names the harness instance that attaches it"
+    GCChildNotAttachedFmt     = "gc: child %s is not attached to current cycle"
+)
+```
+
+<a name="GCAbortedReasonPrefix"></a>GC cycle close reasons recorded when a cycle aborts.
+
+```go
+const (
+    GCAbortedReasonPrefix   = "aborted: "
+    GCVerifierRejectedDelta = "independent verifier rejected delta"
+    GCPreparationChanged    = "preparation changed"
+    GCAcceptanceRegression  = "acceptance regression or missing evidence"
+    GCInterruptedPreserved  = "interrupted: current files preserved with explicit approval"
+)
+```
+
+<a name="HistorySequenceCorrupt"></a>Execution history store replay errors and the build check of every kind's fold.
+
+```go
+const (
+    HistorySequenceCorrupt = "history: sequence corrupt"
+    HistoryEntryFmt        = "history: entry %d: %w"
+    HistoryLaneRecordedFmt = "history: lane %s is already recorded; resume its session"
+    HistoryKindNoFoldFmt   = "history: kind %q has no projection fold"
+)
+```
+
+<a name="HistoryUnknownOutcomeFmt"></a>Entry identity, provenance and outcome validation errors.
+
+```go
+const (
+    HistoryUnknownOutcomeFmt         = "history: unknown outcome %q"
+    HistoryUnknownKindFmt            = "history: unknown entry kind %q"
+    HistoryWrongAuthorFmt            = "history: %q is authored by the %s, not by %q"
+    HistorySessionRequired           = "history: session identity required"
+    HistoryCauseRequired             = "history: causal status required"
+    HistoryActivityScope             = "history: activity records require activity_id and must not carry work_unit_id or attempt_id"
+    HistorySessionScope              = "history: session records name their session alone: no work_unit_id, attempt_id or activity_id"
+    HistoryWorkScope                 = "history: work entries require work-unit and attempt identity, not activity_id"
+    HistoryCauseRefMismatch          = "history: a referenced cause names its entry, and only a referenced cause does"
+    HistoryCauseRefNotEarlierFmt     = "history: cause_ref %d does not name an earlier entry"
+    HistoryUnknownAuthorityFmt       = "history: unknown authority %q"
+    HistoryRationaleMisplaced        = "history: a rationale belongs only to a dispatch or a revision"
+    HistoryRationaleTooLongFmt       = "history: a rationale is short: at most %d characters"
+    HistoryOutcomeMisplaced          = "history: only terminal and activity-finished entries carry an outcome"
+    HistoryActivityOutcomeInvalidFmt = "history: activity finish has invalid outcome %q"
+    HistoryAttemptInvalidFmt         = "history: attempt %q is not a positive decimal number"
+)
+```
+
+<a name="HistoryHolderRequired"></a>Kind\-specific field validation errors.
+
+```go
+const (
+    HistoryHolderRequired            = "history: an interlocutor record names its holder session"
+    HistoryInvalidRevisionReason     = "history: an invalid revision records its reason"
+    HistoryRecoveryObjective         = "history: recovery requires an objective identity"
+    HistoryAbandonBoundRequired      = "history: an abandoning closure names the recovery budget it spent"
+    HistoryExceptionInvalidFmt       = "history: a user exception names a known bound (%s) and a finite allowance above zero"
+    HistoryHolderMisplaced           = "history: holder_session belongs only to an interlocutor record"
+    HistoryQARoundMisplaced          = "history: qa_round belongs only to a round declaration"
+    HistoryResultFieldsMisplaced     = "history: status and revision belong only to a result"
+    HistoryResultStatusUnknown       = "history: a result names a known status: verified, failed, blocked, impossible or unverified"
+    HistoryResultEvidenceRequired    = "history: an evaluated result names its revision and evidence reference"
+    HistoryQARoundIncomplete         = "history: a QA round names its plan version, acceptance objective and authoring units"
+    HistoryQARoundUnitsInvalid       = "history: QA round units must be distinct and nonempty"
+    HistoryRevisionVersions          = "history: a revision names its expected base version and its resulting version"
+    HistoryUnknownClassificationFmt  = "history: unknown revision classification %q"
+    HistorySeatRestorationIncomplete = "history: a seat restoration names the instance, the model it runs and the reason"
+)
+```
+
+<a name="HistoryExecutionRootRequired"></a>Execution fact validation and child attachment errors.
+
+```go
+const (
+    HistoryExecutionRootRequired  = "history: execution root required"
+    HistoryLeaseIncomplete        = "history: a lease names its harness instance and renewal time"
+    HistoryDispatchFactIncomplete = "history: exact dispatch and attempt required"
+    HistoryDispatchChildHeld      = "dispatch: another child already holds this dispatch"
+)
+```
+
+<a name="HistoryLaneChildElsewhere"></a>Maintenance lane attachment errors.
+
+```go
+const (
+    HistoryLaneChildElsewhere   = "gc: child already belongs to another dispatch; use the current lane session"
+    HistoryLaneAlreadyAttached  = "gc: child already attached; resume the existing session"
+    HistoryLaneSessionsDistinct = "gc: independent child sessions required"
+)
+```
+
+<a name="HistoryUnitNameBreakFmt"></a>Unit name contract refusals \(PR\-DAG\-REP\-8\).
+
+```go
+const (
+    HistoryUnitNameBreakFmt = "unit name %q has a control character or line break; a unit name is one line of at most %d cells: rename it as a short label of the work"
+    HistoryUnitNameWideFmt  = "unit name %q is %d cells wide; a unit name is one line of at most %d cells: rename it as a short label of the work"
+)
+```
+
+<a name="DagUsage"></a>DAG snapshot command usage, flags and errors of \`takt\-ai dag status\`.
+
+```go
+const (
+    DagUsage                = "usage: takt-ai dag status --workspace <dir> [--state <private-dir>] [--session <root-session>] --format json"
+    DagFlagWorkspaceUsage   = "workspace governed by the execution history"
+    DagFlagSessionUsage     = "root session whose plan to project, with the sessions it continued (default: every session in the history)"
+    DagFlagFormatUsage      = "output format; only json is supported"
+    DagWorkspaceRequired    = "dag: --workspace is required; no positional arguments"
+    DagUnsupportedFormatFmt = "dag: unsupported --format %q (only json)"
+    DagWorkspaceNotDirFmt   = "dag: workspace %q is not an existing directory"
+    DagHistoryRequiredFmt   = "dag: existing execution history required: %w"
+)
+```
+
+<a name="ErrorWrapFmt"></a>Error wraps: a sentinel or subject followed by its cause, a detail text, or a quoted value.
+
+```go
+const (
+    ErrorWrapFmt   = "%w: %w"
+    ErrorDetailFmt = "%w: %s"
+    ErrorQuotedFmt = "%w: %q"
+    ErrorSpacedFmt = "%w %s"
+    PathErrorFmt   = "%s: %w"
+    LabelDetailFmt = "%s: %s"
+    DetailSep      = ": "
+    ProblemListSep = "; "
+)
+```
+
 <a name="PhasePreparingPlan"></a>DeploymentProgress phase messages emitted by setup, lifecycle, and the TUI runtime.
 
 ```go
@@ -284,7 +840,6 @@ const (
     PhasePreparingManagedFiles = "Preparing managed files"
     PhasePreparingFiles        = "Preparing installation files"
     PhaseApplyingFiles         = "Applying installation files"
-    PhaseRunningActions        = "Running integration actions"
     PhaseInstallingMemory      = "Installing memory integration"
     PhaseStartingMemory        = "Starting the memory service"
     PhaseInstallingCodeGraph   = "Installing " + CodeGraphLabel + " integration"
@@ -304,13 +859,399 @@ const (
     OpenCodePreflightFailedFmt  = OpenCodeLabel + " V2 preflight failed: %w"
     MemoryServiceStartFailedFmt = "memory service did not become ready: %w"
 
-    IncompleteMemoryPrefix      = "memory: "
-    IncompleteMemoryModelPrefix = "memory model: "
-    MemoryNotSetAsideSocketFmt  = "%s was not set aside and stays in place: its set-aside path cannot host an owner for the backup: %w"
-    MemoryNotSetAsideFmt        = "%s was not set aside and stays in place: %w"
-    MemoryKeptAtFmt             = "kept at %s: %w"
-    MemoryBackupStoreFailedFmt  = "back up the store: %w"
-    RetainedMemoryBackupPrefix  = "retained memory backup: "
+    IncompleteMemorySubject      = "memory"
+    IncompleteMemoryModelSubject = "memory model"
+    MemoryNotSetAsideSocketFmt   = "%s was not set aside and stays in place: its set-aside path cannot host an owner for the backup: %w"
+    MemoryNotSetAsideFmt         = "%s was not set aside and stays in place: %w"
+    MemoryKeptAtFmt              = "kept at %s: %w"
+    MemoryBackupStoreFailedFmt   = "back up the store: %w"
+    RetainedMemoryBackupPrefix   = "retained memory backup: "
+)
+```
+
+<a name="LifecycleUnsupportedActionFmt"></a>Lifecycle dispatch, injection, ownership and cleanup errors.
+
+```go
+const (
+    LifecycleUnsupportedActionFmt   = "unsupported action %q"
+    LifecyclePreviewNotInstallFmt   = "lifecycle preview returned %T, want lifecycle.InstallPreview"
+    LifecyclePreviewNotUninstallFmt = "lifecycle preview returned %T, want setup.UninstallResult"
+    LifecycleInjectCodeGraphFmt     = "inject CodeGraph MCP server: %w"
+    LifecycleResolveExecutableFmt   = "resolve takt-ai executable: %w"
+    LifecycleInjectServerFmt        = "inject %s: %w"
+    LifecycleRecordOwnershipFmt     = "record ownership of %q: %w"
+    LifecycleRefreshOwnershipFmt    = "refresh ownership for %q: %w"
+    LifecycleInspectArchifyFmt      = "inspect managed archify: %w"
+    LifecycleRemoveArchifyFmt       = "remove managed archify: %w"
+    LifecycleRemoveManagedFmt       = "remove managed %s: %w"
+    LifecycleReleaseBridgeSkillFmt  = "release archify bridge skill: %w"
+)
+```
+
+<a name="LoadCatalogPackagesFmt"></a>Wraps shared by every package that loads the same on\-disk state.
+
+```go
+const (
+    LoadCatalogPackagesFmt = "load catalog packages: %w"
+    ResolveHomeDirFmt      = "resolve home directory: %w"
+)
+```
+
+<a name="MemoryFlagCrewUsage"></a>Memory CLI flag descriptions and the exit status a reported failure carries.
+
+```go
+const (
+    MemoryFlagCrewUsage      = "relay to the crew path"
+    MemoryFlagWorkspaceUsage = "workspace directory"
+    MemoryFlagInitUsage      = "create the memory directory and store when absent"
+    CLIExitStatusFmt         = "exit status %d"
+)
+```
+
+<a name="MemoryAdapterNotMessagePrefix"></a>Memory stdio adapter relay failures, answered to the client as JSON\-RPC errors.
+
+```go
+const (
+    MemoryAdapterNotMessagePrefix  = "each line must be one JSON-RPC message object: "
+    MemoryAdapterNullMessage       = MemoryAdapterNotMessagePrefix + "got null"
+    MemoryAdapterUnavailablePrefix = "the Takt memory service is unavailable: "
+    MemoryAdapterRefusedFmt        = "the Takt memory service refused the request (HTTP %d): %s"
+    MemoryAdapterMalformedPrefix   = MemoryMalformed + DetailSep
+    MemoryParamsNotObject          = "params must be a JSON object"
+    MemoryMetaNotObject            = "params._meta must be a JSON object"
+)
+```
+
+<a name="MemoryUnreachable"></a>Memory admin client failures.
+
+```go
+const (
+    MemoryUnreachable        = "the Takt memory service is unreachable"
+    MemoryMalformed          = "the Takt memory service answered with a malformed response"
+    MemoryAdminToolFailedFmt = "%s failed"
+    MemoryAdminResultFmt     = "%w: %s result: %w"
+)
+```
+
+<a name="MemoryNoStore"></a>Memory store states and integrity failures.
+
+```go
+const (
+    MemoryNoStore           = "the Takt memory store does not exist; create it with init"
+    MemoryStoreExists       = "memory store already exists; open it instead of running init"
+    MemoryCorrupt           = "the Takt memory store is corrupt; restore it from a backup"
+    MemoryBusy              = "the Takt memory store is busy; retry the call"
+    MemoryNoEntriesTableFmt = "%w: no entries table"
+    MemoryMissingEntries    = "refused Takt memory entries"
+)
+```
+
+<a name="MemoryBindFieldsRequired"></a>Memory argument errors the decoders and the admin bind raise.
+
+```go
+const (
+    MemoryBindFieldsRequired = "bind needs host_session, agent, claimed_root, and workspace"
+    MemoryEnumInvalidFmt     = "%q is not one of %v"
+)
+```
+
+<a name="MemoryCreateHint"></a>Memory service availability: directory, socket, lock, launch, stop, and readiness.
+
+```go
+const (
+    MemoryCreateHint              = "; create it with `takt-ai memory start --init`"
+    MemoryUnavailablePrefix       = "Takt memory service is unavailable: "
+    MemoryEnsureDirUnavailableFmt = "Takt memory directory is not available: %v" + MemoryCreateHint
+    MemoryDirUnavailableFmt       = "memory directory is not available: %w" + MemoryCreateHint
+    MemoryNotDirectoryFmt         = "memory directory %s is not a directory"
+    MemorySocketPathTooLongFmt    = "socket path %s is %d bytes; it must be shorter than %d: use a shorter memory directory (%s)"
+    MemoryUnknownPID              = "unknown"
+    MemoryOwnerHeldFmt            = "another memory service owns %s (pid %s): %w"
+    MemoryOpenLockFmt             = "open %s: %v"
+    MemoryStopFmt                 = "stop the Takt memory service: %v"
+    MemoryCheckLockFmt            = "check the lock %s: %v"
+    MemoryStopRefusedFmt          = "the Takt memory service (pid %s) holds %s but did not accept a stop: %v"
+    MemoryStopTimeoutFmt          = "the Takt memory service (pid %s) did not stop: %v"
+    MemoryLocateExecutableFmt     = "locate executable: %v"
+    MemoryLaunchFmt               = "launch %s: %v"
+    MemoryLaunchExitNoteFmt       = " (the launched process exited: %v: %s)"
+    MemoryLaunchTimeoutFmt        = "the Takt memory service did not answer within %s%s"
+    MemoryLaunchWaitFmt           = "waiting for the Takt memory service: %v"
+    MemoryNotReadyFmt             = "memory service is not ready (%s): %s%s"
+    MemoryResolveModelHomeFmt     = "resolve home directory for the embedding model: %w"
+    MemoryLoadModelFmt            = "load the embedding model: %w"
+)
+```
+
+<a name="MemoryNoToolTextPrefix"></a>Memory tool registration failures, raised while the service builds its servers.
+
+```go
+const (
+    MemoryNoToolTextPrefix  = "memory: no tool text for "
+    MemoryNoToolSpecPrefix  = "memory: no tool prompt spec for "
+    MemoryToolPanicPrefix   = "memory: tool "
+    MemoryToolArgNoFieldFmt = "tool argument %q has no field in its input type"
+    MemoryToolFmt           = "tool %s: %w"
+    MemoryRenderToolPrefix  = "render memory tool description "
+)
+```
+
+<a name="MemoryModelInstallFmt"></a>Memory embedding model installation and loading failures.
+
+```go
+const (
+    MemoryModelInstallFmt          = "install model file %s: %w"
+    MemoryModelSizeFmt             = "model file %s has %d bytes, want %d"
+    MemoryModelChecksumFmt         = "model file %s checksum mismatch: got %s, want %s"
+    MemoryModelDownloadFmt         = "download model file: %w"
+    MemoryModelDownloadHTTPFmt     = "download model file %s: HTTP %d"
+    MemoryModelDownloadTooLargeFmt = "download model file %s: body exceeds %d bytes"
+    MemoryModelVocabMismatchFmt    = "model has %d vectors for a %d-token vocabulary"
+    MemoryModelTokenOutOfRangeFmt  = "token %q has id %d outside the model's %d vectors"
+    MemoryModelReadWeightsFmt      = "read model weights: %w"
+    MemoryModelWeightsTruncated    = "model weights are truncated"
+    MemoryModelHeaderExceedsFile   = "model weights header exceeds the file"
+    MemoryModelParseHeaderFmt      = "parse model weights header: %w"
+    MemoryModelNoTensorFmt         = "model weights have no %s tensor: %w"
+    MemoryModelTensorRankFmt       = "model weights must be a rank-2 %s tensor"
+    MemoryModelTensorShape         = "model weights tensor does not match its shape"
+    MemoryModelReadTokenizerFmt    = "read model tokenizer: %w"
+    MemoryModelParseTokenizerFmt   = "parse model tokenizer: %w"
+    MemoryModelNotWordPiece        = "model tokenizer is not a BERT WordPiece tokenizer"
+    MemoryModelNoUnknownToken      = "model tokenizer has no usable unknown token or word limit"
+    MemoryModelSpecialTokenFmt     = "special token %q is not in the vocabulary"
+)
+```
+
+<a name="ModelRelPathEmpty"></a>Relative path validation errors.
+
+```go
+const (
+    ModelRelPathEmpty       = "path is empty"
+    ModelRelPathBackslash   = "path must use slash separators"
+    ModelRelPathParentDir   = "path must not contain '..'"
+    ModelRelPathNotRelative = "path must be relative"
+)
+```
+
+<a name="ModelRoleClassMissingFmt"></a>Role class validation errors.
+
+```go
+const (
+    ModelRoleClassMissingFmt = "%s: missing role class; a specialist without a declared class cannot be dispatched"
+    ModelRoleClassUnknownFmt = "%s: unknown role class %q; must be one of %v"
+)
+```
+
+<a name="ObsUsage"></a>Obs ingest CLI usage and input errors.
+
+```go
+const (
+    ObsUsage                 = "usage: takt-ai obs ingest --workspace <dir> < event.json"
+    ObsFlagWorkspaceUsage    = "existing workspace directory holding the event store"
+    ObsWorkspaceRequired     = "obs: --workspace is required; no positional arguments"
+    ObsWorkspaceNotDirFmt    = "obs: workspace %q is not an existing directory"
+    ObsInvalidInputFmt       = "obs: invalid input: %w"
+    ObsClassNotIngestibleFmt = "obs: event_class %q cannot be ingested (dispatch, unit_lifecycle, tool_activity, model_usage, stream_liveness)"
+    ObsSourceMismatchFmt     = "obs: source %q does not match class %q (want %q)"
+)
+```
+
+<a name="ObsContentForbidden"></a>Obs envelope and control record validation.
+
+```go
+const (
+    ObsContentForbidden        = "obs: envelope must not carry file contents, prompts, responses, or secrets"
+    ObsAuthorityRequired       = "obs: envelope Authority is required"
+    ObsAttributeForbiddenFmt   = "%w: attribute %q is forbidden"
+    ObsUnknownPlaneFmt         = "obs: unknown source plane %q"
+    ObsUnknownClassFmt         = "obs: unknown event class %q"
+    ObsAttributeNotAllowedFmt  = "obs: attribute %q is not allowed for class %q"
+    ObsAttributeNotScalarFmt   = "obs: attribute %q of class %q must be a scalar"
+    ObsStreamAttributeRequired = "obs: stream_liveness needs the attribute \"stream\""
+    ObsStreamStateFmt          = "obs: stream_liveness state %v must be one of %v"
+    ObsUnknownActionFmt        = "obs: unknown action class %q"
+    ObsControlRecordIncomplete = "obs: control record needs TriggeringCondition, PolicyRef and ActingAgent"
+    ObsNoStoreForDegrade       = "obs: no event store is attached to record the degradation"
+    ObsNoControlEffectFmt      = "obs: %q has no control effect event"
+)
+```
+
+<a name="ObsUnsafeStore"></a>Obs event store safety, writes, and integrity.
+
+```go
+const (
+    ObsUnsafeStore           = "telemetry store is not a private regular file"
+    ObsUnsafeNotDirFmt       = "%w: %s is not a directory"
+    ObsUnsafeWritableFmt     = "%w: %s is group- or world-writable"
+    ObsEventSessionRequired  = "obs: event Correlations.SessionID is required"
+    ObsActionSessionRequired = "obs: action Correlations.SessionID is required"
+    ObsIntegrityFailedFmt    = "obs: event store failed its integrity check: %s"
+    ObsMissingTableFmt       = "obs: event store has no %q table: %w"
+)
+```
+
+<a name="SessionIDRequired"></a>Session telemetry degradation, reported on stderr.
+
+```go
+const (
+    SessionIDRequired              = "session: sessionID is required"
+    SessionTelemetryUnavailableFmt = "session: telemetry unavailable: %v; governed operations and the durable VFS journal remain active"
+    SessionLivenessNotRecordedFmt  = "; liveness event not recorded: %v"
+)
+```
+
+<a name="OpenCodeMarshalConfigFmt"></a>OpenCode config rendering errors.
+
+```go
+const (
+    OpenCodeMarshalConfigFmt           = "marshal " + OpenCodeLabel + " config: %w"
+    OpenCodeMarshalAutonomousConfigFmt = "marshal " + OpenCodeLabel + " autonomous config: %w"
+    OpenCodeMarshalCLIConfigFmt        = "marshal " + OpenCodeLabel + " CLI config: %w"
+    OpenCodeAgentIncompleteFmt         = OpenCodeLabel + " agent %q is incomplete"
+    OpenCodeAgentNoVFSCapabilitiesFmt  = OpenCodeLabel + " agent %q has no explicit VFS capabilities"
+    OpenCodeAgentDuplicateFmt          = "duplicate " + OpenCodeLabel + " agent %q"
+)
+```
+
+<a name="OpenCodeMarshalPlaceholderFmt"></a>OpenCode plugin projection failures.
+
+```go
+const (
+    OpenCodeMarshalPlaceholderFmt = "marshal plugin placeholder value: %v"
+    OpenCodePlaceholderCountFmt   = "plugin %s carries placeholder %s %d times, want once"
+    OpenCodePluginUILoadPrefix    = "load embedded " + OpenCodeLabel + " plugin UI texts: "
+)
+```
+
+<a name="OpenCodeModelsFmt"></a>OpenCode API query errors.
+
+```go
+const (
+    OpenCodeModelsFmt    = "opencode models: %w"
+    OpenCodeProvidersFmt = "opencode providers: %w"
+)
+```
+
+<a name="OpenCodeCatalogLoadPrefix"></a>Embedded catalog invariants the OpenCode projection relies on.
+
+```go
+const (
+    OpenCodeCatalogLoadPrefix       = "load embedded Takt catalog: "
+    OpenCodeCatalogNoRoleFmt        = "catalog: no agent with role %q"
+    OpenCodeCatalogMemorySkillsFmt  = "catalog: agent %q declares memory skills %v, want exactly one besides %s"
+    OpenCodeCatalogNoMemorySkillFmt = "catalog: no agent instance %q declares a memory skill"
+    OpenCodeManagedPathInvalidFmt   = "invalid " + OpenCodeLabel + " managed path %s: %w"
+    OpenCodeManagedPathDuplicateFmt = "duplicate " + OpenCodeLabel + " managed path %s"
+)
+```
+
+<a name="OpenCodeAPIBinaryMissing"></a>OpenCode API adapter sentinels: the typed failures consumers branch on.
+
+```go
+const (
+    OpenCodeAPIBinaryMissing   = "opencode binary not found"
+    OpenCodeAPIUnavailable     = "opencode API is not available"
+    OpenCodeAPIVersionTooOld   = "opencode version is too old for Takt"
+    OpenCodeAPIInvalidResponse = "opencode API returned an unexpected response"
+)
+```
+
+<a name="OpenCodeAPILookupFmt"></a>OpenCode CLI invocation and response failures.
+
+```go
+const (
+    OpenCodeAPILookupFmt         = "looking up %q: %w"
+    OpenCodeAPICreateCaptureFmt  = "create stdout capture: %w"
+    OpenCodeAPIReadCaptureFmt    = "read stdout capture: %w"
+    OpenCodeAPICallFailedFmt     = "%w: opencode %s: %s"
+    OpenCodeAPIInfoNoVersionFmt  = "%w: /api/info has no version field"
+    OpenCodeAPIDefaultModelFmt   = "%w: /api/model/default: %s"
+    OpenCodeAPIListEntryFmt      = "%w: %s entry %d: %s"
+    OpenCodeAPIVersionTooOldFmt  = "%w: server reports %q but Takt needs " + OpenCodeLabel + " %s or newer"
+    OpenCodeAPIModelsProbeFmt    = "%w: model routes probe failed: %s"
+    OpenCodeAPINoVersionFmt      = "no version found in %q"
+    OpenCodeAPIEmptyBodyFmt      = "%w: empty response body"
+    OpenCodeAPIServerIdentityFmt = "%w: cannot confirm " + OpenCodeLabel + " server identity (plugin pid %d, API pid %d)"
+    OpenCodeAPIServerHostFmt     = "%w: cannot confirm " + OpenCodeLabel + " server host %q"
+    OpenCodeAPIMissingJobListFmt = "%w: missing " + OpenCodeLabel + " job list"
+    OpenCodeAPIIncompleteJobFmt  = "%w: incomplete " + OpenCodeLabel + " running job"
+    OpenCodeAPIDelegationPairFmt = "%w: missing distinct delegation sessions"
+)
+```
+
+<a name="OpenCodeAPIModelIncompleteFmt"></a>OpenCode API wire validation failures.
+
+```go
+const (
+    OpenCodeAPIModelIncompleteFmt     = "model %q is missing providerID or id"
+    OpenCodeAPIModelNegativeLimitsFmt = "model %s/%s has negative limits (context=%d output=%d)"
+    OpenCodeAPIModelPromotionFmt      = "model %s/%s has an invalid promotion (factor=%v until=%q)"
+    OpenCodeAPIProviderNoID           = "provider is missing id"
+    OpenCodeAPIMCPNoName              = "mcp server entry has no name"
+    OpenCodeAPIMCPUnknownStateFmt     = "mcp server %q reports unknown state %q"
+    OpenCodeAPIModelRefIncomplete     = "model ref is missing providerID or id"
+    OpenCodeAPIAgentNoID              = "agent entry has no id"
+    OpenCodeAPIAgentFmt               = "agent %q: %w"
+    OpenCodeAPISkillNoID              = "skill entry has no id"
+    OpenCodeAPIPluginUnknownStatusFmt = "plugin reports unknown status %q"
+)
+```
+
+<a name="PromptsLoadPanicFmt"></a>Harness prompt registry load failures.
+
+```go
+const (
+    PromptsLoadPanicFmt       = "load embedded Takt harness prompts: %s"
+    PromptsReadDirFmt         = "read prompts dir: %w"
+    PromptsReadFileFmt        = "read %s: %w"
+    PromptsNoFiles            = "no prompt YAML files found"
+    PromptsParseFileFmt       = "parse %s: %w"
+    PromptsFileEmptyFmt       = "%s: file declares no entries or tools"
+    PromptsDuplicateToolFmt   = "%s: duplicate tool spec %q"
+    PromptsDuplicateIDFmt     = "duplicate prompt id %q"
+    PromptsParseUIFmt         = "parse UI texts: %w"
+    PromptsUINoEntries        = "UI texts declare no entries"
+    PromptsInvalidIDFmt       = "invalid prompt id %q"
+    PromptsInvalidSurfaceFmt  = "prompt %q: invalid surface %q"
+    PromptsInvalidOwnerFmt    = "prompt %q: invalid owner %q"
+    PromptsEmptyTextFmt       = "prompt %q: empty text"
+    PromptsInvalidToolNameFmt = "invalid tool name %q"
+    PromptsToolOwnerFmt       = "tool %q: invalid owner %q"
+    PromptsToolEmptyFmt       = "tool %q: must declare description or params"
+    PromptsToolParamEmptyFmt  = "tool %q: param %q has empty name or description"
+)
+```
+
+<a name="PromptsToolLabel"></a>Prompt metadata and placeholder validation failures; the label names the entry or tool.
+
+```go
+const (
+    PromptsToolLabel            = "tool "
+    PromptsToolParamLabel       = ".param."
+    PromptsAudienceEmptyFmt     = "%s: audience must not be empty"
+    PromptsAudienceBlankFmt     = "%s: blank audience entry"
+    PromptsCorrelatesEmptyFmt   = "%s: correlates_with must not be empty"
+    PromptsCorrelatesInvalidFmt = "%s: invalid correlates_with path %q"
+    PromptsVarInvalidFmt        = "%s: invalid var name %q"
+    PromptsVarDuplicateFmt      = "%s: duplicate var %q"
+    PromptsPlaceholderUndeclFmt = "%s: undeclared placeholder {{%s}}"
+    PromptsVarUnusedFmt         = "%s: declared var %q is not used"
+    PromptsVarUnexpectedFmt     = "%s: unexpected variable %q"
+    PromptsVarMissingFmt        = "%s: missing variable %q"
+)
+```
+
+<a name="PromptsUnknownIDFmt"></a>Prompt render failures.
+
+```go
+const (
+    PromptsUnknownIDFmt            = "unknown prompt id %q"
+    PromptsRenderPanicFmt          = "render prompt %s: %s"
+    PromptsUnknownToolFmt          = "unknown tool %q"
+    PromptsToolNoDescriptionFmt    = "tool %q has no description"
+    PromptsToolNoParamFmt          = "tool %q has no param %q"
+    PromptsRenderToolParamPanicFmt = "render tool param %s.%s: %s"
 )
 ```
 
@@ -367,10 +1308,241 @@ const (
     OperationActionReassignModels = "model assignment"
     OperationActionDefault        = "operation"
 
+    OperationBusyFmt             = "another " + Brand + " operation is running on %s; wait for it to finish and retry the same command"
     OperationStartedFmt          = " (started %s)"
     OperationNoticeUnfinishedFmt = "A previous %s did not finish%s. " + Brand + " will check the actual files before any change."
     OperationNoticeNoBackup      = "Rollback is not automatic and no replaced content was backed up."
     OperationNoticeRestoreFmt    = "Run 'takt-ai restore --root %s' to restore the files it replaced (backed up under %s)."
+)
+```
+
+<a name="SetupComponentOrderLoadFmt"></a>Setup component selection and request errors.
+
+```go
+const (
+    SetupComponentOrderLoadFmt = "load selectable component order: %w"
+    SetupComponentNameEmpty    = "component name is empty"
+    SetupComponentUnknownFmt   = "unknown component %q"
+    SetupComponentDuplicateFmt = "duplicate component %q"
+    SetupComponentReconcileFmt = "reconcile components: %w"
+    SetupExecutableResolveFmt  = "resolve takt-ai executable for the OpenCode memory and VFS plugins: %w"
+    SetupDefaultRequestFmt     = "default setup request: %w"
+)
+```
+
+<a name="SetupRootRequired"></a>Setup deployment root errors.
+
+```go
+const (
+    SetupRootRequired   = "deployment root is required"
+    SetupRootResolveFmt = "resolve deployment root: %w"
+)
+```
+
+<a name="SetupConfigReadExistingFmt"></a>Setup field\-owned JSON config errors.
+
+```go
+const (
+    SetupConfigReadExistingFmt   = "read existing config %q: %w"
+    SetupConfigApplyFieldsFmt    = "apply Takt's fields to %q: %w"
+    SetupConfigInspectFmt        = "inspect %q: %w"
+    SetupConfigReadManagedFmt    = "read managed config %q: %w"
+    SetupConfigInspectManagedFmt = "inspect managed config %q: %w"
+    SetupConfigReadBackupFmt     = "read the backup of %q: %w"
+    SetupConfigReleaseFieldsFmt  = "release Takt's fields from %q: %w"
+    SetupConfigReleaseServerFmt  = "release the %s server from %q: %w"
+)
+```
+
+<a name="SetupDeployCleanupFailedFmt"></a>Setup deployment transaction errors.
+
+```go
+const (
+    SetupDeployCleanupFailedFmt   = "deployment committed but temporary cleanup failed: %w"
+    SetupArtifactInspectFmt       = "inspect managed artifact %q: %w"
+    SetupArtifactNotRegularFmt    = "managed artifact %q is not a regular file"
+    SetupArtifactReadFmt          = "read managed artifact %q: %w"
+    SetupArtifactPrepareFmt       = "prepare managed artifact %q: %w"
+    SetupArtifactStageFmt         = "stage managed artifact %q: %w"
+    SetupArtifactBackupFmt        = "backup managed artifact %q: %w"
+    SetupArtifactInstallFmt       = "install managed artifact %q: %w"
+    SetupArtifactRestoreFmt       = "restore managed artifact %q: %w"
+    SetupArtifactRestoreSyncFmt   = "sync managed artifact %q parent after restore: %w"
+    SetupArtifactRemoveNewFmt     = "remove new managed artifact %q: %w"
+    SetupArtifactRemovalSyncFmt   = "sync managed artifact %q parent after removal: %w"
+    SetupRollbackFailedFmt        = "%w; rollback failed: %w"
+    SetupCreatedDirSyncFmt        = "sync created directory %q: %w"
+    SetupCreatedDirRemoveFmt      = "remove created directory %q: %w"
+    SetupRemovedDirParentSyncFmt  = "sync parent of removed directory %q: %w"
+    SetupTempFileRemoveFmt        = "remove temporary file %q: %w"
+    SetupBackupRenameRemoveFmt    = "rename backup: %w; remove installed file: %w"
+    SetupBackupRenameRetryFmt     = "rename backup: %w; retry restore: %w"
+    SetupArtifactChildConflictFmt = "artifact path %q conflicts with child artifact %q"
+    SetupDeployPathInspectFmt     = "inspect deployment path %q: %w"
+    SetupDeployPathSymlinkFmt     = "deployment path %q contains a symlink"
+    SetupArtifactParentNotDirFmt  = "parent directory for managed artifact %q is not a directory"
+    SetupParentDirCreateFmt       = "create parent directory %q: %w"
+)
+```
+
+<a name="SetupManagedPathLabel"></a>Setup managed and artifact path validation errors and labels.
+
+```go
+const (
+    SetupManagedPathLabel           = "managed path"
+    SetupArtifactPathLabel          = "artifact path"
+    SetupManagedPathInvalidFmt      = "invalid managed path: %w"
+    SetupManagedPathInvalidQuoteFmt = "invalid managed path %q: %w"
+    SetupManagedPathDuplicateFmt    = "duplicate managed path %q"
+    SetupArtifactPathInvalidFmt     = "invalid artifact path: %w"
+    SetupArtifactPathDuplicateFmt   = "duplicate artifact path %q"
+    SetupArtifactPathUnmanagedFmt   = "artifact path %q is not managed"
+    SetupPathClaimConflictFmt       = "%s %q belongs to targets %q and %q"
+    SetupPathSymlinkEscapeFmt       = "path %q escapes deployment root via symlink"
+)
+```
+
+<a name="SetupTargetPlanRequired"></a>Setup target plan validation errors.
+
+```go
+const (
+    SetupTargetPlanRequired         = "at least one target plan is required"
+    SetupTargetPlanIdentityRequired = "target plan identity is required"
+    SetupTargetUnsupportedFmt       = "unsupported target %q"
+    SetupTargetPlanDuplicateFmt     = "duplicate target plan %q"
+    SetupTargetPlanNoPathsFmt       = "target plan %q has no managed paths"
+)
+```
+
+<a name="SetupManagedFileInspectFmt"></a>Setup managed file errors.
+
+```go
+const (
+    SetupManagedFileInspectFmt    = "inspect managed file %q: %w"
+    SetupManagedFileNotRegularFmt = "inspect managed file %q: destination is not a regular file"
+    SetupManagedFileStageFmt      = "stage managed file %q: %w"
+    SetupManagedFilesStageFmt     = "stage managed files: %w"
+    SetupDestinationPrepareFmt    = "prepare destination for %q: %w"
+    SetupStageFmt                 = "stage %q: %w"
+    SetupWriteFmt                 = "write %q: %w"
+)
+```
+
+<a name="SetupDeployedModelsReadFmt"></a>Setup deployed model and model reassignment errors.
+
+```go
+const (
+    SetupDeployedModelsReadFmt   = "read deployed models from %q: %w"
+    SetupDeployedModelsParseFmt  = "parse deployed models in %q: %w"
+    SetupModelsUnmanagedFmt      = "reassign models in %q: config is not managed by Takt"
+    SetupModelsReadRequestedFmt  = "read the requested models in %q: %w"
+    SetupModelsReadRecordedFmt   = "read the recorded models in %q: %w"
+    SetupModelsAdoptFmt          = "adopt the requested models in %q: %w"
+    SetupRenderedConfigReadFmt   = "read rendered config %q: %w"
+    SetupModelsReassignFmt       = "reassign models in %q (file left untouched): %w"
+    SetupModelsAgentNotObjectFmt = "reassign models in %q (file left untouched): agent %q is not an object"
+)
+```
+
+<a name="SetupRecordMarshalFmt"></a>Setup record persistence errors and record labels.
+
+```go
+const (
+    SetupRecordMarshalFmt         = "marshal %s: %w"
+    SetupRecordPrepareDirFmt      = "prepare %s directory: %w"
+    SetupRecordWriteFmt           = "write %s: %w"
+    SetupInstalledConfigLabel     = "installed config"
+    SetupInstalledConfigLoadFmt   = "load installed config: %w"
+    SetupInstalledConfigParseFmt  = "parse installed config: %w"
+    SetupInstalledConfigNoVersion = "parse installed config: no takt_version recorded"
+    SetupInstalledConfigRemoveFmt = "remove installed config: %w"
+    SetupRiskMarshalFmt           = "marshal accepted risks: %w"
+    SetupRiskWriteFmt             = "write accepted risks: %w"
+)
+```
+
+<a name="SetupOwnershipManifestLabel"></a>Setup ownership manifest errors and label.
+
+```go
+const (
+    SetupOwnershipManifestLabel           = "ownership manifest"
+    SetupOwnershipManifestRequired        = "ownership manifest is required"
+    SetupOwnershipManifestLoadFmt         = "load ownership manifest: %w"
+    SetupOwnershipManifestParseFmt        = "parse ownership manifest: %w"
+    SetupOwnershipManifestRemoveFmt       = "remove ownership manifest: %w"
+    SetupOwnershipManifestEscapeFmt       = "load ownership manifest: entry path %q escapes deployment root: %w"
+    SetupOwnershipEntryPathInvalidFmt     = "invalid ownership entry path %q: %w"
+    SetupOwnershipEntryNoContentFmt       = "ownership entry %q requires managed content"
+    SetupOwnershipEntryNoModeFmt          = "ownership entry %q requires a non-zero file mode"
+    SetupOwnershipEntryPreExistingSHAFmt  = "ownership entry %q pre-existing requires a valid prior SHA-256"
+    SetupOwnershipEntryPriorSHAFmt        = "ownership entry %q requires a valid prior SHA-256"
+    SetupOwnershipEntryUnknownTargetFmt   = "ownership entry %q has unknown target %q"
+    SetupOwnershipEntryDuplicateTargetFmt = "ownership entry %q duplicates target %q"
+    SetupOwnershipEntryNoTargetFmt        = "ownership entry %q requires at least one target"
+)
+```
+
+<a name="SetupSafeJoinEmpty"></a>Setup safe\-join path confinement errors.
+
+```go
+const (
+    SetupSafeJoinEmpty       = "safe join: empty relative path"
+    SetupSafeJoinAbsoluteFmt = "safe join: absolute path not allowed: %q"
+    SetupSafeJoinEscapeFmt   = "safe join: relative path escapes root: %q"
+    SetupSafeJoinRootFmt     = "safe join: cannot resolve root %q: %w"
+    SetupSafeJoinSymlinkFmt  = "safe join: parent directory %q escapes deployment root via symlink"
+)
+```
+
+<a name="SetupBackupStageFmt"></a>Setup backup, restore, and set\-aside errors.
+
+```go
+const (
+    SetupBackupStageFmt        = "stage backup for %q: %w"
+    SetupBackupOccupiedFmt     = "stage backup for %q: %s already holds other content"
+    SetupBackupWriteFmt        = "write backup for %q: %w"
+    SetupBackupResolveFmt      = "resolve backup for %q: %w"
+    SetupBackupReadFmt         = "read backup for %q: %w"
+    SetupBackupMismatchFmt     = "read backup for %q: content does not match the recorded prior SHA-256"
+    SetupBackupPathInvalidFmt  = "invalid backup path %q: %w"
+    SetupDestinationResolveFmt = "resolve destination for %q: %w"
+    SetupRestoreStageFmt       = "stage restore for %q: %w"
+    SetupRestoreFmt            = "restore %q: %w"
+    SetupRestoreReasonFmt      = "restore %q: %s"
+    SetupRestoreFromFmt        = "restore %q from %s: %w"
+    SetupSetAsideFmt           = "set aside %q: %w"
+    SetupSetAsideOccupiedFmt   = "set aside %q: %s already holds other content"
+)
+```
+
+<a name="SetupUninstallKeptAtFmt"></a>Setup uninstall staging rollback and retention errors.
+
+```go
+const (
+    SetupUninstallKeptAtFmt          = "%s is kept at %s"
+    SetupUninstallMoveAsideFailedFmt = "%s could not be moved aside (%v)"
+    SetupUninstallRollbackFailedFmt  = "rollback could not restore originals: %s"
+    SetupRetentionUnmanaged          = "no longer recorded as managed"
+    SetupRetentionDirNotRealFmt      = "retention directory %q is not a real directory"
+)
+```
+
+<a name="SetupOperationBusy"></a>Setup operation lock errors.
+
+```go
+const (
+    SetupOperationBusy       = "operation busy"
+    SetupOperationBusyErrFmt = "%w: " + OperationBusyFmt
+)
+```
+
+<a name="SkillResolveFmt"></a>Skill deployment plan errors.
+
+```go
+const (
+    SkillResolveFmt = "resolve skill %s/%s: %w"
+    SkillLoadFmt    = "load skills: %w"
+    SkillNoneFound  = "no skills found"
 )
 ```
 
@@ -412,9 +1584,9 @@ const (
 
     ActionBackToMenu      = "Back to menu"
     ActionRepair          = "Repair"
-    ActionQuit            = "Quit"
+    ActionQuit            = MenuQuit
     ActionPersonalize     = "Personalize"
-    ActionInstall         = "Install"
+    ActionInstall         = MenuInstall
     ActionApplyChanges    = "Apply changes"
     ActionUpgrade         = MenuUpgrade
     ActionRetry           = "Retry"
@@ -422,79 +1594,88 @@ const (
     ActionKeepCurrent     = "Keep current state"
     ActionAssignModels    = MenuAssignModels
     ActionBack            = "Back"
-    ActionUninstall       = "Uninstall"
+    ActionUninstall       = MenuUninstall
     ActionSelectFiles     = "Select files to restore"
     ActionRestoreSelected = "Restore selected files"
     ActionReselect        = "Back to selection"
     ActionRescan          = "Check again"
     ActionAssignAnother   = "Assign another"
+    ActionChooseModel     = "Choose model"
 
     // OpenCodeNotFound keeps the install going when the harness binary is
     // absent: the configuration deploys so a later install works.
-    OpenCodeNotFound             = "OpenCode was not found on PATH — Takt AI installs its configuration anyway."
+    OpenCodeNotFound             = "OpenCode was not found on PATH. Takt AI installs its configuration anyway."
     InstallCatalogUnavailableFmt = "Component catalog unavailable: %s"
-    TitleInstall                 = "Install"
-    TitleConfigure               = "Configure installation"
-    TitleUpgrade                 = MenuUpgrade
     StepComponents               = "Components"
     StepExisting                 = "Existing files"
     StepReview                   = "Review"
     StepResult                   = "Result"
     StepInstalling               = "Installing"
     StepApplying                 = "Applying"
+    StepModifiedFiles            = "Modified files"
+    StepSelect                   = "Select"
+    StepNothingInstalled         = "Nothing installed"
+    StepReport                   = "Report"
+    StepChecking                 = "Checking"
+    StepCapabilities             = "Capabilities"
     BusyInstallation             = "Installation"
+    InstallPreparing             = "Preparing the review"
     BusyConfiguration            = "Configuration"
     BusyUpgrade                  = MenuUpgrade
     UpgradedFmt                  = "Takt AI is upgraded from %s to %s."
-    VersionUnrecorded            = "an unrecorded version"
     ComponentsIntro              = "Choose what to include. Takt AI agents and core skills are always installed."
     ConflictPreexisting          = "pre-existing, not created by Takt AI"
     ConflictEdited               = "edited after installation"
     ConflictMissing              = "missing, deleted after installation"
     ConflictsIntro               = "These files differ from what Takt AI would write. Choose what to do with each one; nothing changes until you apply the review."
-    ConflictSource               = "  Source: "
-    ConflictAffects              = "  Affects: "
-    ConflictKnown                = "  Known incompatibility: "
-    ConflictAlternative          = "  Alternative: "
-    ConflictUncertain            = "  Uncertain: "
-    ConflictRecommend            = "  Recommended: restore Takt AI version."
+    ConflictSource               = "Source: "
+    ConflictAffects              = "Affects: "
+    ConflictKnown                = "Known incompatibility: "
+    ConflictAlternative          = "Alternative: "
+    ConflictUncertain            = "Uncertain: "
+    ConflictRecommend            = "Recommended: restore Takt AI version."
     KeepMine                     = "Keep my version"
     RestoreTakt                  = "Restore Takt AI version"
-    PreviouslyKeptTitle          = "Previously kept — no new consequences"
+    PreviouslyKeptTitle          = "Previously kept" + ReasonSep + "no new consequences"
     NotAffectedTitle             = "Not affected by this operation"
     KeepCannotWorkFmt            = "Keeping %s cannot work. %s"
-    ScopeFmt                     = "Scope: %s · user-global installation"
+    ScopeFmt                     = "Scope: %s%suser-global installation"
     CannotPrepareIntro           = "Cannot prepare the review: "
     NothingChangedRetry          = "Nothing was changed. Personalize your choices, or go back and try again."
-    ReplacesYours                = " (replaces your version)"
+    ReplacesYours                = " (" + ReplacesYoursNote + ")"
+    ReplacesYoursNote            = "replaces your version"
     YourVersionKept              = " (your version is kept)"
     NotAffectedNote              = " (not affected by this operation)"
+    AcceptedConflictFmt          = "%s (%s)"
     PreviouslyKeptNote           = " (previously kept)"
     NothingToChange              = "Nothing to change: installed files already match these choices."
-    RemovalFmt                   = "%s — %s"
+    RemovalFmt                   = "%s" + ReasonSep + "%s"
+    // StepMemory precedes the uninstall retention choice: the memory is the
+    // user's data, so uninstall asks explicitly.
+    StepMemory = "Memory"
 
     // Review: a title, then what the install sets up and what it changes on disk.
-    ReviewInstallTitle  = "Install into ~/.config/opencode"
-    ReviewApplyTitle    = "Apply to ~/.config/opencode"
+    ReviewInstallFmt    = "Install into %s"
+    ReviewApplyFmt      = "Apply to %s"
     ReviewScope         = "for every project"
     GroupInstalls       = "WHAT YOU GET"
     GroupDisk           = "WHAT CHANGES ON DISK"
-    AgentOne            = "agent"
-    AgentMany           = "agents"
-    SkillOne            = "skill"
-    SkillMany           = "skills"
-    MCPServerOne        = "MCP server"
-    MCPServerMany       = "MCP servers"
-    IntegrationOne      = "integration"
-    IntegrationMany     = "integrations"
-    NewFileOne          = "new file"
-    NewFileMany         = "new files"
+    AgentOne            = "1 agent"
+    AgentManyFmt        = "%d agents"
+    SkillOne            = "1 skill"
+    SkillManyFmt        = "%d skills"
+    MCPServerOne        = "1 MCP server"
+    MCPServerManyFmt    = "%d MCP servers"
+    IntegrationOne      = "1 integration"
+    IntegrationManyFmt  = "%d integrations"
+    NewFileOne          = "1 new file"
+    NewFileManyFmt      = "%d new files"
     UpdatedCountFmt     = "%d updated"
-    AgentRolesFmt       = "%d orchestrator · %d specialists"
+    AgentRolesFmt       = "%d orchestrator%s%d specialists"
     AgentModelsAllFmt   = "on %s"
     AgentModelsFmt      = "%d on %s"
     InheritedModel      = "OpenCode's default model"
-    ConfigMerged        = "merged — your settings are kept"
+    ConfigMerged        = "merged" + ReasonSep + "your settings are kept"
     ConfigUpdated       = "updated"
     FieldKept           = "Kept"
     FieldNotInstalled   = "Not installed"
@@ -516,14 +1697,7 @@ const (
     BackedUp            = "Replaced files and the copies of their earlier content:"
     TakeEffectFmt       = "Changes take effect the next time you start %s."
 
-    UninstallModifiedTitle = "Uninstall · Modified files"
-    // UninstallMemoryTitle precedes the retention choice: the memory is the user's data, so
-    // uninstall asks explicitly.
-    UninstallMemoryTitle   = "Uninstall · Memory"
-    UninstallReviewTitle   = "Uninstall · Review"
-    UninstallResultTitle   = "Uninstall · Result"
-    UninstallTitle         = "Uninstall"
-    UninstallBusy          = "Uninstall"
+    UninstallBusy          = MenuUninstall
     UninstallCannotPlan    = "Could not prepare the uninstall plan: "
     UninstallModifiedIntro = "These files were installed by Takt AI and changed since. Choose what to do with each one."
     UninstallRemoveOpt     = "Remove"
@@ -534,6 +1708,9 @@ const (
     MemoryDiscard          = "Discard"
     MemoryRetainDesc       = "Copies it to the retained directory, then deletes it."
     MemoryDiscardDesc      = "Deletes it with the uninstall."
+    // UninstallRetainedStamp stands for the retention directory's timestamp
+    // before it exists.
+    UninstallRetainedStamp = "<date and time>"
     UninstallRemoveFmt     = "Remove: %s installed by Takt AI"
     UninstallMemoryLine    = "  Memory service entry in each harness configuration, and the memory model"
     UninstallRestoreTitle  = "Restore to their content from before Takt AI was installed:"
@@ -552,20 +1729,16 @@ const (
     UninstallKeptChoice    = "Kept by your choice:"
     UninstallRetainedIn    = "Retained in: "
     UninstallIncomplete    = "Not removed (incomplete):"
-    UninstallTakeEffectFmt = "Changes take effect the next time you start %s."
     OneFile                = "1 file"
     FilesFmt               = "%d files"
     ReasonPreexisting      = "existed before Takt AI was installed"
     ReasonAdditions        = "existed before Takt AI was installed, still contains settings Takt AI added"
     ReasonUserContent      = "holds only your settings; Takt AI's were removed"
-    ModifiedSuffix         = " - your modified version"
-    ReasonSep              = " - "
+    ModifiedSuffix         = ReasonSep + "your modified version"
+    // ReasonSep is the one separator between an item and its reason or state
+    // (VDS_TUI.md §4: "✗ Code navigation, not working").
+    ReasonSep = ", "
 
-    DriftSelectTitle        = "Check for drift · Select"
-    DriftReviewTitle        = "Check for drift · Review"
-    DriftResultTitle        = "Check for drift · Result"
-    DriftEmptyTitle         = "Check for drift · Nothing installed"
-    DriftReportTitle        = "Check for drift · Report"
     DriftBusy               = "Drift correction"
     DriftChecking           = "Checking managed files..."
     DriftCannotCheck        = "Could not check managed files: "
@@ -600,7 +1773,6 @@ const (
     DriftUnplanned          = "Could not be planned:"
     DriftLeftAsIs           = "No longer part of the installed definition, so it was left as it is."
     DriftNoFuncVerify       = "Drift correction does not verify functionality. Run Diagnostics to check functional availability."
-    DriftTakeEffect         = "Changes take effect the next time you start your harness."
     DriftBackupIntro        = "Restoring is not an undo of your edits; backup copies stay in "
     DriftRecreated          = "Recreated from the installed definition."
     DriftReplacedEdit       = "Your edit is replaced by the installed definition; a backup copy is kept first."
@@ -608,23 +1780,17 @@ const (
 
     // Models flow.
     ModelsBusy        = "Model assignment"
-    ModelsResultTitle = "Assign models · Result"
-    ModelsTitle       = MenuAssignModels
     ModelsLoadFail    = "Could not load the installed configuration: "
-    ModelsNothing     = "Nothing installed yet. Install Takt AI before assigning models."
     ModelsAssignAgain = "Assign another shows the current assignments."
     ModelsAssignFail  = "Could not assign models on "
     ModelsFailNote    = "Specialists applied before the failure keep their new model. Assign another shows the current assignments."
     ModelsNoChanges   = "No changes were needed."
-    ModelsTakeEffect  = "Changes take effect the next time you start "
-    ModelsTitleFmt    = "Assign models · %s"
 
     // Model picker.
     PickerDefault          = "Default"
     PickerAllAgents        = "All agents"
-    PickerResetHint        = "⌫ reset to default"
+    PickerResetHint        = "reset to default"
     PickerMixed            = "different models"
-    PickerChangedMark      = "• "
     ModelsAgentsStep       = "Agents"
     ModelsAssignedOne      = "Model assigned to 1 agent."
     ModelsAssignedFmt      = "Models assigned to %d agents."
@@ -632,6 +1798,7 @@ const (
     PickerCurrent          = "Current: "
     PickerLoadingFmt       = "Loading %s models."
     PickerLoadFailFmt      = "%s models are unavailable: %s."
+    PickerProvidersFailFmt = "%s provider names are unavailable: %s. Tabs show provider ids."
     PickerNotInstalled     = "OpenCode is not installed"
     PickerNoAnswer         = "OpenCode did not respond"
     PickerNoModelsReported = "OpenCode reported no models"
@@ -644,13 +1811,16 @@ const (
     PickerPriceOutput      = "Output"
     PickerCacheRead        = "Cache read"
     PickerCacheWrite       = "Cache write"
-    PickerTierUpToFmt      = "≤%s ctx"
+    PickerTierUpToFmt      = "%s%s ctx"
     PickerTierAboveFmt     = ">%s ctx"
     PickerLimitsLabel      = "Limits"
     PickerInputLabel       = "Input"
     PickerVariantLabel     = "Variants"
     PickerReleaseLabel     = "Released"
-    ScrollPosFmt           = "%d–%d / %d"
+    PickerMillionSuffix    = "M"
+    PickerThousandSuffix   = "k"
+    PickerCurrency         = "$"
+    ScrollPosFmt           = "%d%s%d / %d"
 
     PickerContextLimitFmt = "%s context"
     PickerOutputLimitFmt  = "%s output"
@@ -660,10 +1830,8 @@ const (
     PickerPromoFreeFmt    = "Promotion: input free; regular price from %s"
 
     // Diagnostics.
-    DiagCheckingTitle = "Diagnostics · Checking"
-    DiagReportTitle   = "Diagnostics · Capabilities"
-    DiagBusy          = "Checking each capability…"
-    DiagNone          = "No capability could be checked."
+    DiagBusy = "Checking each capability"
+    DiagNone = "No capability could be checked."
 
     // Shared outcome.
     CancelledNone      = "Cancelled before any change was applied."
@@ -677,8 +1845,27 @@ const (
     BackupKeptIntro    = " Backup copies of replaced files are in "
     LateCancel         = "Completed before the cancellation could take effect."
     FunctionalTitle    = "Capabilities"
-    StateNotWorking    = " — not working"
-    StateNotChecked    = " — not checked"
+    StateNotWorking    = ReasonSep + "not working"
+    StateNotChecked    = ReasonSep + "not checked"
+)
+```
+
+<a name="SentenceEnd"></a>SentenceEnd closes a sentence built from copy and a runtime value; StatusLabelEnd closes the state word that heads a status line.
+
+```go
+const (
+    SentenceEnd    = "."
+    StatusLabelEnd = ":"
+)
+```
+
+<a name="InstalledComponentsErrFmt"></a>TUI error wraps: the context a flow adds to the error it reports.
+
+```go
+const (
+    InstalledComponentsErrFmt = "installed components: %w"
+    AgentCatalogErrFmt        = "load agent catalog: %w"
+    CorrectDriftErrFmt        = "correct drift: %w"
 )
 ```
 
@@ -722,18 +1909,297 @@ const (
     VerifyMCPStateFmt             = OpenCodeLabel + " API reports MCP state %q."
 
     // Shared memory-service health descriptions used by both verify and doctor.
-    MemoryDirResolveFailedFmt   = "Cannot resolve the memory directory: %v"
-    MemoryServiceUnreachableFmt = "No memory service answers in %s."
-    MemoryServiceMalformedFmt   = "Memory service in %s answered with a malformed response: %v"
-    MemoryServiceNewerStoreFmt  = "Memory store is newer than this " + Brand + " build: %s"
-    MemoryServiceNotReadyFmt    = "Memory service %s is not ready (%s): %s"
-    MemoryServiceUncoveredFmt   = "Memory service %s is ready, but %d of %d entries have no semantic vector."
-    MemoryServiceReadyFmt       = "Memory service %s is ready: %d entries, all with semantic vectors."
+    MemoryDirResolveFailedFmt       = "Cannot resolve the memory directory: %v"
+    MemoryServiceUnreachableFmt     = "No memory service answers in %s."
+    MemoryServiceMalformedFmt       = "Memory service in %s answered with a malformed response: %v"
+    MemoryServiceNotReadyFmt        = "Memory service %s is not ready (%s): %s"
+    MemoryServiceUncoveredFmt       = "Memory service %s is ready, but %d of %d entries have no semantic vector."
+    MemoryServiceEmbeddingFailedFmt = "Memory service %s cannot embed entries: %s"
+    MemoryServiceReadyFmt           = "Memory service %s is ready: %d entries, all with semantic vectors."
+)
+```
+
+<a name="VerifyUnsupportedMCPTargetFmt"></a>Installed OpenCode MCP configuration validation errors.
+
+```go
+const (
+    VerifyUnsupportedMCPTargetFmt = "unsupported MCP target %s"
+    VerifyMCPNotObjectFmt         = OpenCodeLabel + " mcp must be an object containing servers: %w"
+    VerifyMCPServersNullFmt       = OpenCodeLabel + " mcp.%s must be an object"
+    VerifyMCPServersNotObjectFmt  = OpenCodeLabel + " mcp.%s must be an object: %w"
+    VerifyMCPServerMissingTypeFmt = OpenCodeLabel + " MCP server %q is missing required type"
+    VerifyMCPCommandMissingFmt    = OpenCodeLabel + " local MCP server %q is missing required command array"
+    VerifyMCPCommandNotArrayFmt   = OpenCodeLabel + " local MCP server %q command must be an array: %w"
+    VerifyMCPCommandEmptyFmt      = OpenCodeLabel + " local MCP server %q command array must not be empty"
+    VerifyMCPCommandPartEmptyFmt  = OpenCodeLabel + " local MCP server %q command[%d] must not be empty"
+)
+```
+
+<a name="VFSWrapGuidanceFmt"></a>Generic wraps that join a VFS sentinel with its detail, guidance or cause.
+
+```go
+const (
+    VFSWrapGuidanceFmt    = "%w; %s"
+    VFSWrapPathFmt        = "%w on %s"
+    VFSWrapDetailCauseFmt = "%w: %s: %w"
+    VFSCollisionFmt       = "%v: %s"
+)
+```
+
+<a name="VFSStaleRevision"></a>Operation, identity and storage sentinels.
+
+```go
+const (
+    VFSStaleRevision               = "vfs: revision changed"
+    VFSInvalidIdentity             = "vfs: invalid operation identity"
+    VFSCallConsumed                = "vfs: call already consumed"
+    VFSNothingStaged               = "vfs: nothing is staged for that author key"
+    VFSInvalidPath                 = "vfs: non-canonical, aliased or unsupported path"
+    VFSScopeDenied                 = "vfs: mutation outside declared ownership"
+    VFSMissingClaim                = "missing pending claim"
+    VFSInvalidVerdict              = "vfs: invalid or stale verification verdict"
+    VFSBaseChanged                 = "vfs: physical base changed; manual reconciliation required"
+    VFSRecoveryRequired            = "vfs: incomplete consolidation; recovery required"
+    VFSStoreFailed                 = "vfs: durable persistence failed; reopen required"
+    VFSNoAdmission                 = "vfs: no admitted delegation"
+    VFSCollision                   = "vfs: another agent is working on this file"
+    VFSVerificationRequired        = "vfs: consolidation requires a passing verification verdict"
+    VFSFailingVerdict              = "vfs: a current verification verdict failed; consolidating needs the user's explicit acceptance"
+    VFSSelfVerification            = "vfs: an agent cannot verify its own delta"
+    VFSFlushPartial                = "vfs: consolidation flush failed — staged state preserved for recovery"
+    VFSUnknownCycle                = "vfs: no consolidated state retained for this cycle"
+    VFSCycleDiverged               = "vfs: workspace diverged from what the cycle consolidated — not restored"
+    VFSWorkspaceBusy               = "workspace busy"
+    VFSSandboxUnavailable          = "vfs: kernel confinement backend unavailable"
+    VFSShellDescendantsUnconfirmed = "vfs: shell descendants not confirmed terminated; delta retained unimported"
+    VFSShellNotLaunched            = "vfs: shell command was not launched"
+    VFSVerifierInvariantsMismatch  = "verifier invariants mismatch"
+    VFSUnsupportedOperation        = "vfs: unsupported operation"
+)
+```
+
+<a name="VFSIncompleteIdentityFmt"></a>Bindings, claims and verifier gates.
+
+```go
+const (
+    VFSIncompleteIdentityFmt       = "%w: a binding names its session, work unit and agent"
+    VFSVerifierPreassignmentFmt    = "%w: verifier %q must adopt an orchestrator preassignment linked to author_key"
+    VFSAgentHoldsAttemptFmt        = "%w: agent %q already holds a binding for attempt %q of unit %q"
+    VFSVerifierGateIncompleteFmt   = "%w: a verifier gate names its session, unit, agent and specialist, and the author_key it judges"
+    VFSVerifierAuthorUnknownFmt    = "%w: verifier author_key %q does not name another binding in the target session"
+    VFSVerifierInvariantsDifferFmt = "%w: %w: verifier author_key %q is not judged against the same invariant set"
+    VFSNotSpecialistInstanceFmt    = "%w: %q is not a catalog specialist instance"
+    VFSNoCapabilityDeclarationFmt  = "%w: instance %q has no explicit VFS capability declaration"
+    VFSCapabilityMissingFmt        = "%w: instance %q lacks VFS capability %q"
+    VFSAgentHoldsThisAttemptFmt    = "%w: agent %q already holds a binding for this attempt of unit %q"
+    VFSUnsupportedOperationFmt     = "%w: unsupported operation %q"
+    VFSAssignmentIncompleteFmt     = "%w: an assignment names the specialist and at least one path"
+    VFSVerifierGateScopeFmt        = "%w: verifier %q requires an empty-scope author_key gate assignment"
+    VFSUnknownBindingKeyFmt        = "%w: %q is not a known binding key"
+    VFSNotAuthorKeyFmt             = "%w: %q is not an author key"
+    VFSReassignScopeEmptyFmt       = "%w: the new scope names at least one path"
+    VFSAgentHoldsUnitFmt           = "%w: agent %q already holds a binding for unit %q"
+)
+```
+
+<a name="VFSGCMaintenanceMalformed"></a>Maintenance \(GC\) cycle guard.
+
+```go
+const (
+    VFSGCMaintenanceMalformed   = "gc: malformed maintenance state refused; retry the same coordination call"
+    VFSGCCycleInactive          = "gc: cycle no longer active"
+    VFSGCCloseThroughCoordinate = `gc: GC cycle changes close through gc coordinate --request with action "verdict", "acceptance" or "no-change", not ordinary VFS closure`
+    VFSGCMutationOutsideCollect = `gc: mutation refused outside collector phase; call gc coordinate --request with action "authorize" before vfs_write or vfs_delete`
+    VFSGCPathOutsideScope       = "gc: path outside authorized scope; mutate only files the authorization returned"
+    VFSGCLaneNoAttemptFmt       = "%w: a GC lane has no attempt in the execution history; attach both lanes, then authorize again"
+    VFSPendingIdentityFmt       = "session=%s unit=%s agent=%s"
+)
+```
+
+<a name="VFSUnsupportedInspectionToolFmt"></a>Native inspection and path guards.
+
+```go
+const (
+    VFSUnsupportedInspectionToolFmt  = "%w: unsupported native inspection tool"
+    VFSUnsupportedPathGuardActionFmt = "%w: unsupported path-guard action %q (want \"read\" or \"edit\")"
+    VFSSensitivityUnresolvedFmt      = "%s refused: cannot resolve %s to check sensitivity: %w; %s"
+    VFSEditClaimUnresolvedFmt        = "edit refused: cannot resolve %s to check whether a claim holds it: %w; %s"
+    VFSEditHeldByClaimFmt            = "edit refused: %s is held by claim_key %s (root session %s, work unit %s, agent %s); %s"
+    VFSClaimGateExitFmt              = "it is a verifier gate over author_key %s; it is freed with that author's work"
+    VFSClaimIdleExitFmt              = "it holds no staged work: claim_release claim_key %s once its unit has ended; while its unit runs, %s"
+)
+```
+
+<a name="VFSOperationNoCallFmt"></a>Operations and revisions.
+
+```go
+const (
+    VFSOperationNoCallFmt     = "%w: an operation names its call"
+    VFSViewNotAuthorFmt       = "%w: view %q is not an author binding"
+    VFSForeignViewReadOnlyFmt = "%w: another author's staged view is read-only"
+    VFSGateNotAssignedViewFmt = "%w: this gate is not assigned to the author whose view %q it reads"
+    VFSCurrentRevisionFmt     = "%w: current revision %d; re-read and issue a fresh call, or bind again to learn the current revision"
+    VFSUnknownAuthorKeyFmt    = "%w: %q is not a known author key"
+)
+```
+
+<a name="VFSPathOutsideOutboxFmt"></a>Workspace paths, outbox and projected views.
+
+```go
+const (
+    VFSPathOutsideOutboxFmt      = "%w: %q is outside %s/"
+    VFSDuplicateOutboxPathFmt    = "%w: duplicate outbox path %q"
+    VFSNotRealDirectoryFmt       = "%w: %q is not a real directory"
+    VFSNotRegularFileFmt         = "%w: %q is not a regular file"
+    VFSClaimedAncestorSymlinkFmt = "%w: claimed path ancestor %q is a symlink"
+    VFSProjectedNotRegularFmt    = "%w: projected path %q is not a regular file"
+    VFSClaimedPathViaSymlinkFmt  = "%w: claimed path %q is reached through the symbolic link %q"
+    VFSProjectedOutboxSymlinkFmt = "%w: projected outbox path %q cannot be a symlink"
+    VFSStagedViewUnavailableFmt  = "vfs: staged view unavailable: %w"
+    VFSStagedViewNotDirFmt       = "%w: staged view %q is not a directory"
+    VFSResolveRootFmt            = "vfs: resolve workspace root: %w"
+    VFSRootMissingFmt            = "vfs: workspace root does not exist: %w"
+)
+```
+
+<a name="VFSReadSelectorNotExtensionFmt"></a>Declared reads.
+
+```go
+const (
+    VFSReadSelectorNotExtensionFmt = "%w: read selector %q is not an extension pattern"
+    VFSReadSelectorFmt             = "%w: read selector %q"
+    VFSReadHeldItemFmt             = "%s (unit %s)"
+)
+```
+
+<a name="VFSRepairInspectFailedFmt"></a>Repair requests and approvals.
+
+```go
+const (
+    VFSRepairInspectFailedFmt        = "repair cannot inspect %s: %w; retain the evidence and restore access to that file before requesting repair"
+    VFSRepairIncompleteConsolidation = "incomplete consolidation; approve restoring its pre-flush snapshot, then evaluate the original operation again"
+    VFSRepairConsolidationDiverged   = "incomplete consolidation diverged; approve keeping the current physical files and closing this effect as interrupted; manifest and staged evidence are retained"
+    VFSRepairManifestStale           = "manifest repair approval is stale; no files changed; request approval for the current manifest and physical state"
+    VFSRepairCycleDiverged           = "GC cycle rollback diverged; approve keeping current files and closing this exact cycle as interrupted, retaining snapshots and deltas without acceptance"
+    VFSRepairCycleStale              = "cycle repair approval is stale; request approval for the current cycle and physical state"
+    VFSRepairCycleNotDivergent       = "cycle is no longer divergent; use its normal safe abort"
+)
+```
+
+<a name="VFSInvariantRefInvalidFmt"></a>Verdicts and invariants.
+
+```go
+const (
+    VFSInvariantRefInvalidFmt  = "%w: invariant %q is not a valid Takt memory entry reference"
+    VFSInvariantDocumentFmt    = "%w: invariant document %q: %w"
+    VFSVerdictNothingStagedFmt = "%w: the author has no staged work to judge; verify once it stages work"
+    VFSVerdictRevisionFmt      = "%w: the verdict names revision %d but the staged work is at revision %d; re-verify at revision %d"
+    VFSVerdictHashFmt          = "%w: the verdict names a delta hash the staged work no longer has; re-verify with the current hash"
+    VFSVerdictNoFindingFmt     = "%w: a failing verdict states its finding; attach it again with the finding"
+    VFSVerdictIncompleteFmt    = "%w: a verdict names a bound verifier, a bound author and a call"
+    VFSVerifierNotAssignedFmt  = "%w: verifier %q is not assigned to judge author %q"
+    VFSGateReplacedFmt         = "%w: a later delegation of %q replaced gate %q over author %q; only that delegation attaches its verdict"
+    VFSFailingFindingFmt       = "%w: finding: %s"
+)
+```
+
+<a name="VFSLockHeldTooLongFmt"></a>Store and journal.
+
+```go
+const (
+    VFSLockHeldTooLongFmt      = "%w: another harness command held the lock for longer than %s s; retry the same call"
+    VFSStateDirNotPrivate      = "vfs: state directory must be private (0700)"
+    VFSStateDirInsideWorkspace = "vfs: state directory must be outside workspace"
+    VFSStoreOtherWorkspace     = "vfs: store of another workspace"
+    VFSJournalSequenceCorrupt  = "vfs: journal sequence corrupt"
+    VFSJournalIncomplete       = "vfs: journal incomplete"
+)
+```
+
+<a name="VFSScratchLocateFailedFmt"></a>Confined shell calls and their journal outcomes.
+
+```go
+const (
+    VFSScratchLocateFailedFmt      = "session ended but cannot locate scratch: %w"
+    VFSScratchCleanupFailedFmt     = "session ended but scratch cleanup failed: %w"
+    VFSShellCommandIncompleteFmt   = "%w: a shell command names its call and its command text"
+    VFSShellUnknownContinuationFmt = "%w: unknown shell continuation"
+    VFSShellPublishedOutcomeFmt    = "status %s, published %d %s files"
+    VFSShellRevisionOutcomeFmt     = "status %s from revision %d"
+    VFSShellRevertedOutcomeFmt     = ", reverted %s"
+    VFSShellGuidanceFmt            = "\nTakt: %s\n"
+)
+```
+
+<a name="VFSSandboxSpecPathMissingFmt"></a>Kernel sandbox policy, backends and smoke check.
+
+```go
+const (
+    VFSSandboxSpecPathMissingFmt     = "%w: missing sandbox spec path"
+    VFSSandboxSpecInvalidFmt         = "vfs: invalid sandbox spec: %w"
+    VFSSandboxStagedNeedsStageDirFmt = "%w: staged sandbox policy requires stage_dir"
+    VFSSandboxModeUnsupportedFmt     = "%w: unsupported sandbox mode %q"
+    VFSSandboxPolicyIncompleteFmt    = "%w: incomplete sandbox policy"
+    VFSSmokeExitFmt                  = "smoke command exited %d"
+    VFSSmokeOutsideWrite             = "write outside allowed path succeeded"
+    VFSSmokeReadonlyModified         = "readonly file was modified or truncated"
+    VFSSmokeScratchWriteFailedFmt    = "allowed scratch write failed: %w"
+    VFSUnsupportedOSFmt              = "%w: unsupported operating system"
+    VFSSecretGlobUnsupportedFmt      = "vfs: unsupported secret glob %q"
+    VFSSecretRootInexpressibleFmt    = "vfs: secret name root %q cannot be expressed in a Seatbelt profile"
+    VFSCwdNotDirectoryFmt            = "%w: cwd %q is not a directory"
+    VFSSubreaperFmt                  = "subreaper: %w"
+    VFSLandlockRestrictFmt           = "landlock restrict: %w"
+    VFSLandlockABITooOldFmt          = "ABI v%d < required v%d (Linux kernel >= 6.2 required for truncate confinement)"
+    VFSLandlockUnavailableFmt        = "%w: Linux Landlock LSM unavailable: %w"
+)
+```
+
+<a name="VFSUsagePrefix"></a>vfs CLI usage, flags and request validation.
+
+```go
+const (
+    VFSUsagePrefix           = "usage: takt-ai vfs exec --spec <file> | journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | "
+    VFSUsageSuffix           = " --workspace <dir> [--state <private-dir>] < request.json"
+    VFSStateFlagUsage        = "private state directory (default: the workspace's, outside its tree)"
+    VFSSpecFlagUsage         = "sandbox policy spec file path"
+    VFSSessionFlagUsage      = "journal session filter"
+    VFSUnitFlagUsage         = "journal work-unit filter"
+    VFSAfterFlagUsage        = "exclusive journal cursor"
+    VFSLimitFlagUsageFmt     = "page size (1..%d)"
+    VFSRestoreFlagUsage      = "explicitly restore the incomplete flush's pre-flush state"
+    VFSExecSpecRequired      = "vfs exec: specify --spec <file>"
+    VFSWorkspaceRequired     = "vfs: --workspace is required; no positional arguments"
+    VFSOfflinePagingFmt      = "vfs: --after must be at least -1 and --limit between 1 and %d"
+    VFSRecoverNeedsRestore   = "vfs: recovery requires explicit --restore; incompatible external changes will not be overwritten"
+    VFSRestoreOnlyRecover    = "vfs: --restore applies only to recover"
+    VFSStoreRequiredFmt      = "vfs: existing store required: %w"
+    VFSUnknownCommandFmt     = "unknown vfs command %q; %s"
+    VFSInvalidRequestFmt     = "vfs: invalid request: %w"
+    VFSHeaderIncomplete      = "vfs: session_id, caller_session and caller_agent are required; run takt-ai setup sync to re-deploy the plugin"
+    VFSUnsupportedCommandFmt = "vfs: unsupported command %q"
+    VFSUnsupportedActionFmt  = "vfs: unsupported action %q"
+)
+```
+
+<a name="FlockTimeout"></a>Advisory file lock failures.
+
+```go
+const (
+    FlockTimeout = "lock wait ended"
+)
+```
+
+<a name="ModelStateDirInsideWorkspaceFmt"></a>Workspace state location errors.
+
+```go
+const (
+    ModelStateDirInsideWorkspaceFmt = "state directory %s must be outside workspace %s (set %s to an external path)"
 )
 ```
 
 <a name="CapabilityName"></a>
-## func CapabilityName
+## func [CapabilityName](<https://github.com/rou-cru/takt-ai/blob/main/takt/texts/capabilities.go#L79>)
 
 ```go
 func CapabilityName(id string) string
@@ -741,17 +2207,8 @@ func CapabilityName(id string) string
 
 CapabilityName resolves a verification check ID such as "mcp:opencode:takt\_memory" or "agents:opencode" to a human\-readable name.
 
-<a name="DriftLabel"></a>
-## func DriftLabel
-
-```go
-func DriftLabel(reason string) (label, severity, explanation string)
-```
-
-DriftLabel maps a conflict or preserved\-file reason to one display label, severity, and explanation so CLI and TUI always describe the same state.
-
 <a name="IntegrationLabel"></a>
-## func IntegrationLabel
+## func [IntegrationLabel](<https://github.com/rou-cru/takt-ai/blob/main/takt/texts/capabilities.go#L35>)
 
 ```go
 func IntegrationLabel(baseName string) string
@@ -760,7 +2217,7 @@ func IntegrationLabel(baseName string) string
 IntegrationLabel returns the human\-facing label for a deployed plugin file, falling back to the raw filename for unknown plugins.
 
 <a name="OperationActionLabel"></a>
-## func OperationActionLabel
+## func [OperationActionLabel](<https://github.com/rou-cru/takt-ai/blob/main/takt/texts/setup.go#L264>)
 
 ```go
 func OperationActionLabel(action string) string

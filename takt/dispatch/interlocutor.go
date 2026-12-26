@@ -28,6 +28,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // interlocutorRole resolves agent's catalog role, so a switch checks the
@@ -35,12 +36,12 @@ import (
 func interlocutorRole(agent string) (model.RoleClass, error) {
 	content, e := catalog.LoadNativeContent()
 	if e != nil {
-		return "", fmt.Errorf("load crew catalog: %w", e)
+		return model.Empty, fmt.Errorf(texts.DispatchLoadCrewCatalogFmt, e)
 	}
 	entry, ok := content[agent]
 	if !ok {
-		return "", errors.New(prompts.Default().MustRender("refusal.dispatch.unknown_crew_member", map[string]string{
-			"agent": strconv.Quote(agent),
+		return model.Empty, errors.New(prompts.Default().MustRender(refusalUnknownCrewMember, map[string]string{
+			prompts.VarAgent: strconv.Quote(agent),
 		}))
 	}
 	return entry.Role, nil
@@ -54,17 +55,17 @@ func switchRefusal(h *history.History, root, targetAgent string) (string, error)
 	role, roleErr := interlocutorRole(targetAgent)
 	switch {
 	case roleErr != nil || !role.HoldsInterface():
-		return history.CauseInterlocutorRole, errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_wrong_role", map[string]string{
-			"agent": strconv.Quote(targetAgent),
+		return history.CauseInterlocutorRole, errors.New(prompts.Default().MustRender(refusalInterlocutorWrongRole, map[string]string{
+			prompts.VarAgent: strconv.Quote(targetAgent),
 		}))
-	case h.Project().Budgets(root).InterlocutorHolder != "":
+	case h.Project().Budgets(root).InterlocutorHolder != model.Empty:
 		held := h.Project().Budgets(root)
-		return history.CauseInterlocutorHeld, errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_already_held", map[string]string{
-			"agent":   held.InterlocutorAgent,
-			"session": held.InterlocutorHolder,
+		return history.CauseInterlocutorHeld, errors.New(prompts.Default().MustRender(refusalInterlocutorAlreadyHeld, map[string]string{
+			prompts.VarAgent:   held.InterlocutorAgent,
+			prompts.VarSession: held.InterlocutorHolder,
 		}))
 	}
-	return "", nil
+	return model.Empty, nil
 }
 
 // ValidateSwitch runs, read-only, the checks Switch runs before it binds and
@@ -82,7 +83,7 @@ func ValidateSwitch(h *history.History, root, targetAgent string) error {
 func Switch(h *history.History, journalRef, root, childSession, targetAgent string, bind func() error) error {
 	entry := history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindInterlocutorSwitched,
-		SessionID: root, WorkUnitID: childSession, AttemptID: history.FirstAttempt,
+		SessionID: root, HolderSession: childSession,
 		Agent: targetAgent, Cause: history.CauseUncaptured,
 		JournalRef: journalRef,
 	}
@@ -98,7 +99,7 @@ func Switch(h *history.History, journalRef, root, childSession, targetAgent stri
 }
 
 // errNotHolder refuses a handoff from a session that does not hold the interface.
-var errNotHolder = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_not_holder", nil))
+var errNotHolder = errors.New(prompts.Default().MustRender(refusalInterlocutorNotHolder, nil))
 
 // Handoff ends the current temporary holder's turn and returns the
 // interface to root. Only the session that is currently the holder may call
@@ -107,7 +108,7 @@ var errNotHolder = errors.New(prompts.Default().MustRender("refusal.dispatch.int
 func Handoff(h *history.History, journalRef, root, callerSession, result string) error {
 	entry := history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindInterlocutorHandoff,
-		SessionID: root, WorkUnitID: callerSession, AttemptID: history.FirstAttempt,
+		SessionID: root, HolderSession: callerSession,
 		Result: result, Cause: history.CauseUncaptured, JournalRef: journalRef,
 	}
 	var e error
@@ -118,6 +119,15 @@ func Handoff(h *history.History, journalRef, root, callerSession, result string)
 	return errors.Join(h.Append(entry), e)
 }
 
+// authorityOf is the authority an act carries for its declared origin: the
+// user's order when the user directed it, none otherwise (PR-DAG-MUT-5).
+func authorityOf(origin string) history.Authority {
+	if origin == OriginUser {
+		return history.AuthorityUser
+	}
+	return model.Empty
+}
+
 // Abort ends the temporary holder's turn for childSession without
 // negotiation. origin must be exactly "user" or "harness" (IR-24: never the
 // convening agent nor the temporary holder itself). An empty childSession
@@ -125,28 +135,29 @@ func Handoff(h *history.History, journalRef, root, callerSession, result string)
 func Abort(h *history.History, journalRef, root, childSession, reason, origin string) error {
 	entry := history.Entry{
 		Author: history.AuthorHarness, Kind: history.KindInterlocutorAborted,
-		SessionID: root, WorkUnitID: childSession, AttemptID: history.FirstAttempt,
-		Result: "Aborted", Cause: history.CauseUncaptured, JournalRef: journalRef,
+		SessionID: root, HolderSession: childSession,
+		Result: model.IPCHandoffAborted, Cause: history.CauseUncaptured, JournalRef: journalRef,
+		Authority: authorityOf(origin),
 	}
 	var e error
 	holder := h.Project().Budgets(root).InterlocutorHolder
-	if childSession == "" {
+	if childSession == model.Empty {
 		childSession = holder
-		entry.WorkUnitID = holder
+		entry.HolderSession = holder
 	}
 	switch {
-	case origin != "user" && origin != "harness":
+	case origin != OriginUser && origin != OriginHarness:
 		entry.Kind, entry.Cause = history.KindDenied, history.CauseInterlocutorOrigin
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_origin", map[string]string{
-			"origin": strconv.Quote(origin),
+		e = errors.New(prompts.Default().MustRender(refusalInterlocutorAbortOrigin, map[string]string{
+			prompts.VarOrigin: strconv.Quote(origin),
 		}))
-	case holder == "":
+	case holder == model.Empty:
 		entry.Kind, entry.Cause = history.KindDenied, history.CauseInterlocutorHolder
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_none_active", nil))
+		e = errors.New(prompts.Default().MustRender(refusalInterlocutorAbortNoneActive, nil))
 	case holder != childSession:
 		entry.Kind, entry.Cause = history.KindDenied, history.CauseInterlocutorHolder
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_wrong_holder", map[string]string{
-			"session": childSession,
+		e = errors.New(prompts.Default().MustRender(refusalInterlocutorAbortWrongHolder, map[string]string{
+			prompts.VarSession: childSession,
 		}))
 	}
 	return errors.Join(h.Append(entry), e)
@@ -166,30 +177,22 @@ func CurrentHolder(h *history.History, root string) string {
 	return h.Project().Budgets(root).InterlocutorHolder
 }
 
-// completedResult is the handoff result that delivers the holder's work
-// (IR-23); every other result closes early, so only this one requires
-// delivered memory IDs.
-const completedResult = "Standard"
-
 // handoffResults is the closed set of IR-23 handoff results; a result outside
 // it is refused, so every recorded handoff states a negotiated outcome.
-var handoffResults = []string{completedResult, "EarlyHandoff", "TechFault", "Outraged"}
-
-// entryRefPrefix marks an extra-artifact reference as a memory entry
-// reference (#<id>), so the reference resolves as an entry ID instead of a
-// path.
-const entryRefPrefix = "#"
+// model.IPCHandoffStandard delivers the holder's work; every other result
+// closes early, so only it requires delivered memory IDs.
+var handoffResults = []string{model.IPCHandoffStandard, model.IPCHandoffEarlyHandoff, model.IPCHandoffTechFault, model.IPCHandoffOutraged}
 
 // validArtifactRef reports whether ref is syntactically resolvable
 // (PR-HAR-25): an entry reference "#<positive integer>" or a non-empty path
 // that does not start with "#". The two forms keep an entry reference from
 // being mistaken for a path.
 func validArtifactRef(ref string) bool {
-	if id, ok := strings.CutPrefix(ref, entryRefPrefix); ok {
+	if id, ok := strings.CutPrefix(ref, model.MemoryEntryRefMarker); ok {
 		n, err := strconv.ParseUint(id, 10, 63)
 		return err == nil && n > 0
 	}
-	return ref != ""
+	return ref != model.Empty
 }
 
 // HandoffOutcome is the negotiated result a handoff envelope carries: the
@@ -221,10 +224,10 @@ type MemoryCheck func(ctx context.Context, ids []int64, rule memory.Rule) (memor
 // actionable, so a refused delivery is corrected rather than abandoned.
 func DeliveryRefusal(cause error, retry string) error {
 	return wrappedRefusal{
-		msg: prompts.Default().MustRender("refusal.dispatch.delivery_retry", map[string]string{
-			"cause":       cause.Error(),
-			"retry":       retry,
-			"record_tool": memory.PrefixedToolName(memory.ToolRecord),
+		msg: prompts.Default().MustRender(refusalDeliveryRetry, map[string]string{
+			prompts.VarCause:      cause.Error(),
+			prompts.VarRetry:      retry,
+			prompts.VarRecordTool: memory.PrefixedToolName(memory.ToolRecord),
 		}),
 		err: cause,
 	}
@@ -234,15 +237,11 @@ func DeliveryRefusal(cause error, retry string) error {
 // session and current. A completed delivery without IDs is refused.
 func ValidateDelivery(ctx context.Context, check MemoryCheck, session string, ids []int64) error {
 	if len(ids) == 0 {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.delivery_empty", nil))
+		return errors.New(prompts.Default().MustRender(refusalDeliveryEmpty, nil))
 	}
 	_, e := check(ctx, ids, memory.Rule{WrittenBy: session})
 	return e
 }
-
-// handoffRetry is the call a refused handoff continues with, so every handoff
-// refusal points at the same continuation.
-const handoffRetry = "dispatch_handoff"
 
 // ValidateHandoff runs the checks a handoff must pass before it is recorded and
 // the user asked (PR-HAR-23): only the holder hands off; a result lies within
@@ -255,26 +254,26 @@ func ValidateHandoff(ctx context.Context, h *history.History, check MemoryCheck,
 		return errNotHolder
 	}
 	if !slices.Contains(handoffResults, outcome.Result) {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.handoff_invalid_result", map[string]string{
-			"result": strconv.Quote(outcome.Result),
-			"valid":  strings.Join(handoffResults, ", "),
-			"retry":  handoffRetry,
+		return errors.New(prompts.Default().MustRender(refusalHandoffInvalidResult, map[string]string{
+			prompts.VarResult: strconv.Quote(outcome.Result),
+			prompts.VarValid:  strings.Join(handoffResults, model.ListSeparator),
+			prompts.VarRetry:  model.ToolDispatchHandoff,
 		}))
 	}
 	for _, ref := range outcome.ExtraArtifacts {
 		if !validArtifactRef(ref) {
-			return errors.New(prompts.Default().MustRender("refusal.dispatch.handoff_invalid_artifact", map[string]string{
-				"ref":    strconv.Quote(ref),
-				"prefix": strconv.Quote(entryRefPrefix),
-				"retry":  handoffRetry,
+			return errors.New(prompts.Default().MustRender(refusalHandoffInvalidArtifact, map[string]string{
+				prompts.VarRef:    strconv.Quote(ref),
+				prompts.VarPrefix: strconv.Quote(model.MemoryEntryRefMarker),
+				prompts.VarRetry:  model.ToolDispatchHandoff,
 			}))
 		}
 	}
-	if outcome.Result != completedResult && len(outcome.ResultIDs) == 0 {
+	if outcome.Result != model.IPCHandoffStandard && len(outcome.ResultIDs) == 0 {
 		return nil
 	}
 	if e := ValidateDelivery(ctx, check, callerSession, outcome.ResultIDs); e != nil {
-		return DeliveryRefusal(e, handoffRetry)
+		return DeliveryRefusal(e, model.ToolDispatchHandoff)
 	}
 	return nil
 }
@@ -311,11 +310,11 @@ func BuildHandoffEnvelope(ctx context.Context, h *history.History, journalRef st
 // session.
 func BuildAbortEnvelope(h *history.History, journalRef, root, childSession, reason, origin string) (Envelope, string, error) {
 	aborted := h.Project().Budgets(root).InterlocutorHolder
-	if childSession != "" {
+	if childSession != model.Empty {
 		aborted = childSession
 	}
 	if e := Abort(h, journalRef, root, childSession, reason, origin); e != nil {
-		return Envelope{}, "", e
+		return Envelope{}, model.Empty, e
 	}
-	return Envelope{Result: "Aborted", AdditionalContext: reason, ExtraArtifacts: []string{}, Memory: []int64{}}, aborted, nil
+	return Envelope{Result: model.IPCHandoffAborted, AdditionalContext: reason, ExtraArtifacts: []string{}, Memory: []int64{}}, aborted, nil
 }

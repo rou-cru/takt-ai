@@ -10,6 +10,7 @@ Package prompts is the single canonical registry of runtime prompts, tool descri
 
 ## Index
 
+- [Constants](<#constants>)
 - [Variables](<#variables>)
 - [func AssetFS\(\) fs.FS](<#AssetFS>)
 - [func ToolDescriptionKey\(tool string\) string](<#ToolDescriptionKey>)
@@ -19,6 +20,7 @@ Package prompts is the single canonical registry of runtime prompts, tool descri
   - [func Default\(\) Registry](<#Default>)
   - [func Load\(\) \(Registry, error\)](<#Load>)
   - [func LoadFS\(fsys fs.FS\) \(Registry, error\)](<#LoadFS>)
+  - [func LoadUI\(raw \[\]byte\) \(Registry, error\)](<#LoadUI>)
   - [func \(r Registry\) BundleForOwner\(owner string\) map\[string\]string](<#Registry.BundleForOwner>)
   - [func \(r Registry\) Entry\(id string\) \(Entry, bool\)](<#Registry.Entry>)
   - [func \(r Registry\) MustRender\(id string, vars map\[string\]string\) string](<#Registry.MustRender>)
@@ -31,6 +33,123 @@ Package prompts is the single canonical registry of runtime prompts, tool descri
 - [type ToolSpec](<#ToolSpec>)
 
 
+## Constants
+
+<a name="VarAction"></a>Template variable keys the prompt registry's entries declare.
+
+```go
+const (
+    VarAction              = "action"
+    VarActions             = "actions"
+    VarActivityID          = "activity_id"
+    VarAgent               = "agent"
+    VarAllowed             = "allowed"
+    VarApplicability       = "applicability"
+    VarAttempt             = "attempt"
+    VarAttempts            = "attempts"
+    VarAuthor              = "author"
+    VarAuthoring           = "authoring"
+    VarBound               = "bound"
+    VarBudgetBytes         = "budget_bytes"
+    VarCall                = "call"
+    VarCause               = "cause"
+    VarCeiling             = "ceiling"
+    VarContinuation        = "continuation"
+    VarContractSkill       = "contract_skill"
+    VarCount               = "count"
+    VarCurrentID           = "current_id"
+    VarCurrentTitle        = "current_title"
+    VarDate                = "date"
+    VarDefaultLimit        = "default_limit"
+    VarDispatch            = "dispatch"
+    VarEntries             = "entries"
+    VarEnvelope            = "envelope"
+    VarError               = "error"
+    VarEvidence            = "evidence"
+    VarExit                = "exit"
+    VarExpected            = "expected"
+    VarFirst               = "first"
+    VarFlag                = "flag"
+    VarFragment            = "fragment"
+    VarFrom                = "from"
+    VarGates               = "gates"
+    VarHead                = "head"
+    VarHeading             = "heading"
+    VarHolder              = "holder"
+    VarID                  = "id"
+    VarInFlight            = "in_flight"
+    VarItems               = "items"
+    VarKey                 = "key"
+    VarKeys                = "keys"
+    VarKind                = "kind"
+    VarLast                = "last"
+    VarLauncher            = "launcher"
+    VarLimit               = "limit"
+    VarLine                = "line"
+    VarMarkers             = "markers"
+    VarMaxActions          = "max_actions"
+    VarMaxAttempts         = "max_attempts"
+    VarMemorySkill         = "memory_skill"
+    VarModel               = "model"
+    VarNature              = "nature"
+    VarObjective           = "objective"
+    VarOrigin              = "origin"
+    VarOtherID             = "other_id"
+    VarOtherTitle          = "other_title"
+    VarOutbox              = "outbox"
+    VarOutcome             = "outcome"
+    VarOutline             = "outline"
+    VarOwn                 = "own"
+    VarOwnerAgent          = "owner_agent"
+    VarOwnerSession        = "owner_session"
+    VarOwnerUnit           = "owner_unit"
+    VarPath                = "path"
+    VarPaths               = "paths"
+    VarPrefix              = "prefix"
+    VarPrevious            = "previous"
+    VarProblems            = "problems"
+    VarReadTool            = "read_tool"
+    VarReason              = "reason"
+    VarRecordTool          = "record_tool"
+    VarRef                 = "ref"
+    VarRequestedSpecialist = "requested_specialist"
+    VarResult              = "result"
+    VarRetry               = "retry"
+    VarReturnedUnit        = "returned_unit"
+    VarRevision            = "revision"
+    VarRoot                = "root"
+    VarRootAuthor          = "root_author"
+    VarRootOnly            = "root_only"
+    VarScope               = "scope"
+    VarSeconds             = "seconds"
+    VarSection             = "section"
+    VarSelector            = "selector"
+    VarSession             = "session"
+    VarSessionID           = "session_id"
+    VarSize                = "size"
+    VarSkill               = "skill"
+    VarSpecialist          = "specialist"
+    VarStaged              = "staged"
+    VarStart               = "start"
+    VarState               = "state"
+    VarSubstitute          = "substitute"
+    VarSupersedeHint       = "supersede_hint"
+    VarSupplementHint      = "supplement_hint"
+    VarTarget              = "target"
+    VarTargetAgent         = "target_agent"
+    VarTargetInstance      = "target_instance"
+    VarTargetSession       = "target_session"
+    VarTargetUnit          = "target_unit"
+    VarTier                = "tier"
+    VarTitle               = "title"
+    VarTool                = "tool"
+    VarUnit                = "unit"
+    VarValid               = "valid"
+    VarVersion             = "version"
+    VarWorkspace           = "workspace"
+)
+```
+
 ## Variables
 
 <a name="ValidOwners"></a>ValidOwners lists the harness components permitted to own prompt entries.
@@ -39,6 +158,7 @@ Package prompts is the single canonical registry of runtime prompts, tool descri
 var ValidOwners = []string{
     "opencode/layout",
     "dispatch",
+    "history",
     "cli/dispatch",
     "cli/vfs",
     "cli/gc",
@@ -52,7 +172,7 @@ var ValidOwners = []string{
 ```
 
 <a name="AssetFS"></a>
-## func AssetFS
+## func [AssetFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L54>)
 
 ```go
 func AssetFS() fs.FS
@@ -61,7 +181,7 @@ func AssetFS() fs.FS
 AssetFS exposes the embedded harness prompt YAML files without the assets/ prefix.
 
 <a name="ToolDescriptionKey"></a>
-## func ToolDescriptionKey
+## func [ToolDescriptionKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L460>)
 
 ```go
 func ToolDescriptionKey(tool string) string
@@ -70,7 +190,7 @@ func ToolDescriptionKey(tool string) string
 ToolDescriptionKey returns the flat bundle key for a tool's description.
 
 <a name="ToolParamKey"></a>
-## func ToolParamKey
+## func [ToolParamKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L465>)
 
 ```go
 func ToolParamKey(tool, param string) string
@@ -79,7 +199,7 @@ func ToolParamKey(tool, param string) string
 ToolParamKey returns the flat bundle key for a tool parameter's description.
 
 <a name="Entry"></a>
-## type Entry
+## type [Entry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L100-L108>)
 
 Entry is one runtime prompt with the metadata validation checks: surface, owner, audience, correlates\_with and declared variables.
 
@@ -96,7 +216,7 @@ type Entry struct {
 ```
 
 <a name="Registry"></a>
-## type Registry
+## type [Registry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L124-L130>)
 
 Registry is the validated prompt and tool set; LoadFS rejects duplicates and undeclared placeholders before any render.
 
@@ -109,7 +229,7 @@ type Registry struct {
 ```
 
 <a name="Default"></a>
-### func Default
+### func [Default](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L157>)
 
 ```go
 func Default() Registry
@@ -118,7 +238,7 @@ func Default() Registry
 Default returns the embedded registry, panicking if it fails validation, because a build with broken prompts must not run.
 
 <a name="Load"></a>
-### func Load
+### func [Load](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L169>)
 
 ```go
 func Load() (Registry, error)
@@ -127,7 +247,7 @@ func Load() (Registry, error)
 Load validates the embedded YAML through LoadFS, so the shipped prompts are checked at first use.
 
 <a name="LoadFS"></a>
-### func LoadFS
+### func [LoadFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L175>)
 
 ```go
 func LoadFS(fsys fs.FS) (Registry, error)
@@ -135,8 +255,17 @@ func LoadFS(fsys fs.FS) (Registry, error)
 
 LoadFS reads every \*.yaml in fsys and rejects duplicates, unknown fields and undeclared placeholders, so an invalid template never reaches a render.
 
+<a name="LoadUI"></a>
+### func [LoadUI](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L247>)
+
+```go
+func LoadUI(raw []byte) (Registry, error)
+```
+
+LoadUI validates raw entries as texts for humans, which declare no surface, audience or correlates\_with, and rejects duplicates and undeclared placeholders.
+
 <a name="Registry.BundleForOwner"></a>
-### func \(Registry\) BundleForOwner
+### func \(Registry\) [BundleForOwner](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L471>)
 
 ```go
 func (r Registry) BundleForOwner(owner string) map[string]string
@@ -145,7 +274,7 @@ func (r Registry) BundleForOwner(owner string) map[string]string
 BundleForOwner exports every prompt template owned by owner as a flat map suitable for JSON injection into an OpenCode plugin.
 
 <a name="Registry.Entry"></a>
-### func \(Registry\) Entry
+### func \(Registry\) [Entry](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L362>)
 
 ```go
 func (r Registry) Entry(id string) (Entry, bool)
@@ -154,7 +283,7 @@ func (r Registry) Entry(id string) (Entry, bool)
 Entry returns the template and whether it exists; an unknown id is not an error here, so callers must handle absence.
 
 <a name="Registry.MustRender"></a>
-### func \(Registry\) MustRender
+### func \(Registry\) [MustRender](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L386>)
 
 ```go
 func (r Registry) MustRender(id string, vars map[string]string) string
@@ -163,7 +292,7 @@ func (r Registry) MustRender(id string, vars map[string]string) string
 MustRender is like Render but panics on error. Use only with compile\-time known IDs.
 
 <a name="Registry.MustRenderToolParam"></a>
-### func \(Registry\) MustRenderToolParam
+### func \(Registry\) [MustRenderToolParam](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L423>)
 
 ```go
 func (r Registry) MustRenderToolParam(name, param string, vars map[string]string) string
@@ -172,7 +301,7 @@ func (r Registry) MustRenderToolParam(name, param string, vars map[string]string
 MustRenderToolParam is like RenderToolParam but panics on error. Use only with compile\-time known tool and parameter names.
 
 <a name="Registry.Render"></a>
-### func \(Registry\) Render
+### func \(Registry\) [Render](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L377>)
 
 ```go
 func (r Registry) Render(id string, vars map[string]string) (string, error)
@@ -181,7 +310,7 @@ func (r Registry) Render(id string, vars map[string]string) (string, error)
 Render fills only the entry's declared variables and rejects unknown or missing ones, so a typo or unfilled placeholder never ships. Inserted values are never rescanned.
 
 <a name="Registry.RenderToolDescription"></a>
-### func \(Registry\) RenderToolDescription
+### func \(Registry\) [RenderToolDescription](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L396>)
 
 ```go
 func (r Registry) RenderToolDescription(name string, vars map[string]string) (string, error)
@@ -190,7 +319,7 @@ func (r Registry) RenderToolDescription(name string, vars map[string]string) (st
 RenderToolDescription renders a tool's description with the variables it uses, refusing a missing description.
 
 <a name="Registry.RenderToolParam"></a>
-### func \(Registry\) RenderToolParam
+### func \(Registry\) [RenderToolParam](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L409>)
 
 ```go
 func (r Registry) RenderToolParam(name, param string, vars map[string]string) (string, error)
@@ -199,7 +328,7 @@ func (r Registry) RenderToolParam(name, param string, vars map[string]string) (s
 RenderToolParam renders one parameter's description on a tool spec with the variables it uses, refusing unknown tools or parameters.
 
 <a name="Registry.Tool"></a>
-### func \(Registry\) Tool
+### func \(Registry\) [Tool](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L369>)
 
 ```go
 func (r Registry) Tool(name string) (ToolSpec, bool)
@@ -208,7 +337,7 @@ func (r Registry) Tool(name string) (ToolSpec, bool)
 Tool returns the spec and whether it exists, for the same absence handling as Entry.
 
 <a name="Surface"></a>
-## type Surface
+## type [Surface](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L62>)
 
 Surface names the mechanism a prompt reaches the model through; validateEntry admits only the declared set, so a template cannot claim a channel the harness does not render.
 
@@ -230,7 +359,7 @@ const (
 ```
 
 <a name="ToolSpec"></a>
-## type ToolSpec
+## type [ToolSpec](<https://github.com/rou-cru/takt-ai/blob/main/takt/prompts/prompts.go#L112-L120>)
 
 ToolSpec keeps a tool's description and parameter descriptions together, so one registry validates and renders both.
 

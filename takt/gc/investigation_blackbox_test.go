@@ -3,6 +3,8 @@ package gc_test
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,7 +20,7 @@ var (
 	invAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 )
 
-func investigation(id, outcome string) gc.Investigation {
+func investigation(id string, outcome gc.InvestigationOutcome) gc.Investigation {
 	return gc.Investigation{FindingID: id, Outcome: outcome, Evidence: "traced the call site", Instance: "verifier-1", At: invAt}
 }
 
@@ -81,6 +83,7 @@ func TestInvestigateConflictingEvidenceErrors(t *testing.T) {
 		t.Fatalf("Investigate() error = %v", err)
 	}
 	conflicting := investigation("dead-code:a.go#Used", "refuted")
+	conflicting.Class = gc.EvidenceReflection
 	if _, err := gc.Investigate(invPlan, invReport, first, conflicting); err == nil {
 		t.Fatal("Investigate() with conflicting evidence for the same finding error = nil, want an error")
 	}
@@ -159,5 +162,100 @@ func TestAuthorizedFindingRefusesDemotedMandateAfterReload(t *testing.T) {
 	}
 	if !gc.AuthorizedFinding(finding("cx", gc.MandateComplexity), proof, reloaded.Demoted) {
 		t.Error("demotion leaked to another mandate class")
+	}
+}
+
+func refutation(id string) gc.Investigation {
+	r := investigation(id, "refuted")
+	r.Class = gc.EvidenceValueReference
+	return r
+}
+
+func TestInvestigateRefusesTheSameRefutationUnderAnotherClass(t *testing.T) {
+	first, err := gc.Investigate(invPlan, invReport, nil, refutation("dead-code:a.go#Used"))
+	if err != nil {
+		t.Fatalf("Investigate() error = %v", err)
+	}
+	reclassified := refutation("dead-code:a.go#Used")
+	reclassified.Class = gc.EvidenceReflection
+	if _, err := gc.Investigate(invPlan, invReport, first, reclassified); err == nil {
+		t.Fatal("Investigate() with the same evidence under another class error = nil, want a conflicting investigation")
+	}
+}
+
+func TestInvestigateRefutationNeedsOneRecognizedClass(t *testing.T) {
+	for name, mutate := range map[string]func(*gc.Investigation){
+		"refutation without class":  func(r *gc.Investigation) { r.Class = "" },
+		"refutation unknown class":  func(r *gc.Investigation) { r.Class = "hunch" },
+		"confirmation with a class": func(r *gc.Investigation) { r.Outcome = "confirmed" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := refutation("dead-code:a.go#Used")
+			mutate(&r)
+			if _, err := gc.Investigate(invPlan, invReport, nil, r); !errors.Is(err, gc.ErrEvidenceClass) {
+				t.Errorf("Investigate() error = %v, want ErrEvidenceClass", err)
+			}
+		})
+	}
+}
+
+func TestActionableDropsOnlyRefutedFindings(t *testing.T) {
+	findings := []gc.Finding{
+		{ID: "dead-code:a.go#Used", Status: gc.StatusDead},
+		{ID: "dead-code:a.go#Gone", Status: gc.StatusDead},
+		{ID: "dead-code:b.go#New", Status: gc.StatusPending},
+	}
+	rs := []gc.Investigation{refutation("dead-code:a.go#Used"), investigation("dead-code:a.go#Gone", "confirmed")}
+	got := gc.Actionable(findings, rs)
+	if len(got) != 1 || got[0].ID != "dead-code:a.go#Gone" {
+		t.Fatalf("Actionable() = %+v, want only the dead finding without a refutation", got)
+	}
+}
+
+func TestInvestigationsPersistPerCycleInPrivateState(t *testing.T) {
+	state := t.TempDir()
+	if rs, err := gc.LoadInvestigations(state, "c1"); err != nil || len(rs) != 0 {
+		t.Fatalf("LoadInvestigations(fresh) = %v, %v; want none", rs, err)
+	}
+	rs, err := gc.Investigate(invPlan, invReport, nil, refutation("dead-code:a.go#Used"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = gc.SaveInvestigations(state, "c1", rs); err != nil {
+		t.Fatal(err)
+	}
+	if err = gc.SaveInvestigations(state, "c2", nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := gc.LoadInvestigations(state, "c1")
+	if err != nil || len(got) != 1 || got[0] != rs[0] {
+		t.Fatalf("LoadInvestigations(c1) = %+v, %v; want the saved record", got, err)
+	}
+	if other, _ := gc.LoadInvestigations(state, "c2"); len(other) != 0 {
+		t.Fatalf("cycle c2 sees %v", other)
+	}
+	info, err := os.Stat(filepath.Join(state, "gc-investigations.json"))
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("store file: %v, %v; want mode 0600", info, err)
+	}
+}
+
+func TestInvestigationStoreFailuresAreNotEmptySuccess(t *testing.T) {
+	corrupt := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corrupt, "gc-investigations.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gc.LoadInvestigations(corrupt, "c1"); err == nil {
+		t.Error("LoadInvestigations(corrupt) error = nil")
+	}
+	if err := gc.SaveInvestigations(corrupt, "c1", nil); err == nil {
+		t.Error("SaveInvestigations over a corrupt store error = nil, want it refused rather than overwritten")
+	}
+	notDir := filepath.Join(t.TempDir(), "state-is-a-file")
+	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := gc.SaveInvestigations(notDir, "c1", nil); err == nil {
+		t.Error("SaveInvestigations where the state path is a file error = nil")
 	}
 }

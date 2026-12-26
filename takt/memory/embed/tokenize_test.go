@@ -37,7 +37,7 @@ var oneHotVocab = []string{unknownToken, "[M", "[MASK]", "a", "b", "c", "ab", "#
 
 // oneHotModel loads a model whose vector for token n is the n-th unit vector, so the
 // non-zero components of Embed(text) are exactly the tokens the text produced.
-func oneHotModel(t *testing.T, mutate func(doc map[string]any)) *embed.Model {
+func oneHotModel(t *testing.T, mutate func(t *testing.T, doc map[string]any)) *embed.Model {
 	t.Helper()
 	ids := map[string]int{}
 	for id, token := range oneHotVocab {
@@ -49,7 +49,7 @@ func oneHotModel(t *testing.T, mutate func(doc map[string]any)) *embed.Model {
 		map[string]any{"content": "[MASK]", "special": true},
 	}
 	if mutate != nil {
-		mutate(doc)
+		mutate(t, doc)
 	}
 	size := len(oneHotVocab)
 	data := make([]byte, 0, size*size*float32Width)
@@ -121,7 +121,7 @@ func TestEmbedTokenizesLikeBERT(t *testing.T) {
 }
 
 func TestEmbedTreatsAWordOverTheLimitAsUnknown(t *testing.T) {
-	model := oneHotModel(t, func(doc map[string]any) { tokenizerModel(doc)["max_input_chars_per_word"] = 3 })
+	model := oneHotModel(t, func(t *testing.T, doc map[string]any) { tokenizerModel(t, doc)["max_input_chars_per_word"] = 3 })
 	if got := tokensOf(t, model, "ab abab"); !slices.Equal(got, []string{"ab"}) {
 		t.Fatalf("got %q, want only the word within the limit", got)
 	}

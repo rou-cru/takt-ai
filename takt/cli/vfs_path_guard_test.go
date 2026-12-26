@@ -59,7 +59,6 @@ func TestVFSPathGuard(t *testing.T) {
 
 	// 2. Assign src/held.go to dev so we can verify read-vs-edit claim behavior.
 	assignRes := s.vfs("assign", map[string]any{
-		"ipc_version":    vfsIPCVersion,
 		"session_id":     rootSession,
 		"caller_session": rootSession,
 		"caller_agent":   "takt",
@@ -75,23 +74,21 @@ func TestVFSPathGuard(t *testing.T) {
 	// 3. path-guard read: routes root orchestrator sensitive reads through sensitive_path approval,
 	// hard-denies non-orchestrators, and allows claimed & plain files (including workspace .npmrc).
 	for _, tc := range []struct {
-		name  string
-		field string
-		path  string
+		name string
+		path string
 	}{
-		{"name-action", "action", ".env"},
-		{"name-tool", "tool", filepath.Join(s.root, ".env")},
-		{"home-tilde", "action", "~/.ssh/id_rsa"},
-		{"home-abs", "action", sshKey},
-		{"home-only-tilde", "action", "~/.npmrc"},
-		{"home-only-abs", "action", homeNpmrc},
+		{"name", ".env"},
+		{"name-abs", filepath.Join(s.root, ".env")},
+		{"home-tilde", "~/.ssh/id_rsa"},
+		{"home-abs", sshKey},
+		{"home-only-tilde", "~/.npmrc"},
+		{"home-only-abs", homeNpmrc},
 	} {
 		orchRes := s.vfs("path-guard", map[string]any{
-			"ipc_version":    vfsIPCVersion,
 			"session_id":     rootSession,
 			"caller_session": rootSession,
 			"caller_agent":   "takt",
-			tc.field:         "read",
+			"action":         "read",
 			"resources":      []string{tc.path},
 		})
 		if orchRes.code != 0 || !strings.Contains(orchRes.stdout, `"ok":false`) || !strings.Contains(orchRes.stdout, `"error_code":"sensitive_path"`) {
@@ -99,11 +96,10 @@ func TestVFSPathGuard(t *testing.T) {
 		}
 		for _, agent := range []string{"pm", "verify", "dev"} {
 			res := s.vfs("path-guard", map[string]any{
-				"ipc_version":    vfsIPCVersion,
 				"session_id":     rootSession,
 				"caller_session": agent + "-host",
 				"caller_agent":   agent,
-				tc.field:         "read",
+				"action":         "read",
 				"resources":      []string{tc.path},
 			})
 			if res.code == 0 {
@@ -118,7 +114,6 @@ func TestVFSPathGuard(t *testing.T) {
 				callerSess = rootSession
 			}
 			res := s.vfs("path-guard", map[string]any{
-				"ipc_version":    vfsIPCVersion,
 				"session_id":     rootSession,
 				"caller_session": callerSess,
 				"caller_agent":   agent,
@@ -131,9 +126,10 @@ func TestVFSPathGuard(t *testing.T) {
 		}
 	}
 
-	// 4. path-guard edit: denies sensitive paths, claimed paths, and VFS authors; allows orchestrator on unclaimed plain files.
+	// 4. path-guard edit: routes the orchestrator's sensitive edits through
+	// sensitive_path approval; denies claimed paths and VFS authors; allows the
+	// orchestrator on unclaimed plain files.
 	if res := s.vfs("path-guard", map[string]any{
-		"ipc_version":    vfsIPCVersion,
 		"session_id":     rootSession,
 		"caller_session": rootSession,
 		"caller_agent":   "takt",
@@ -147,14 +143,10 @@ func TestVFSPathGuard(t *testing.T) {
 		agent string
 		path  string
 	}{
-		{"orch-name", "takt", ".env"},
-		{"orch-home", "takt", "~/.ssh/id_rsa"},
-		{"orch-home-only", "takt", "~/.npmrc"},
 		{"orch-claimed", "takt", "src/held.go"},
 		{"dev-native", "dev", "plain.txt"},
 	} {
 		res := s.vfs("path-guard", map[string]any{
-			"ipc_version":    vfsIPCVersion,
 			"session_id":     rootSession,
 			"caller_session": rootSession,
 			"caller_agent":   tc.agent,
@@ -165,26 +157,16 @@ func TestVFSPathGuard(t *testing.T) {
 			t.Errorf("path-guard edit(%s %q) succeeded unexpectedly: %s", tc.name, tc.path, res.stdout)
 		}
 	}
-
-	// 5. Conflicting action/tool is rejected, and retired edit-guard is rejected as unknown.
-	if res := s.vfs("path-guard", map[string]any{
-		"ipc_version":    vfsIPCVersion,
-		"session_id":     rootSession,
-		"caller_session": rootSession,
-		"caller_agent":   "takt",
-		"action":         "read",
-		"tool":           "edit",
-		"resources":      []string{"plain.txt"},
-	}); res.code == 0 {
-		t.Errorf("path-guard with conflicting action/tool succeeded unexpectedly: %s", res.stdout)
-	}
-	if res := s.vfs("edit-guard", map[string]any{
-		"ipc_version":    vfsIPCVersion,
-		"session_id":     rootSession,
-		"caller_session": rootSession,
-		"caller_agent":   "takt",
-		"resources":      []string{"plain.txt"},
-	}); res.code == 0 || !strings.Contains(res.stderr, "unknown vfs command") {
-		t.Errorf("retired edit-guard = exit %d stderr=%q; want unknown vfs command", res.code, res.stderr)
+	for _, path := range []string{".env", "~/.ssh/id_rsa", "~/.npmrc"} {
+		res := s.vfs("path-guard", map[string]any{
+			"session_id":     rootSession,
+			"caller_session": rootSession,
+			"caller_agent":   "takt",
+			"action":         "edit",
+			"resources":      []string{path},
+		})
+		if res.code != 0 || !strings.Contains(res.stdout, `"ok":false`) || !strings.Contains(res.stdout, `"error_code":"sensitive_path"`) {
+			t.Errorf("path-guard edit(takt, %q) = exit %d stdout=%s stderr=%s; want sensitive_path refusal", path, res.code, res.stdout, res.stderr)
+		}
 	}
 }

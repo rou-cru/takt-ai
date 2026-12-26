@@ -80,8 +80,7 @@ func effectOf(rules []rule, action, resource string) string {
 // stay disabled.
 func TestOrchestratorIsSelectableWithNativePermissions(t *testing.T) {
 	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{
-		Assignment:  model.ModelAssignment{Model: "openai/gpt-5.6-luna"},
-		Permissions: true,
+		Assignment: model.ModelAssignment{Model: "openai/gpt-5.6-luna"},
 		Agents: []opencode.AgentSpec{
 			{ID: shared.OrchestratorID, Description: orchestratorDescription(t), Mode: "primary", System: "Coordinate the crew.", Role: model.RoleOrchestrator, VFSCapabilities: vfsCaps(model.VFSCapabilityClaimList, model.VFSCapabilityClaimAssign, model.VFSCapabilityClaimRelease, model.VFSCapabilityConsolidate)},
 		},

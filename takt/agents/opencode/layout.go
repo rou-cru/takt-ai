@@ -9,6 +9,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/agents/shared"
 	"github.com/rou-cru/takt-ai/takt/catalog"
+	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 )
@@ -16,8 +17,15 @@ import (
 const (
 	configDir           = model.OpenCodeConfigDir
 	packageName         = "takt"
-	archifyBridgeSkill  = "takt-archify"
+	ArchifyBridgeSkill  = "takt-archify"
 	contextPathCapacity = 6 // Context files plus the memory clause and optional Archify clause.
+)
+
+// Context prompt entries.
+const (
+	promptMemoryClause     = "context.memory_clause"
+	promptArchifyAuthoring = "context.archify_authoring"
+	promptArchifyClause    = "context.archify_clause"
 )
 
 // ConfigDir is OpenCode's config root, relative to the install root.
@@ -28,7 +36,7 @@ func ConfigPath() string { return model.OpenCodeConfigRelativePath }
 
 // AutonomousConfigPath returns the path of the config layer that grants the
 // crew's consents, relative to the install root.
-func AutonomousConfigPath() string { return DeployPath("autonomous.json") }
+func AutonomousConfigPath() string { return DeployPath(autonomousConfigFile) }
 
 // CLIConfigPath returns the terminal client configuration's home-relative path.
 func CLIConfigPath() string { return model.OpenCodeCLIConfigRelativePath }
@@ -37,17 +45,17 @@ func CLIConfigPath() string { return model.OpenCodeCLIConfigRelativePath }
 func DeployPath(rel string) string { return path.Join(configDir, packageName, rel) }
 
 // FileRef returns the {file:...} reference OpenCode resolves relative to the config root.
-func FileRef(rel string) string { return "{file:./" + packageName + "/" + rel + "}" }
+func FileRef(rel string) string { return fileRefOpen + packageName + model.Slash + rel + fileRefClose }
 
 // AgentMode is primary for the orchestrator, all for interlocutors, subagent otherwise.
 func AgentMode(role model.RoleClass) string {
 	switch {
 	case role == model.RoleOrchestrator:
-		return "primary"
+		return opencodeapi.AgentModePrimary
 	case role.HoldsInterface():
-		return "all"
+		return opencodeapi.AgentModeAll
 	default:
-		return "subagent"
+		return opencodeapi.AgentModeSubagent
 	}
 }
 
@@ -60,18 +68,18 @@ func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ..
 		parts = append(parts, FileRef(p))
 	}
 	parts = append(parts, MemoryClause(instanceID))
-	if slices.Contains(components, model.ComponentArchify) && slices.Contains(def.Skills, archifyBridgeSkill) {
+	if slices.Contains(components, model.ComponentArchify) && slices.Contains(def.Skills, ArchifyBridgeSkill) {
 		parts = append(parts, ArchifyClause(def.Role))
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, promptPartSeparator)
 }
 
 // MemoryClause states how consumed entries are read (CTX-11) and names the
 // installed memory skills without injecting their content.
 func MemoryClause(authorID string) string {
-	return prompts.Default().MustRender("context.memory_clause", map[string]string{
-		"contract_skill": shared.ContractSkillPath,
-		"memory_skill":   shared.MemorySkillPath(authorID),
+	return prompts.Default().MustRender(promptMemoryClause, map[string]string{
+		prompts.VarContractSkill: shared.ContractSkillID,
+		prompts.VarMemorySkill:   shared.MemorySkillID(authorID),
 	})
 }
 
@@ -79,13 +87,13 @@ func MemoryClause(authorID string) string {
 // the upstream archify skill also learn when to author with it, and carry the
 // upstream rules line that limits explainer pages to requests.
 func ArchifyClause(role model.RoleClass) string {
-	authoring := ""
-	if role != model.RoleVerification && role != model.RoleQualityAssurance {
-		authoring = prompts.Default().MustRender("context.archify_authoring", nil)
+	authoring := model.Empty
+	if !role.ReadOnly() {
+		authoring = prompts.Default().MustRender(promptArchifyAuthoring, nil)
 	}
-	return prompts.Default().MustRender("context.archify_clause", map[string]string{
-		"launcher":  model.ArchifyLauncherRelPath,
-		"skill":     path.Join(model.OpenCodeSkillsDir, archifyBridgeSkill, catalog.SkillFileName),
-		"authoring": authoring,
+	return prompts.Default().MustRender(promptArchifyClause, map[string]string{
+		prompts.VarLauncher:  model.ArchifyLauncherRelPath,
+		prompts.VarSkill:     ArchifyBridgeSkill,
+		prompts.VarAuthoring: authoring,
 	})
 }

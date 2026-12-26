@@ -2,6 +2,8 @@ package setup_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,28 +13,54 @@ import (
 	"github.com/rou-cru/takt-ai/takt/setup"
 )
 
-func TestBeginOperationRecordsAndClears(t *testing.T) {
+func TestIncompleteOperationIgnoresALiveOperation(t *testing.T) {
 	root := t.TempDir()
-	if _, ok := setup.IncompleteOperation(root); ok {
-		t.Fatal("IncompleteOperation() before BeginOperation = ok, want none recorded")
-	}
-
 	done, err := setup.BeginOperation(root, "install")
 	if err != nil {
 		t.Fatalf("BeginOperation() error = %v", err)
 	}
-	record, ok := setup.IncompleteOperation(root)
-	if !ok {
-		t.Fatal("IncompleteOperation() while an operation is in progress = not found, want found")
+	if _, ok := setup.IncompleteOperation(root); ok {
+		t.Fatal("IncompleteOperation() while an operation holds the root = found, want none: it is live, not unfinished")
 	}
-	if record.Action != "install" {
-		t.Errorf("record.Action = %q, want %q", record.Action, "install")
-	}
-
 	done()
 	if _, ok := setup.IncompleteOperation(root); ok {
 		t.Error("IncompleteOperation() after the operation's done() = found, want none")
 	}
+}
+
+func TestIncompleteOperationReportsTheRecordAnEndedOperationLeft(t *testing.T) {
+	root := t.TempDir()
+	data, err := json.Marshal(setup.OperationRecord{Action: "install"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, setup.OperationRecordFilename), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if record, ok := setup.IncompleteOperation(root); !ok || record.Action != "install" {
+		t.Fatalf("IncompleteOperation() = %+v (found %v), want the leftover install record", record, ok)
+	}
+}
+
+func TestBeginOperationRefusesASecondOperationOnTheSameRoot(t *testing.T) {
+	root := t.TempDir()
+	first, err := setup.BeginOperation(root, "install")
+	if err != nil {
+		t.Fatalf("BeginOperation() error = %v", err)
+	}
+	if _, err := setup.BeginOperation(root, "sync"); !errors.Is(err, setup.ErrOperationBusy) {
+		t.Fatalf("second BeginOperation() error = %v, want ErrOperationBusy", err)
+	}
+	var record setup.OperationRecord
+	if data, err := os.ReadFile(filepath.Join(root, setup.OperationRecordFilename)); err != nil || json.Unmarshal(data, &record) != nil || record.Action != "install" {
+		t.Fatalf("record after the refusal = %+v (read error %v), want the first operation's", record, err)
+	}
+	first()
+	second, err := setup.BeginOperation(root, "sync")
+	if err != nil {
+		t.Fatalf("BeginOperation() after the first finished error = %v", err)
+	}
+	second()
 }
 
 func TestIncompleteOperationOnFreshRoot(t *testing.T) {
@@ -47,7 +75,7 @@ func takeOverExistingFile(t *testing.T, root string) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("takt"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("takt")); err != nil {
 		t.Fatal(err)
 	}
 }

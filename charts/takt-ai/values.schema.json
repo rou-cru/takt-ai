@@ -142,10 +142,6 @@
     }
   },
   "properties": {
-    "replicaCount": {
-      "type": "integer",
-      "const": 1
-    },
     "nameOverride": {
       "type": "string"
     },

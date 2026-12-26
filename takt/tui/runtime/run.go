@@ -3,7 +3,9 @@ package runtime
 import (
 	"slices"
 
+	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
@@ -16,7 +18,6 @@ type Run struct {
 	CancelRequested bool
 	spin            ui.Spinner
 	progress        ui.Progress
-	frames          int
 	busy            bool
 }
 
@@ -35,47 +36,43 @@ func (r Run) Start(request ActionRequest) Run {
 	r.busy = true
 	r.CancelRequested = false
 	r.progress = ui.Progress{}
-	r.frames = 0
 	return r
 }
 
-// Cancel records a cancellation for the running request; repeated presses add nothing.
-func (r Run) Cancel(msg CancelRequest) Run {
-	if r.busy && msg.ID == r.Request.ID {
-		r.CancelRequested = true
+// Handle absorbs the messages this run owns: a cancellation, a spinner tick,
+// and progress for its own request. handled is false for anything else.
+func (r Run) Handle(msg tea.Msg) (Run, tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case CancelRequest:
+		if r.busy && msg.ID == r.Request.ID {
+			r.CancelRequested = true
+		}
+		return r, nil, true
+	case spinner.TickMsg:
+		if !r.busy {
+			return r, nil, true
+		}
+		var cmd tea.Cmd
+		r.spin, cmd = r.spin.Update(msg)
+		return r, cmd, true
+	case ActionProgressMsg:
+		if !r.busy || msg.Request.ID != r.Request.ID || msg.Request.Action != r.Request.Action {
+			return r, nil, false
+		}
+		event := msg.Progress
+		// A new message closes the current phase.
+		if event.Message != r.progress.Message && r.progress.Message != model.Empty {
+			r.progress.Done = append(slices.Clone(r.progress.Done), r.progress.Message)
+		}
+		r.progress.Message = event.Message
+		r.progress.Completed, r.progress.Total = 0, 0
+		if event.Total > 0 {
+			r.progress.Completed, r.progress.Total = event.Completed, event.Total
+		}
+		r.progress.Current = event.Path
+		return r, nil, true
 	}
-	return r
-}
-
-// Tick advances the spinner while an action runs; otherwise it is a no-op.
-func (r Run) Tick(msg tea.Msg) (Run, tea.Cmd) {
-	if !r.busy {
-		return r, nil
-	}
-	var cmd tea.Cmd
-	r.spin, cmd = r.spin.Update(msg)
-	r.frames++
-	r.progress.Frame = r.frames
-	return r, cmd
-}
-
-// AcceptProgress applies one progress event only when it belongs to this run.
-func (r Run) AcceptProgress(msg ActionProgressMsg) (Run, bool) {
-	if !r.busy || msg.Request.ID != r.Request.ID || msg.Request.Action != r.Request.Action {
-		return r, false
-	}
-	event := msg.Progress
-	// A new message closes the current phase.
-	if event.Message != r.progress.Message && r.progress.Message != "" {
-		r.progress.Done = append(slices.Clone(r.progress.Done), r.progress.Message)
-	}
-	r.progress.Message = event.Message
-	r.progress.Completed, r.progress.Total = 0, 0
-	if event.Total > 0 {
-		r.progress.Completed, r.progress.Total = event.Completed, event.Total
-	}
-	r.progress.Current = event.Path
-	return r, true
+	return r, nil, false
 }
 
 // Result reports msg when it answers the running request.
@@ -101,3 +98,8 @@ func (r Run) SpinView() string { return r.spin.View() }
 
 // ProgressView returns the current progress snapshot for a busy screen.
 func (r Run) ProgressView() ui.Progress { return r.progress }
+
+// BusyView is the body and footer a flow shows while its action runs.
+func (r Run) BusyView(operation string) (body, footer string) {
+	return ui.Busy(operation, r.SpinView(), r.ProgressView()), ui.BusyFooter(r.CancelRequested)
+}

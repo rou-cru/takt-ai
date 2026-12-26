@@ -68,13 +68,19 @@ var capabilityNames = map[string]string{
 	"reload":          CapabilityReload,
 }
 
+// Verification check ID tokens: segments are colon-separated and MCP checks key on their server name.
+const (
+	checkIDSeparator = ":"
+	checkIDMCPPrefix = "mcp"
+)
+
 // CapabilityName resolves a verification check ID such as
 // "mcp:opencode:takt_memory" or "agents:opencode" to a human-readable name.
 func CapabilityName(id string) string {
-	parts := strings.Split(id, ":")
+	parts := strings.Split(id, checkIDSeparator)
 	key := parts[0]
-	if key == "mcp" && len(parts) > 1 {
-		key += ":" + parts[len(parts)-1]
+	if key == checkIDMCPPrefix && len(parts) > 1 {
+		key += checkIDSeparator + parts[len(parts)-1]
 	}
 	if name, ok := capabilityNames[key]; ok {
 		return name

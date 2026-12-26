@@ -1,6 +1,6 @@
 module github.com/rou-cru/takt-ai/tools
 
-go 1.27.5
+go 1.26.0
 
 tool (
 	github.com/fzipp/gocyclo/cmd/gocyclo

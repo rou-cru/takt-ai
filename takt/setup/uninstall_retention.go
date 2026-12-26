@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Retention modes keep uninstall evidence owner-only.
@@ -43,13 +46,13 @@ const RetainedMemoryDirName = "memory"
 func ReserveRetentionDir(rootDir string, now time.Time) (string, error) {
 	root, err := filepath.Abs(rootDir)
 	if err != nil {
-		return "", fmt.Errorf("resolve deployment root: %w", err)
+		return model.Empty, fmt.Errorf(texts.SetupRootResolveFmt, err)
 	}
 	return newRetentionDirectory(root, now).reserve()
 }
 
 func newRetentionDirectory(root string, now time.Time) *retentionDirectory {
-	return &retentionDirectory{base: filepath.Join(root, RetainedDirName, now.UTC().Format("20060102T150405Z"))}
+	return &retentionDirectory{base: filepath.Join(root, RetainedDirName, now.UTC().Format(copyStampLayout))}
 }
 
 // RetentionResult reports how RetentionChoices were carried out. Deliberate
@@ -62,9 +65,9 @@ type RetentionResult struct {
 	Retained []string
 	// RetainedDir is the timestamped directory holding kept content.
 	RetainedDir string
-	// Incomplete holds "path: reason" for every choice that could not be
-	// carried out; the file stays where it was.
-	Incomplete []string
+	// Incomplete names every choice that could not be carried out; the file
+	// stays where it was.
+	Incomplete []IncompleteItem
 	// NotApplied holds the choices a cancellation left untouched in place.
 	NotApplied []string
 }
@@ -73,7 +76,7 @@ type RetentionResult struct {
 // The backup must exist and the file must still hold exactly what Takt recorded.
 // A file edited since keeps its current content, Takt contributions included, so user changes survive.
 func restorablePreExisting(root string, entry OwnershipEntry) bool {
-	if entry.BackupPath == "" {
+	if entry.BackupPath == model.Empty {
 		return false
 	}
 	backup, err := SafeJoin(root, filepath.FromSlash(entry.BackupPath))
@@ -96,7 +99,7 @@ func ApplyUninstallRetention(ctx context.Context, rootDir string, choices Retent
 	}
 	root, err := filepath.Abs(rootDir)
 	if err != nil {
-		return result, fmt.Errorf("resolve deployment root: %w", err)
+		return result, fmt.Errorf(texts.SetupRootResolveFmt, err)
 	}
 	retainedDir := newRetentionDirectory(root, now)
 	retainedDir.path = choices.RetainedDir
@@ -125,7 +128,7 @@ func applyFileChoices(ctx context.Context, root string, retainedDir *retentionDi
 		}
 		keep := index >= len(choices.Remove)
 		if err := retainOrRemove(root, retainedDir, manifest, rel, keep); err != nil {
-			result.Incomplete = append(result.Incomplete, rel+": "+err.Error())
+			result.Incomplete = append(result.Incomplete, IncompleteItem{Subject: rel, Cause: err.Error()})
 			continue
 		}
 		if !keep {
@@ -144,7 +147,7 @@ func applyFileChoices(ctx context.Context, root string, retainedDir *retentionDi
 // longer claimed as managed.
 func retainOrRemove(root string, retainedDir *retentionDirectory, manifest *OwnershipManifest, rel string, keep bool) error {
 	if _, ok := manifest.Entries[rel]; !ok {
-		return fmt.Errorf("no longer recorded as managed")
+		return fmt.Errorf(texts.SetupRetentionUnmanaged)
 	}
 	source, err := SafeJoin(root, rel)
 	if err != nil {
@@ -185,29 +188,29 @@ type retentionDirectory struct {
 }
 
 func (d *retentionDirectory) reserve() (string, error) {
-	if d.path != "" {
+	if d.path != model.Empty {
 		return d.path, nil
 	}
 	parent := filepath.Dir(d.base)
 	if err := os.MkdirAll(parent, RetainedDirectoryMode); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	// A planted takt-retained symlink would move retained files outside the root.
 	if info, err := os.Lstat(parent); err != nil {
-		return "", err
+		return model.Empty, err
 	} else if !info.IsDir() {
-		return "", fmt.Errorf("retention directory %q is not a real directory", parent)
+		return model.Empty, fmt.Errorf(texts.SetupRetentionDirNotRealFmt, parent)
 	}
 	for suffix := 0; ; suffix++ {
 		candidate := d.base
 		if suffix > 0 {
-			candidate = fmt.Sprintf("%s-%d", d.base, suffix)
+			candidate = fmt.Sprintf(retentionCollisionFmt, d.base, suffix)
 		}
 		if err := os.Mkdir(candidate, RetainedDirectoryMode); err != nil {
 			if os.IsExist(err) {
 				continue
 			}
-			return "", err
+			return model.Empty, err
 		}
 		d.path = candidate
 		return candidate, nil

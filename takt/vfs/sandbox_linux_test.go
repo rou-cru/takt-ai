@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -207,9 +208,7 @@ func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 	// template inside a credential store. The sibling launcher still runs.
 	writeProjected(t, ".aws/token.env.example", "BLOCKED=1")(roExtra)
 	writeProjected(t, "production.key", "BLOCKED=1")(roExtra)
-	if err := os.WriteFile(filepath.Join(roExtra, "launcher"), []byte("#!/bin/sh\necho launcher-ok\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, roExtra, "launcher", "#!/bin/sh\necho launcher-ok\n")
 	t.Setenv("TAKT_TEST_HOST_SECRET", "super-secret-host-credential")
 	runFixtureCmd := func(id, command string) (int, string, error) {
 		t.Helper()
@@ -452,9 +451,7 @@ func TestLinuxReflinkBaselineAndOutboxEdgeCases(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "big.bin"), large, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(ws, "run.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, ws, "run.sh", "#!/bin/sh\nexit 0\n")
 
 	// 1. Unchanged multi-chunk COW clone passes coarse-window byte comparison against baseDir.
 	stageOK := filepath.Join(t.TempDir(), "stage")

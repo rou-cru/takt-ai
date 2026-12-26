@@ -1,20 +1,23 @@
-package styles
+package styles_test
 
 import (
 	"bytes"
 	"encoding/base64"
 	"image/png"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi/kitty"
+
+	"github.com/rou-cru/takt-ai/takt/tui/styles"
 )
 
 // The logo travels in chunks the protocol accepts, the first one naming it
 // and every one but the last announcing more, and arrives as the embedded
 // PNG.
 func TestTransmitLogoChunksTheEmbeddedImage(t *testing.T) {
-	commands := strings.Split(strings.TrimSuffix(TransmitLogo(), "\x1b\\"), "\x1b\\")
+	commands := strings.Split(strings.TrimSuffix(styles.TransmitLogo(), "\x1b\\"), "\x1b\\")
 	if len(commands) < 2 {
 		t.Fatalf("TransmitLogo() sent %d command(s), want the image in several chunks", len(commands))
 	}
@@ -33,11 +36,15 @@ func TestTransmitLogoChunksTheEmbeddedImage(t *testing.T) {
 		}
 		payload.WriteString(data)
 	}
+	embedded, err := os.ReadFile("logo.png")
+	if err != nil {
+		t.Fatal(err)
+	}
 	decoded, err := base64.StdEncoding.DecodeString(payload.String())
-	if err != nil || !bytes.Equal(decoded, logoPNG) {
+	if err != nil || !bytes.Equal(decoded, embedded) {
 		t.Fatalf("transmitted payload is not the embedded PNG (err %v)", err)
 	}
-	mark, err := png.Decode(bytes.NewReader(logoPNG))
+	mark, err := png.Decode(bytes.NewReader(embedded))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +60,13 @@ func TestTransmitLogoChunksTheEmbeddedImage(t *testing.T) {
 // tracks; hiding keeps the image stored and forgetting frees it.
 func TestPlaceHideAndForgetLogo(t *testing.T) {
 	want := "\x1b7\x1b[4;3H\x1b_Ga=p,i=7316,p=1,c=24,r=12,C=1,q=2\x1b\\\x1b8"
-	if got := PlaceLogo(2, 3, 24, 12); got != want {
+	if got := styles.PlaceLogo(2, 3, 24, 12); got != want {
 		t.Errorf("PlaceLogo() = %q, want %q", got, want)
 	}
-	if got := HideLogo(); got != "\x1b_Ga=d,d=i,i=7316,q=2\x1b\\" {
+	if got := styles.HideLogo(); got != "\x1b_Ga=d,d=i,i=7316,q=2\x1b\\" {
 		t.Errorf("HideLogo() = %q", got)
 	}
-	if got := ForgetLogo(); got != "\x1b_Ga=d,d=I,i=7316,q=2\x1b\\" {
+	if got := styles.ForgetLogo(); got != "\x1b_Ga=d,d=I,i=7316,q=2\x1b\\" {
 		t.Errorf("ForgetLogo() = %q", got)
 	}
 }

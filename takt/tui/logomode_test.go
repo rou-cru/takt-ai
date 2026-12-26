@@ -1,147 +1,219 @@
-package tui
+package tui_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
-	"reflect"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/rou-cru/takt-ai/takt/tui"
 	"github.com/rou-cru/takt-ai/takt/tui/styles"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
 
-// Only real file streams are measured; the override decides here because a
-// test has no terminal to answer.
-func TestMeasureLogoModeUsesFileStreamsOnly(t *testing.T) {
+// kittyGraphics starts any kitty graphics command.
+const kittyGraphics = "\x1b_G"
+
+// runOnFiles runs the program on real file streams, quits it from the menu
+// and returns what it wrote. TTY_FORCE makes the output pass for a terminal,
+// so the reported color profile keeps the logo in color.
+func runOnFiles(t *testing.T, logo string) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TAKT_LOGO", logo)
+	t.Setenv("TTY_FORCE", "1")
+	t.Setenv("COLORTERM", "truecolor")
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "")
 	t.Cleanup(func() { styles.SetLogoMode(styles.ModeQuadrants); theme.SetMode(theme.DetectMode()) })
 	theme.SetMode(theme.ModeColor)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+	path := filepath.Join(t.TempDir(), "screen")
+	out, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reader.Close(); _ = out.Close() })
+	if err := tui.Run(reader, out); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// Only real file streams are measured; the override decides here because a
+// test has no terminal to answer. The image is stored when the program
+// starts and freed before it quits, and only when it is drawn.
+func TestRunMeasuresTheLogoModeOnFileStreamsOnly(t *testing.T) {
+	t.Cleanup(func() { styles.SetLogoMode(styles.ModeQuadrants); theme.SetMode(theme.DetectMode()) })
+	theme.SetMode(theme.ModeColor)
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("TAKT_LOGO", "image")
 
 	// A run that cannot probe drops what an earlier run measured.
 	styles.SetLogoMode(styles.ModeImage)
-	measureLogoMode(&bytes.Buffer{}, &bytes.Buffer{})
+	if err := tui.Run(strings.NewReader("q"), &bytes.Buffer{}); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
 	if styles.ImageLogo() {
 		t.Fatal("non-file streams kept the image logo")
 	}
 
-	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = devNull.Close() })
-	measureLogoMode(devNull, devNull)
+	raw := runOnFiles(t, "image")
 	if !styles.ImageLogo() {
 		t.Fatal("file streams with the image override did not pick the image logo")
+	}
+	stored, freed := strings.Index(raw, styles.TransmitLogo()), strings.Index(raw, styles.ForgetLogo())
+	if stored < 0 || freed < stored {
+		t.Errorf("image logo stored at %d and freed at %d, want stored at the start and freed on quit", stored, freed)
+	}
+
+	if raw := runOnFiles(t, "quadrants"); strings.Contains(raw, kittyGraphics) {
+		t.Error("quadrants logo sent a graphics command")
 	}
 }
 
 // imageHome is a home screen whose logo is drawn as an image.
-func imageHome(t *testing.T) Model {
+func imageHome(t *testing.T) tui.Model {
 	t.Helper()
 	t.Cleanup(func() { styles.SetLogoMode(styles.ModeQuadrants); theme.SetMode(theme.DetectMode()) })
 	theme.SetMode(theme.ModeColor)
 	styles.SetLogoMode(styles.ModeImage)
-	return New(t.TempDir())
+	return tui.New(t.TempDir())
 }
 
-// rawOutput runs cmd and every command it batches and returns the raw
-// sequences they send to the terminal, plus whether one scheduled a logo
-// refresh.
-func rawOutput(cmd tea.Cmd) (raw string, refresh bool) {
+// drain runs cmd and every command it batches, as the program loop would, and
+// returns the raw sequences they send to the terminal plus the other messages
+// to feed back.
+func drain(cmd tea.Cmd) (raw string, later []tea.Msg) {
 	if cmd == nil {
-		return "", false
+		return "", nil
 	}
 	switch msg := cmd().(type) {
-	case logoRefreshMsg:
-		return "", true
 	case tea.RawMsg:
-		return msg.Msg.(string), false
+		raw = fmt.Sprint(msg.Msg)
 	case tea.BatchMsg:
 		for _, inner := range msg {
-			r, tick := rawOutput(inner)
-			raw, refresh = raw+r, refresh || tick
+			r, l := drain(inner)
+			raw, later = raw+r, append(later, l...)
 		}
+	case nil:
+	default:
+		later = append(later, msg)
 	}
-	return raw, refresh
+	return raw, later
 }
 
-func TestInitTransmitsTheImageOnlyWhenDrawingIt(t *testing.T) {
-	app := imageHome(t)
-	if raw, _ := rawOutput(app.Init()); raw != styles.TransmitLogo() {
-		t.Error("Init() in image mode did not transmit the logo")
+type cell struct{ x, y int }
+
+// reservedCells are the cells of the screen the home reserves for the logo.
+func reservedCells(content string) map[cell]bool {
+	cells := map[cell]bool{}
+	for y, line := range strings.Split(content, "\n") {
+		plain := ansi.Strip(line)
+		for offset, r := range plain {
+			if r == styles.LogoCell {
+				cells[cell{ansi.StringWidth(plain[:offset]), y}] = true
+			}
+		}
 	}
-	styles.SetLogoMode(styles.ModeQuadrants)
-	if cmd := app.Init(); cmd != nil {
-		t.Error("Init() with quadrants has startup work")
+	return cells
+}
+
+var placement = regexp.MustCompile(`\x1b\[(\d+);(\d+)H.*c=(\d+),r=(\d+)`)
+
+// placedCells are the cells the raw output draws the image over; it must be
+// the sequence styles.PlaceLogo makes for them.
+func placedCells(t *testing.T, raw string) map[cell]bool {
+	t.Helper()
+	match := placement.FindStringSubmatch(raw)
+	if match == nil {
+		t.Fatalf("raw output %q places no logo", raw)
 	}
+	var n [4]int
+	for i := range n {
+		n[i], _ = strconv.Atoi(match[i+1])
+	}
+	y, x, cols, rows := n[0]-1, n[1]-1, n[2], n[3]
+	if want := styles.PlaceLogo(x, y, cols, rows); raw != want {
+		t.Fatalf("raw output %q, want exactly the placement %q", raw, want)
+	}
+	cells := map[cell]bool{}
+	for row := range rows {
+		for col := range cols {
+			cells[cell{x + col, y + row}] = true
+		}
+	}
+	return cells
+}
+
+func sameCells(a, b map[cell]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for c := range a {
+		if !b[c] {
+			return false
+		}
+	}
+	return true
 }
 
 // The home places the image over the cells it reserves, once, and again
-// after a resize; leaving the home hides it.
+// after a resize; leaving the home or reserving no cells hides it.
 func TestHomeKeepsTheImageOverItsReservedCells(t *testing.T) {
 	app := imageHome(t)
-	next, cmd := app.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	app = next.(Model)
-	at := findLogo(app.View().Content)
-	if at.cols == 0 || at.rows == 0 {
+	app, cmd := step(t, app, tea.WindowSizeMsg{Width: 120, Height: 40})
+	reserved := reservedCells(app.View().Content)
+	if len(reserved) == 0 {
 		t.Fatalf("home reserves no logo cells:\n%s", app.View().Content)
 	}
-	raw, timer := rawOutput(cmd)
-	if want := styles.PlaceLogo(at.x, at.y, at.cols, at.rows); raw != want || !timer {
-		t.Fatalf("resize sent %q (refresh scheduled %v), want %q and a refresh", raw, timer, want)
+	raw, later := drain(cmd)
+	if !sameCells(placedCells(t, raw), reserved) || len(later) != 1 {
+		t.Fatalf("resize sent %q and scheduled %d refresh(es), want the placement over the reserved cells and a refresh", raw, len(later))
 	}
 
-	next, cmd = app.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
-	app = next.(Model)
-	if raw, _ := rawOutput(cmd); raw != "" {
+	moved, cmd := step(t, app, tea.KeyPressMsg{Code: 'j', Text: "j"})
+	if raw, _ := drain(cmd); raw != "" {
 		t.Errorf("moving the cursor re-placed the unmoved logo: %q", raw)
 	}
-	if app.logoAt != at || findLogo(app.View().Content) != at {
-		t.Errorf("moving the cursor moved the logo: kept %+v, rendered %+v, want %+v", app.logoAt, findLogo(app.View().Content), at)
+	if !sameCells(reservedCells(moved.View().Content), reserved) {
+		t.Error("moving the cursor moved the reserved cells")
 	}
 
-	next, cmd = app.Update(logoRefreshMsg{})
-	app = next.(Model)
-	if raw, _ := rawOutput(cmd); raw != styles.PlaceLogo(at.x, at.y, at.cols, at.rows) {
+	_, cmd = step(t, moved, later[0])
+	if raw, _ := drain(cmd); !sameCells(placedCells(t, raw), reserved) {
 		t.Errorf("refresh sent %q, want the placement again", raw)
 	}
 
-	app.cursor = 0
-	next, cmd = app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	app = next.(Model)
-	if app.active() == nil {
+	smaller, cmd := step(t, moved, tea.WindowSizeMsg{Width: 30, Height: 8})
+	if raw, _ := drain(cmd); !strings.Contains(raw, styles.HideLogo()) || len(reservedCells(smaller.View().Content)) != 0 {
+		t.Errorf("a terminal with no room for the logo sent %q, want the logo hidden", raw)
+	}
+
+	app = step1(t, moved, tea.KeyPressMsg{Code: 'k', Text: "k"})
+	app, cmd = step(t, app, keyEnter)
+	if app.CurrentRoute() != tui.RouteInstall {
 		t.Fatal("enter on the first item did not open a flow")
 	}
-	if raw, _ := rawOutput(cmd); !strings.Contains(raw, styles.HideLogo()) {
+	if raw, _ := drain(cmd); !strings.Contains(raw, styles.HideLogo()) {
 		t.Errorf("opening a flow sent %q, want the logo hidden", raw)
-	}
-}
-
-func TestFindLogoLocatesTheReservedBlock(t *testing.T) {
-	cell := string(styles.LogoCell)
-	content := "header\n  \x1b[1m" + cell + cell + cell + "\x1b[0m  menu\n  " + cell + cell + cell + "\nfooter"
-	if got, want := findLogo(content), (logoRect{x: 2, y: 1, cols: 3, rows: 2}); got != want {
-		t.Errorf("findLogo() = %+v, want %+v", got, want)
-	}
-	if got := findLogo("no logo here"); got != (logoRect{}) {
-		t.Errorf("findLogo(no logo) = %+v, want zero", got)
-	}
-}
-
-// Quitting frees the image before the program ends.
-func TestQuitForgetsTheImage(t *testing.T) {
-	imageHome(t)
-	steps := reflect.ValueOf(exitProgram()())
-	if steps.Kind() != reflect.Slice || steps.Len() != 2 {
-		t.Fatalf("exitProgram() = %v, want a raw sequence then the quit", steps)
-	}
-	if raw, _ := rawOutput(steps.Index(0).Interface().(tea.Cmd)); raw != styles.ForgetLogo() {
-		t.Errorf("exitProgram() first sends %q, want the logo freed", raw)
-	}
-	if _, quits := steps.Index(1).Interface().(tea.Cmd)().(tea.QuitMsg); !quits {
-		t.Error("exitProgram() does not quit")
 	}
 }

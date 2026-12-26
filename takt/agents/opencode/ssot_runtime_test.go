@@ -9,110 +9,73 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
+
+// integration runs one of the plugin's bun integration tests (assets/integration) with the
+// rendered plugin bound to the real CLI, against the real memory service.
+func integration(t *testing.T, file string, env ...string) {
+	t.Helper()
+	bin := buildCLI(t)
+	bun, err := exec.LookPath("bun")
+	if err != nil {
+		t.Fatal("plugin integration tests require bun on PATH (use -short to skip)")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	t.Cleanup(cancel)
+	// The bun run of the host suite ignores assets/integration; this one names it.
+	cmd := exec.CommandContext(ctx, bun, "test", "--path-ignore-patterns=node_modules/**", file)
+	cmd.Dir = "assets"
+	cmd.Env = append(nativeHost(t, t.TempDir()), append(env, "TAKT_TEST_BINARY="+bin)...)
+	// The preload renders the plugins with go run; the scenario's HOME must not
+	// relocate Go's caches into the temporary tree.
+	caches, err := exec.Command("go", "env", "GOMODCACHE", "GOCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSpace(string(caches)), "\n")
+	cmd.Env = append(cmd.Env, "GOMODCACHE="+dirs[0], "GOCACHE="+dirs[1])
+	startMemory(t, bin, cmd.Env)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v\n%s", file, err, out)
+	}
+}
 
 // Only native OpenCode and the CodeGraph index transport are doubles. Every
 // admission, assignment, gate adoption, read, verdict and consolidation runs
 // the rendered plugin against a fresh CLI process and durable core/history.
 func TestRenderedVFSUsesLiveAuthorities(t *testing.T) {
-	if testing.Short() {
-		t.Skip("rendered plugin and real CLI integration")
-	}
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "takt-ai")
-	cmd := exec.Command("go", "build", "-o", bin, "../../cli")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build CLI: %v\n%s", err, out)
-	}
-	write := func(path string, data []byte) {
-		t.Helper()
-		path = filepath.Join(dir, path)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("package.json", []byte(`{"type":"module"}`))
-	write("takt-vfs.ts", opencode.TaktVFSPluginArtifact(bin, true).Content)
-	write("node_modules/@opencode/plugin/package.json", []byte(`{"type":"module","exports":"./index.js"}`))
-	write("node_modules/@opencode/plugin/index.js", []byte(`export const Plugin = { define: d => d }`))
-	data, err := os.ReadFile("testdata/ssot.mjs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	write("ssot.mjs", data)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	// MemoryDir sets TAKT_MEMORY_DIR, so the CLI and the fixture share one service the CLI launches.
-	memoryDir := testutil.MemoryDir(t)
-	cmd = exec.CommandContext(ctx, node, "ssot.mjs", bin)
-	cmd.Dir = dir
-	cmd.Env = nativeHost(t, dir)
-	init := exec.CommandContext(ctx, bin, "memory", "start", "--init")
-	init.Env = cmd.Env
-	if out, err := init.CombinedOutput(); err != nil {
-		t.Fatalf("memory start --init in %s: %v\n%s", memoryDir, err, out)
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("SSoT rendered integration: %v\n%s", err, out)
-	}
+	integration(t, "integration/ssot.test.ts")
 }
 
 // Faults are injected only at the persisted-state/host boundary. The rendered
 // plugin and all operation, ownership, repair and admission decisions are real.
 func TestRenderedNormalFlowRepairsUseRealCLI(t *testing.T) {
+	integration(t, "integration/flow-recovery.test.ts", "TAKT_OPENCODE_URL=http://127.0.0.1:4096")
+}
+
+// buildCLI builds the CLI and points the memory service it and the scenario
+// share at a fresh directory (MemoryDir sets TAKT_MEMORY_DIR) before the
+// scenario's environment is taken.
+func buildCLI(t *testing.T) string {
+	t.Helper()
 	if testing.Short() {
-		t.Skip("rendered plugin and real CLI fault scenarios")
+		t.Skip("rendered plugin and real CLI integration")
 	}
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "takt-ai")
+	testutil.MemoryDir(t)
+	bin := filepath.Join(t.TempDir(), "takt-ai")
 	if out, err := exec.Command("go", "build", "-o", bin, "../../cli").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
+		t.Fatalf("build CLI: %v\n%s", err, out)
 	}
-	write := func(path string, data []byte) {
-		t.Helper()
-		path = filepath.Join(dir, path)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("package.json", []byte(`{"type":"module"}`))
-	write("takt-vfs.ts", opencode.TaktVFSPluginArtifact(bin, true).Content)
-	write("node_modules/@opencode/plugin/package.json", []byte(`{"type":"module","exports":"./index.js"}`))
-	write("node_modules/@opencode/plugin/index.js", []byte(`export const Plugin={define:d=>d}`))
-	data, err := os.ReadFile("testdata/flow-recovery.mjs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	write("flow-recovery.mjs", data)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	memoryDir := testutil.MemoryDir(t)
-	cmd := exec.CommandContext(ctx, node, "flow-recovery.mjs", bin)
-	cmd.Dir = dir
-	cmd.Env = append(nativeHost(t, dir), "TAKT_OPENCODE_URL=http://127.0.0.1:4096")
-	init := exec.CommandContext(ctx, bin, "memory", "start", "--init")
-	init.Env = cmd.Env
+	return bin
+}
+
+func startMemory(t *testing.T, bin string, env []string) {
+	t.Helper()
+	init := exec.Command(bin, "memory", "start", "--init")
+	init.Env = env
 	if out, err := init.CombinedOutput(); err != nil {
-		t.Fatalf("memory start --init in %s: %v\n%s", memoryDir, err, out)
-	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("normal flow recovery integration: %v\n%s", err, out)
+		t.Fatalf("memory start --init: %v\n%s", err, out)
 	}
 }
 
@@ -134,9 +97,7 @@ case "$1 $2" in
  *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, dir, "opencode", script)
 	host, err := os.Hostname()
 	if err != nil {
 		t.Fatal(err)

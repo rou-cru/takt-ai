@@ -27,6 +27,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
+
 	// modernc.org/sqlite registers the "sqlite" database/sql driver via init.
 	_ "modernc.org/sqlite"
 )
@@ -68,7 +69,7 @@ func queryEvents(t *testing.T, workspace, sessionID string, afterID int64, limit
 	if arg <= 0 {
 		arg = -1
 	}
-	rows, err := db.Query(`SELECT id, written_at, schema_version, wall_timestamp, source, acting_agent, event_class,
+	rows, err := db.Query(`SELECT id, written_at, wall_timestamp, source, acting_agent, event_class,
 		work_unit_id, attempt_id, journal_entry_ref, attributes FROM events WHERE session_id=? AND id>? ORDER BY id LIMIT ?`,
 		sessionID, afterID, arg)
 	if err != nil {
@@ -88,7 +89,7 @@ func queryEvents(t *testing.T, workspace, sessionID string, afterID int64, limit
 			attrs         sql.NullString
 		)
 		e := &ev.Envelope
-		if err := rows.Scan(&ev.ID, &written, &e.SchemaVersion, &wall, &source, &e.Authority, &class,
+		if err := rows.Scan(&ev.ID, &written, &wall, &source, &e.Authority, &class,
 			&e.Correlations.WorkUnitID, &e.Correlations.AttemptID, &e.Correlations.JournalEntryRef, &attrs); err != nil {
 			t.Fatal(err)
 		}
@@ -112,11 +113,10 @@ func queryEvents(t *testing.T, workspace, sessionID string, afterID int64, limit
 
 func TestStorePersistsAcrossReopenInIDOrder(t *testing.T) {
 	ws := t.TempDir()
-	clock := obs.NewClock()
 	s := openStore(t, ws)
 	var want []obs.Envelope
 	for _, unit := range []string{"a", "b", "c"} {
-		e := newEnv(clock, obs.PlaneVFS, "agent-a")
+		e := newEnv(obs.PlaneVFS, "agent-a")
 		e.Correlations = obs.CorrelationIDs{SessionID: "s1", WorkUnitID: unit, AttemptID: "2", JournalEntryRef: "j-" + unit}
 		e.Attributes = map[string]any{"operation": "create"}
 		if _, err := s.AppendEvent(e); err != nil {
@@ -125,7 +125,7 @@ func TestStorePersistsAcrossReopenInIDOrder(t *testing.T) {
 		want = append(want, e)
 	}
 	// An invalid envelope must not be written.
-	bad := newEnv(clock, obs.PlaneVFS, "agent-a")
+	bad := newEnv(obs.PlaneVFS, "agent-a")
 	bad.Correlations.SessionID = "s1"
 	bad.Attributes = map[string]any{"content": "x"}
 	if _, err := s.AppendEvent(bad); !errors.Is(err, obs.ErrContentForbidden) {
@@ -145,7 +145,7 @@ func TestStorePersistsAcrossReopenInIDOrder(t *testing.T) {
 			t.Errorf("ids not increasing: %d then %d", got[i-1].ID, g.ID)
 		}
 		if g.Envelope.Correlations != w.Correlations || g.Envelope.Authority != w.Authority || g.Envelope.Source != w.Source ||
-			g.Envelope.EventClass != w.EventClass || g.Envelope.SchemaVersion != w.SchemaVersion ||
+			g.Envelope.EventClass != w.EventClass ||
 			!g.Envelope.WallTimestamp.Equal(w.WallTimestamp) || !reflect.DeepEqual(g.Envelope.Attributes, w.Attributes) {
 			t.Errorf("event %d differs:\n got %+v\nwant %+v", i, g.Envelope, w)
 		}
@@ -177,10 +177,9 @@ func TestStorePersistsAcrossReopenInIDOrder(t *testing.T) {
 
 func TestStoreTwoOpensShareStream(t *testing.T) {
 	ws := t.TempDir()
-	clock := obs.NewClock()
 	first := openStore(t, ws)
 	_ = openStore(t, ws) // a second handle shares the same stream
-	e := newEnv(clock, obs.PlaneVFS, "agent-a")
+	e := newEnv(obs.PlaneVFS, "agent-a")
 	e.Correlations.SessionID = "s1"
 	if _, err := first.AppendEvent(e); err != nil {
 		t.Fatal(err)
@@ -194,11 +193,10 @@ func TestStoreTwoOpensShareStream(t *testing.T) {
 // bounding by id range (never wall time, per PR-MNT-9/PR-MNT-11).
 func TestStoreEventsFilterAndRange(t *testing.T) {
 	ws := t.TempDir()
-	clock := obs.NewClock()
 	s := openStore(t, ws)
 
 	mk := func(class obs.EventClass) obs.Envelope {
-		e := newEnv(clock, obs.PlaneVFS, "agent-a")
+		e := newEnv(obs.PlaneVFS, "agent-a")
 		e.EventClass = class
 		e.Correlations.SessionID = "s1"
 		return e
@@ -269,10 +267,9 @@ func assertEventsAllOfClass(t *testing.T, s *obs.Store, session string, class ob
 }
 
 func TestNewClassesRejectAttributesOutsideAllowlist(t *testing.T) {
-	clock := obs.NewClock()
 	for _, class := range []obs.EventClass{obs.EventDispatch, obs.EventUnitLifecycle, obs.EventToolActivity,
 		obs.EventGCFindingUnapplied, obs.EventProblemRate} {
-		e := obs.NewEnvelope(clock, obs.PlaneOrchestration, "agent-a")
+		e := obs.NewEnvelope(obs.PlaneOrchestration, "agent-a")
 		e.EventClass = class
 		e.Attributes = map[string]any{"note": "free text"}
 		if err := e.Validate(); err == nil {
@@ -283,18 +280,40 @@ func TestNewClassesRejectAttributesOutsideAllowlist(t *testing.T) {
 			t.Errorf("%s accepted a nested value", class)
 		}
 	}
-	e := obs.NewEnvelope(clock, obs.PlanePlatform, "agent-a")
+	e := obs.NewEnvelope(obs.PlanePlatform, "agent-a")
 	e.EventClass = obs.EventToolActivity
-	e.Attributes = map[string]any{"tool": "edit", "duration_ms": 12}
+	e.Attributes = map[string]any{"tool": "edit", "duration_ms": 12, "call_id": "call-7"}
 	if err := e.Validate(); err != nil {
-		t.Errorf("listed attributes rejected: %v", err)
+		t.Errorf("listed attributes, with the identity of the tool execution, rejected: %v", err)
+	}
+}
+
+// Head is where the bus stands across every session: zero while it holds nothing,
+// then the latest event's id, so a position taken at Head lies before whatever is
+// recorded next.
+func TestHeadIsTheLatestEventAcrossSessions(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	if head, err := store.Head(); err != nil || head != 0 {
+		t.Fatalf("Head() of an empty store = %d, %v; want 0", head, err)
+	}
+	var last int64
+	for _, session := range []string{"s1", "s2", "s1"} {
+		e := obs.NewEnvelope(obs.PlanePlatform, "agent-a")
+		e.EventClass, e.Correlations.SessionID = obs.EventToolActivity, session
+		id, err := store.AppendEvent(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = id
+	}
+	if head, err := store.Head(); err != nil || head != last {
+		t.Fatalf("Head() = %d, %v; want the latest event %d", head, err, last)
 	}
 }
 
 func TestEnvelopeContractCoversLivenessCallIDAndProblemRate(t *testing.T) {
-	clock := obs.NewClock()
 	valid := func(class obs.EventClass, attrs map[string]any) error {
-		e := obs.NewEnvelope(clock, obs.PlanePlatform, "agent-a")
+		e := obs.NewEnvelope(obs.PlanePlatform, "agent-a")
 		e.EventClass = class
 		e.Attributes = attrs
 		return e.Validate()
@@ -320,5 +339,36 @@ func TestEnvelopeContractCoversLivenessCallIDAndProblemRate(t *testing.T) {
 	}
 	if err := valid(obs.EventProblemRate, map[string]any{"signal": "cycle_reedit", "count": 2, "window_seconds": 60, "rate": 0.25}); err == nil {
 		t.Error("a time window was accepted as a problem rate attribute")
+	}
+}
+
+func TestPublishRecordsNeitherEventNorWatchWhenOneFails(t *testing.T) {
+	ws := t.TempDir()
+	store := openStore(t, ws)
+	path, err := obs.StorePath(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER fail_watch BEFORE INSERT ON control_actions BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	bus := obs.NewBus("session-1")
+	bus.AttachStore(store)
+	env := obs.NewEnvelope(obs.PlaneVFS, "agent-a")
+	env.EventClass = obs.EventVFSDelta
+	env.Correlations = obs.CorrelationIDs{SessionID: "session-1"}
+	if err := bus.Publish(env); err == nil {
+		t.Fatal("Publish() error = nil, want the injected watch failure")
+	}
+	if events := queryEvents(t, ws, "session-1", 0, 0); len(events) != 0 {
+		t.Fatalf("events = %d, want 0 after the watch failed", len(events))
 	}
 }

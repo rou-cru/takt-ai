@@ -3,16 +3,18 @@ package install
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"os/exec"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/rou-cru/takt-ai/takt/catalog"
+	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
@@ -41,10 +43,18 @@ const (
 	StepResult
 )
 
+// choice is one of the two answers a conflicting file gets.
+type choice int
+
 const (
-	// conflictChoiceCount is the keep/restore choice pair for each conflict.
-	conflictChoiceCount = 2
+	// choiceKeep leaves the user's version in place.
+	choiceKeep choice = iota
+	// choiceRestore replaces it with Takt's version.
+	choiceRestore
 )
+
+// choiceLabels are the conflict choices in row order, indexed by choice.
+var choiceLabels = []string{choiceKeep: texts.KeepMine, choiceRestore: texts.RestoreTakt}
 
 // OpenModelsMsg signals the user chose "Assign models" from the post-install
 // result screen and wants the standalone model-assignment flow.
@@ -53,37 +63,57 @@ type OpenModelsMsg struct{}
 // openCodeOnPath reports whether the OpenCode CLI is on PATH. Its absence is
 // a notice, never a block: installing configuration needs no binary.
 func openCodeOnPath() bool {
-	_, err := exec.LookPath("opencode")
+	_, err := exec.LookPath(model.OpenCodeBinary)
 	return err == nil
 }
 
-// componentPurpose returns the user-facing purpose for a component.
-func componentPurpose(id model.ComponentID) string {
-	return catalog.ComponentPurpose(id)
-}
+// action is a footer action of the review and result screens; the flow
+// decides by the action, the label is only what it shows.
+type action int
 
 const (
 	// actionPersonalize returns to the component checklist to fix choices.
-	actionPersonalize = texts.ActionPersonalize
+	actionPersonalize action = iota
 	// actionInstall commits a fresh installation.
-	actionInstall = texts.ActionInstall
+	actionInstall
 	// actionApply commits configuration changes.
-	actionApply = texts.ActionApplyChanges
+	actionApply
 	// actionUpgrade adopts this build's definitions with the recorded choices.
-	actionUpgrade = texts.ActionUpgrade
+	actionUpgrade
 	// actionRetry re-reviews the same choices after a failure.
-	actionRetry = texts.ActionRetry
+	actionRetry
 	// actionReview re-reviews the actual files after a stop.
-	actionReview = texts.ActionReviewAgain
+	actionReview
 	// actionKeep leaves the current state after a partial result.
-	actionKeep = texts.ActionKeepCurrent
+	actionKeep
 	// actionAssign opens the standalone model-assignment flow.
-	actionAssign = texts.ActionAssignModels
+	actionAssign
 	// actionMenu returns to the menu without changing anything.
-	actionMenu = texts.ActionBackToMenu
+	actionMenu
 	// actionQuit exits the program.
-	actionQuit = texts.ActionQuit
+	actionQuit
 )
+
+var actionLabels = map[action]string{
+	actionPersonalize: texts.ActionPersonalize,
+	actionInstall:     texts.ActionInstall,
+	actionApply:       texts.ActionApplyChanges,
+	actionUpgrade:     texts.ActionUpgrade,
+	actionRetry:       texts.ActionRetry,
+	actionReview:      texts.ActionReviewAgain,
+	actionKeep:        texts.ActionKeepCurrent,
+	actionAssign:      texts.ActionAssignModels,
+	actionMenu:        texts.ActionBackToMenu,
+	actionQuit:        texts.ActionQuit,
+}
+
+// planMsg delivers a prepared plan; id names the preparation that produced
+// it, so the answer to an earlier one is ignored.
+type planMsg struct {
+	id   uint64
+	plan runtime.InstallPlan
+	err  error
+}
 
 // Model is a standalone Bubble Tea install flow.
 type Model struct {
@@ -99,6 +129,7 @@ type Model struct {
 	focus         ui.Section
 	notice        string
 	setupCustom   bool
+	selectable    []catalog.Capability
 	components    []model.ComponentID
 	plan          runtime.InstallPlan
 	previewErr    error
@@ -107,6 +138,12 @@ type Model struct {
 	outcome       runtime.ActionResultMsg
 	keymap        keys.KeyMap
 	initial       initialSelection
+	// prepare previews the plan of the opening choices, prepareID names the
+	// running preview and cancelPrepare stops it; the flow waits for its plan
+	// while cancelPrepare is set.
+	prepare       tea.Cmd
+	prepareID     uint64
+	cancelPrepare context.CancelFunc
 }
 
 // initialSelection is the draft baseline for Dirty.
@@ -117,25 +154,51 @@ type initialSelection struct {
 // New creates an install flow for rootDir.
 func New(rootDir string) Model {
 	m := Model{rootDir: rootDir, keymap: keys.Default(), run: runtime.NewRun()}
-	allComponents, err := setup.AllComponents()
+	selectable, err := catalog.SelectableOrder()
 	if err != nil {
 		m.notice = fmt.Sprintf(texts.InstallCatalogUnavailableFmt, err)
 		return m
 	}
-	m.components = allComponents
-	if installed, err := setup.LoadInstalledConfig(rootDir); err == nil {
-		m.configuring = true
-		m.components, _ = setup.ValidateComponents(installed.Components)
-		m.setupCustom = true
-	} else if !openCodeOnPath() {
+	m.selectable = selectable
+	for _, capability := range selectable {
+		m.components = append(m.components, capability.ID)
+	}
+	m.initial = initialSelection{components: slices.Clone(m.components)}
+	recordErr := m.loadRecord()
+	if !m.configuring && !openCodeOnPath() {
 		m.notice = texts.OpenCodeNotFound
 	}
-	m.initial = initialSelection{components: append([]model.ComponentID(nil), m.components...)}
-	// The flow opens on the prepared plan: review (or the files needing a
-	// decision first) is the starting point, Personalize the way to change it.
-	m.step = m.preparePlan()
+	m.step = StepReview
+	if recordErr != nil {
+		// A record that no longer matches the catalog is shown, never replaced
+		// by an empty selection; Personalize starts over from every component.
+		m.previewErr = recordErr
+	} else {
+		// The flow opens on the prepared plan: review (or the files needing a
+		// decision first) is the starting point, Personalize the way to change it.
+		m.prepare = m.startPrepare()
+	}
 	m.cursor = m.cursorFor(m.step)
 	return m
+}
+
+// loadRecord opens the flow on the installed record's choices, which become
+// its baseline. With nothing recorded the flow keeps its components; a record
+// that no longer matches the catalog is returned and its components are not
+// taken.
+func (m *Model) loadRecord() error {
+	installed, err := setup.LoadInstalledConfig(m.rootDir)
+	if err != nil {
+		return nil
+	}
+	m.configuring, m.setupCustom = true, true
+	components, err := setup.ValidateComponents(installed.Components)
+	if err != nil {
+		return fmt.Errorf(texts.InstalledComponentsErrFmt, err)
+	}
+	m.components = components
+	m.initial = initialSelection{components: slices.Clone(components)}
+	return nil
 }
 
 // NewUpgrade creates the upgrade flow: the configuration flow over the
@@ -147,8 +210,9 @@ func NewUpgrade(rootDir string) Model {
 	return m
 }
 
-// Init has no startup work.
-func (Model) Init() tea.Cmd { return nil }
+// Init previews the plan the flow opens on; an unreadable installed record
+// has none to preview.
+func (m Model) Init() tea.Cmd { return m.prepare }
 
 // Run exposes the flow's action state so the shell gates quit and cancel.
 func (m Model) Run() runtime.Run { return m.run }
@@ -179,25 +243,23 @@ func sameSet[T comparable](left, right []T) bool {
 
 // Update advances the flow or emits an install action from the review.
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	if run, cmd, handled := m.run.Handle(message); handled {
+		m.run = run
+		return m, cmd
+	}
 	switch message := message.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = message.Width, message.Height
+	case planMsg:
+		if m.preparing() && message.id == m.prepareID {
+			m.plan, m.previewErr = message.plan, message.err
+			return m.apply(eventPlanned)
+		}
 	case runtime.ActionResultMsg:
 		if message, ok := m.run.Result(message); ok {
 			m.outcome = message
-			return m.apply(eventResult)
+			return m.apply(ui.EventResult)
 		}
-	case runtime.ActionProgressMsg:
-		if updated, ok := m.run.AcceptProgress(message); ok {
-			m.run = updated
-		}
-	case runtime.CancelRequest:
-		m.run = m.run.Cancel(message)
-	case spinner.TickMsg:
-		// Same-screen animation only: no navigation, no table event.
-		var cmd tea.Cmd
-		m.run, cmd = m.run.Tick(message)
-		return m, cmd
 	case tea.KeyPressMsg:
 		return m.key(message)
 	}
@@ -207,6 +269,17 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 // key handles same-screen interaction and maps Confirm and Back to table events.
 func (m Model) key(message tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.run.Busy() {
+		return m, nil
+	}
+	if m.preparing() {
+		// No plan to act on yet: Back leaves, and the preview stops unless the
+		// guard keeps unapplied choices open.
+		if m.keymap.Back.Matches(message) {
+			if !m.Dirty() {
+				m.Stop()
+			}
+			return m, ui.Back
+		}
 		return m, nil
 	}
 	if m.scrollKey(message) {
@@ -228,18 +301,19 @@ func (m Model) actionKey(message tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// PR-UX-15: Enter records the file's choice and moves to the next
 		// file; on the last one it advances, unless a kept file cannot work.
 		m.choose()
-		file := m.cursor / conflictChoiceCount
+		file, _ := m.focusedConflict()
 		if file+1 < len(m.decisions()) {
-			m.cursor = (file + 1) * conflictChoiceCount
+			next := choiceKeep
 			if slices.Contains(m.restorePaths, m.decisions()[file+1].Path) {
-				m.cursor++
+				next = choiceRestore
 			}
+			m.cursor = conflictRow(file+1, next)
 			return m, nil
 		}
 		return m.confirm()
 	}
 	if m.step == StepReview || m.step == StepResult {
-		if ui.NudgeHorizontal(&m.cursor, m.rows(), m.keymap, message) {
+		if ui.Nudge(&m.cursor, m.rows(), m.keymap.Left, m.keymap.Right, message) {
 			return m, nil
 		}
 		switch {
@@ -286,7 +360,7 @@ func (m Model) rows() int {
 	case StepComponents:
 		return m.customChoiceRows()
 	case StepConflicts:
-		return conflictChoiceCount * len(m.decisions())
+		return len(choiceLabels) * len(m.decisions())
 	case StepReview:
 		return len(m.reviewActions())
 	case StepResult:
@@ -305,25 +379,30 @@ func (m *Model) moveCursor(delta int) {
 
 // toggle clones before ui.Toggle.
 func (m *Model) toggle() {
-	switch m.step {
-	case StepComponents:
-		choices := m.applicableComponents()
-		if m.cursor < len(choices) {
-			m.components = ui.Toggle(slices.Clone(m.components), choices[m.cursor])
-			return
-		}
+	if m.step == StepComponents && m.cursor < len(m.selectable) {
+		m.components = ui.Toggle(slices.Clone(m.components), m.selectable[m.cursor].ID)
 	}
 }
+
+// focusedConflict splits the cursor into the conflicting file and the choice
+// under it.
+func (m Model) focusedConflict() (file int, focused choice) {
+	return m.cursor / len(choiceLabels), choice(m.cursor % len(choiceLabels))
+}
+
+// conflictRow is the cursor row of a file's choice.
+func conflictRow(file int, focused choice) int { return file*len(choiceLabels) + int(focused) }
 
 // choose applies the focused single-selector row.
 func (m *Model) choose() {
 	decisions := m.decisions()
-	if m.cursor/2 >= len(decisions) {
+	file, focused := m.focusedConflict()
+	if file >= len(decisions) {
 		return
 	}
-	path := decisions[m.cursor/2].Path
+	path := decisions[file].Path
 	m.restorePaths = slices.DeleteFunc(slices.Clone(m.restorePaths), func(p string) bool { return p == path })
-	if m.cursor%2 == 1 {
+	if focused == choiceRestore {
 		m.restorePaths = append(m.restorePaths, path)
 	}
 }
@@ -351,7 +430,7 @@ func (m Model) blocked() (setup.ConflictEntry, bool) {
 		}
 	}
 	for _, conflict := range m.plan.Conflicts {
-		if conflict.ReplaceErr != "" && slices.Contains(m.restorePaths, conflict.Path) {
+		if conflict.ReplaceErr != model.Empty && slices.Contains(m.restorePaths, conflict.Path) {
 			return conflict, true
 		}
 	}
@@ -368,36 +447,31 @@ func (m Model) uncertainKept() []setup.ConflictEntry {
 	return slices.DeleteFunc(m.keptConflicts(), func(c setup.ConflictEntry) bool { return c.Impact != setup.ImpactUncertain })
 }
 
-const (
-	// eventConfirm applies the current step's primary action.
-	eventConfirm = "confirm"
-	// eventBack returns to the previous step.
-	eventBack = "back"
-	// eventResult shows the install outcome.
-	eventResult = "result"
-)
+// eventPlanned delivers the plan the flow waited for; the flow waits on the review.
+const eventPlanned ui.Event = "planned"
 
 // installTransitions declares every screen transition of the install flow;
 // toggling and cursor movement stay outside it.
 func installTransitions() ui.Table[Step, Model] {
 	return ui.Table[Step, Model]{
-		{From: StepComponents, Event: eventConfirm}: func(m *Model) (Step, tea.Cmd) {
-			return m.preparePlan(), nil
+		{From: StepComponents, Event: ui.EventConfirm}: func(m *Model) (Step, tea.Cmd) {
+			return StepReview, m.startPrepare()
 		},
-		{From: StepConflicts, Event: eventConfirm}: installConflictsConfirm,
-		{From: StepReview, Event: eventConfirm}:    installReviewConfirm,
-		{From: StepReview, Event: eventResult}: func(m *Model) (Step, tea.Cmd) {
+		{From: StepReview, Event: eventPlanned}:       installPlanned,
+		{From: StepConflicts, Event: ui.EventConfirm}: installConflictsConfirm,
+		{From: StepReview, Event: ui.EventConfirm}:    installReviewConfirm,
+		{From: StepReview, Event: ui.EventResult}: func(m *Model) (Step, tea.Cmd) {
 			m.run = m.run.End()
 			return StepResult, nil
 		},
-		{From: StepResult, Event: eventConfirm}: installResultConfirm,
+		{From: StepResult, Event: ui.EventConfirm}: installResultConfirm,
 		// Back from the checklist returns to review with the choices kept.
-		{From: StepComponents, Event: eventBack}: func(m *Model) (Step, tea.Cmd) {
-			return m.preparePlan(), nil
+		{From: StepComponents, Event: ui.EventBack}: func(m *Model) (Step, tea.Cmd) {
+			return StepReview, m.startPrepare()
 		},
-		{From: StepConflicts, Event: eventBack}: installConflictsBack,
-		{From: StepReview, Event: eventBack}:    installReviewBack,
-		{From: StepResult, Event: eventBack}: func(m *Model) (Step, tea.Cmd) {
+		{From: StepConflicts, Event: ui.EventBack}: installConflictsBack,
+		{From: StepReview, Event: ui.EventBack}:    installReviewBack,
+		{From: StepResult, Event: ui.EventBack}: func(m *Model) (Step, tea.Cmd) {
 			return StepResult, func() tea.Msg { return ui.BackMsg{} }
 		},
 	}
@@ -415,23 +489,35 @@ func installConflictsConfirm(m *Model) (Step, tea.Cmd) {
 func installReviewConfirm(m *Model) (Step, tea.Cmd) {
 	switch m.reviewActions()[m.cursor] {
 	case actionRetry:
-		return m.preparePlan(), nil
+		// The recorded choices are read again: a record still unreadable stays
+		// reported instead of upgrading every component.
+		if err := m.loadRecord(); err != nil {
+			m.previewErr = err
+			return StepReview, nil
+		}
+		return StepReview, m.startPrepare()
 	case actionPersonalize:
 		m.setupCustom = true
 		return StepComponents, nil
+	case actionInstall, actionApply, actionUpgrade:
+		return StepReview, m.start()
+	case actionReview, actionKeep, actionAssign, actionMenu, actionQuit:
+		// Result-screen actions: reviewActions never lists them.
 	}
-	return StepReview, m.start()
+	return StepReview, nil
 }
 func installResultConfirm(m *Model) (Step, tea.Cmd) {
 	switch m.resultActions()[m.cursor] {
 	case actionRetry, actionReview:
-		return m.preparePlan(), nil
+		return StepReview, m.startPrepare()
 	case actionAssign:
 		return StepResult, func() tea.Msg { return OpenModelsMsg{} }
 	case actionMenu, actionKeep:
 		return StepResult, func() tea.Msg { return ui.BackMsg{} }
 	case actionQuit:
 		return StepResult, tea.Quit
+	case actionPersonalize, actionInstall, actionApply, actionUpgrade:
+		// Review actions: resultActions never lists them.
 	}
 	return StepResult, nil
 }
@@ -452,16 +538,16 @@ func installConflictsBack(m *Model) (Step, tea.Cmd) {
 }
 
 // confirm advances the flow for the confirm action.
-func (m Model) confirm() (tea.Model, tea.Cmd) { return m.apply(eventConfirm) }
+func (m Model) confirm() (tea.Model, tea.Cmd) { return m.apply(ui.EventConfirm) }
 
 // back moves the flow back one step.
-func (m Model) back() (tea.Model, tea.Cmd) { return m.apply(eventBack) }
+func (m Model) back() (tea.Model, tea.Cmd) { return m.apply(ui.EventBack) }
 
 // apply runs one table rule and, on a step change, places the cursor on the
 // step's current value: the chosen setup mode, or the review's commit action.
-func (m Model) apply(event string) (tea.Model, tea.Cmd) {
+func (m Model) apply(event ui.Event) (tea.Model, tea.Cmd) {
 	previous := m.step
-	next, cmd, _ := installTransitions().Apply(&m, m.step, event)
+	next, cmd := installTransitions().Apply(&m, m.step, event)
 	if next != previous {
 		m.step, m.scroll, m.focus = next, 0, ui.SectionBody
 		m.cursor = m.cursorFor(next)
@@ -478,21 +564,46 @@ func (m Model) cursorFor(step Step) int {
 	return 0
 }
 
-// preparePlan resolves the plan without changing anything.
-func (m *Model) preparePlan() Step {
-	m.plan, m.previewErr = runtime.Adapter{}.PreviewPlan(runtime.PreviewRequest{
-		Action:     runtime.ActionInstall,
-		RootDir:    m.rootDir,
-		Components: m.componentNames(),
-	})
+// startPrepare asks for the plan of the current choices without changing
+// anything; it arrives as a planMsg, and a plan still being prepared is
+// dropped.
+func (m *Model) startPrepare() tea.Cmd {
+	m.Stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	id := runtime.NextID()
+	m.prepareID, m.cancelPrepare = id, cancel
+	request := runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: m.rootDir, Components: m.componentNames()}
+	return func() tea.Msg {
+		plan, err := runtime.PreviewPlan(ctx, request)
+		return planMsg{id: id, plan: plan, err: err}
+	}
+}
+
+// Stop cancels the preview still preparing the plan.
+func (m Model) Stop() {
+	if m.preparing() {
+		m.cancelPrepare()
+	}
+}
+
+// preparing reports that the flow waits for its plan.
+func (m Model) preparing() bool { return m.cancelPrepare != nil }
+
+// installPlanned takes the plan the flow waited for: the files needing a
+// decision come first, the review otherwise.
+func installPlanned(m *Model) (Step, tea.Cmd) {
+	m.cancelPrepare()
+	m.cancelPrepare = nil
 	decisions := m.decisions()
 	m.restorePaths = slices.DeleteFunc(slices.Clone(m.restorePaths), func(path string) bool {
 		return !slices.ContainsFunc(decisions, func(c setup.ConflictEntry) bool { return c.Path == path })
 	})
+	next := StepReview
 	if m.previewErr == nil && len(decisions) > 0 {
-		return StepConflicts
+		next = StepConflicts
 	}
-	return StepReview
+	m.scroll, m.focus, m.cursor = 0, ui.SectionBody, m.cursorFor(next)
+	return next, nil
 }
 
 // start emits the install request once.
@@ -514,54 +625,45 @@ func (m *Model) start() tea.Cmd {
 }
 
 // reviewActions lists the review screen's commit actions in order.
-func (m Model) reviewActions() []string {
+func (m Model) reviewActions() []action {
 	if m.upgrading {
 		// Choices are the recorded ones: an upgrade never personalizes.
 		if m.previewErr != nil {
-			return []string{actionRetry}
+			return []action{actionRetry}
 		}
-		return []string{actionUpgrade}
+		return []action{actionUpgrade}
 	}
 	if m.previewErr != nil {
-		return []string{actionPersonalize}
+		return []action{actionPersonalize}
 	}
 	if m.configuring {
-		return []string{actionPersonalize, actionApply}
+		return []action{actionPersonalize, actionApply}
 	}
-	return []string{actionPersonalize, actionInstall}
+	return []action{actionPersonalize, actionInstall}
 }
 
 // resultActions lists the result screen's actions for the current outcome.
-func (m Model) resultActions() []string {
+func (m Model) resultActions() []action {
 	if m.outcome.Err != nil {
-		return []string{actionRetry, actionMenu, actionQuit}
+		return []action{actionRetry, actionMenu, actionQuit}
 	}
 	// No rollback exists: a stop offers keeping the current state or a fresh
 	// review of the actual files.
 	if m.outcome.Result.Partial() {
-		return []string{actionReview, actionKeep, actionQuit}
+		return []action{actionReview, actionKeep, actionQuit}
 	}
 	if m.outcome.Result.Cancelled() {
-		return []string{actionReview, actionMenu, actionQuit}
+		return []action{actionReview, actionMenu, actionQuit}
 	}
-	return []string{actionAssign, actionMenu, actionQuit}
-}
-
-// applicableComponents lists the optional components the user can choose.
-func (m Model) applicableComponents() []model.ComponentID {
-	components, err := setup.AllComponents()
-	if err != nil {
-		return nil
-	}
-	return components
+	return []action{actionAssign, actionMenu, actionQuit}
 }
 
 // componentNames returns the selected component names.
 func (m Model) componentNames() []string {
 	names := []string{}
-	for _, c := range m.applicableComponents() {
-		if !m.setupCustom || slices.Contains(m.components, c) {
-			names = append(names, string(c))
+	for _, c := range m.selectable {
+		if !m.setupCustom || slices.Contains(m.components, c.ID) {
+			names = append(names, string(c.ID))
 		}
 	}
 	return names
@@ -569,72 +671,72 @@ func (m Model) componentNames() []string {
 
 // customChoiceRows counts the component checklist rows.
 func (m Model) customChoiceRows() int {
-	return len(m.applicableComponents())
+	return len(m.selectable)
 }
 
-// Title identifies the task and current step for the stable header region.
-func (m Model) Title() string {
-	task := texts.TitleInstall
+// Header identifies the task and current step for the stable header region.
+func (m Model) Header() ui.Header {
+	task := texts.MenuInstall
 	switch {
 	case m.upgrading:
-		task = texts.TitleUpgrade
+		task = texts.MenuUpgrade
 	case m.configuring:
-		task = texts.TitleConfigure
+		task = texts.MenuConfigure
 	}
 	step := map[Step]string{StepComponents: texts.StepComponents, StepConflicts: texts.StepExisting, StepReview: texts.StepReview, StepResult: texts.StepResult}[m.step]
 	if m.run.Busy() {
 		step = map[bool]string{false: texts.StepInstalling, true: texts.StepApplying}[m.configuring]
 	}
-	return task + texts.ListSeparator + step
+	return ui.Header{Task: task, Step: step}
 }
 
 // View renders the current screen with a visible step and keyboard guidance.
 func (m Model) View() tea.View {
-	frame := ui.Frame{Header: m.Title(), Width: m.width, Height: m.height, Scroll: m.scroll}
+	frame := ui.Frame{Header: m.Header(), Width: m.width, Height: m.height, Scroll: m.scroll}
 	switch {
+	case m.preparing():
+		frame.Body = theme.Caption.Render(texts.InstallPreparing + theme.Icon.Ellipsis)
 	case m.run.Busy():
 		operation := map[bool]string{false: texts.BusyInstallation, true: texts.BusyConfiguration}[m.configuring]
 		if m.upgrading {
 			operation = texts.BusyUpgrade
 		}
-		frame.Body, frame.Footer = ui.Busy(operation, m.run.SpinView(), m.run.ProgressView()), ui.BusyFooter(m.run.CancelRequested)
+		frame.Body, frame.Footer = m.run.BusyView(operation)
 	case m.step == StepConflicts:
 		frame.Body = m.conflictsBody()
 	case m.step == StepComponents:
 		frame.Body = m.componentsBody()
 	case m.step == StepReview:
 		actions := m.reviewActions()
-		frame.Body, frame.Footer = m.reviewBody(), ui.FooterActions(ui.Actions(actions...), m.cursor, true)
+		frame.Body, frame.Footer = m.reviewBody(), ui.FooterActions(ui.ActionsOf(actionLabels, actions...), m.cursor, true)
 	case m.step == StepResult:
-		frame.Body, frame.Footer = m.resultBody(), ui.FooterActions(ui.Actions(m.resultActions()...), m.cursor, true)
+		frame.Body, frame.Footer = m.resultBody(), ui.FooterActions(ui.ActionsOf(actionLabels, m.resultActions()...), m.cursor, true)
 	}
 	return tea.NewView(ui.Shell(frame))
 }
 
 // componentsBody renders the optional component checklist.
 func (m Model) componentsBody() string {
-	choices := m.applicableComponents()
-	items := make([]ui.Item, 0, len(choices)+1)
-	for _, component := range choices {
-		name, description, _ := strings.Cut(componentPurpose(component), " — ")
-		items = append(items, ui.Item{Label: name, Description: description, Checked: slices.Contains(m.components, component)})
+	items := make([]ui.Item, 0, len(m.selectable)+1)
+	for _, capability := range m.selectable {
+		items = append(items, ui.Item{Label: capability.Name, Description: capability.Description, Checked: slices.Contains(m.components, capability.ID)})
 	}
-	return theme.Label.Render(texts.ComponentsIntro) + "\n\n" +
+	return theme.Label.Render(texts.ComponentsIntro) + theme.Paragraph +
 		ui.CheckList(items, m.cursor, m.focus == ui.SectionBody)
 }
 
 // conflictSources explains where each conflicting file came from.
-var conflictSources = map[string]string{
-	"pre-existing": texts.ConflictPreexisting,
-	"user-edited":  texts.ConflictEdited,
-	"missing":      texts.ConflictMissing,
+var conflictSources = map[setup.Reason]string{
+	setup.ReasonPreExisting: texts.ConflictPreexisting,
+	setup.ReasonUserEdited:  texts.ConflictEdited,
+	setup.ReasonMissing:     texts.ConflictMissing,
 }
 
 // conflictsBody explains each undecided file and offers its keep/restore
 // choice; decided files are listed once, collapsed.
 func (m Model) conflictsBody() string {
 	var b strings.Builder
-	b.WriteString(theme.Label.Render(texts.ConflictsIntro) + "\n")
+	b.WriteString(theme.Label.Render(texts.ConflictsIntro) + model.Newline)
 	for index, conflict := range m.decisions() {
 		b.WriteString(m.conflictLines(index, conflict))
 	}
@@ -644,44 +746,45 @@ func (m Model) conflictsBody() string {
 		case conflict.Impact == setup.ImpactUnrelated:
 			unrelated = append(unrelated, conflict.Path)
 		case conflict.Accepted:
-			accepted = append(accepted, conflict.Path+" ("+conflict.Affects+")")
+			accepted = append(accepted, fmt.Sprintf(texts.AcceptedConflictFmt, conflict.Path, conflict.Affects))
 		}
 	}
 	if len(accepted) > 0 {
-		b.WriteString("\n")
-		section(&b, texts.PreviouslyKeptTitle, accepted)
+		b.WriteString(model.Newline + ui.TitledList(texts.PreviouslyKeptTitle, accepted) + theme.Paragraph)
 	}
 	if len(unrelated) > 0 {
-		b.WriteString("\n")
-		section(&b, texts.NotAffectedTitle, unrelated)
+		b.WriteString(model.Newline + ui.TitledList(texts.NotAffectedTitle, unrelated) + theme.Paragraph)
 	}
 	// A conflict whose current choice cannot proceed holds the flow here; say why.
 	if conflict, blocked := m.blocked(); blocked {
-		if conflict.ReplaceErr != "" && slices.Contains(m.restorePaths, conflict.Path) {
-			b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf("%s: %s", conflict.Path, conflict.ReplaceErr)))
+		if conflict.ReplaceErr != model.Empty && slices.Contains(m.restorePaths, conflict.Path) {
+			b.WriteString(model.Newline + theme.DangerText.Render(fmt.Sprintf(texts.LabelDetailFmt, conflict.Path, conflict.ReplaceErr)))
 		} else {
-			b.WriteString("\n" + theme.DangerText.Render(fmt.Sprintf(texts.KeepCannotWorkFmt, conflict.Path, conflict.Alternative)))
+			b.WriteString(model.Newline + theme.DangerText.Render(fmt.Sprintf(texts.KeepCannotWorkFmt, conflict.Path, conflict.Alternative)))
 		}
 	}
 	return b.String()
 }
 
+// conflictIndent sets a file's details under its path.
+const conflictIndent = theme.Indent
+
 func (m Model) conflictLines(index int, conflict setup.ConflictEntry) string {
-	text := "\n" + theme.Strong.Render(conflict.Path) + "\n" + theme.Label.Render(texts.ConflictSource+conflictSources[conflict.Reason]) + "\n" + theme.Label.Render(texts.ConflictAffects+conflict.Affects) + "\n"
+	text := model.Newline + theme.Strong.Render(conflict.Path) + model.Newline + theme.Label.Render(conflictIndent+texts.ConflictSource+conflictSources[conflict.Reason]) + model.Newline + theme.Label.Render(conflictIndent+texts.ConflictAffects+conflict.Affects) + model.Newline
 	if conflict.Impact == setup.ImpactIncompatible {
-		text += theme.DangerText.Render(texts.ConflictKnown+conflict.Consequence) + "\n" + theme.Label.Render(texts.ConflictAlternative+conflict.Alternative) + "\n"
+		text += theme.DangerText.Render(conflictIndent+texts.ConflictKnown+conflict.Consequence) + model.Newline + theme.Label.Render(conflictIndent+texts.ConflictAlternative+conflict.Alternative) + model.Newline
 	} else {
-		text += theme.WarningText.Render(texts.ConflictUncertain+conflict.Consequence) + "\n" + theme.Label.Render(texts.ConflictRecommend) + "\n"
+		text += theme.WarningText.Render(conflictIndent+texts.ConflictUncertain+conflict.Consequence) + model.Newline + theme.Label.Render(conflictIndent+texts.ConflictRecommend) + model.Newline
 	}
 	cursor := -1
-	if m.cursor/conflictChoiceCount == index {
-		cursor = m.cursor % conflictChoiceCount
+	if file, focused := m.focusedConflict(); file == index {
+		cursor = int(focused)
 	}
-	chosen := 0
+	chosen := choiceKeep
 	if slices.Contains(m.restorePaths, conflict.Path) {
-		chosen = 1
+		chosen = choiceRestore
 	}
-	return text + ui.Selector([]string{texts.KeepMine, texts.RestoreTakt}, cursor, chosen, cursor >= 0)
+	return text + ui.Selector(choiceLabels, cursor, int(chosen), cursor >= 0)
 }
 
 // reviewBody states what the install sets up in the user's terms (agents,
@@ -692,20 +795,20 @@ func (m Model) reviewBody() string {
 		return m.reviewError()
 	}
 	var b strings.Builder
-	if m.notice != "" {
-		b.WriteString(ui.Status(ui.StateWarning, m.notice) + "\n\n")
+	if m.notice != model.Empty {
+		b.WriteString(ui.Status(ui.StateWarning, m.notice) + theme.Paragraph)
 	}
 	added := len(slices.DeleteFunc(slices.Clone(m.plan.Add), m.kept))
 	// A kept JSON config still changes when the rest of Takt's fields apply.
 	updated := len(slices.DeleteFunc(slices.Clone(m.plan.Modify), m.kept)) + len(slices.DeleteFunc(slices.Clone(m.plan.KeptModify), func(path string) bool { return !m.kept(path) }))
 	if added+updated == 0 {
-		b.WriteString(theme.Label.Render(texts.NothingToChange) + "\n\n")
+		b.WriteString(theme.Label.Render(texts.NothingToChange) + theme.Paragraph)
 	}
-	title := texts.ReviewInstallTitle
+	titleFmt := texts.ReviewInstallFmt
 	if m.configuring {
-		title = texts.ReviewApplyTitle
+		titleFmt = texts.ReviewApplyFmt
 	}
-	b.WriteString(theme.Title.Render(title) + "\n" + theme.Caption.Render(texts.ReviewScope) + "\n\n")
+	b.WriteString(theme.Title.Render(fmt.Sprintf(titleFmt, model.HomePrefix+model.OpenCodeConfigDir)) + model.Newline + theme.Caption.Render(texts.ReviewScope) + theme.Paragraph)
 	var groups []string
 	if installs := m.installRows(); len(installs) > 0 {
 		groups = append(groups, ui.Group(texts.GroupInstalls, installs))
@@ -713,7 +816,7 @@ func (m Model) reviewBody() string {
 	if disk := m.diskRows(added, updated); len(disk) > 0 {
 		groups = append(groups, ui.Group(texts.GroupDisk, disk))
 	}
-	b.WriteString(strings.Join(groups, "\n"))
+	b.WriteString(strings.Join(groups, model.Newline))
 	return b.String()
 }
 
@@ -729,18 +832,18 @@ func (m Model) installRows() []ui.Row {
 		rows = agentRows(summary.Agents, width)
 	}
 	if summary.Skills > 0 {
-		rows = append(rows, ui.Row{Lead: counted(summary.Skills, width, texts.SkillOne, texts.SkillMany)})
+		rows = append(rows, ui.Row{Lead: counted(summary.Skills, width, texts.SkillOne, texts.SkillManyFmt)})
 	}
 	if len(summary.MCPServers) > 0 {
 		rows = append(rows, ui.Row{
-			Lead:   counted(len(summary.MCPServers), width, texts.MCPServerOne, texts.MCPServerMany),
-			Detail: strings.Join(summary.MCPServers, texts.ListSeparator),
+			Lead:   counted(len(summary.MCPServers), width, texts.MCPServerOne, texts.MCPServerManyFmt),
+			Detail: strings.Join(summary.MCPServers, theme.Icon.Separator),
 		})
 	}
 	if len(summary.Integrations) > 0 {
 		rows = append(rows, ui.Row{
-			Lead:   counted(len(summary.Integrations), width, texts.IntegrationOne, texts.IntegrationMany),
-			Detail: strings.Join(summary.Integrations, texts.ListSeparator),
+			Lead:   counted(len(summary.Integrations), width, texts.IntegrationOne, texts.IntegrationManyFmt),
+			Detail: strings.Join(summary.Integrations, theme.Icon.Separator),
 		})
 	}
 	return rows
@@ -748,7 +851,7 @@ func (m Model) installRows() []ui.Row {
 
 // agentRows counts the agents by role and groups them by the model they run
 // on, one continuation row per model.
-func agentRows(agents []runtime.AgentModel, width int) []ui.Row {
+func agentRows(agents []lifecycle.AgentModel, width int) []ui.Row {
 	orchestrators, byModel := 0, map[string]int{}
 	for _, agent := range agents {
 		if agent.Role == model.RoleOrchestrator {
@@ -757,15 +860,15 @@ func agentRows(agents []runtime.AgentModel, width int) []ui.Row {
 		byModel[agent.Model]++
 	}
 	rows := []ui.Row{{
-		Lead:   counted(len(agents), width, texts.AgentOne, texts.AgentMany),
-		Detail: fmt.Sprintf(texts.AgentRolesFmt, orchestrators, len(agents)-orchestrators),
+		Lead:   counted(len(agents), width, texts.AgentOne, texts.AgentManyFmt),
+		Detail: fmt.Sprintf(texts.AgentRolesFmt, orchestrators, theme.Icon.Separator, len(agents)-orchestrators),
 	}}
 	models := slices.SortedFunc(maps.Keys(byModel), func(a, b string) int {
 		return cmp.Or(byModel[b]-byModel[a], strings.Compare(a, b))
 	})
 	for _, name := range models {
 		label := name
-		if label == "" {
+		if label == model.Empty {
 			label = texts.InheritedModel
 		}
 		detail := fmt.Sprintf(texts.AgentModelsFmt, byModel[name], label)
@@ -784,13 +887,13 @@ func (m Model) diskRows(added, updated int) []ui.Row {
 	var rows []ui.Row
 	var counts []string
 	if added > 0 {
-		counts = append(counts, counted(added, 0, texts.NewFileOne, texts.NewFileMany))
+		counts = append(counts, counted(added, 0, texts.NewFileOne, texts.NewFileManyFmt))
 	}
 	if updated > 0 {
 		counts = append(counts, fmt.Sprintf(texts.UpdatedCountFmt, updated))
 	}
 	if len(counts) > 0 {
-		rows = append(rows, ui.Row{Lead: strings.Join(counts, texts.ListSeparator)})
+		rows = append(rows, ui.Row{Lead: strings.Join(counts, theme.Icon.Separator)})
 	}
 	for _, config := range m.configChanges() {
 		rows = append(rows, ui.Row{Lead: path.Base(config.path), Detail: config.note})
@@ -800,14 +903,10 @@ func (m Model) diskRows(added, updated int) []ui.Row {
 	return append(rows, labeledRows(texts.FieldUncertain, m.uncertainLines())...)
 }
 
-// counted writes n and its noun in proper number, the number padded to width
-// so a column of counts aligns on its last digit.
-func counted(n, width int, one, many string) string {
-	noun := many
-	if n == 1 {
-		noun = one
-	}
-	return fmt.Sprintf("%*d %s", width, n, noun)
+// counted states n in proper number, padded to width digits so a column of
+// counts aligns on its last digit.
+func counted(n, width int, one, manyFmt string) string {
+	return strings.Repeat(model.Space, max(0, width-len(strconv.Itoa(n)))) + ui.Plural(n, one, manyFmt)
 }
 
 // labeledRows puts label as the lead of the first line and continues the
@@ -844,7 +943,7 @@ func (m Model) configChanges() []configChange {
 		case kept:
 			note = texts.ConfigMerged
 		case slices.Contains(m.restorePaths, config.Path):
-			note = strings.TrimSpace(strings.Trim(texts.ReplacesYours, " ()"))
+			note = texts.ReplacesYoursNote
 		case config.Merged:
 			note = texts.ConfigMerged
 		}
@@ -854,7 +953,7 @@ func (m Model) configChanges() []configChange {
 }
 
 func (m Model) reviewError() string {
-	return ui.Status(ui.StateFailed, texts.CannotPrepareIntro+m.previewErr.Error()) + "\n\n" + theme.Label.Render(texts.NothingChangedRetry)
+	return ui.Status(ui.StateFailed, texts.CannotPrepareIntro+m.previewErr.Error()) + theme.Paragraph + theme.Label.Render(texts.NothingChangedRetry)
 }
 
 func (m Model) removalLines() []string {
@@ -890,15 +989,6 @@ func (m Model) uncertainLines() []string {
 	return lines
 }
 
-// section renders a titled group with one indented line per item.
-func section(b *strings.Builder, title string, lines []string) {
-	b.WriteString(theme.Title.Render(title) + "\n")
-	for _, line := range lines {
-		b.WriteString(theme.Label.Render("  "+line) + "\n")
-	}
-	b.WriteString("\n")
-}
-
 // resultBody reports what happened, what changed, availability, and when
 // changes take effect, in that order.
 func (m Model) resultBody() string {
@@ -906,7 +996,7 @@ func (m Model) resultBody() string {
 		return m.resultError(err)
 	}
 	if m.outcome.Result.Cancelled() {
-		return runtime.CancelledBody(m.outcome.Result) + "\n\n" + theme.Label.Render(texts.ReviewAgainNote)
+		return runtime.CancelledBody(m.outcome.Result) + theme.Paragraph + theme.Label.Render(texts.ReviewAgainNote)
 	}
 	return m.resultSuccess()
 }
@@ -920,12 +1010,20 @@ func (m Model) resultError(err error) string {
 	case m.configuring:
 		retry = texts.RetryApply
 	}
+	result := m.outcome.Result
 	body := ui.Status(ui.StateFailed, err.Error())
-	// Work committed before the failure still names its backups.
-	if note := runtime.BackedUpNote(m.outcome.Result); note != "" {
-		body += "\n\n" + note
+	// Work committed before the failure stays on disk: name what it changed,
+	// what it left unfinished and where the replaced content went.
+	if len(result.Changed) > 0 {
+		body += theme.Paragraph + ui.TitledList(texts.OutcomeAppliedHead, result.Changed)
 	}
-	return body + "\n\n" + theme.Label.Render(retry)
+	if len(result.Incomplete) > 0 {
+		body += theme.Paragraph + ui.TitledList(texts.IncompleteWorkTitle, result.Incomplete)
+	}
+	if note := runtime.BackedUpNote(result); note != model.Empty {
+		body += theme.Paragraph + note
+	}
+	return body + theme.Paragraph + theme.Label.Render(retry)
 }
 
 // resultSuccess reports a completed operation: what it set up, what it kept, and what to check
@@ -936,38 +1034,38 @@ func (m Model) resultSuccess() string {
 	message := fmt.Sprintf(texts.InstalledForFmt, harness)
 	switch {
 	case m.upgrading:
-		message = fmt.Sprintf(texts.UpgradedFmt, cmp.Or(m.upgradeFrom, texts.VersionUnrecorded), setup.BuildVersion)
+		message = fmt.Sprintf(texts.UpgradedFmt, m.upgradeFrom, setup.BuildVersion)
 	case m.configuring:
 		message = fmt.Sprintf(texts.UpdatedForFmt, harness)
 	}
-	b.WriteString(ui.Status(ui.StateSuccess, message) + "\n")
-	if note := runtime.LateCancelNote(m.outcome.Result); note != "" {
-		b.WriteString(note + "\n")
+	b.WriteString(ui.Status(ui.StateSuccess, message) + model.Newline)
+	if note := runtime.LateCancelNote(m.outcome.Result); note != model.Empty {
+		b.WriteString(note + model.Newline)
 	}
 	result := m.outcome.Result
 	counts := fmt.Sprintf(texts.FilesChangedFmt, len(result.Changed), len(result.Unchanged))
-	if len(result.Preserved) > 0 {
-		counts += fmt.Sprintf(texts.PreservedFmt, len(result.Preserved))
+	if len(result.Uninstall.Preserved) > 0 {
+		counts += fmt.Sprintf(texts.PreservedFmt, len(result.Uninstall.Preserved))
 	}
-	b.WriteString(theme.Label.Render(counts+".") + "\n\n")
+	b.WriteString(theme.Label.Render(counts+texts.SentenceEnd) + theme.Paragraph)
 	// A replacement is never silent: earlier content, including an edit made
 	// after the plan was reviewed, is named with where its copy is.
-	if note := runtime.BackedUpNote(result); note != "" {
-		b.WriteString(note + "\n\n")
+	if note := runtime.BackedUpNote(result); note != model.Empty {
+		b.WriteString(note + theme.Paragraph)
 	}
 	if result.Verify != nil {
-		b.WriteString(ui.Verification(*result.Verify) + "\n\n")
+		b.WriteString(ui.Verification(*result.Verify) + theme.Paragraph)
 	}
 	if result.Verify == nil {
-		b.WriteString(ui.Status(ui.StateWarning, texts.NotReady) + "\n\n")
+		b.WriteString(ui.Status(ui.StateWarning, texts.NotReady) + theme.Paragraph)
 	}
 	if len(result.Incomplete) > 0 {
-		b.WriteString(ui.Status(ui.StateWarning, texts.IncompleteWorkIntro) + "\n")
+		b.WriteString(ui.Status(ui.StateWarning, texts.IncompleteWorkIntro) + model.Newline)
 		b.WriteString(theme.Title.Render(texts.IncompleteWorkTitle))
 		for _, item := range result.Incomplete {
-			b.WriteString("\n  " + theme.Label.Render(item))
+			b.WriteString(theme.IndentedLine + theme.Label.Render(item))
 		}
-		b.WriteString("\n\n")
+		b.WriteString(theme.Paragraph)
 	}
 	// Kept drift is a functional warning, never an operation failure.
 	if uncertain := m.uncertainKept(); len(uncertain) > 0 {
@@ -975,13 +1073,13 @@ func (m Model) resultSuccess() string {
 		for index, conflict := range uncertain {
 			names[index] = conflict.Affects
 		}
-		b.WriteString(ui.Status(ui.StateWarning, fmt.Sprintf(texts.CannotGuaranteeFmt, strings.Join(names, ", "))) + "\n")
-		b.WriteString(theme.Label.Render(texts.UseDrift) + "\n\n")
+		b.WriteString(ui.Status(ui.StateWarning, fmt.Sprintf(texts.CannotGuaranteeFmt, strings.Join(names, model.ListSeparator))) + model.Newline)
+		b.WriteString(theme.Label.Render(texts.UseDrift) + theme.Paragraph)
 	}
 	// A completed reload already applied the changes; only otherwise do they
 	// wait for OpenCode's next start (PR-UX-24).
 	if !result.ReloadAttempted || result.ReloadError != nil {
 		b.WriteString(theme.Label.Render(fmt.Sprintf(texts.TakeEffectFmt, harness)))
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return strings.TrimRight(b.String(), model.Newline)
 }

@@ -22,7 +22,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -115,18 +117,20 @@ func SessionDelta(entries []vfs.JournalEntry, sessionID string) []Change {
 }
 
 func sessionEntry(e vfs.JournalEntry, sessionID string) bool {
-	return e.Path != "" && e.Outcome == "" && e.CycleID == "" && (e.SessionID == "" || e.SessionID == sessionID)
+	return e.Path != model.Empty && e.Outcome == model.Empty && e.CycleID == model.Empty && (e.SessionID == model.Empty || e.SessionID == sessionID)
 }
 
 func applyJournalEntry(e vfs.JournalEntry, staged, flushed map[string]Change) {
 	switch e.Operation {
 	case vfs.OpCreate, vfs.OpPatch, vfs.OpDelete:
-		staged[e.Path] = merge(staged[e.Path], Change{Path: e.Path, Introduced: e.Operation == vfs.OpCreate && e.BeforeHash == "", Deleted: e.Operation == vfs.OpDelete})
+		staged[e.Path] = merge(staged[e.Path], Change{Path: e.Path, Introduced: e.Operation == vfs.OpCreate && e.BeforeHash == model.Empty, Deleted: e.Operation == vfs.OpDelete})
 	case vfs.OpRollback:
 		delete(staged, e.Path)
 	case vfs.OpFlush:
 		delete(staged, e.Path)
-		flushed[e.Path] = merge(flushed[e.Path], Change{Path: e.Path, Introduced: e.BeforeHash == "" && e.AfterHash != "", Deleted: e.AfterHash == ""})
+		flushed[e.Path] = merge(flushed[e.Path], Change{Path: e.Path, Introduced: e.BeforeHash == model.Empty && e.AfterHash != model.Empty, Deleted: e.AfterHash == model.Empty})
+	case vfs.OpShell, vfs.OpRead, vfs.OpVerdict, vfs.OpRecovery:
+		// Leave no staged or flushed file change.
 	}
 }
 
@@ -153,20 +157,20 @@ func mergeAll(flushed, staged map[string]Change) map[string]Change {
 // graph falls back to the delta and records why, so the plan is always usable
 // and never silently partial (PR-MNT-24).
 func Declare(ctx context.Context, entries []vfs.JournalEntry, req Request, reach Reach) (Plan, error) {
-	if req.SessionID == "" || req.CycleID == "" {
-		return Plan{}, errors.New("gc: session and cycle identifiers are required")
+	if req.SessionID == model.Empty || req.CycleID == model.Empty {
+		return Plan{}, errors.New(texts.GCCycleIdentifiersRequired)
 	}
 	switch req.Mandate {
 	case MandateDeadCode, MandateComplexity, MandateDuplication, MandateDocumentation, MandateAnalyzerIntegrity:
 	default:
-		return Plan{}, fmt.Errorf("gc: unknown mandate class %q: a cycle declares exactly one", req.Mandate)
+		return Plan{}, fmt.Errorf(texts.GCUnknownMandateFmt, req.Mandate)
 	}
-	p := Plan{Request: req, Delta: append([]Change{}, SessionDelta(entries, req.SessionID)...), Reachability: ReachJournalOnly, Gap: prompts.Default().MustRender("gc.gap.no_codegraph", nil)}
+	p := Plan{Request: req, Delta: append([]Change{}, SessionDelta(entries, req.SessionID)...), Reachability: ReachJournalOnly, Gap: prompts.Default().MustRender(promptGapNoCodegraph, nil)}
 	var reached []string
 	if reach != nil {
 		var err error
 		if reached, err = dependents(ctx, reach, p.Delta); err == nil {
-			p.Reachability, p.Gap = ReachCodegraph, ""
+			p.Reachability, p.Gap = ReachCodegraph, model.Empty
 		} else {
 			p.Gap = err.Error()
 		}

@@ -40,7 +40,6 @@ Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never m
 - [type Option](<#Option>)
   - [func WithDir\(dir string\) Option](<#WithDir>)
   - [func WithEnv\(env \[\]string\) Option](<#WithEnv>)
-  - [func WithRunner\(r runner\) Option](<#WithRunner>)
 - [type Plugin](<#Plugin>)
 - [type Promotion](<#Promotion>)
 - [type Provider](<#Provider>)
@@ -49,16 +48,43 @@ Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never m
 
 ## Constants
 
+<a name="PluginActive"></a>Plugin loading statuses as reported by GET /api/plugin; the set is closed, so an unrecognized status fails parsing instead of reading as loaded.
+
+```go
+const (
+    // PluginActive means the plugin loaded.
+    PluginActive = "active"
+    // PluginFailed means the plugin could not load.
+    PluginFailed = "failed"
+)
+```
+
+<a name="AgentModePrimary"></a>OpenCode agent modes an Agent's Mode takes.
+
+```go
+const (
+    AgentModePrimary  = "primary"
+    AgentModeSubagent = "subagent"
+    AgentModeAll      = "all"
+)
+```
+
 <a name="DefaultTimeout"></a>DefaultTimeout bounds every single CLI call, mirroring the 10s budget used for "opencode models" in takt/agents/opencode.
 
 ```go
 const DefaultTimeout = 10 * time.Second
 ```
 
-<a name="MinimumVersion"></a>MinimumVersion is the oldest OpenCode release Takt supports: v2.0.29 is the first whose plugin context has permission.assert and agent.transform, which the plugins ask the user's consent through.
+<a name="MinimumVersion"></a>MinimumVersion is the oldest OpenCode release Takt supports: v2.4.0 is the first that emits experimental.job.updated and serves job cancellation, which the VFS plugin and the CLI settle background work through. It also carries permission.assert and agent.transform, which the plugins ask the user's consent through.
 
 ```go
-const MinimumVersion = "2.0.29"
+const MinimumVersion = "2.4.0"
+```
+
+<a name="VariantSeparator"></a>VariantSeparator joins a model reference and its reasoning variant.
+
+```go
+const VariantSeparator = "#"
 ```
 
 ## Variables
@@ -68,25 +94,25 @@ const MinimumVersion = "2.0.29"
 ```go
 var (
     // ErrBinaryMissing means no opencode binary could be located.
-    ErrBinaryMissing = errors.New("opencode binary not found")
+    ErrBinaryMissing = errors.New(texts.OpenCodeAPIBinaryMissing)
 
     // ErrUnavailable means the binary exists but the OpenCode API did not
     // answer as expected: server down, unreachable, call failed or timed out.
-    ErrUnavailable = errors.New("opencode API is not available")
+    ErrUnavailable = errors.New(texts.OpenCodeAPIUnavailable)
 
     // ErrVersion means the server answered but its version predates
     // MinimumVersion. Consumers must abort before mutating.
-    ErrVersion = errors.New("opencode version is too old for Takt")
+    ErrVersion = errors.New(texts.OpenCodeAPIVersionTooOld)
 
     // ErrInvalidResponse means the API answered but the body could not be
     // interpreted as the documented V2 shape. This signals drift between
     // OpenCode and this adapter, not a broken installation.
-    ErrInvalidResponse = errors.New("opencode API returned an unexpected response")
+    ErrInvalidResponse = errors.New(texts.OpenCodeAPIInvalidResponse)
 )
 ```
 
 <a name="RedactError"></a>
-## func RedactError
+## func [RedactError](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/redact.go#L29>)
 
 ```go
 func RedactError(err error) error
@@ -95,7 +121,7 @@ func RedactError(err error) error
 RedactError removes credentials and prompt contents before an API error is included in user\-facing diagnostics. It preserves the original error chain.
 
 <a name="Agent"></a>
-## type Agent
+## type [Agent](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L133-L137>)
 
 Agent is one agent OpenCode has registered; registration is what counts, so an agent written to disk but not registered never reads as ready.
 
@@ -108,7 +134,7 @@ type Agent struct {
 ```
 
 <a name="Client"></a>
-## type Client
+## type [Client](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/client.go#L78-L83>)
 
 Client is the entry point of the adapter. It is safe to create once and share: it holds no mutable state, only configuration.
 
@@ -119,7 +145,7 @@ type Client struct {
 ```
 
 <a name="New"></a>
-### func New
+### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/client.go#L103>)
 
 ```go
 func New(options ...Option) *Client
@@ -128,7 +154,7 @@ func New(options ...Option) *Client
 New builds a Client that delegates to the "opencode" binary in PATH with the default per\-call timeout.
 
 <a name="Client.Agents"></a>
-### func \(\*Client\) Agents
+### func \(\*Client\) [Agents](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L110>)
 
 ```go
 func (c *Client) Agents(ctx context.Context) ([]Agent, error)
@@ -139,7 +165,7 @@ Agents returns the agents the server currently registered, in registration order
 Route: GET /api/agent \(agent.list\).
 
 <a name="Client.DefaultModel"></a>
-### func \(\*Client\) DefaultModel
+### func \(\*Client\) [DefaultModel](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L78>)
 
 ```go
 func (c *Client) DefaultModel(ctx context.Context) (*Model, error)
@@ -148,7 +174,7 @@ func (c *Client) DefaultModel(ctx context.Context) (*Model, error)
 DefaultModel returns the model used when a session has no explicit model selection, or nil when the server has no default configured. The nil is a meaningful answer, so a server without a default is reported instead of hidden.
 
 <a name="Client.DelegationJobs"></a>
-### func \(\*Client\) DelegationJobs
+### func \(\*Client\) [DelegationJobs](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/jobs.go#L157>)
 
 ```go
 func (c *Client) DelegationJobs(ctx context.Context, pid int, caller, child string, absent, stop bool) (bool, error)
@@ -157,7 +183,7 @@ func (c *Client) DelegationJobs(ctx context.Context, pid int, caller, child stri
 DelegationJobs checks both halves of native execution: the caller owns the subagent job, but the child tree owns jobs that can outlive it. A stop only requests cancellation; a later observation must prove quiescence.
 
 <a name="Client.Handshake"></a>
-### func \(\*Client\) Handshake
+### func \(\*Client\) [Handshake](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L167>)
 
 ```go
 func (c *Client) Handshake(ctx context.Context) (Handshake, error)
@@ -166,7 +192,7 @@ func (c *Client) Handshake(ctx context.Context) (Handshake, error)
 Handshake proves the local OpenCode is functional for Takt, walking the failure ladder from binary to API to version to model routes; the error type names the layer that failed.
 
 <a name="Client.Info"></a>
-### func \(\*Client\) Info
+### func \(\*Client\) [Info](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L44>)
 
 ```go
 func (c *Client) Info(ctx context.Context) (Info, error)
@@ -177,7 +203,7 @@ Info returns the exact version of the server the CLI resolves; it is the cheapes
 Route: GET /api/info \(server.info\).
 
 <a name="Client.MCPStatus"></a>
-### func \(\*Client\) MCPStatus
+### func \(\*Client\) [MCPStatus](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L102>)
 
 ```go
 func (c *Client) MCPStatus(ctx context.Context) ([]MCPServer, error)
@@ -188,7 +214,7 @@ MCPStatus returns every configured MCP server with the connection state the serv
 Route: GET /api/mcp \(mcp.list\).
 
 <a name="Client.Models"></a>
-### func \(\*Client\) Models
+### func \(\*Client\) [Models](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L62>)
 
 ```go
 func (c *Client) Models(ctx context.Context) ([]Model, error)
@@ -197,7 +223,7 @@ func (c *Client) Models(ctx context.Context) ([]Model, error)
 Models returns the models the server currently exposes, in API order. An empty list is returned as\-is, no error: deciding whether "no models" is fatal belongs to the consumer.
 
 <a name="Client.Plugins"></a>
-### func \(\*Client\) Plugins
+### func \(\*Client\) [Plugins](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L127>)
 
 ```go
 func (c *Client) Plugins(ctx context.Context) ([]Plugin, error)
@@ -208,7 +234,7 @@ Plugins returns the enabled server plugins and whether each one loaded; the load
 Route: GET /api/plugin \(plugin.list\).
 
 <a name="Client.Providers"></a>
-### func \(\*Client\) Providers
+### func \(\*Client\) [Providers](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L70>)
 
 ```go
 func (c *Client) Providers(ctx context.Context) ([]Provider, error)
@@ -219,16 +245,16 @@ Providers returns the model providers the server registered, in API order, so a 
 Route: GET /api/provider.
 
 <a name="Client.Reload"></a>
-### func \(\*Client\) Reload
+### func \(\*Client\) [Reload](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L156>)
 
 ```go
 func (c *Client) Reload(ctx context.Context) error
 ```
 
-Reload restarts the background server, then asks it to rebuild every loaded location; a failure is an error, never a silent success. A location reload alone is not enough after a deployment: a server that loaded plugins before their dependencies were installed keeps failing to resolve them until its process is replaced.
+Reload restarts the background server, then asks it to rebuild every loaded location; a failure is an error, never a silent success. A location reload alone is not enough after a deployment: the server process is replaced first so it loads the deployed plugins.
 
 <a name="Client.Skills"></a>
-### func \(\*Client\) Skills
+### func \(\*Client\) [Skills](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/endpoints.go#L118>)
 
 ```go
 func (c *Client) Skills(ctx context.Context) ([]Skill, error)
@@ -239,7 +265,7 @@ Skills returns the skills the server discovered and can load on demand; one it c
 Route: GET /api/skill \(skill.list\).
 
 <a name="CostTier"></a>
-## type CostTier
+## type [CostTier](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L82-L85>)
 
 CostTier is one price tier in dollars per million tokens. AboveContext is zero for the base tier and the context size the tier starts at otherwise.
 
@@ -251,7 +277,7 @@ type CostTier struct {
 ```
 
 <a name="Handshake"></a>
-## type Handshake
+## type [Handshake](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L165-L168>)
 
 Handshake is the outcome of checking that the local OpenCode is functional for Takt before anything is installed or mutated.
 
@@ -263,7 +289,7 @@ type Handshake struct {
 ```
 
 <a name="Info"></a>
-## type Info
+## type [Info](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L14-L18>)
 
 Info is the identity of the running OpenCode server; only the fields the handshake needs are surfaced from the API payload.
 
@@ -276,7 +302,7 @@ type Info struct {
 ```
 
 <a name="MCPServer"></a>
-## type MCPServer
+## type [MCPServer](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L125-L129>)
 
 MCPServer is one configured MCP server with the connection state OpenCode actually observes, so a configured but unreachable server never reads as ready.
 
@@ -289,7 +315,7 @@ type MCPServer struct {
 ```
 
 <a name="MCPState"></a>
-## type MCPState
+## type [MCPState](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L96>)
 
 MCPState is the connection state OpenCode reports for an MCP server. An unknown state fails parsing so verification never mistakes a half\-connected server for a working one.
 
@@ -315,7 +341,7 @@ const (
 ```
 
 <a name="Model"></a>
-## type Model
+## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L44-L63>)
 
 Model is the structured replacement for parsing "opencode models" text: the identity plus the metadata the API states about the model. Anything the API leaves out stays zero or empty; nothing here is derived.
 
@@ -343,7 +369,7 @@ type Model struct {
 ```
 
 <a name="ModelRef"></a>
-## type ModelRef
+## type [ModelRef](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L22-L26>)
 
 ModelRef names a model the way OpenCode does everywhere: provider plus model id, optionally pinned to a reasoning variant \("provider/model\#variant"\).
 
@@ -356,7 +382,7 @@ type ModelRef struct {
 ```
 
 <a name="ModelRef.String"></a>
-### func \(ModelRef\) String
+### func \(ModelRef\) [String](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L34>)
 
 ```go
 func (r ModelRef) String() string
@@ -365,7 +391,7 @@ func (r ModelRef) String() string
 String renders the reference in OpenCode's canonical "provider/model" or "provider/model\#variant" form; one rendering keeps it identical to what the CLI prints and configuration accepts.
 
 <a name="Option"></a>
-## type Option
+## type [Option](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/client.go#L87>)
 
 Option customises a Client at construction time, so applying options only while building keeps the client immutable and safe to share.
 
@@ -374,7 +400,7 @@ type Option func(*Client)
 ```
 
 <a name="WithDir"></a>
-### func WithDir
+### func [WithDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/client.go#L97>)
 
 ```go
 func WithDir(dir string) Option
@@ -383,7 +409,7 @@ func WithDir(dir string) Option
 WithDir runs the CLI from dir so workspace\-local OpenCode locations are discovered alongside the environment overrides.
 
 <a name="WithEnv"></a>
-### func WithEnv
+### func [WithEnv](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/client.go#L91>)
 
 ```go
 func WithEnv(env []string) Option
@@ -391,17 +417,8 @@ func WithEnv(env []string) Option
 
 WithEnv adds environment overrides to every CLI call. The adapter keeps the caller's environment and replaces only variables named here.
 
-<a name="WithRunner"></a>
-### func WithRunner
-
-```go
-func WithRunner(r runner) Option
-```
-
-WithRunner replaces the process execution layer. It is a test\-support seam for callers that need to stub the CLI without shipping a fake binary.
-
 <a name="Plugin"></a>
-## type Plugin
+## type [Plugin](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L156-L161>)
 
 Plugin is one server plugin with its loading result. Status is a decision input for verification, so an unknown status fails parsing instead of being mapped to something optimistic.
 
@@ -415,7 +432,7 @@ type Plugin struct {
 ```
 
 <a name="Promotion"></a>
-## type Promotion
+## type [Promotion](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L68-L78>)
 
 Promotion is a temporary price. OpenCode states only the share of the input price it charges, rounded to two decimals; a promotion may price output and cache differently, so no other price is derived from it.
 
@@ -434,7 +451,7 @@ type Promotion struct {
 ```
 
 <a name="Provider"></a>
-## type Provider
+## type [Provider](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L89-L91>)
 
 Provider is a model provider the server registered, with its display label, so a listing shows the provider's own name rather than its id.
 
@@ -445,7 +462,7 @@ type Provider struct {
 ```
 
 <a name="Skill"></a>
-## type Skill
+## type [Skill](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/opencodeapi/types.go#L149-L151>)
 
 Skill is one skill OpenCode has discovered and can load; it appears only once the server can load it, so a skill merely present on disk is not counted.
 

@@ -66,7 +66,6 @@ func TestLaunchRefusesAnUnmonitoredExecutionUntilReconciled(t *testing.T) {
 func TestMarkActivityUnmonitoredKeepsTheActivityInFlight(t *testing.T) {
 	h := newHistory(t)
 	const session, id = "unmon-activity-root", "orchestrator-activity-5e0a"
-	orchestrator := history.NodeKindOrchestrator
 	if err := dispatch.MarkActivityUnmonitored(h, "", id); err == nil {
 		t.Fatal("a loss without its session was recorded")
 	}
@@ -76,7 +75,7 @@ func TestMarkActivityUnmonitoredKeepsTheActivityInFlight(t *testing.T) {
 	if err := dispatch.MarkActivityUnmonitored(h, session, id); err == nil {
 		t.Fatal("an activity that never started was marked unmonitored")
 	}
-	if err := dispatch.StartActivity(h, session, id, orchestrator, ""); err != nil {
+	if err := dispatch.StartActivity(h, session, id, ""); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -90,7 +89,7 @@ func TestMarkActivityUnmonitoredKeepsTheActivityInFlight(t *testing.T) {
 	if n := len(h.Entries()); n != 2 {
 		t.Fatalf("entries = %d; want the start and one loss", n)
 	}
-	if err := dispatch.FinishActivity(h, session, id, orchestrator, history.OutcomeCompleted); err != nil {
+	if err := dispatch.FinishActivity(h, session, id, history.OutcomeCompleted); err != nil {
 		t.Fatal(err)
 	}
 	if err := dispatch.MarkActivityUnmonitored(h, session, id); err != nil {
@@ -107,21 +106,20 @@ func TestMarkActivityUnmonitoredKeepsTheActivityInFlight(t *testing.T) {
 func TestRepeatedActivityStartTakesOverCapture(t *testing.T) {
 	h := newHistory(t)
 	const session, id = "takeover-root", "takeover-activity"
-	orchestrator := history.NodeKindOrchestrator
-	if err := dispatch.StartActivity(h, session, id, orchestrator, "first"); err != nil {
+	if err := dispatch.StartActivity(h, session, id, "first"); err != nil {
 		t.Fatal(err)
 	}
 	if err := dispatch.MarkActivityUnmonitored(h, session, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := dispatch.StartActivity(h, session, id, orchestrator, "second"); err != nil {
+	if err := dispatch.StartActivity(h, session, id, "second"); err != nil {
 		t.Fatal(err)
 	}
 	if a := h.Project().Activities[id]; a.Owner != "second" || a.Flight != history.FlightRunning || a.State != history.StateInFlight {
 		t.Fatalf("activity = %+v; want it captured by the second instance and observed running", a)
 	}
 	before := len(h.Entries())
-	if err := dispatch.StartActivity(h, session, id, orchestrator, "second"); err != nil {
+	if err := dispatch.StartActivity(h, session, id, "second"); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(h.Entries()); n != before {

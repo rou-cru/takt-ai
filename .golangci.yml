@@ -1,0 +1,19 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - gocyclo
+    - errorlint
+    - exhaustive
+    - forcetypeassert
+  settings:
+    gocyclo:
+      min-complexity: 15
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gocyclo
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

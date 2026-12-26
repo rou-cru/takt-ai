@@ -6,11 +6,10 @@
   patterns that would silently put future integration tests on the host.
 - `make test-host` checks classification before running host-safe tests. This is
   also the default `make` target. Tests that execute external binaries or mutate
-  real user state belong in the container list. OpenCode's Node integration test
-  is container-only; the API adapter's injected-runner tests and logo transform
-  tests are host-safe.
+  real user state belong in the container list, including tests that run a fake tool
+  on PATH or build and run a binary.
 - `make test-containerized` copies source through stdin into a disposable Go +
-  Node 26 container. No host bind mounts or Docker volumes are mounted; all
+  Node 26 + bun container whose plugin dependencies come from the image, not the host. No host bind mounts or Docker volumes are mounted; all
   module and build caches are disposable. Classification is checked inside the
   container (no host Go required).
   Images use the Docker daemon's native architecture rather than forcing amd64.

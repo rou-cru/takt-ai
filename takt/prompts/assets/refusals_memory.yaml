@@ -7,7 +7,7 @@ entries:
       - skills/takt-memory-contract/SKILL.md
       - shared/BASELINE.md
     vars: [reason]
-    text: "The Takt memory service is unavailable ({{reason}}). Record nothing more: holding the chat, tell the user; in a delegation, end your turn stating this failure. Use Takt memory again only once it is reported running."
+    text: "The Takt memory service is unavailable ({{reason}}). Holding the chat, tell the user; in a delegation, end your turn stating this failure. Use Takt memory again only once it is reported running."
 
   - id: refusal.memory.non_crew_agent
     surface: refusal_guidance
@@ -28,7 +28,7 @@ entries:
 
   - id: refusal.memory.matrix_supplement_hint
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-tpm/SKILL.md
@@ -39,7 +39,7 @@ entries:
 
   - id: refusal.memory.matrix_supersede_hint
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-tpm/SKILL.md
@@ -49,7 +49,7 @@ entries:
 
   - id: refusal.memory.matrix_root_title
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [qa]
     correlates_with:
       - skills/takt-memory-qa/SKILL.md
@@ -59,7 +59,7 @@ entries:
 
   - id: refusal.memory.matrix_root_disputes
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [qa]
     correlates_with:
       - skills/takt-memory-qa/SKILL.md
@@ -68,7 +68,7 @@ entries:
 
   - id: refusal.memory.matrix_non_author
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [all]
     correlates_with:
       - skills/takt-memory-qa/references/traceability-matrix.md
@@ -77,7 +77,7 @@ entries:
 
   - id: refusal.memory.matrix_only_qa_creates_root
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-qa/references/traceability-matrix.md
@@ -86,25 +86,16 @@ entries:
 
   - id: refusal.memory.matrix_missing_relation
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-qa/references/traceability-matrix.md
     vars: [own, supplement_hint, supersede_hint]
     text: "Relate your {{own}} column to the matrix: {{supplement_hint}}; {{supersede_hint}}."
 
-  - id: refusal.memory.matrix_wrong_title
-    surface: refusal_guidance
-    owner: plugin/takt-memory
-    audience: [tpm, verify]
-    correlates_with:
-      - skills/takt-memory-qa/references/traceability-matrix.md
-    vars: [expected]
-    text: "Title this entry exactly `{{expected}}`."
-
   - id: refusal.memory.matrix_supplements_root
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-qa/references/traceability-matrix.md
@@ -113,7 +104,7 @@ entries:
 
   - id: refusal.memory.matrix_invalid_relation
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-qa/references/traceability-matrix.md
@@ -121,7 +112,7 @@ entries:
 
   - id: refusal.memory.matrix_not_a_chain
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-qa/references/traceability-matrix.md
@@ -130,7 +121,7 @@ entries:
 
   - id: refusal.memory.matrix_wrong_column_owner
     surface: refusal_guidance
-    owner: plugin/takt-memory
+    owner: memory/mcp
     audience: [tpm, verify]
     correlates_with:
       - skills/takt-memory-qa/references/traceability-matrix.md
@@ -144,7 +135,7 @@ entries:
     correlates_with:
       - skills/takt-memory-contract/SKILL.md
     vars: [tool, status]
-    text: "The Takt memory service answered {{tool}} with HTTP {{status}} and no result."
+    text: "The Takt memory service answered {{tool}} with HTTP {{status}} and no result; report this failure"
 
   - id: refusal.memory.service_refused
     surface: refusal_guidance
@@ -153,15 +144,7 @@ entries:
     correlates_with:
       - skills/takt-memory-contract/SKILL.md
     vars: [tool]
-    text: "The Takt memory service refused {{tool}}."
-
-  - id: refusal.memory.unexpected_describe
-    surface: refusal_guidance
-    owner: plugin/takt-memory
-    audience: [all]
-    correlates_with:
-      - skills/takt-memory-contract/SKILL.md
-    text: "The Takt memory service answered describe with an unexpected result."
+    text: "The Takt memory service refused {{tool}}; report this failure"
 
   - id: refusal.memory.not_ready
     surface: refusal_guidance
@@ -171,7 +154,7 @@ entries:
       - skills/takt-memory-contract/SKILL.md
       - shared/BASELINE.md
     vars: [state, reason]
-    text: "the Takt memory service is not ready ({{state}}): {{reason}}; record nothing more and report this failure"
+    text: "the Takt memory service is not ready ({{state}}): {{reason}}; report this failure"
 
   - id: refusal.memory.no_host_session
     surface: refusal_guidance
@@ -229,7 +212,7 @@ entries:
     audience: [all]
     correlates_with:
       - skills/takt-memory-contract/SKILL.md
-    text: "this session has no Takt memory binding; crew agents reach it only through the Takt crew integration"
+    text: "this session has no Takt memory binding; crew agents reach it only through the Takt crew integration; report this failure"
 
   - id: refusal.memory.relates_target_missing
     surface: refusal_guidance

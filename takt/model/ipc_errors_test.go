@@ -24,13 +24,12 @@ import (
 func TestVFSErrorCodes(t *testing.T) {
 	codes := model.VFSErrorCodes()
 	want := map[string]string{
-		"failing_verdict":       model.IPCErrorFailingVerdict,
-		"base_changed":          model.IPCErrorBaseChanged,
-		"recovery_required":     model.IPCErrorRecoveryRequired,
-		"seat_unproven_model":   model.IPCErrorSeatUnprovenModel,
-		"missing_claim":         model.IPCErrorMissingClaim,
-		"sensitive_path":        model.IPCErrorSensitivePath,
-		"abandon_child_changed": model.IPCErrorAbandonChildChanged,
+		"failing_verdict":     model.IPCErrorFailingVerdict,
+		"base_changed":        model.IPCErrorBaseChanged,
+		"recovery_required":   model.IPCErrorRecoveryRequired,
+		"seat_unproven_model": model.IPCErrorSeatUnprovenModel,
+		"missing_claim":       model.IPCErrorMissingClaim,
+		"sensitive_path":      model.IPCErrorSensitivePath,
 	}
 	if len(codes) != len(want) {
 		t.Fatalf("VFSErrorCodes() len = %d, want %d", len(codes), len(want))

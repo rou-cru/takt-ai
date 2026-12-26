@@ -38,16 +38,16 @@ type sensitiveClassifier struct {
 
 func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
 	canonRoot := rootDir
-	if canonRoot != "" {
-		if resolved, rerr := canonicalPathInRoot("", canonRoot); rerr == nil && resolved != "" {
+	if canonRoot != model.Empty {
+		if resolved, rerr := canonicalPathInRoot(model.Empty, canonRoot); rerr == nil && resolved != model.Empty {
 			canonRoot = resolved
 		}
 	}
 	var homeDir string
 	var homeSecrets []string
-	if realHome, herr := os.UserHomeDir(); herr == nil && realHome != "" {
-		canonHome, cerr := canonicalPathInRoot("", realHome)
-		if cerr != nil || canonHome == "" {
+	if realHome, herr := os.UserHomeDir(); herr == nil && realHome != model.Empty {
+		canonHome, cerr := canonicalPathInRoot(model.Empty, realHome)
+		if cerr != nil || canonHome == model.Empty {
 			canonHome = filepath.Clean(realHome)
 		}
 		homeDir = canonHome
@@ -55,7 +55,7 @@ func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
 		addHome := func(p string) {
 			cleaned := filepath.Clean(p)
 			key := strings.ToLower(filepath.ToSlash(cleaned))
-			if cleaned == "" || seen[key] {
+			if cleaned == model.Empty || seen[key] {
 				return
 			}
 			seen[key] = true
@@ -64,7 +64,7 @@ func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
 		for _, rel := range model.HomeSecretPaths() {
 			lexical := filepath.Join(canonHome, filepath.FromSlash(rel))
 			addHome(lexical)
-			if resolved, rerr := canonicalPathInRoot("", lexical); rerr == nil && resolved != "" {
+			if resolved, rerr := canonicalPathInRoot(model.Empty, lexical); rerr == nil && resolved != model.Empty {
 				addHome(resolved)
 			}
 		}
@@ -75,26 +75,26 @@ func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
 // sensitiveInspection reports whether workspace-relative rel is secret.
 func (c sensitiveClassifier) sensitiveInspection(rel string, isDir bool) bool {
 	cleaned := path.Clean(filepath.ToSlash(rel))
-	if cleaned == "" || cleaned == "." {
+	if cleaned == model.Empty || cleaned == model.CurrentDir {
 		return false
 	}
 	if model.MatchesSensitiveEntry(cleaned, isDir) {
 		return true
 	}
-	return c.rootDir != "" && c.isHomeSecretAbs(filepath.Join(c.rootDir, filepath.FromSlash(cleaned)))
+	return c.rootDir != model.Empty && c.isHomeSecretAbs(filepath.Join(c.rootDir, filepath.FromSlash(cleaned)))
 }
 
 // sensitiveAbsolute reports whether absolute path abs is secret. Inside the
 // workspace only the workspace-relative part is matched, so the directories
 // holding the workspace never classify its files.
 func (c sensitiveClassifier) sensitiveAbsolute(abs string, isDir bool) bool {
-	if abs == "" {
+	if abs == model.Empty {
 		return false
 	}
 	if c.isHomeSecretAbs(abs) {
 		return true
 	}
-	if c.rootDir != "" {
+	if c.rootDir != model.Empty {
 		if rel, err := filepath.Rel(c.rootDir, abs); err == nil && filepath.IsLocal(rel) {
 			return model.MatchesSensitiveEntry(filepath.ToSlash(rel), isDir)
 		}
@@ -124,28 +124,28 @@ func (c sensitiveClassifier) sensitiveResource(raw string) (bool, error) {
 
 func (c sensitiveClassifier) lexicalPath(raw string) (string, error) {
 	lexical := expandTilde(raw, c.homeDir)
-	if !filepath.IsAbs(lexical) && c.rootDir != "" {
+	if !filepath.IsAbs(lexical) && c.rootDir != model.Empty {
 		lexical = c.rootDir + string(filepath.Separator) + lexical
 	}
-	if !slices.Contains(strings.Split(filepath.ToSlash(lexical), "/"), "..") {
+	if !slices.Contains(strings.Split(filepath.ToSlash(lexical), model.Slash), model.ParentDir) {
 		return filepath.Clean(lexical), nil
 	}
-	trimmed := strings.TrimRight(lexical, `/\`)
-	idx := strings.LastIndexAny(trimmed, `/\`)
+	trimmed := strings.TrimRight(lexical, pathSeparators)
+	idx := strings.LastIndexAny(trimmed, pathSeparators)
 	if idx < 0 {
 		return filepath.Clean(lexical), nil
 	}
 	base := trimmed[idx+1:]
-	if base == "." || base == ".." {
-		return canonicalPathInRoot("", trimmed)
+	if base == model.CurrentDir || base == model.ParentDir {
+		return canonicalPathInRoot(model.Empty, trimmed)
 	}
 	parent := trimmed[:idx]
-	if parent == "" {
+	if parent == model.Empty {
 		parent = string(filepath.Separator)
 	}
-	canonParent, err := canonicalPathInRoot("", parent)
+	canonParent, err := canonicalPathInRoot(model.Empty, parent)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return filepath.Join(canonParent, base), nil
 }
@@ -156,7 +156,7 @@ func (c sensitiveClassifier) resolveResource(raw string) (string, error) {
 }
 
 func (c sensitiveClassifier) isHomeSecretAbs(abs string) bool {
-	if abs == "" || len(c.homeSecrets) == 0 {
+	if abs == model.Empty || len(c.homeSecrets) == 0 {
 		return false
 	}
 	cleaned := filepath.Clean(abs)
@@ -169,14 +169,14 @@ func (c sensitiveClassifier) isHomeSecretAbs(abs string) bool {
 }
 
 func expandTilde(raw, homeDir string) string {
-	if homeDir == "" {
+	if homeDir == model.Empty {
 		return raw
 	}
-	if raw == "~" {
+	if raw == homeAlias {
 		return homeDir
 	}
-	if strings.HasPrefix(raw, "~/") {
-		return filepath.Join(homeDir, filepath.FromSlash(strings.TrimPrefix(raw, "~/")))
+	if strings.HasPrefix(raw, homeAliasPrefix) {
+		return filepath.Join(homeDir, filepath.FromSlash(strings.TrimPrefix(raw, homeAliasPrefix)))
 	}
 	return raw
 }
@@ -187,10 +187,10 @@ func pathWithinFold(target, base string) bool {
 	if t == b {
 		return true
 	}
-	if b == "/" {
-		return strings.HasPrefix(t, "/")
+	if b == model.Slash {
+		return strings.HasPrefix(t, model.Slash)
 	}
-	return strings.HasPrefix(t, b+"/")
+	return strings.HasPrefix(t, b+model.Slash)
 }
 
 func (f *FS) sensitiveClassifier() sensitiveClassifier {

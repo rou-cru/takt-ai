@@ -13,12 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-package main
+package main_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,9 +37,10 @@ func TestGCFindingsOverRealCodegraph(t *testing.T) {
 	if binary == "" || deadcode == "" {
 		t.Skip("E2E-C runs in the test container, which provides codegraph")
 	}
+	s := newSession(t, buildTaktAI(t))
 	// TestMain puts a fake codegraph first on PATH; the CLI must resolve the real one.
-	t.Setenv("PATH", filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	root := t.TempDir()
+	s.env = append(s.env, "PATH="+filepath.Dir(binary)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root, state := s.root, s.state
 	files := map[string]string{
 		"go.mod":     "module fx\n\ngo 1.25\n",
 		"main.go":    "package main\n\nimport \"fx/pkg\"\n\nfunc main() { _ = pkg.Live() }\n",
@@ -61,7 +60,7 @@ func TestGCFindingsOverRealCodegraph(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, ".takt"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".takt", "gc.json"), []byte(`{"version":1,"locks":["go.mod"],"checks":[["/bin/sh","-c","true"]],"analyzers":[{"language":"go","mandate":"dead-code","tool":"deadcode","version":"`+deadcodeVersion(t, deadcode)+`","command":["./deadcode","-json","./..."],"version_command":["go","version","./deadcode"]}]}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".takt", "gc.json"), []byte(`{"locks":["go.mod"],"checks":[["/bin/sh","-c","true"]],"analyzers":[{"language":"go","mandate":"dead-code","tool":"deadcode","version":"`+deadcodeVersion(t, deadcode)+`","command":["./deadcode","-json","./..."],"version_command":["go","version","./deadcode"]}]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	tool, err := os.ReadFile(deadcode)
@@ -73,7 +72,6 @@ func TestGCFindingsOverRealCodegraph(t *testing.T) {
 	}
 	// The session's create of pkg/new.go is journaled; the file is already on disk
 	// after the VFS close, before the real codegraph is initialized.
-	state := filepath.Join(t.TempDir(), "private")
 	fs, err := vfs.Open(root, state)
 	if err != nil {
 		t.Fatal(err)
@@ -99,22 +97,19 @@ func TestGCFindingsOverRealCodegraph(t *testing.T) {
 	if out, err := exec.Command(binary, "init", "-y", root).CombinedOutput(); err != nil {
 		t.Fatalf("index fixture: %v: %s", err, out)
 	}
-	args := []string{"gc", "findings", "--workspace", root, "--state", state, "--session", "s", "--cycle", "c1", "--mandate", "dead-code"}
-	var out, stderr bytes.Buffer
-	if err = run(args, strings.NewReader(""), &out, &stderr); err != nil {
-		t.Fatalf("%v: %s", err, stderr.String())
+	res := s.run("gc", "findings", "--workspace", root, "--state", state, "--session", "s", "--cycle", "c1", "--mandate", "dead-code")
+	if res.code != 0 {
+		t.Fatalf("exit %d: %s", res.code, res.stderr)
 	}
 	var got struct {
 		Plan   gc.Plan   `json:"plan"`
 		Report gc.Report `json:"report"`
 	}
-	if err = json.Unmarshal(out.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
+	res.decode(t, &got)
 	// Only the session's own file is in scope: Dead in pkg/lib.go lies outside the closure.
 	if got.Plan.Reachability != gc.ReachCodegraph || len(got.Report.Findings) != 1 ||
 		got.Report.Findings[0].ID != "dead-code:pkg/new.go#Unused" || got.Report.Findings[0].Status != gc.StatusPending || len(got.Report.Gaps) != 0 {
-		t.Fatalf("output = %s", out.String())
+		t.Fatalf("output = %s", res.stdout)
 	}
 }
 

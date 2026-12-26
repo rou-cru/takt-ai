@@ -10,15 +10,16 @@ import (
 	"path/filepath"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Probe outcomes the doctor reports apart, so an unreachable service and a
 // malformed answer get different corrections (PR-MSV-33).
 var (
 	// ErrUnreachable means nothing accepted a connection on the socket.
-	ErrUnreachable = errors.New("the Takt memory service is unreachable")
+	ErrUnreachable = errors.New(texts.MemoryUnreachable)
 	// ErrMalformed means something answered that is not a valid memory service.
-	ErrMalformed = errors.New("the Takt memory service answered with a malformed response")
+	ErrMalformed = errors.New(texts.MemoryMalformed)
 )
 
 // clientName identifies Takt's own admin callers to the service.
@@ -30,38 +31,48 @@ const clientName = "takt-ai"
 func unixHTTPClient(dir string) *http.Client {
 	sock := filepath.Join(dir, SocketFile)
 	return &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		return (&net.Dialer{}).DialContext(ctx, socketNetwork, sock)
 	}}}
 }
 
 // endpoint is the URL of a service path; the host is a placeholder because the transport dials the socket.
-func endpoint(path string) string { return "http://memory" + path }
+func endpoint(path string) string { return endpointBase + path }
 
-// Admin is a connection to /admin for Takt's own callers (PR-MSV-41).
-type Admin struct{ session *mcp.ClientSession }
+// Admin is a connection to /admin for Takt's own callers (PR-MSV-41). It owns the one HTTP client
+// of the connection, whose idle connections Close releases.
+type Admin struct {
+	session *mcp.ClientSession
+	http    *http.Client
+}
 
 // DialAdmin connects to the owner of dir. It never starts the owner; see Ensure.
 func DialAdmin(ctx context.Context, dir string) (*Admin, error) {
-	client := mcp.NewClient(&mcp.Implementation{Name: clientName, Version: "1"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: clientName, Version: clientVersion}, nil)
+	httpClient := unixHTTPClient(dir)
 	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
 		Endpoint:             endpoint(PathAdmin),
-		HTTPClient:           unixHTTPClient(dir),
+		HTTPClient:           httpClient,
 		DisableStandaloneSSE: true,
 		MaxRetries:           -1,
 	}, nil)
 	if err != nil {
+		httpClient.CloseIdleConnections()
 		var opErr *net.OpError
-		if errors.As(err, &opErr) && opErr.Op == "dial" {
-			return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+		if errors.As(err, &opErr) && opErr.Op == dialOp {
+			return nil, fmt.Errorf(texts.ErrorWrapFmt, ErrUnreachable, err)
 		}
-		return nil, fmt.Errorf("%w: %v", ErrMalformed, err)
+		return nil, fmt.Errorf(texts.ErrorWrapFmt, ErrMalformed, err)
 	}
-	return &Admin{session: session}, nil
+	return &Admin{session: session, http: httpClient}, nil
 }
 
-// Close releases the client session, so a caller that dialed the admin
-// endpoint does not leak it.
-func (a *Admin) Close() error { return a.session.Close() }
+// Close releases the client session and the idle connections of its HTTP client, so a caller that
+// dialed the admin endpoint does not leak either.
+func (a *Admin) Close() error {
+	err := a.session.Close()
+	a.http.CloseIdleConnections()
+	return err
+}
 
 func adminCall[Out any](ctx context.Context, a *Admin, tool string, in any) (Out, error) {
 	var out Out
@@ -75,14 +86,14 @@ func adminCall[Out any](ctx context.Context, a *Admin, tool string, in any) (Out
 				return out, errors.New(t.Text)
 			}
 		}
-		return out, fmt.Errorf("%s failed", tool)
+		return out, fmt.Errorf(texts.MemoryAdminToolFailedFmt, tool)
 	}
 	raw, err := json.Marshal(res.StructuredContent)
 	if err != nil {
 		return out, err
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return out, fmt.Errorf("%w: %s result: %v", ErrMalformed, tool, err)
+		return out, fmt.Errorf(texts.MemoryAdminResultFmt, ErrMalformed, tool, err)
 	}
 	return out, nil
 }
@@ -140,7 +151,7 @@ func Probe(ctx context.Context, dir string) (_ StatusOutput, err error) {
 	defer func() { err = errors.Join(err, admin.Close()) }()
 	out, err := admin.Status(ctx)
 	if err != nil && !errors.Is(err, ErrMalformed) {
-		return StatusOutput{}, fmt.Errorf("%w: %v", ErrMalformed, err)
+		return StatusOutput{}, fmt.Errorf(texts.ErrorWrapFmt, ErrMalformed, err)
 	}
 	return out, err
 }

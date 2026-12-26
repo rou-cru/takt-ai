@@ -22,8 +22,7 @@ import (
 )
 
 func TestUnappliedFindingRejectsUnlistedNestedAndIncomplete(t *testing.T) {
-	_, clock := newBus(t)
-	e := obs.NewEnvelope(clock, obs.PlaneLifecycle, "collector")
+	e := obs.NewEnvelope(obs.PlaneLifecycle, "collector")
 	e.EventClass = obs.EventGCFindingUnapplied
 	e.Attributes = map[string]any{"cycle_id": "c", "mandate_class": "m", "finding_kind": "voluminous", "count": 1}
 	if err := e.Validate(); err != nil {

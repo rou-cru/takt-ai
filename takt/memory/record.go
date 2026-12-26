@@ -7,39 +7,50 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
-// Natures of an entry. A nature is fixed for the entry's life, so a later
-// entry, never an edit, changes what it is.
+// Nature is what an entry is. It is fixed for the entry's life, so a later
+// entry, never an edit, changes what it is. A decoded Nature is always one of
+// Natures.
+type Nature string
+
 const (
-	NatureProposal    = "proposal"
-	NatureDecision    = "decision"
-	NatureObservation = "observation"
-	NatureHypothesis  = "hypothesis"
+	NatureProposal    Nature = "proposal"
+	NatureDecision    Nature = "decision"
+	NatureObservation Nature = "observation"
+	NatureHypothesis  Nature = "hypothesis"
 )
 
-// Scopes of an entry; each names the tier the entry lives in, and the tier
-// decides its partition and where it is visible, so a search never crosses
-// tiers.
+// Scope names the tier an entry lives in, and the tier decides its partition
+// and where it is visible, so a search never crosses tiers. A decoded Scope is
+// always one of scopes.
+type Scope string
+
 const (
-	ScopeWorkspace = "workspace"
-	ScopeGlobal    = "global"
+	ScopeWorkspace Scope = "workspace"
+	ScopeGlobal    Scope = "global"
 )
 
-// Relation kinds between entries (MEM-SCP-4); the kind decides whether the
-// entry becomes the new current version or stands beside it, so a caller
-// revises and annotates by choosing a kind.
+// Relation is the kind of a link between entries (MEM-SCP-4); the kind decides
+// whether the entry becomes the new current version or stands beside it, so a
+// caller revises and annotates by choosing a kind. A decoded Relation is always
+// one of Relations.
+type Relation string
+
 const (
-	RelationCorrects    = "corrects"
-	RelationSupersedes  = "supersedes"
-	RelationSupplements = "supplements"
-	RelationExceptionTo = "exception-to"
-	RelationDisputes    = "disputes"
+	RelationCorrects    Relation = "corrects"
+	RelationSupersedes  Relation = "supersedes"
+	RelationSupplements Relation = "supplements"
+	RelationExceptionTo Relation = "exception-to"
+	RelationDisputes    Relation = "disputes"
 )
 
 // Principals that reach the service. The principal decides where a caller's
@@ -54,7 +65,7 @@ const (
 const authorExternal = "external"
 
 // workspaceFlag is the flag an external client passes to get the workspace tier.
-const workspaceFlag = "--workspace"
+const workspaceFlag = "--" + model.FlagWorkspace
 
 // Identity is what the service resolved for a call: the server fills it from MCP
 // _meta, never the model (MEM-AUT-7). For the crew, HostSession is the host
@@ -68,15 +79,15 @@ type Identity struct {
 
 // RelatesTo names the entry a record relates to and how.
 type RelatesTo struct {
-	ID       int64  `json:"id"`
-	Relation string `json:"relation"`
+	ID       int64    `json:"id"`
+	Relation Relation `json:"relation"`
 }
 
 // RecordArgs are the arguments of a record. Content is the complete body, also for a revision.
 // Grants carry these same arguments.
 type RecordArgs struct {
-	Nature    string     `json:"nature"`
-	Scope     string     `json:"scope"`
+	Nature    Nature     `json:"nature"`
+	Scope     Scope      `json:"scope"`
 	Title     string     `json:"title"`
 	Content   string     `json:"content,omitempty"`
 	Evidence  string     `json:"evidence,omitempty"`
@@ -85,9 +96,12 @@ type RecordArgs struct {
 }
 
 // RecordResult is the outcome of a record; its ID is what a later entry or a
-// caller cites, so it is returned at once.
+// caller cites, so it is returned at once. Title is the title the entry carries,
+// and Retitled says the harness set it instead of the one the author gave.
 type RecordResult struct {
-	ID int64
+	ID       int64
+	Title    string
+	Retitled bool
 }
 
 // RefusalError is a refused call. Its message names the correction, and
@@ -106,21 +120,59 @@ func refusePrompt(id string, vars map[string]string) error {
 }
 
 // sessionKey namespaces a session by principal, so a crew session cannot be addressed as external.
-func sessionKey(principal, id string) string { return principal + ":" + id }
+func sessionKey(principal, id string) string { return principal + sessionKeySeparator + id }
 
-func partitionKey(tier, workspace string) string {
+func partitionKey(tier Scope, workspace string) string {
 	if tier == ScopeGlobal {
-		return ""
+		return model.Empty
 	}
 	return workspace
 }
 
-// Natures and Relations list every valid value; the MCP input schema enums are
-// built from them, so the tool schema and the documented set cannot drift.
+// Natures, scopes and Relations list every valid value; the MCP input schema
+// enums, the decoders and the store's CHECK constraints are built from them, so
+// the tool schema, the accepted set and the stored set cannot drift.
 var (
-	Natures   = []string{NatureProposal, NatureDecision, NatureObservation, NatureHypothesis}
-	Relations = []string{RelationCorrects, RelationSupersedes, RelationSupplements, RelationExceptionTo, RelationDisputes}
+	Natures   = []Nature{NatureProposal, NatureDecision, NatureObservation, NatureHypothesis}
+	scopes    = []Scope{ScopeWorkspace, ScopeGlobal}
+	Relations = []Relation{RelationCorrects, RelationSupersedes, RelationSupplements, RelationExceptionTo, RelationDisputes}
 )
+
+func (n *Nature) UnmarshalJSON(data []byte) error   { return unmarshalEnum(n, Natures, data) }
+func (s *Scope) UnmarshalJSON(data []byte) error    { return unmarshalEnum(s, scopes, data) }
+func (r *Relation) UnmarshalJSON(data []byte) error { return unmarshalEnum(r, Relations, data) }
+
+// unmarshalEnum decodes a JSON string into dst only when it is one of valid, so
+// an unknown value is refused where it enters and no typed value is invalid.
+func unmarshalEnum[T ~string](dst *T, valid []T, data []byte) error {
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if !slices.Contains(valid, T(raw)) {
+		return fmt.Errorf(texts.MemoryEnumInvalidFmt, raw, valid)
+	}
+	*dst = T(raw)
+	return nil
+}
+
+// enumValues lists valid as the untyped values a JSON Schema enum holds.
+func enumValues[T ~string](valid []T) []any {
+	out := make([]any, len(valid))
+	for i, v := range valid {
+		out[i] = v
+	}
+	return out
+}
+
+// sqlList renders valid as the body of a SQL IN list.
+func sqlList[T ~string](valid []T) string {
+	quoted := make([]string, len(valid))
+	for i, v := range valid {
+		quoted[i] = sqlQuote + string(v) + sqlQuote
+	}
+	return strings.Join(quoted, model.ListSeparator)
+}
 
 func revises(r *RelatesTo) bool {
 	return r != nil && (r.Relation == RelationCorrects || r.Relation == RelationSupersedes)
@@ -129,14 +181,14 @@ func revises(r *RelatesTo) bool {
 // validateArgs applies the argument rules that need no stored fact, so a
 // malformed call is refused before it takes the write lock.
 func validateArgs(a RecordArgs) error {
-	if strings.TrimSpace(a.Title) == "" {
-		return refusePrompt("refusal.memory.title_required", nil)
+	if strings.TrimSpace(a.Title) == model.Empty {
+		return refusePrompt(promptTitleRequired, nil)
 	}
-	if (a.Nature == NatureObservation || a.Nature == NatureDecision) && strings.TrimSpace(a.Evidence) == "" {
-		return refusePrompt("refusal.memory.evidence_required", map[string]string{"nature": a.Nature})
+	if (a.Nature == NatureObservation || a.Nature == NatureDecision) && strings.TrimSpace(a.Evidence) == model.Empty {
+		return refusePrompt(promptEvidenceRequired, map[string]string{prompts.VarNature: string(a.Nature)})
 	}
-	if a.Content == "" {
-		return refusePrompt("refusal.memory.content_required", nil)
+	if a.Content == model.Empty {
+		return refusePrompt(promptContentRequired, nil)
 	}
 	return nil
 }
@@ -153,13 +205,19 @@ func (s *Store) Record(ctx context.Context, id Identity, a RecordArgs) (RecordRe
 		if err != nil {
 			return err
 		}
+		title := a.Title
+		if id.Principal != PrincipalExternal {
+			if title, err = checkMatrix(ctx, tx, w.agent, a); err != nil {
+				return err
+			}
+		}
 		// A crew binding always has a workspace (Bind refuses an empty one); only external can lack it.
-		if a.Scope == ScopeWorkspace && w.workspace == "" {
-			return refusePrompt("refusal.memory.record_workspace_required", map[string]string{"flag": workspaceFlag})
+		if a.Scope == ScopeWorkspace && w.workspace == model.Empty {
+			return refusePrompt(promptRecordWorkspaceRequired, map[string]string{prompts.VarFlag: workspaceFlag})
 		}
 		var target *entryRef
 		if a.RelatesTo != nil {
-			if target, err = loadTarget(ctx, tx, w, a); err != nil {
+			if target, err = loadTarget(ctx, tx, a.RelatesTo.ID, a.Scope, w.workspace); err != nil {
 				return err
 			}
 		}
@@ -168,11 +226,13 @@ func (s *Store) Record(ctx context.Context, id Identity, a RecordArgs) (RecordRe
 				return err
 			}
 		}
-		grantJSON, err := consumeGrant(ctx, tx, id, w, a)
-		if err != nil {
+		if err := consumeGrant(ctx, tx, id, a); err != nil {
 			return err
 		}
-		res.ID, err = insertEntry(ctx, tx, id, w, a, target, grantJSON)
+		stored := a
+		stored.Title = title
+		res.Title, res.Retitled = title, title != a.Title
+		res.ID, err = insertEntry(ctx, tx, w, stored, target)
 		return err
 	})
 	if err != nil {
@@ -200,39 +260,38 @@ func resolveWriter(ctx context.Context, tx *sql.Tx, id Identity) (writer, error)
 		return writer{}, err
 	}
 	if !found {
-		return writer{}, refusePrompt("refusal.memory.no_binding", nil)
+		return writer{}, refusePrompt(promptNoBinding, nil)
 	}
 	return writer{session: sessionKey(PrincipalCrew, b.root), host: id.HostSession, root: b.root, agent: b.agent, workspace: b.workspace}, nil
 }
 
 type entryRef struct {
 	id        int64
-	tier      string
+	tier      Scope
 	title     string
 	partition sql.NullInt64 // set while the entry is in the current set
 }
 
-func loadTarget(ctx context.Context, tx *sql.Tx, w writer, a RecordArgs) (*entryRef, error) {
-	t := &entryRef{id: a.RelatesTo.ID}
+func loadTarget(ctx context.Context, tx *sql.Tx, id int64, scope Scope, writerWorkspace string) (*entryRef, error) {
+	t := &entryRef{id: id}
 	var workspace string
-	err := tx.QueryRowContext(ctx, `SELECT e.tier, e.workspace, e.title, c.partition_id
-		FROM entries e LEFT JOIN current c ON c.entry_id = e.id WHERE e.id = ?`, t.id).
+	err := tx.QueryRowContext(ctx, sqlLoadTarget, t.id).
 		Scan(&t.tier, &workspace, &t.title, &t.partition)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, refusePrompt("refusal.memory.relates_target_missing", map[string]string{"id": strconv.FormatInt(t.id, 10)})
+		return nil, refusePrompt(promptRelatesTargetMissing, map[string]string{prompts.VarID: strconv.FormatInt(t.id, 10)})
 	}
 	if err != nil {
 		return nil, err
 	}
-	if t.tier != a.Scope {
-		return nil, refusePrompt("refusal.memory.relates_target_tier", map[string]string{
-			"id":    strconv.FormatInt(t.id, 10),
-			"tier":  t.tier,
-			"scope": a.Scope,
+	if t.tier != scope {
+		return nil, refusePrompt(promptRelatesTargetTier, map[string]string{
+			prompts.VarID:    strconv.FormatInt(t.id, 10),
+			prompts.VarTier:  string(t.tier),
+			prompts.VarScope: string(scope),
 		})
 	}
-	if a.Scope == ScopeWorkspace && workspace != w.workspace {
-		return nil, refusePrompt("refusal.memory.relates_target_workspace", map[string]string{"id": strconv.FormatInt(t.id, 10)})
+	if scope == ScopeWorkspace && workspace != writerWorkspace {
+		return nil, refusePrompt(promptRelatesTargetWorkspace, map[string]string{prompts.VarID: strconv.FormatInt(t.id, 10)})
 	}
 	return t, nil
 }
@@ -244,9 +303,9 @@ func checkHead(ctx context.Context, tx *sql.Tx, r *RelatesTo) error {
 		return err
 	}
 	if head != r.ID {
-		return refusePrompt("refusal.memory.relates_not_head", map[string]string{
-			"id":   strconv.FormatInt(r.ID, 10),
-			"head": strconv.FormatInt(head, 10),
+		return refusePrompt(promptRelatesNotHead, map[string]string{
+			prompts.VarID:   strconv.FormatInt(r.ID, 10),
+			prompts.VarHead: strconv.FormatInt(head, 10),
 		})
 	}
 	return nil
@@ -255,52 +314,51 @@ func checkHead(ctx context.Context, tx *sql.Tx, r *RelatesTo) error {
 // consumeGrant requires and consumes the one pending grant that matches these
 // exact arguments, so a global-tier or user-order record can only follow the
 // user's confirmation of that same call.
-func consumeGrant(ctx context.Context, tx *sql.Tx, id Identity, w writer, a RecordArgs) (string, error) {
+func consumeGrant(ctx context.Context, tx *sql.Tx, id Identity, a RecordArgs) error {
 	if id.Principal == PrincipalExternal || (a.Scope != ScopeGlobal && !a.UserOrder) {
-		return "", nil
+		return nil
 	}
 	b, _, err := loadBinding(ctx, tx, id.HostSession)
 	if err != nil {
-		return "", err
+		return err
 	}
 	grants, err := decodeGrants(b.grants)
 	if err != nil {
-		return "", err
+		return err
 	}
 	want, err := json.Marshal(a)
 	if err != nil {
-		return "", err
+		return err
 	}
 	for i, g := range grants {
 		have, err := json.Marshal(g)
 		if err != nil {
-			return "", err
+			return err
 		}
 		if !bytes.Equal(have, want) {
 			continue
 		}
 		rest, err := json.Marshal(append(grants[:i:i], grants[i+1:]...))
 		if err != nil {
-			return "", err
+			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE bindings SET pending_grants = ? WHERE host_session = ?`, string(rest), id.HostSession)
-		return string(have), err
+		_, err = tx.ExecContext(ctx, sqlUpdatePendingGrants, string(rest), id.HostSession)
+		return err
 	}
-	return "", refusePrompt("refusal.memory.grant_required", map[string]string{"tool": ToolRecord})
+	return refusePrompt(promptGrantRequired, map[string]string{prompts.VarTool: ToolRecord})
 }
 
-func insertEntry(ctx context.Context, tx *sql.Tx, id Identity, w writer, a RecordArgs, target *entryRef, grant string) (int64, error) {
+func insertEntry(ctx context.Context, tx *sql.Tx, w writer, a RecordArgs, target *entryRef) (int64, error) {
 	partition, err := partitionFor(ctx, tx, a.Scope, partitionKey(a.Scope, w.workspace))
 	if err != nil {
 		return 0, err
 	}
-	if err := openSession(ctx, tx, id, w); err != nil {
+	if err := openSession(ctx, tx, w); err != nil {
 		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO entries (session, writer_host_session, author, workspace, tier, nature,
-		title, body, evidence, user_order, grant, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := tx.ExecContext(ctx, sqlInsertEntry,
 		w.session, w.host, w.agent, w.workspace, a.Scope, a.Nature,
-		a.Title, a.Content, a.Evidence, a.UserOrder, grant, time.Now().UnixMilli())
+		a.Title, a.Content, a.Evidence, a.UserOrder, time.Now().UnixMilli())
 	if err != nil {
 		return 0, err
 	}
@@ -308,15 +366,15 @@ func insertEntry(ctx context.Context, tx *sql.Tx, id Identity, w writer, a Recor
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO current (entry_id, partition_id) VALUES (?, ?)`, entry, partition); err != nil {
+	if _, err := tx.ExecContext(ctx, sqlInsertCurrent, entry, partition); err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, fmt.Sprintf(`INSERT INTO fts_current_%d (rowid, title, body) VALUES (?, ?, ?)`, partition),
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(sqlInsertCurrentFTS, partition),
 		entry, a.Title, a.Content); err != nil {
 		return 0, err
 	}
 	if a.RelatesTo != nil {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO relations (source, target, kind) VALUES (?, ?, ?)`,
+		if _, err := tx.ExecContext(ctx, sqlInsertRelation,
 			entry, a.RelatesTo.ID, a.RelatesTo.Relation); err != nil {
 			return 0, err
 		}
@@ -333,7 +391,7 @@ func insertEntry(ctx context.Context, tx *sql.Tx, id Identity, w writer, a Recor
 func retire(ctx context.Context, tx *sql.Tx, t *entryRef) error {
 	var title, body string
 	p := t.partition.Int64
-	err := tx.QueryRowContext(ctx, fmt.Sprintf(`SELECT title, body FROM fts_current_%d WHERE rowid = ?`, p), t.id).Scan(&title, &body)
+	err := tx.QueryRowContext(ctx, fmt.Sprintf(sqlSelectCurrentFTS, p), t.id).Scan(&title, &body)
 	if err != nil {
 		return err
 	}
@@ -341,9 +399,9 @@ func retire(ctx context.Context, tx *sql.Tx, t *entryRef) error {
 		sql  string
 		args []any
 	}{
-		{fmt.Sprintf(`DELETE FROM fts_current_%d WHERE rowid = ?`, p), []any{t.id}},
-		{fmt.Sprintf(`INSERT INTO fts_superseded_%d (rowid, title, body) VALUES (?, ?, ?)`, p), []any{t.id, title, body}},
-		{`DELETE FROM current WHERE entry_id = ?`, []any{t.id}},
+		{fmt.Sprintf(sqlDeleteCurrentFTS, p), []any{t.id}},
+		{fmt.Sprintf(sqlInsertSupersededFTS, p), []any{t.id, title, body}},
+		{sqlDeleteCurrent, []any{t.id}},
 	} {
 		if _, err := tx.ExecContext(ctx, stmt.sql, stmt.args...); err != nil {
 			return err
@@ -355,9 +413,9 @@ func retire(ctx context.Context, tx *sql.Tx, t *entryRef) error {
 // partitionFor returns the partition of a tier and workspace key, creating it
 // on the first entry, so partitions exist only where entries do and every
 // search selects one set.
-func partitionFor(ctx context.Context, tx *sql.Tx, tier, key string) (int64, error) {
+func partitionFor(ctx context.Context, tx *sql.Tx, tier Scope, key string) (int64, error) {
 	var id int64
-	err := tx.QueryRowContext(ctx, `SELECT id FROM partitions WHERE tier = ? AND workspace_key = ?`, tier, key).Scan(&id)
+	err := tx.QueryRowContext(ctx, sqlSelectPartition, tier, key).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return createPartition(ctx, tx, tier, key)
 	}
@@ -366,27 +424,27 @@ func partitionFor(ctx context.Context, tx *sql.Tx, tier, key string) (int64, err
 
 // openSession creates the session record with its first entry; on that first entry, the pending
 // continuity of the root's binding (crew binding, or the external session's own row) becomes the session's target and is cleared (MEM-OPS-5).
-func openSession(ctx context.Context, tx *sql.Tx, id Identity, w writer) error {
+func openSession(ctx context.Context, tx *sql.Tx, w writer) error {
 	var exists int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, w.session).Scan(&exists)
+	err := tx.QueryRowContext(ctx, sqlSessionExists, w.session).Scan(&exists)
 	if err == nil {
 		return nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	target := ""
+	target := model.Empty
 	root, found, err := loadBinding(ctx, tx, w.root)
 	if err != nil {
 		return err
 	}
-	if found && root.continuity != "" {
+	if found && root.continuity != model.Empty {
 		target = root.continuity
-		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET pending_continuity = '' WHERE host_session = ?`, w.root); err != nil {
+		if _, err := tx.ExecContext(ctx, sqlClearPendingContinuity, w.root); err != nil {
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, workspace, continuity_target) VALUES (?, ?, ?)`,
+	_, err = tx.ExecContext(ctx, sqlInsertSession,
 		w.session, w.workspace, target)
 	return err
 }

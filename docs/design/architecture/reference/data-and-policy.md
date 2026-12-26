@@ -4,14 +4,14 @@ Tables only; no diagram. Stores and files are those named in the current code.
 
 ## Stores written by the harness
 
-Two `.takt-ai` directories: `<workspace>/.takt-ai` holds per-workspace state; `$HOME/.takt-ai` (the setup root) holds per-user state.
+Per-workspace state lives outside the workspace in `<state>/workspaces/<hash>/`, where `<state>` is `$TAKT_STATE_DIR`, else `$XDG_STATE_HOME/takt-ai`, else `~/.local/state/takt-ai`; `$HOME/.takt-ai` (the setup root) holds per-user state.
 
 | Store | Format | Owner | Notes | Evidence |
 | :--- | :--- | :--- | :--- | :--- |
-| `<workspace>/.takt-ai/events.db` | SQLite, tables `events` and `control_actions` | obs | One per workspace, shared by every invocation. | `takt/obs/store.go` |
-| `<workspace>/.takt-ai/vfs/history.sqlite` | SQLite | history | Append-only execution history; lives in the private state directory beside the VFS store. | `takt/history/history.go`, `takt/cli/dag.go` |
-| `<workspace>/.takt-ai/vfs/vfs.sqlite` | SQLite | vfs | Staged deltas, claims, journal and recovery state; workspace-level file lock. Private mode. | `takt/vfs/storage.go` |
-| GC state in `<workspace>/.takt-ai/vfs/`: maintenance record in `vfs.sqlite`, plus `gc-preparation.json` and `gc-refutations.json` | SQLite maintenance field, JSON files | vfs for maintenance; gc for preparation and refutations | Cycle state is stored with the VFS bindings, not in a separate coordinator file; reconstructed projections are stripped on save. Preparation and refutations are files. | `takt/vfs/gc_state.go`, `takt/gc/coordinator.go`, `takt/gc/preparation.go`, `takt/gc/refutation.go` |
+| `<state>/workspaces/<hash>/events.db` | SQLite, tables `events` and `control_actions` | obs | One per workspace, shared by every invocation. | `takt/obs/store.go` |
+| `<state>/workspaces/<hash>/vfs/history.sqlite` | SQLite | history | Append-only execution history; lives in the private state directory beside the VFS store. | `takt/history/history.go`, `takt/cli/dag.go` |
+| `<state>/workspaces/<hash>/vfs/vfs.sqlite` | SQLite | vfs | Staged deltas, claims, journal and recovery state; workspace-level file lock. Private mode. | `takt/vfs/storage.go` |
+| GC state in `<state>/workspaces/<hash>/vfs/`: maintenance record in `vfs.sqlite`, plus `gc-preparation.json` and `gc-investigations.json` | SQLite maintenance field, JSON files | vfs for maintenance; gc for preparation and investigations | Cycle state is stored with the VFS bindings, not in a separate coordinator file; reconstructed projections are stripped on save. Preparation and manual-cycle investigations are files. | `takt/vfs/gc_state.go`, `takt/gc/coordinator.go`, `takt/gc/preparation.go`, `takt/gc/investigation.go` |
 | `$HOME/.takt-ai/memory/memory.db` | SQLite | memory service | Canonical entries, relations, sessions, closes, crew bindings, FTS indexes and derived vectors. Only the service opens it. `TAKT_MEMORY_DIR` relocates the directory. | `takt/memory/store.go`, `takt/memory/schema.go`, `takt/memory/serve.go` |
 | `$HOME/.takt-ai/memory/memory.sock` and `serve.lock` | Unix socket, lock file | memory service | Private local MCP transport and single-owner process lock; not a second memory store. | `takt/memory/serve.go` |
 | `$HOME/.takt-ai/models/` | Verified model assets | memory/embed | Local semantic model; derived vectors can be rebuilt without replacing canonical entries. | `takt/memory/embed/manifest.go`, `takt/memory/embedding.go` |
@@ -43,7 +43,7 @@ Records are replaced atomically with the contents synced first (`takt/setup/reco
 
 | Source | Governs | Evidence |
 | :--- | :--- | :--- |
-| `takt/dispatch/admission_policy.yaml` | Dispatch budgets: specialists, unplanned units, contests, recovery limits. | `takt/dispatch/` |
+| `takt/catalog/admission_policy.yaml` | Dispatch budgets: specialists, unplanned units, contests, recovery limits. | `takt/catalog/admission_policy.go` |
 | `takt/gc/trigger_policy.yaml` | GC trigger: units and mutations per cycle, maximum deferrals, finding and file limits. | `takt/gc/` |
 | `takt/catalog/capabilities.yaml` | Install manifest of capabilities; embedded and validated before any deployment is planned. | `takt/catalog/capabilities.go` |
 | `takt/catalog/assets/` | Agents, skills and shared files; embedded. | `takt/catalog/packages.go` |

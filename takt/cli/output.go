@@ -23,11 +23,14 @@ import (
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
-	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
+
+// zeroCount is a plan row's rendered count when the plan has none of that kind.
+const zeroCount = "0"
 
 // deploymentResult adds readiness info so old JSON readers keep working.
 type deploymentResult struct {
@@ -39,17 +42,17 @@ type deploymentResult struct {
 func renderPlanText(w io.Writer, command string, plan any) error {
 	switch p := plan.(type) {
 	case lifecycle.InstallPreview:
-		return renderInstallPlanText(w, command, p, runtime.InstallSummary{})
+		return renderInstallPlanText(w, command, p, lifecycle.InstallSummary{})
 	case setup.UninstallResult:
 		return renderUninstallPlanText(w, p)
 	default:
-		return fmt.Errorf("render plan: unsupported plan type %T", plan)
+		return fmt.Errorf(texts.CLIRenderPlanUnsupportedFmt, plan)
 	}
 }
 
 // renderInstallPlanText states what the plan sets up — the same summary the
 // TUI review shows, as linear text — then any conflict needing a decision.
-func renderInstallPlanText(w io.Writer, command string, plan lifecycle.InstallPreview, summary runtime.InstallSummary) error {
+func renderInstallPlanText(w io.Writer, command string, plan lifecycle.InstallPreview, summary lifecycle.InstallSummary) error {
 	managed := 0
 	for _, targetPlan := range plan.Plans {
 		managed += len(targetPlan.ManagedPaths)
@@ -58,10 +61,10 @@ func renderInstallPlanText(w io.Writer, command string, plan lifecycle.InstallPr
 		return err
 	}
 	rows := [][2]string{{texts.CLIPlanRowAgents, fmt.Sprint(len(summary.Agents))}, {texts.CLIPlanRowSkills, fmt.Sprint(summary.Skills)},
-		{texts.CLIPlanRowMCPServers, strings.Join(summary.MCPServers, ", ")}, {texts.CLIPlanRowIntegrations, strings.Join(summary.Integrations, ", ")},
+		{texts.CLIPlanRowMCPServers, strings.Join(summary.MCPServers, model.ListSeparator)}, {texts.CLIPlanRowIntegrations, strings.Join(summary.Integrations, model.ListSeparator)},
 		{texts.CLIPlanRowFiles, fmt.Sprintf(texts.CLIPlanManagedFilesFmt, managed)}}
 	for _, row := range rows {
-		if row[1] == "" || row[1] == "0" {
+		if row[1] == model.Empty || row[1] == zeroCount {
 			continue
 		}
 		if err := writef(w, texts.CLIPlanRowFmt, row[0], row[1]); err != nil {
@@ -75,7 +78,7 @@ func renderInstallPlanText(w io.Writer, command string, plan lifecycle.InstallPr
 		return err
 	}
 	for _, conflict := range plan.Conflicts {
-		label, _, explanation := setup.DriftLabel(conflict.Reason)
+		label, _, explanation := conflict.Reason.Label()
 		if err := writef(w, texts.CLILabeledLineFmt, label, conflict.Path, explanation); err != nil {
 			return err
 		}
@@ -94,7 +97,7 @@ func renderUninstallPlanText(w io.Writer, result setup.UninstallResult) error {
 		}
 	}
 	for _, path := range result.Preserved {
-		label, _, explanation := setup.DriftLabel(result.PreservedReasons[path])
+		label, _, explanation := result.PreservedReasons[path].Label()
 		if err := writef(w, texts.CLIUninstallPreserveFmt, path, explanation, label); err != nil {
 			return err
 		}
@@ -117,7 +120,7 @@ func renderResultText(w io.Writer, command string, result any) error {
 	case setup.UninstallResult:
 		return renderUninstall(w, r)
 	default:
-		return fmt.Errorf("render result: unsupported result type %T", result)
+		return fmt.Errorf(texts.CLIRenderResultUnsupportedFmt, result)
 	}
 }
 
@@ -129,7 +132,13 @@ func renderDeploymentResult(w io.Writer, command string, r deploymentResult) err
 }
 
 func renderUninstall(w io.Writer, r setup.UninstallResult) error {
-	if err := writef(w, texts.CLIUninstallCompleteFmt, len(r.Removed), len(r.Preserved)); err != nil {
+	var err error
+	if len(r.Incomplete) > 0 {
+		err = writef(w, texts.CLIUninstallIncompleteFmt, len(r.Removed), len(r.Preserved), len(r.Incomplete))
+	} else {
+		err = writef(w, texts.CLIUninstallCompleteFmt, len(r.Removed), len(r.Preserved))
+	}
+	if err != nil {
 		return err
 	}
 	return renderUninstallPaths(w, r)
@@ -144,6 +153,11 @@ func renderUninstallPaths(w io.Writer, r setup.UninstallResult) error {
 			if err := writef(w, texts.CLIPathTagFmt, item.label, path); err != nil {
 				return err
 			}
+		}
+	}
+	for _, item := range r.Incomplete {
+		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagIncomplete, item); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -187,11 +201,6 @@ func renderDeploymentStatus(w io.Writer, command string, r setup.DeploymentResul
 			return err
 		}
 	}
-	for _, action := range r.Actions {
-		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagAction, action); err != nil {
-			return err
-		}
-	}
 	for _, item := range r.Incomplete {
 		if err := writef(w, texts.CLIPathTagFmt, texts.CLITagIncomplete, item); err != nil {
 			return err
@@ -229,7 +238,7 @@ func renderVerificationText(w io.Writer, report *verify.Report) error {
 	} else if err := writeln(w, texts.CLIIndent+texts.Unconfirmed); err != nil {
 		return err
 	}
-	if report.FinalNote == "" {
+	if report.FinalNote == model.Empty {
 		return nil
 	}
 	return writef(w, texts.CLIIndentLineFmt, report.FinalNote)
@@ -240,8 +249,8 @@ func renderCancelledText(w io.Writer, command string, result lifecycle.Lifecycle
 	if result.Outcome == lifecycle.OutcomeCancelledNothingApplied {
 		return writef(w, texts.CLICancelledNoneFmt, capitalize(command))
 	}
-	applied := slices.Concat(result.Changed, result.Removed, result.Restored)
-	if err := writef(w, texts.CLICancelledPartialFmt, capitalize(command), len(applied), len(applied)+len(result.NotApplied)); err != nil {
+	applied := slices.Concat(result.Changed, result.Uninstall.Released, result.Uninstall.Removed, result.Uninstall.Restored)
+	if err := writef(w, texts.CLICancelledPartialFmt, capitalize(command), len(applied), len(applied)+len(result.NotAppliedPaths())); err != nil {
 		return err
 	}
 	for _, path := range applied {
@@ -249,12 +258,12 @@ func renderCancelledText(w io.Writer, command string, result lifecycle.Lifecycle
 			return err
 		}
 	}
-	if err := writef(w, texts.CLINotAppliedStaysFmt, len(result.NotApplied)); err != nil {
+	if err := writef(w, texts.CLINotAppliedStaysFmt, len(result.NotAppliedPaths())); err != nil {
 		return err
 	}
 	recovery := texts.NoRollback
-	if result.BackupDir != "" {
-		recovery += texts.BackupKeptIntro + result.BackupDir + "."
+	if result.BackupDir != model.Empty {
+		recovery += texts.BackupKeptIntro + result.BackupDir + texts.SentenceEnd
 	}
 	if err := writeln(w, recovery); err != nil {
 		return err
@@ -274,7 +283,7 @@ func writeln(w io.Writer, args ...any) error {
 
 // capitalize uppercases the first letter so command names read well in sentences.
 func capitalize(s string) string {
-	if s == "" {
+	if s == model.Empty {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
@@ -301,19 +310,19 @@ func blockOnConflicts(command string, conflicts []setup.ConflictEntry) ([]string
 		return nil, err
 	}
 	for _, conflict := range blocking {
-		label, _, explanation := setup.DriftLabel(conflict.Reason)
+		label, _, explanation := conflict.Reason.Label()
 		if err := writef(&b, texts.CLILabeledLineFmt, label, conflict.Path, explanation); err != nil {
 			return nil, err
 		}
 	}
-	return nil, errors.New(strings.TrimRight(b.String(), "\n"))
+	return nil, errors.New(strings.TrimRight(b.String(), model.Newline))
 }
 
 // blockOnModifiedFiles stops uninstall on edited files so users never lose edits silently.
 func blockOnModifiedFiles(preview setup.UninstallResult) error {
 	var modified []string
 	for _, path := range preview.Preserved {
-		if preview.PreservedReasons[path] == "user-edited" {
+		if preview.PreservedReasons[path] == setup.ReasonUserEdited {
 			modified = append(modified, path)
 		}
 	}
@@ -329,5 +338,5 @@ func blockOnModifiedFiles(preview setup.UninstallResult) error {
 			return err
 		}
 	}
-	return errors.New(strings.TrimRight(b.String(), "\n"))
+	return errors.New(strings.TrimRight(b.String(), model.Newline))
 }

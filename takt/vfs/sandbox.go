@@ -33,6 +33,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Sandbox execution modes describe the kernel confinement profile applied to
@@ -58,7 +59,78 @@ const (
 
 // ErrSandboxUnavailable indicates the current OS kernel or runtime lacks the
 // required unprivileged confinement primitives (Seatbelt or Landlock LSM).
-var ErrSandboxUnavailable = errors.New("vfs: kernel confinement backend unavailable")
+var ErrSandboxUnavailable = errors.New(texts.VFSSandboxUnavailable)
+
+// Shell the confinement backends run a command through.
+const (
+	bashPath        = "/bin/bash"
+	bashCommandFlag = "-c"
+)
+
+// Environment of a confined shell: entry syntax, isolated locations, the
+// variables it rewrites, and the scratch directories its caches move into.
+const (
+	envTmpdir            = "TMPDIR"
+	envXDGCacheHome      = "XDG_CACHE_HOME"
+	envGoCache           = "GOCACHE"
+	envGoModCache        = "GOMODCACHE"
+	envUVCacheDir        = "UV_CACHE_DIR"
+	envNPMCache          = "npm_config_cache"
+	envPipCacheDir       = "PIP_CACHE_DIR"
+	envCargoHome         = "CARGO_HOME"
+	envRustupHome        = "RUSTUP_HOME"
+	envUVPythonInstall   = "UV_PYTHON_INSTALL_DIR"
+	envUVToolDir         = "UV_TOOL_DIR"
+	envUVToolBinDir      = "UV_TOOL_BIN_DIR"
+	envHTTPProxy         = "HTTP_PROXY"
+	envHTTPSProxy        = "HTTPS_PROXY"
+	envHTTPProxyLower    = "http_proxy"
+	envHTTPSProxyLower   = "https_proxy"
+	envLocalePrefix      = "LC_"
+	gitTerminalPromptOff = "GIT_TERMINAL_PROMPT=0"
+
+	noCredentialsDir = "no-credentials"
+	xdgCacheDir      = "xdg-cache"
+	goCacheDir       = "go-cache"
+	goModCacheDir    = "go-mod-cache"
+	uvCacheDir       = "uv-cache"
+	npmCacheDir      = "npm-cache"
+	pipCacheDir      = "pip-cache"
+	cargoHomeDir     = "cargo-home"
+	toolBinDir       = "bin"
+
+	defaultProxyScheme = schemeHTTP + model.URLSchemeSeparator
+)
+
+// Markers a confined call leaves beside its spec, and the kernel refusals
+// its stderr reports.
+const (
+	invokedMarker     = "invoked"
+	setupFailedMarker = "setup-failed"
+
+	errnoNotPermitted = "Operation not permitted"
+	errnoDenied       = "Permission denied"
+	errnoReadOnlyFS   = "Read-only file system"
+
+	shellQuote        = "'"
+	shellQuoteEscaped = `'\''`
+)
+
+// Fixture of the confinement smoke check: its layout, contents and command.
+const (
+	smokeTempPattern   = "takt-sandbox-smoke-*"
+	smokeWorkspaceDir  = "ws"
+	smokeCallDir       = "call"
+	smokeOKFile        = "ok.txt"
+	smokeOKContent     = "ok\n"
+	smokeReadonlyFile  = "readonly.txt"
+	smokeKeepContent   = "keep\n"
+	smokeSecretFile    = ".env"
+	smokeSecretContent = "SECRET=1\n"
+	smokeBlockedFile   = "blocked.txt"
+	smokeScratchFile   = "ok"
+	smokeCommandFmt    = "/bin/cat %s >/dev/null || exit 1; echo x > %s 2>/dev/null && exit 2; /bin/cat %s >/dev/null 2>&1 && exit 3; if command -v truncate >/dev/null 2>&1; then truncate -s 0 %s 2>/dev/null && exit 4; fi; : > %s 2>/dev/null && exit 4; echo ok > %s || exit 5"
+)
 
 // SandboxPolicy describes the exact paths, mode, environment, and command for
 // one confined specialist shell execution.
@@ -91,13 +163,13 @@ type SandboxHealth struct {
 }
 
 var safeEnvKeys = map[string]bool{
-	"PATH": true, "LANG": true, "TERM": true, "COLORTERM": true, "TZ": true,
+	model.EnvPath: true, "LANG": true, "TERM": true, "COLORTERM": true, "TZ": true,
 	"USER": true, "LOGNAME": true, "SHELL": true,
-	"UV_TOOL_BIN_DIR": true, "UV_TOOL_DIR": true, "UV_PYTHON_INSTALL_DIR": true,
-	"GOPATH": true, "RUSTUP_HOME": true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
+	envUVToolBinDir: true, envUVToolDir: true, envUVPythonInstall: true,
+	"GOPATH": true, envRustupHome: true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
 	"PLAYWRIGHT_BROWSERS_PATH": true,
-	"HTTP_PROXY":               true, "HTTPS_PROXY": true, "NO_PROXY": true,
-	"http_proxy": true, "https_proxy": true, "no_proxy": true,
+	envHTTPProxy:               true, envHTTPSProxy: true, "NO_PROXY": true,
+	envHTTPProxyLower: true, envHTTPSProxyLower: true, "no_proxy": true,
 }
 
 var credentialLocators = []string{
@@ -116,36 +188,36 @@ var shellGitConfigEnv = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/de
 // credential-free proxies, and credential locators redirected into
 // scratch/no-credentials (PR-HAR-10).
 func BuildSafeEnv(baseEnv []string, home, scratch string) []string {
-	noCreds := filepath.Join(scratch, "no-credentials")
+	noCreds := filepath.Join(scratch, noCredentialsDir)
 	out := make([]string, 0, len(safeEnvKeys)+len(credentialLocators)+14)
 	out = append(out,
-		"HOME="+home,
-		"TMPDIR="+scratch,
-		"XDG_CACHE_HOME="+filepath.Join(scratch, "xdg-cache"),
-		"GOCACHE="+filepath.Join(scratch, "go-cache"),
-		"GOMODCACHE="+filepath.Join(scratch, "go-mod-cache"),
-		"UV_CACHE_DIR="+filepath.Join(scratch, "uv-cache"),
-		"npm_config_cache="+filepath.Join(scratch, "npm-cache"),
-		"PIP_CACHE_DIR="+filepath.Join(scratch, "pip-cache"),
-		"CARGO_HOME="+filepath.Join(scratch, "cargo-home"),
-		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_TERMINAL_PROMPT=0",
+		model.EnvHome+model.EnvAssign+home,
+		envTmpdir+model.EnvAssign+scratch,
+		envXDGCacheHome+model.EnvAssign+filepath.Join(scratch, xdgCacheDir),
+		envGoCache+model.EnvAssign+filepath.Join(scratch, goCacheDir),
+		envGoModCache+model.EnvAssign+filepath.Join(scratch, goModCacheDir),
+		envUVCacheDir+model.EnvAssign+filepath.Join(scratch, uvCacheDir),
+		envNPMCache+model.EnvAssign+filepath.Join(scratch, npmCacheDir),
+		envPipCacheDir+model.EnvAssign+filepath.Join(scratch, pipCacheDir),
+		envCargoHome+model.EnvAssign+filepath.Join(scratch, cargoHomeDir),
+		gitOptionalLocksOff,
+		gitTerminalPromptOff,
 	)
 	out = append(out, shellGitConfigEnv...)
 	for _, key := range credentialLocators {
-		out = append(out, key+"="+noCreds)
+		out = append(out, key+model.EnvAssign+noCreds)
 	}
 	for _, entry := range baseEnv {
-		key, val, ok := strings.Cut(entry, "=")
+		key, val, ok := strings.Cut(entry, model.EnvAssign)
 		if !ok {
 			continue
 		}
-		if key == "HTTP_PROXY" || key == "HTTPS_PROXY" || key == "http_proxy" || key == "https_proxy" {
+		if key == envHTTPProxy || key == envHTTPSProxy || key == envHTTPProxyLower || key == envHTTPSProxyLower {
 			if proxyHasCredentials(val) {
 				continue
 			}
 		}
-		if safeEnvKeys[key] || strings.HasPrefix(key, "LC_") {
+		if safeEnvKeys[key] || strings.HasPrefix(key, envLocalePrefix) {
 			out = append(out, entry)
 		}
 	}
@@ -154,12 +226,12 @@ func BuildSafeEnv(baseEnv []string, home, scratch string) []string {
 
 func proxyHasCredentials(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == model.Empty {
 		return false
 	}
 	candidate := trimmed
-	if !strings.Contains(candidate, "://") {
-		candidate = "http://" + candidate
+	if !strings.Contains(candidate, model.URLSchemeSeparator) {
+		candidate = defaultProxyScheme + candidate
 	}
 	u, err := url.Parse(candidate)
 	if err != nil {
@@ -169,25 +241,25 @@ func proxyHasCredentials(raw string) bool {
 }
 
 func invokedPath(specPath string) string {
-	if specPath == "" {
-		return ""
+	if specPath == model.Empty {
+		return model.Empty
 	}
-	return filepath.Join(filepath.Dir(specPath), "invoked")
+	return filepath.Join(filepath.Dir(specPath), invokedMarker)
 }
 
 func recordInvoked(specPath string) error {
 	p := invokedPath(specPath)
-	if p == "" {
-		return fmt.Errorf("%w: missing sandbox spec path", ErrIdentity)
+	if p == model.Empty {
+		return fmt.Errorf(texts.VFSSandboxSpecPathMissingFmt, ErrIdentity)
 	}
 	return os.WriteFile(p, nil, shellFileMode)
 }
 
 func setupFailPath(specPath string) string {
-	if specPath == "" {
-		return ""
+	if specPath == model.Empty {
+		return model.Empty
 	}
-	return filepath.Join(filepath.Dir(specPath), "setup-failed")
+	return filepath.Join(filepath.Dir(specPath), setupFailedMarker)
 }
 
 // notLaunchedError marks a backend failure proven to precede launch of the
@@ -202,7 +274,7 @@ func notLaunched(err error) error { return notLaunchedError{err: err} }
 
 func recordSetupFailure(specPath string, err error) {
 	p := setupFailPath(specPath)
-	if p == "" || err == nil {
+	if p == model.Empty || err == nil {
 		return
 	}
 	if info, statErr := os.Stat(filepath.Dir(p)); statErr == nil && info.IsDir() {
@@ -214,8 +286,8 @@ func recordSetupFailure(specPath string, err error) {
 // the platform kernel confiner under process-group supervision, and writes
 // the exit code to ConfirmPath only once all descendants have exited.
 func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	if specPath == "" {
-		return ShellNotAdmitted, fmt.Errorf("%w: missing sandbox spec path", ErrIdentity)
+	if specPath == model.Empty {
+		return ShellNotAdmitted, fmt.Errorf(texts.VFSSandboxSpecPathMissingFmt, ErrIdentity)
 	}
 	// Mark supervisor invocation before reading the spec so settlement can
 	// distinguish a never-invoked tool call from an invoked call that exited
@@ -230,7 +302,7 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 	}
 	var policy SandboxPolicy
 	if err := json.Unmarshal(data, &policy); err != nil {
-		setupErr := fmt.Errorf("vfs: invalid sandbox spec: %w", err)
+		setupErr := fmt.Errorf(texts.VFSSandboxSpecInvalidFmt, err)
 		recordSetupFailure(specPath, setupErr)
 		return ShellNotAdmitted, setupErr
 	}
@@ -247,17 +319,17 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 		recordSetupFailure(specPath, execErr)
 	}
 	if errors.Is(execErr, ErrSandboxUnavailable) {
-		return status, fmt.Errorf("%w: %s", execErr, sandboxUnavailablePrompt(execErr.Error()))
+		return status, fmt.Errorf(texts.ErrorDetailFmt, execErr, sandboxUnavailablePrompt(execErr.Error()))
 	}
 	if execErr == nil && status != 0 && sniffer.hasKernelBlock() && stderr != nil {
 		guidance := kernelBlockedPrompt(policy.Mode)
 		if policy.Mode == SandboxModeStaged && strings.Contains(sniffer.buf.String(), policy.WorkspaceRoot) {
-			guidance = prompts.Default().MustRender("refusal.vfs.shell_workspace_is_cwd", map[string]string{"root": policy.WorkspaceRoot})
+			guidance = prompts.Default().MustRender(promptShellWorkspaceIsCwd, map[string]string{prompts.VarRoot: policy.WorkspaceRoot})
 		}
 		if sniffer.hasGitConfigBlock() {
-			guidance = prompts.Default().MustRender("refusal.vfs.shell_git_credentials", nil)
+			guidance = prompts.Default().MustRender(promptShellGitCredentials, nil)
 		}
-		_, _ = fmt.Fprintf(stderr, "\nTakt: %s\n", guidance)
+		_, _ = fmt.Fprintf(stderr, texts.VFSShellGuidanceFmt, guidance)
 	}
 	return status, execErr
 }
@@ -289,9 +361,9 @@ func (s *stderrSniffer) Write(p []byte) (int, error) {
 
 func (s *stderrSniffer) hasKernelBlock() bool {
 	text := s.buf.String()
-	return strings.Contains(text, "Operation not permitted") ||
-		strings.Contains(text, "Permission denied") ||
-		strings.Contains(text, "Read-only file system")
+	return strings.Contains(text, errnoNotPermitted) ||
+		strings.Contains(text, errnoDenied) ||
+		strings.Contains(text, errnoReadOnlyFS)
 }
 
 // gitConfigDenied matches git's report that confinement refused a file it
@@ -307,16 +379,16 @@ func (s *stderrSniffer) hasGitConfigBlock() bool {
 
 func kernelBlockedPrompt(mode string) string {
 	if mode == SandboxModeStaged {
-		return prompts.Default().MustRender("refusal.vfs.shell_kernel_blocked_staged", map[string]string{
-			"outbox": model.OutboxDirName,
+		return prompts.Default().MustRender(promptShellKernelBlockedStaged, map[string]string{
+			prompts.VarOutbox: model.OutboxDirName,
 		})
 	}
-	return prompts.Default().MustRender("refusal.vfs.shell_kernel_blocked_readonly", nil)
+	return prompts.Default().MustRender(promptShellKernelBlockedReadonly, nil)
 }
 
 func sandboxUnavailablePrompt(reason string) string {
-	return prompts.Default().MustRender("refusal.vfs.shell_sandbox_unavailable", map[string]string{
-		"reason": reason,
+	return prompts.Default().MustRender(promptShellSandboxUnavailable, map[string]string{
+		prompts.VarReason: reason,
 	})
 }
 
@@ -328,15 +400,15 @@ func CheckSandbox(workspace string) SandboxHealth {
 func validateSandboxPolicy(p SandboxPolicy) error {
 	switch p.Mode {
 	case SandboxModeStaged:
-		if p.StageDir == "" {
-			return fmt.Errorf("%w: staged sandbox policy requires stage_dir", ErrIdentity)
+		if p.StageDir == model.Empty {
+			return fmt.Errorf(texts.VFSSandboxStagedNeedsStageDirFmt, ErrIdentity)
 		}
 	case SandboxModeReadOnly:
 	default:
-		return fmt.Errorf("%w: unsupported sandbox mode %q", ErrIdentity, p.Mode)
+		return fmt.Errorf(texts.VFSSandboxModeUnsupportedFmt, ErrIdentity, p.Mode)
 	}
-	if p.WorkspaceRoot == "" || p.ScratchDir == "" || p.ConfirmPath == "" || p.HomeDir == "" || p.Cwd == "" || strings.TrimSpace(p.Command) == "" {
-		return fmt.Errorf("%w: incomplete sandbox policy", ErrIdentity)
+	if p.WorkspaceRoot == model.Empty || p.ScratchDir == model.Empty || p.ConfirmPath == model.Empty || p.HomeDir == model.Empty || p.Cwd == model.Empty || strings.TrimSpace(p.Command) == model.Empty {
+		return fmt.Errorf(texts.VFSSandboxPolicyIncompleteFmt, ErrIdentity)
 	}
 	return nil
 }
@@ -358,11 +430,11 @@ func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 	var dirs []string
 	seen := make(map[string]bool)
 	add := func(raw string) {
-		if raw == "" {
+		if raw == model.Empty {
 			return
 		}
-		canon, err := canonicalPathInRoot("", raw)
-		if err != nil || canon == "" || filepath.Dir(canon) == canon {
+		canon, err := canonicalPathInRoot(model.Empty, raw)
+		if err != nil || canon == model.Empty || filepath.Dir(canon) == canon {
 			return
 		}
 		if info, serr := os.Stat(canon); serr == nil && info.IsDir() && !seen[canon] {
@@ -371,19 +443,141 @@ func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 		}
 	}
 	for _, entry := range baseEnv {
-		k, v, ok := strings.Cut(entry, "=")
-		if !ok || v == "" {
+		k, v, ok := strings.Cut(entry, model.EnvAssign)
+		if !ok || v == model.Empty {
 			continue
 		}
 		switch k {
-		case "RUSTUP_HOME", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR":
+		case envRustupHome, envUVPythonInstall, envUVToolDir, envUVToolBinDir:
 			add(v)
-		case "CARGO_HOME":
-			add(filepath.Join(v, "bin"))
+		case envCargoHome:
+			add(filepath.Join(v, toolBinDir))
 		}
 	}
 	slices.Sort(dirs)
 	return dirs
+}
+
+// linkedFile is a regular file with several hard links, found by the
+// sensitive-path walk.
+type linkedFile struct {
+	path, rel string
+	info      fs.FileInfo
+}
+
+// multiLinkedFile returns the info of the regular file at p when it has more
+// than one hard link.
+func multiLinkedFile(p string) (fs.FileInfo, bool) {
+	info, err := os.Lstat(p)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return info, ok && st.Nlink > 1
+}
+
+// sensitiveScan accumulates what one walk of a workspace finds protected.
+type sensitiveScan struct {
+	classifier                 sensitiveClassifier
+	paths                      []string
+	relExcludes                map[string]bool
+	protectedLinks, otherLinks []linkedFile
+}
+
+// protect records p, at slash path rel, as withheld from views and denied.
+func (s *sensitiveScan) protect(rel, p string) {
+	s.relExcludes[rel] = true
+	s.paths = append(s.paths, p)
+}
+
+// visit classifies the entry at p during the walk of rootDir.
+func (s *sensitiveScan) visit(rootDir, p string, d fs.DirEntry, err error) error {
+	if err != nil || p == rootDir {
+		return nil
+	}
+	relPath, relErr := filepath.Rel(rootDir, p)
+	if relErr != nil {
+		return nil
+	}
+	rel := filepath.ToSlash(relPath)
+	if d.IsDir() && d.Name() == gitDirName {
+		return fs.SkipDir
+	}
+	isDir := resolvesToDir(d, p)
+	// A symlink inside rootDir pointing to a sensitive path must also be hidden.
+	if d.Type()&os.ModeSymlink != 0 && s.sensitiveSymlinkTarget(p, isDir) {
+		s.protect(rel, p)
+		return nil
+	}
+	sensitive := s.classifier.sensitiveInspection(rel, isDir)
+	if sensitive {
+		s.protect(rel, p)
+	}
+	if !isDir {
+		if info, ok := multiLinkedFile(p); ok {
+			link := linkedFile{p, rel, info}
+			if sensitive {
+				s.protectedLinks = append(s.protectedLinks, link)
+			} else {
+				s.otherLinks = append(s.otherLinks, link)
+			}
+		}
+		return nil
+	}
+	if sensitive {
+		s.collectProtectedTreeLinks(p)
+		return fs.SkipDir
+	}
+	return nil
+}
+
+// sensitiveSymlinkTarget reports whether the symlink at p resolves to a
+// sensitive path.
+func (s *sensitiveScan) sensitiveSymlinkTarget(p string, isDir bool) bool {
+	resolved, err := filepath.EvalSymlinks(p)
+	return err == nil && s.classifier.sensitiveAbsolute(resolved, isDir)
+}
+
+// collectProtectedTreeLinks records every multi-linked file under the
+// protected directory dir.
+func (s *sensitiveScan) collectProtectedTreeLinks(dir string) {
+	_ = filepath.WalkDir(dir, func(inner string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			if info, ok := multiLinkedFile(inner); ok {
+				s.protectedLinks = append(s.protectedLinks, linkedFile{path: inner, info: info})
+			}
+		}
+		return nil
+	})
+}
+
+// addCredentialConfigs protects the credential-bearing config includes of the
+// repository: withheld from views as well as denied, so a staged copy never
+// exposes them.
+func (s *sensitiveScan) addCredentialConfigs(rootDir string) {
+	for _, file := range repoCredentialConfigFiles(rootDir) {
+		s.paths = append(s.paths, file)
+		if info, ok := multiLinkedFile(file); ok {
+			s.protectedLinks = append(s.protectedLinks, linkedFile{path: file, info: info})
+		}
+		if resolved, err := filepath.EvalSymlinks(file); err == nil {
+			file = resolved
+		}
+		if r, err := filepath.Rel(rootDir, file); err == nil && filepath.IsLocal(r) {
+			if rel := filepath.ToSlash(r); rel != gitDirName && !strings.HasPrefix(rel, gitDirPrefix) {
+				s.relExcludes[rel] = true
+			}
+		}
+	}
+}
+
+// protectHardlinkAliases protects every other hard link of a protected file.
+func (s *sensitiveScan) protectHardlinkAliases() {
+	for _, link := range s.otherLinks {
+		if slices.ContainsFunc(s.protectedLinks, func(protected linkedFile) bool { return os.SameFile(link.info, protected.info) }) {
+			s.protect(link.rel, link.path)
+		}
+	}
 }
 
 // collectSensitiveWorkspacePaths returns the workspace's secret-bearing paths,
@@ -393,109 +587,23 @@ func collectToolchainReadOnlyPaths(baseEnv []string) []string {
 // Kernel rules and views both match by path, so a hardlink alias of a
 // protected file is protected under its own path too.
 func collectSensitiveWorkspacePaths(rootDir string, classifier sensitiveClassifier) (paths []string, relExcludes map[string]bool) {
-	relExcludes = make(map[string]bool)
-	type linkedFile struct {
-		path, rel string
-		info      fs.FileInfo
-	}
-	var protectedLinks, otherLinks []linkedFile
-	multiLinked := func(p string) (fs.FileInfo, bool) {
-		info, err := os.Lstat(p)
-		if err != nil || !info.Mode().IsRegular() {
-			return nil, false
-		}
-		st, ok := info.Sys().(*syscall.Stat_t)
-		return info, ok && st.Nlink > 1
-	}
+	scan := &sensitiveScan{classifier: classifier, relExcludes: make(map[string]bool)}
 	_ = filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == rootDir {
-			return nil
-		}
-		relPath, relErr := filepath.Rel(rootDir, p)
-		if relErr != nil {
-			return nil
-		}
-		rel := filepath.ToSlash(relPath)
-		if d.IsDir() && d.Name() == ".git" {
-			return fs.SkipDir
-		}
-		isDir := d.IsDir()
-		if d.Type()&os.ModeSymlink != 0 {
-			if target, statErr := os.Stat(p); statErr == nil && target.IsDir() {
-				isDir = true
-			}
-			// A symlink inside rootDir pointing to a sensitive path must also
-			// be hidden.
-			if resolved, evalErr := filepath.EvalSymlinks(p); evalErr == nil {
-				if classifier.sensitiveAbsolute(resolved, isDir) {
-					relExcludes[rel] = true
-					paths = append(paths, p)
-					return nil
-				}
-			}
-		}
-		sensitive := classifier.sensitiveInspection(rel, isDir)
-		if sensitive {
-			relExcludes[rel] = true
-			paths = append(paths, p)
-		}
-		if !isDir {
-			if info, ok := multiLinked(p); ok {
-				link := linkedFile{p, rel, info}
-				if sensitive {
-					protectedLinks = append(protectedLinks, link)
-				} else {
-					otherLinks = append(otherLinks, link)
-				}
-			}
-			return nil
-		}
-		if sensitive {
-			_ = filepath.WalkDir(p, func(inner string, d fs.DirEntry, err error) error {
-				if err == nil && d.Type().IsRegular() {
-					if info, ok := multiLinked(inner); ok {
-						protectedLinks = append(protectedLinks, linkedFile{path: inner, info: info})
-					}
-				}
-				return nil
-			})
-			return fs.SkipDir
-		}
-		return nil
+		return scan.visit(rootDir, p, d, err)
 	})
-	// A credential-bearing config include inside the workspace is withheld from
-	// views as well as denied, so a staged copy never exposes it.
-	for _, file := range repoCredentialConfigFiles(rootDir) {
-		paths = append(paths, file)
-		if info, ok := multiLinked(file); ok {
-			protectedLinks = append(protectedLinks, linkedFile{path: file, info: info})
-		}
-		if resolved, err := filepath.EvalSymlinks(file); err == nil {
-			file = resolved
-		}
-		if r, err := filepath.Rel(rootDir, file); err == nil && filepath.IsLocal(r) {
-			if rel := filepath.ToSlash(r); rel != ".git" && !strings.HasPrefix(rel, ".git/") {
-				relExcludes[rel] = true
-			}
-		}
-	}
-	for _, link := range otherLinks {
-		if slices.ContainsFunc(protectedLinks, func(protected linkedFile) bool { return os.SameFile(link.info, protected.info) }) {
-			relExcludes[link.rel] = true
-			paths = append(paths, link.path)
-		}
-	}
-	return paths, relExcludes
+	scan.addCredentialConfigs(rootDir)
+	scan.protectHardlinkAliases()
+	return scan.paths, scan.relExcludes
 }
 
 func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensitiveWS []string, denyCodegraph bool) []string {
 	seen := make(map[string]bool)
 	var out []string
 	add := func(raw string) {
-		if raw == "" {
+		if raw == model.Empty {
 			return
 		}
-		resolved, err := canonicalPathInRoot("", raw)
+		resolved, err := canonicalPathInRoot(model.Empty, raw)
 		if err != nil {
 			resolved = filepath.Clean(raw)
 		}
@@ -508,7 +616,7 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensiti
 	for _, p := range sensitiveWS {
 		add(p)
 	}
-	if realHome != "" {
+	if realHome != model.Empty {
 		for _, rel := range model.HomeSecretPaths() {
 			store := filepath.Join(realHome, filepath.FromSlash(rel))
 			add(store)
@@ -521,7 +629,7 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensiti
 	// Both Seatbelt and Landlock withhold the entire shell tree, including
 	// sibling sessions started after this profile is prepared, and carve out
 	// only this call and its scratch.
-	if shellBase != "" {
+	if shellBase != model.Empty {
 		add(filepath.Dir(shellBase))
 	}
 	slices.Sort(out)
@@ -529,8 +637,8 @@ func defaultDenyReadPaths(realHome, rootDir, stateDir, shellBase string, sensiti
 }
 
 func addSymlinkTargetsInStore(store string, add func(string)) {
-	resolved, err := canonicalPathInRoot("", store)
-	if err != nil || resolved == "" {
+	resolved, err := canonicalPathInRoot(model.Empty, store)
+	if err != nil || resolved == model.Empty {
 		return
 	}
 	info, err := os.Stat(resolved)
@@ -553,41 +661,89 @@ func pathUnder(path, root string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// isDeniedPath reports whether p lies inside any denied path.
+func isDeniedPath(p string, denySet map[string]bool) bool {
+	for d := range denySet {
+		if pathUnder(p, d) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasDeniedDescendant reports whether any denied path lies inside dir.
+func hasDeniedDescendant(dir string, denySet map[string]bool) bool {
+	for d := range denySet {
+		if pathUnder(d, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalPolicyRoots resolves the workspace, scratch and call directories
+// that every confinement backend anchors its rules on.
+func canonicalPolicyRoots(p SandboxPolicy) (workspace, scratch, call string, err error) {
+	if workspace, err = canonicalPathInRoot(model.Empty, p.WorkspaceRoot); err != nil {
+		return model.Empty, model.Empty, model.Empty, err
+	}
+	if scratch, err = canonicalPathInRoot(model.Empty, p.ScratchDir); err != nil {
+		return model.Empty, model.Empty, model.Empty, err
+	}
+	if call, err = canonicalPathInRoot(model.Empty, filepath.Dir(p.ConfirmPath)); err != nil {
+		return model.Empty, model.Empty, model.Empty, err
+	}
+	return workspace, scratch, call, nil
+}
+
+// envWithEntry returns env with key set to value, replacing any inherited
+// entry for key.
+func envWithEntry(env []string, key, value string) []string {
+	prefix := key + model.EnvAssign
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, prefix) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, prefix+value)
+}
+
 func shellSingleQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return shellQuote + strings.ReplaceAll(s, shellQuote, shellQuoteEscaped) + shellQuote
 }
 
 func runSmokeCheck() error {
-	tmp, err := os.MkdirTemp("", "takt-sandbox-smoke-*")
+	tmp, err := os.MkdirTemp(model.Empty, smokeTempPattern)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	ws := filepath.Join(tmp, "ws")
-	scratch := filepath.Join(tmp, "scratch")
-	callDir := filepath.Join(tmp, "call")
+	ws := filepath.Join(tmp, smokeWorkspaceDir)
+	scratch := filepath.Join(tmp, scratchDir)
+	callDir := filepath.Join(tmp, smokeCallDir)
 	for _, d := range []string{ws, scratch, callDir} {
 		if err := os.MkdirAll(d, shellDirMode); err != nil {
 			return err
 		}
 	}
-	okFile := filepath.Join(ws, "ok.txt")
-	if err := os.WriteFile(okFile, []byte("ok\n"), shellFileMode); err != nil {
+	okFile := filepath.Join(ws, smokeOKFile)
+	if err := os.WriteFile(okFile, []byte(smokeOKContent), shellFileMode); err != nil {
 		return err
 	}
-	readonlyFile := filepath.Join(ws, "readonly.txt")
-	if err := os.WriteFile(readonlyFile, []byte("keep\n"), shellFileMode); err != nil {
+	readonlyFile := filepath.Join(ws, smokeReadonlyFile)
+	if err := os.WriteFile(readonlyFile, []byte(smokeKeepContent), shellFileMode); err != nil {
 		return err
 	}
-	secret := filepath.Join(ws, ".env")
-	if err := os.WriteFile(secret, []byte("SECRET=1\n"), shellFileMode); err != nil {
+	secret := filepath.Join(ws, smokeSecretFile)
+	if err := os.WriteFile(secret, []byte(smokeSecretContent), shellFileMode); err != nil {
 		return err
 	}
-	outside := filepath.Join(ws, "blocked.txt")
-	scratchOK := filepath.Join(scratch, "ok")
-	specPath := filepath.Join(callDir, "spec.json")
-	confirmPath := filepath.Join(callDir, "confirm")
+	outside := filepath.Join(ws, smokeBlockedFile)
+	scratchOK := filepath.Join(scratch, smokeScratchFile)
+	specPath := filepath.Join(callDir, specFile)
+	confirmPath := filepath.Join(callDir, confirmFile)
 	policy := SandboxPolicy{
 		Mode:          SandboxModeReadOnly,
 		WorkspaceRoot: ws,
@@ -598,7 +754,7 @@ func runSmokeCheck() error {
 		DenyReadPaths: []string{secret},
 		Env:           BuildSafeEnv(os.Environ(), scratch, scratch),
 		Command: fmt.Sprintf(
-			"/bin/cat %s >/dev/null || exit 1; echo x > %s 2>/dev/null && exit 2; /bin/cat %s >/dev/null 2>&1 && exit 3; if command -v truncate >/dev/null 2>&1; then truncate -s 0 %s 2>/dev/null && exit 4; fi; : > %s 2>/dev/null && exit 4; echo ok > %s || exit 5",
+			smokeCommandFmt,
 			shellSingleQuote(okFile),
 			shellSingleQuote(outside),
 			shellSingleQuote(secret),
@@ -619,16 +775,16 @@ func runSmokeCheck() error {
 		return err
 	}
 	if status != 0 {
-		return fmt.Errorf("smoke command exited %d", status)
+		return fmt.Errorf(texts.VFSSmokeExitFmt, status)
 	}
 	if _, err := os.Stat(outside); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("write outside allowed path succeeded")
+		return errors.New(texts.VFSSmokeOutsideWrite)
 	}
-	if got, err := os.ReadFile(readonlyFile); err != nil || string(got) != "keep\n" {
-		return errors.New("readonly file was modified or truncated")
+	if got, err := os.ReadFile(readonlyFile); err != nil || string(got) != smokeKeepContent {
+		return errors.New(texts.VFSSmokeReadonlyModified)
 	}
-	if _, err := os.Stat(filepath.Join(scratch, "ok")); err != nil {
-		return fmt.Errorf("allowed scratch write failed: %w", err)
+	if _, err := os.Stat(filepath.Join(scratch, smokeScratchFile)); err != nil {
+		return fmt.Errorf(texts.VFSSmokeScratchWriteFailedFmt, err)
 	}
 	return nil
 }

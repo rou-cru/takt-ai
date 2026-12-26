@@ -19,9 +19,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // otherAccessBits are the permission bits that let anyone but the owner reach the store.
@@ -40,6 +42,9 @@ type StoreHealth struct {
 	Events int64
 	// LastEventAt is when the latest event was written; zero when none was.
 	LastEventAt time.Time
+	// Degradations counts the times the control bus lost signal (PR-OBS-BUS-5)
+	// in the latest session, the one of the latest event; execution around each is unmonitored.
+	Degradations int64
 }
 
 // InspectStore checks the workspace event store without changing anything, so a
@@ -59,30 +64,32 @@ func InspectStore(workspace string) (health StoreHealth, err error) {
 		return StoreHealth{}, err
 	}
 	health = StoreHealth{Exists: true, Private: info.Mode().Perm()&otherAccessBits == 0}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+	db, err := sql.Open(model.SQLiteDriver, model.ReadOnlyStoreDSN(path))
 	if err != nil {
 		return health, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	var verdict string
-	if err = db.QueryRow(`PRAGMA quick_check`).Scan(&verdict); err != nil {
+	if err = db.QueryRow(model.SQLiteQuickCheck).Scan(&verdict); err != nil {
 		return health, err
 	}
-	if verdict != "ok" {
-		return health, fmt.Errorf("obs: event store failed its integrity check: %s", verdict)
+	if verdict != model.SQLiteQuickCheckOK {
+		return health, fmt.Errorf(texts.ObsIntegrityFailedFmt, verdict)
 	}
 	for _, table := range storeTables {
 		var found string
-		if err = db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&found); err != nil {
-			return health, fmt.Errorf("obs: event store has no %q table: %w", table, err)
+		if err = db.QueryRow(sqlTableExists, table).Scan(&found); err != nil {
+			return health, fmt.Errorf(texts.ObsMissingTableFmt, table, err)
 		}
 	}
 	var last sql.NullInt64
-	if err = db.QueryRow(`SELECT COUNT(*), MAX(written_at) FROM events`).Scan(&health.Events, &last); err != nil {
+	if err = db.QueryRow(sqlEventTotals).Scan(&health.Events, &last); err != nil {
 		return health, err
 	}
 	if last.Valid {
 		health.LastEventAt = time.Unix(0, last.Int64)
 	}
-	return health, nil
+	err = db.QueryRow(sqlControlBusDegradations,
+		EventStreamLiveness, ControlBusStream, StreamDisconnected).Scan(&health.Degradations)
+	return health, err
 }

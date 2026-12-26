@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
@@ -15,6 +16,8 @@ const (
 	StatusDead = "dead"
 	// StatusPending marks a finding awaiting investigation before it counts as dead.
 	StatusPending = "pending"
+	// statusCandidate marks a finding the analysis produced and nothing has settled yet.
+	statusCandidate = "candidate"
 )
 
 // Finding is a tool-computed candidate, not permission to mutate source.
@@ -61,8 +64,8 @@ type Coverage struct {
 // index; its Blind field states what the analysis cannot see, so a report
 // never implies coverage it does not have.
 var DeclaredCoverage = Coverage{
-	Language: "go", Analyzer: "deadcode", Kinds: []string{"function", "method"},
-	Blind: prompts.Default().MustRender("gc.coverage.deadcode_blind", nil),
+	Language: langGo, Analyzer: toolDeadcode, Kinds: []string{kindFunction, kindMethod},
+	Blind: prompts.Default().MustRender(promptCoverageDeadcodeBlind, nil),
 }
 
 // Gap is one coverage hole: a path, its language and why it was skipped;
@@ -88,11 +91,11 @@ type Report struct {
 func IsTest(p string) bool {
 	base := path.Base(p)
 	stem := strings.TrimSuffix(base, path.Ext(base))
-	if strings.HasSuffix(stem, "_test") || strings.HasPrefix(stem, "test_") || base == "conftest.py" || strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") {
+	if strings.HasSuffix(stem, testStemSuffix) || strings.HasPrefix(stem, testStemPrefix) || base == pytestConftest || strings.HasSuffix(stem, testDotStemSuffix) || strings.HasSuffix(stem, specDotStemSuffix) {
 		return true
 	}
-	for _, dir := range strings.Split(path.Dir(p), "/") {
-		if slices.Contains([]string{"test", "tests", "__tests__", "testdata"}, dir) {
+	for _, dir := range strings.Split(path.Dir(p), model.Slash) {
+		if slices.Contains(testDirs, dir) {
 			return true
 		}
 	}

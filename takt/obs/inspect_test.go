@@ -49,7 +49,7 @@ func TestInspectStoreAbsentStoreIsNotCreated(t *testing.T) {
 func TestInspectStoreReportsRecordedEvents(t *testing.T) {
 	ws := t.TempDir()
 	s := openStore(t, ws)
-	e := newEnv(obs.NewClock(), obs.PlaneVFS, "agent-a")
+	e := newEnv(obs.PlaneVFS, "agent-a")
 	e.Correlations.SessionID = "s1"
 	for range 2 {
 		if _, err := s.AppendEvent(e); err != nil {
@@ -137,5 +137,29 @@ func TestInspectStoreRejectsUnusableStores(t *testing.T) {
 				t.Error("InspectStore() error = nil, want a failure for an unusable store")
 			}
 		})
+	}
+}
+
+// TestInspectStoreCountsDegradationsOfTheLatestSession expects a degradation
+// of an earlier session not to be reported once a newer session runs clean.
+func TestInspectStoreCountsDegradationsOfTheLatestSession(t *testing.T) {
+	ws := t.TempDir()
+	s := openStore(t, ws)
+	old := obs.NewBus("old")
+	old.AttachStore(s)
+	if err := old.Degrade(); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnv(obs.PlaneVFS, "agent-a")
+	e.Correlations.SessionID = "new"
+	if _, err := s.AppendEvent(e); err != nil {
+		t.Fatal(err)
+	}
+	health, err := obs.InspectStore(ws)
+	if err != nil {
+		t.Fatalf("InspectStore() error = %v", err)
+	}
+	if health.Degradations != 0 {
+		t.Errorf("Degradations = %d, want 0 for a clean latest session", health.Degradations)
 	}
 }

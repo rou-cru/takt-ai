@@ -78,9 +78,7 @@ func TestSetupUninstallPlanReportsOwnershipOutcomes(t *testing.T) {
 				t.Fatal(err)
 			}
 			manifest := setup.NewOwnershipManifest()
-			if err := manifest.Add(entry); err != nil {
-				t.Fatal(err)
-			}
+			manifest.Add(entry)
 			if err := manifest.Save(root); err != nil {
 				t.Fatal(err)
 			}

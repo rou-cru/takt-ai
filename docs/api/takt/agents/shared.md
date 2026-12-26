@@ -12,7 +12,7 @@ Package shared holds helpers reused by the OpenCode target adapter.
 
 - [Constants](<#constants>)
 - [Variables](<#variables>)
-- [func MemorySkillPath\(authorID string\) string](<#MemorySkillPath>)
+- [func MemorySkillID\(authorID string\) string](<#MemorySkillID>)
 - [func NewManagedPaths\(generated \[\]string\) \(\[\]string, error\)](<#NewManagedPaths>)
 - [type Artifact](<#Artifact>)
 
@@ -25,31 +25,43 @@ Package shared holds helpers reused by the OpenCode target adapter.
 const Context7RemoteURL = "https://mcp.context7.com/mcp"
 ```
 
-## Variables
-
-<a name="ContractSkillPath"></a>ContractSkillPath is the memory contract every agent loads before memory calls.
+<a name="ContractSkillID"></a>ContractSkillID is the memory contract skill every agent loads before memory calls.
 
 ```go
-var ContractSkillPath = path.Join(model.OpenCodeSkillsDir, contractSkillID, catalog.SkillFileName)
+const ContractSkillID = "takt-memory-contract"
 ```
 
-<a name="OrchestratorID"></a>OrchestratorID names the selectable top\-level agent across harnesses.
+## Variables
+
+<a name="Catalog"></a>Catalog returns the embedded catalog, parsed once. The binary's own tests validate it, so a catalog that fails to load is a broken build and fails fast.
+
+```go
+var Catalog = sync.OnceValue(func() catalog.Catalog {
+    pack, err := catalog.LoadPackages()
+    if err != nil {
+        panic(texts.OpenCodeCatalogLoadPrefix + err.Error())
+    }
+    return pack
+})
+```
+
+<a name="OrchestratorID"></a>OrchestratorID names the selectable top\-level agent.
 
 ```go
 var OrchestratorID = orchestratorDefinition.ID
 ```
 
-<a name="MemorySkillPath"></a>
-## func MemorySkillPath
+<a name="MemorySkillID"></a>
+## func [MemorySkillID](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/shared/memory_skill.go#L56>)
 
 ```go
-func MemorySkillPath(authorID string) string
+func MemorySkillID(authorID string) string
 ```
 
-MemorySkillPath returns the deployed memory skill for one author.
+MemorySkillID returns the memory skill ID the catalog declares for one author. An author the catalog does not declare is a caller error and panics.
 
 <a name="NewManagedPaths"></a>
-## func NewManagedPaths
+## func [NewManagedPaths](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/shared/shared.go#L29>)
 
 ```go
 func NewManagedPaths(generated []string) ([]string, error)
@@ -58,7 +70,7 @@ func NewManagedPaths(generated []string) ([]string, error)
 NewManagedPaths returns OpenCode's owned paths, normalized and sorted for stable manifests, so uninstalls never touch user files.
 
 <a name="Artifact"></a>
-## type Artifact
+## type [Artifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/shared/types.go#L19-L22>)
 
 Artifact is a file ready to deploy, with its home\-relative path and content.
 

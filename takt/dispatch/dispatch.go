@@ -20,13 +20,15 @@
 package dispatch
 
 import (
-	"cmp"
 	"errors"
-	"fmt"
+	"slices"
 	"strconv"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 type wrappedRefusal struct {
@@ -36,6 +38,23 @@ type wrappedRefusal struct {
 
 func (e wrappedRefusal) Error() string { return e.msg }
 func (e wrappedRefusal) Unwrap() error { return e.err }
+
+// causedBy records the earlier entry at seq as the cause of entry (PR-DAG-REP-3).
+func causedBy(entry history.Entry, seq int) history.Entry {
+	entry.Cause, entry.CauseRef = history.CauseReferenced, &seq
+	return entry
+}
+
+// lastEntry finds the latest recorded entry of kind that match accepts; the
+// position of an entry is its Seq.
+func lastEntry(entries []history.Entry, kind history.Kind, match func(history.Entry) bool) (int, bool) {
+	for i, e := range slices.Backward(entries) {
+		if e.Kind == kind && match(e) {
+			return i, true
+		}
+	}
+	return 0, false
+}
 
 // CauseRepetition denies a second delegation of a unit whose current attempt
 // is still in flight: it would duplicate execution rather than retry it
@@ -55,7 +74,7 @@ const CauseUnitName = "control/unit-name"
 // CurrentAttempt is the attempt a lifecycle fact belongs to: the one session's
 // unit's latest admission opened.
 func CurrentAttempt(p history.Projection, session, event string) string {
-	if u, _ := p.Unit(session, event); u.AttemptID != "" {
+	if u, _ := p.Unit(session, event); u.AttemptID != model.Empty {
 		return u.AttemptID
 	}
 	return history.FirstAttempt
@@ -63,117 +82,157 @@ func CurrentAttempt(p history.Projection, session, event string) string {
 
 // AdmissionRequest identifies the unit an admission decision is made for: the
 // work unit and session identities, the agent it would delegate to, and the
-// dispatch identity to record against it.
+// dispatch identity to record against it. Accompany, when set, returns the
+// entries written in the same batch as the admission, given its attempt.
 type AdmissionRequest struct {
 	Event    string
 	Session  string
 	Agent    string
 	Dispatch string
+	// Rationale is the orchestrator's short reason for the dispatch, recorded
+	// on an admission and never on a denial (PR-DAG-MUT-5).
+	Rationale string
+	Accompany func(attempt string) []history.Entry
 }
 
 // Admit is called before the host task tool. It reserves one concurrency slot
 // indivisibly against the projection (PR-HAR-16); a refusal is recorded and
 // stays visible.
-func Admit(h *history.History, p AdmissionPolicy, journalRef string, req AdmissionRequest) error {
-	if req.Event == "" || req.Session == "" {
-		return errors.New("dispatch: identity required")
+func Admit(h *history.History, p catalog.AdmissionPolicy, journalRef string, req AdmissionRequest) error {
+	if req.Event == model.Empty || req.Session == model.Empty {
+		return errors.New(texts.DispatchIdentityRequired)
 	}
 	entry, e := decide(h.Project(), p, req)
 	entry.JournalRef = journalRef
-	return errors.Join(h.Append(entry), e)
+	batch := []history.Entry{entry}
+	if e == nil && req.Accompany != nil {
+		batch = append(batch, req.Accompany(entry.AttemptID)...)
+	}
+	return errors.Join(h.AppendBatch(batch), e)
 }
 
 // decide is the admission decision over one projection: the entry to record
-// and, for a denial, why.
-func decide(projection history.Projection, p AdmissionPolicy, req AdmissionRequest) (history.Entry, error) {
-	unit, known := projection.Unit(req.Session, req.Event)
+// and, for a denial, why. The first refusal in order wins: the unit's own
+// standing, then the QA round bound, then the recovery scope bounds.
+func decide(projection history.Projection, p catalog.AdmissionPolicy, req AdmissionRequest) (history.Entry, error) {
 	entry := history.Entry{
 		Author: history.AuthorHarness, Kind: history.KindAdmitted, SessionID: req.Session,
-		WorkUnitID: req.Event, NodeKind: history.NodeKindDelegated, AttemptID: projection.NextAttempt(req.Session, req.Event), Dispatch: req.Dispatch, Agent: req.Agent,
-		Cause: history.CauseUncaptured, PolicyRef: AdmissionPolicyRef,
+		WorkUnitID: req.Event, AttemptID: projection.NextAttempt(req.Session, req.Event), Dispatch: req.Dispatch, Agent: req.Agent,
+		Cause: history.CauseUncaptured, PolicyRef: catalog.AdmissionPolicyRef,
 	}
 	budgets := projection.Budgets(req.Session)
-	// Only a unit never seen before is new work: a planned unit is covered by
-	// its commitment, and a settled one is retried under its own identity, so
-	// neither adds to the uncovered count (PR-HAR-19, PR-DAG-MUT-10).
-	newUnit := !known
-	var nameErr error
-	if newUnit {
-		nameErr = history.ValidateUnitName(req.Event)
-	}
 	// Scope membership is declared, so an admission inside a recovery scope is an
 	// attempt of that recovery and records which one it belongs to.
 	objective, recovery := budgets.Scope(req.Event)
 	entry.Objective = objective
+	cause, err := unitRefusal(projection, budgets, p, req)
+	if err == nil {
+		cause, err = qaRefusal(budgets, p, req.Event)
+	}
+	if err == nil {
+		cause, err = recoveryRefusal(budgets, p, objective, recovery)
+	}
+	if err != nil {
+		entry.Kind, entry.Cause = history.KindDenied, cause
+	} else {
+		entry.Rationale = req.Rationale
+	}
+	return entry, err
+}
+
+// refusal renders a named refusal template as the error of a denial.
+func refusal(key string, vars map[string]string) error {
+	return errors.New(prompts.Default().MustRender(key, vars))
+}
+
+// unitRefusal denies a unit by its own standing: a name outside the unit-name
+// contract, no free specialist slot, a unit already in flight or withdrawn, or
+// new work over the unplanned bound. Only a unit never seen before is new work:
+// a planned unit is covered by its commitment, and a settled one is retried
+// under its own identity, so neither adds to the uncovered count (PR-HAR-19,
+// PR-DAG-MUT-10).
+func unitRefusal(projection history.Projection, budgets history.Budgets, p catalog.AdmissionPolicy, req AdmissionRequest) (string, error) {
+	unit, known := projection.Unit(req.Session, req.Event)
+	if !known {
+		if err := history.ValidateUnitName(req.Event); err != nil {
+			return CauseUnitName, err
+		}
+	}
 	ceiling := p.Concurrency.Specialists + budgets.Allowance[history.BoundConcurrency]
+	switch {
+	case projection.InFlight() >= ceiling:
+		return history.BoundConcurrency, refusal(refusalConcurrencyCeiling, map[string]string{
+			prompts.VarCeiling: strconv.Itoa(ceiling),
+			prompts.VarBound:   history.BoundConcurrency,
+		})
+	case known && unit.State == history.StateInFlight:
+		return CauseRepetition, refusal(refusalUnitInFlight, map[string]string{
+			prompts.VarUnit:     strconv.Quote(req.Event),
+			prompts.VarDispatch: unit.Dispatch,
+		})
+	case known && unit.State == history.StateWithdrawn:
+		return CauseWithdrawn, refusal(refusalUnitWithdrawn, map[string]string{
+			prompts.VarUnit: strconv.Quote(req.Event),
+		})
+	case !known && budgets.Unplanned >= p.Budgets.UnplannedUnits+budgets.Allowance[history.BoundUnplanned]:
+		return history.BoundUnplanned, refusal(refusalUnplannedBound, map[string]string{
+			prompts.VarLimit: strconv.Itoa(p.Budgets.UnplannedUnits),
+			prompts.VarBound: history.BoundUnplanned,
+		})
+	}
+	return model.Empty, nil
+}
+
+// qaRefusal denies the first member of a QA round once the rounds already
+// started for its objective reach the ceiling.
+func qaRefusal(budgets history.Budgets, p catalog.AdmissionPolicy, event string) (string, error) {
+	version, round := budgets.QARoundFor(event)
+	ceiling := p.Budgets.QARounds + budgets.Allowance[history.AllowanceKey(history.BoundQARounds, round.Objective)]
+	if version == model.Empty || round.Started || budgets.StrengtheningUsed(round.Objective) < ceiling {
+		return model.Empty, nil
+	}
+	return history.BoundQARounds, refusal(refusalQaRoundsExhausted, map[string]string{
+		prompts.VarLimit:     strconv.Itoa(ceiling),
+		prompts.VarObjective: strconv.Quote(round.Objective),
+		prompts.VarBound:     history.BoundQARounds,
+	})
+}
+
+// recoveryRefusal denies an admission inside a recovery scope that was
+// abandoned, is unreconciled, or has spent its attempts or actions. Outside any
+// scope there is nothing to refuse.
+func recoveryRefusal(budgets history.Budgets, p catalog.AdmissionPolicy, objective string, recovery history.Recovery) (string, error) {
+	if objective == model.Empty {
+		return model.Empty, nil
+	}
+	quoted := strconv.Quote(objective)
 	attempts := recovery.Attempts + budgets.Allowance[history.AllowanceKey(history.BoundRecoveryAttempts, objective)]
 	actions := recovery.Actions + budgets.Allowance[history.AllowanceKey(history.BoundRecoveryActions, objective)]
-	qaVersion, qaRound := budgets.QARoundFor(req.Event)
-	qaCeiling := p.Budgets.QARounds + budgets.Allowance[history.AllowanceKey(history.BoundQARounds, qaRound.Objective)]
-	var e error
 	switch {
-	case nameErr != nil:
-		entry.Kind, entry.Cause = history.KindDenied, CauseUnitName
-		e = fmt.Errorf("harness: %w", nameErr)
-	case projection.InFlight() >= ceiling:
-		entry.Kind, entry.Cause = history.KindDenied, history.BoundConcurrency
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.concurrency_ceiling", map[string]string{
-			"ceiling": strconv.Itoa(ceiling),
-			"bound":   history.BoundConcurrency,
-		}))
-	case known && unit.State == history.StateInFlight:
-		entry.Kind, entry.Cause = history.KindDenied, CauseRepetition
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.unit_in_flight", map[string]string{
-			"unit":     strconv.Quote(req.Event),
-			"dispatch": unit.Dispatch,
-		}))
-	case known && unit.State == history.StateWithdrawn:
-		entry.Kind, entry.Cause = history.KindDenied, CauseWithdrawn
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.unit_withdrawn", map[string]string{
-			"unit": strconv.Quote(req.Event),
-		}))
-	case newUnit && budgets.Unplanned >= p.Budgets.UnplannedUnits+budgets.Allowance[history.BoundUnplanned]:
-		entry.Kind, entry.Cause = history.KindDenied, history.BoundUnplanned
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.unplanned_bound", map[string]string{
-			"limit": strconv.Itoa(p.Budgets.UnplannedUnits),
-			"bound": history.BoundUnplanned,
-		}))
-	case qaVersion != "" && !qaRound.Started && budgets.StrengtheningUsed(qaRound.Objective) >= qaCeiling:
-		entry.Kind, entry.Cause = history.KindDenied, history.BoundQARounds
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.qa_rounds_exhausted", map[string]string{
-			"limit":     strconv.Itoa(qaCeiling),
-			"objective": strconv.Quote(qaRound.Objective),
-			"bound":     history.BoundQARounds,
-		}))
-	case objective != "" && !recovery.Open:
-		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryAttempts
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_abandoned", map[string]string{
-			"objective": strconv.Quote(objective),
-			"cause":     recovery.Cause,
-			"exit":      scopeExit(objective, recovery.Cause),
-		}))
-	case objective != "" && recovery.Unreconciled:
-		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryActions
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_unreconciled", map[string]string{
-			"bound":     history.BoundRecoveryActions,
-			"objective": strconv.Quote(objective),
-		}))
-	case objective != "" && len(recovery.Attempted) >= attempts:
-		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryAttempts
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_attempts_exhausted", map[string]string{
-			"attempts":  strconv.Itoa(attempts),
-			"bound":     history.BoundRecoveryAttempts,
-			"objective": strconv.Quote(objective),
-		}))
-	case objective != "" && recovery.Used >= actions:
-		entry.Kind, entry.Cause = history.KindDenied, history.BoundRecoveryActions
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_actions_exhausted", map[string]string{
-			"actions":   strconv.Itoa(actions),
-			"bound":     history.BoundRecoveryActions,
-			"objective": strconv.Quote(objective),
-		}))
+	case !recovery.Open:
+		return history.BoundRecoveryAttempts, refusal(refusalRecoveryAbandoned, map[string]string{
+			prompts.VarObjective: quoted,
+			prompts.VarCause:     recovery.Cause,
+			prompts.VarExit:      scopeExit(objective, recovery.Cause),
+		})
+	case recovery.Unreconciled:
+		return history.BoundRecoveryActions, refusal(refusalRecoveryUnreconciled, map[string]string{
+			prompts.VarObjective: quoted,
+		})
+	case len(recovery.Attempted) >= attempts:
+		return history.BoundRecoveryAttempts, refusal(refusalRecoveryAttemptsExhausted, map[string]string{
+			prompts.VarAttempts:  strconv.Itoa(attempts),
+			prompts.VarBound:     history.BoundRecoveryAttempts,
+			prompts.VarObjective: quoted,
+		})
+	case recovery.Used >= actions:
+		return history.BoundRecoveryActions, refusal(refusalRecoveryActionsExhausted, map[string]string{
+			prompts.VarActions:   strconv.Itoa(actions),
+			prompts.VarBound:     history.BoundRecoveryActions,
+			prompts.VarObjective: quoted,
+		})
 	}
-	return entry, e
+	return model.Empty, nil
 }
 
 // Finish records the observed effective termination of a dispatched unit and
@@ -201,16 +260,25 @@ func terminate(h *history.History, journalRef, event, session string, nonStart b
 	if recovery.Backtracked {
 		outcome = history.OutcomeBacktracked
 	}
+	attempt := CurrentAttempt(projection, session, event)
 	terminated := history.Entry{
 		Author: history.AuthorHarness, Kind: history.KindTerminated, SessionID: session,
-		WorkUnitID: event, AttemptID: CurrentAttempt(projection, session, event), Cause: history.CauseUncaptured,
+		WorkUnitID: event, AttemptID: attempt, Cause: history.CauseUncaptured,
 		JournalRef: journalRef, Outcome: outcome, Objective: objective,
+	}
+	if unit.CancelRequested {
+		cancel, found := lastEntry(h.Entries(), history.KindCancelRequested, func(e history.Entry) bool {
+			return e.SessionID == session && e.WorkUnitID == event && e.AttemptID == attempt
+		})
+		if found {
+			terminated = causedBy(terminated, cancel)
+		}
 	}
 	if outcome != history.OutcomeCompleted || unit.Assurance != nil {
 		return h.Append(terminated)
 	}
 	unverified := terminated
-	unverified.Kind, unverified.Author, unverified.Outcome, unverified.Objective = history.KindResult, history.AuthorHarness, "", ""
+	unverified.Kind, unverified.Author, unverified.Outcome, unverified.Objective = history.KindResult, history.AuthorHarness, model.Empty, model.Empty
 	unverified.Status = history.ResultUnverified
 	return h.AppendBatch([]history.Entry{terminated, unverified})
 }
@@ -234,11 +302,11 @@ func Launch(h *history.History, journalRef, event, session string) error {
 	u, _ := h.Project().Unit(session, event)
 	switch {
 	case u.State != history.StateInFlight:
-		return errors.New("dispatch: launch requires an admitted unit in flight")
+		return errors.New(texts.DispatchLaunchNotInFlight)
 	case u.Launched:
 		return nil
 	case UncertainFlight(u.Flight):
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.uncertain_launch", nil))
+		return errors.New(prompts.Default().MustRender(refusalUncertainLaunch, nil))
 	}
 	return Record(h, journalRef, event, session, history.KindLaunched)
 }
@@ -263,7 +331,7 @@ func Reconcile(h *history.History, journalRef, event, session string, running bo
 		return nil
 	}
 	if !UncertainFlight(u.Flight) {
-		return errors.New("dispatch: nothing uncertain to reconcile")
+		return errors.New(texts.DispatchNothingUncertain)
 	}
 	if running {
 		return Record(h, journalRef, event, session, history.KindLaunched)
@@ -271,33 +339,25 @@ func Reconcile(h *history.History, journalRef, event, session string, running bo
 	return terminate(h, journalRef, event, session, true)
 }
 
-// Withdraw revokes still-planned work. Admitted work's contract and
-// prerequisites are frozen, so it can no longer be withdrawn (PR-DAG-TMP-3).
-func Withdraw(h *history.History, journalRef, event, session string) error {
-	if u, _ := h.Project().Unit(session, event); u.State != history.StatePlanned {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.withdraw_not_planned", nil))
-	}
-	return Record(h, journalRef, event, session, history.KindWithdrawn)
-}
-
 // Except records a scoped user exception before it enables further work: the
 // bound, the scope and a finite allowance, since consumption already recorded
 // stands (PR-HAR-22). An exception that could enable nothing is refused with
-// the one that would; event only labels the record, defaulting to the objective
-// or the bound.
-func Except(h *history.History, journalRef, event, session, bound, objective string, allowance int) error {
-	if e := checkException(h.Project().Budgets(session), bound, objective); e != nil {
+// the one that would. It belongs to the session, never to a work unit.
+func Except(h *history.History, journalRef, session, bound, objective string, allowance int) error {
+	if e := ValidateExcept(h, session, bound, objective); e != nil {
 		return e
-	}
-	if event == "" {
-		event = cmp.Or(objective, bound)
 	}
 	return h.Append(history.Entry{
 		Author: history.AuthorHarness, Kind: history.KindException, SessionID: session,
-		WorkUnitID: event, AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured,
-		JournalRef: journalRef, PolicyRef: AdmissionPolicyRef,
-		Bound: bound, Objective: objective, Allowance: allowance,
+		Cause: history.CauseUncaptured, JournalRef: journalRef, PolicyRef: catalog.AdmissionPolicyRef,
+		Bound: bound, Objective: objective, Allowance: allowance, Authority: history.AuthorityUser,
 	})
+}
+
+// ValidateExcept runs, read-only, the checks Except runs before it records, so
+// the user is asked only about an exception that will be recorded (PR-HAR-23).
+func ValidateExcept(h *history.History, session, bound, objective string) error {
+	return checkException(h.Project().Budgets(session), bound, objective)
 }
 
 // checkException refuses an exception that would be recorded and read by
@@ -306,18 +366,18 @@ func Except(h *history.History, journalRef, event, session, bound, objective str
 func checkException(budgets history.Budgets, bound, objective string) error {
 	switch bound {
 	case history.BoundRecovery, history.BoundRecoveryActions, history.BoundRecoveryAttempts, history.BoundQARounds:
-		if objective == "" {
-			return errors.New(prompts.Default().MustRender("refusal.dispatch.exception_missing_objective", map[string]string{
-				"bound": bound,
+		if objective == model.Empty {
+			return errors.New(prompts.Default().MustRender(refusalExceptionMissingObjective, map[string]string{
+				prompts.VarBound: bound,
 			}))
 		}
 	}
 	recovery := budgets.Recoveries[objective]
 	spentLimit := bound == history.BoundRecoveryActions || bound == history.BoundRecoveryAttempts
 	if spentLimit && recovery.Backtracked && !recovery.Restored && bound != recovery.Cause {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.exception_wrong_bound", map[string]string{
-			"objective": strconv.Quote(objective),
-			"cause":     recovery.Cause,
+		return errors.New(prompts.Default().MustRender(refusalExceptionWrongBound, map[string]string{
+			prompts.VarObjective: strconv.Quote(objective),
+			prompts.VarCause:     recovery.Cause,
 		}))
 	}
 	return nil

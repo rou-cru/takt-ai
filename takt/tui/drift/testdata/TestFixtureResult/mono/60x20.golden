@@ -1,0 +1,20 @@
+  Takt AI                                           Result  
+                                                            
+  ┌──────────────────────────────────────────────────────┐  
+  │ Success: Restored 2 managed files to their installed │  
+  │ definition.                                          │  
+  │                                                      │  
+  │ Restored:                                            │  
+  │   .config/opencode/takt/README.md                    │  
+  │   .config/opencode/takt/agents/takt-                 │  
+  │   analyst/OPERATIONS.md                              │  
+  │                                                      │  
+  │ Drift correction does not verify functionality. Run  │  
+  │ Diagnostics to check functional availability.        │  
+  │ Changes take effect the next time you start          │  
+  │ OpenCode.                                            │  
+  │ Restoring is not an undo of your edits; backup       │  
+  └──────────────────────────────────────────────────────┘  
+                                                 1–13 / 14  
+             [ Check again ]    Back to menu                
+                                                            

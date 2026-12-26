@@ -58,7 +58,7 @@ func deletedAfterInstall(t *testing.T, artifactPath string) setup.ConflictEntry 
 		ManagedPaths: []string{artifactPath},
 		Artifacts:    []setup.Artifact{{Path: artifactPath, Content: []byte("{}")}},
 	}}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(filepath.Join(root, filepath.FromSlash(artifactPath))); err != nil {

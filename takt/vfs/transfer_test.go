@@ -29,7 +29,7 @@ import (
 // kept.go and gone.go: kept.go created from base "original" and gone.go
 // staged for deletion, with the store reopened so the claim survives its
 // session as prior work.
-func priorRoot(t *testing.T) (*vfs.FS, string, string, vfs.AgentID) {
+func priorRoot(t *testing.T) (*vfs.FS, string, string, vfs.BindingKey) {
 	t.Helper()
 	f, root, state := newStore(t)
 	for path, content := range map[string]string{"kept.go": "original", "gone.go": "to remove"} {
@@ -90,7 +90,7 @@ func TestFreshCrossRootOverlapIsRefusedAndMovesNothing(t *testing.T) {
 	if got := stagedCount(f, prior); got != 2 {
 		t.Fatalf("prior claim stages %d files; want kept.go and the gone.go tombstone", got)
 	}
-	for path, want := range map[string]vfs.AgentID{"kept.go": prior, "gone.go": prior, "free.go": ""} {
+	for path, want := range map[string]vfs.BindingKey{"kept.go": prior, "gone.go": prior, "free.go": ""} {
 		if ownerOf(f, path) != want {
 			t.Fatalf("ownerOf(%s) = %q; want %q", path, ownerOf(f, path), want)
 		}
@@ -220,11 +220,11 @@ func TestAnOldVerdictAuthorizesNoTransferredWork(t *testing.T) {
 	if err := f.VerifyAs(verifier, "v", author, true, "sound"); err != nil {
 		t.Fatal(err)
 	}
-	rev, hash, staged := f.StagedState(author)
-	if !staged {
+	if claim, _ := claimOf(f, author); !claim.Staged {
 		t.Fatal("rig: the author stages no work")
 	}
-	approved := vfs.StagedState{Revision: rev, DeltaHash: hash}
+	view := f.InspectDelta(author)
+	approved := vfs.StagedState{Revision: view.Revision, DeltaHash: view.Hash}
 	next, err := f.ReassignScope(ident("fix", "fix", "fix"), author, []string{"kept.go"})
 	if err != nil {
 		t.Fatal(err)

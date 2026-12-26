@@ -7,7 +7,8 @@ services:
       dockerfile: deploy/images/Dockerfile
       target: dev
       args:
-        GO_VERSION: ${GO_VERSION:-1.27.1}
+        GO_VERSION:
+        NODE_VERSION:
         DEV_UID: ${DEV_UID:-1000}
         DEV_GID: ${DEV_GID:-1000}
     image: takt-ai:dev

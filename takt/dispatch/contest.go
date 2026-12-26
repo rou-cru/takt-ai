@@ -20,8 +20,11 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // CauseNoFailure denies a contest of work with no recorded terminal failure;
@@ -34,42 +37,47 @@ const CauseNoFailure = "control/no-terminal-failure"
 // included; judging the work belongs to the orchestrator's Verify delegation.
 // A transport duplicate returns its recorded disposition without consuming
 // again (PR-HAR-17, PR-HAR-20).
-func Contest(h *history.History, p AdmissionPolicy, journalRef, event, session, attempt string) error {
-	if event == "" || session == "" {
-		return errors.New("dispatch: contest identity required")
+func Contest(h *history.History, p catalog.AdmissionPolicy, journalRef, event, session, attempt string) error {
+	if event == model.Empty || session == model.Empty {
+		return errors.New(texts.DispatchContestIdentityRequired)
 	}
 	budgets := h.Project().Budgets(session)
-	if budgets.Contests[event+"/"+attempt] {
+	if budgets.Contests[event+model.Slash+attempt] {
 		return nil
 	}
 	entry := history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindContested, SessionID: session,
 		WorkUnitID: event, AttemptID: attempt, Cause: history.CauseUncaptured,
-		JournalRef: journalRef, PolicyRef: AdmissionPolicyRef,
+		JournalRef: journalRef, PolicyRef: catalog.AdmissionPolicyRef,
 	}
 	var e error
+	failure, failed := terminalFailure(h.Entries(), session, event, attempt)
 	switch {
-	case !terminalFailure(h.Entries(), session, event, attempt):
+	case !failed:
 		entry.Author, entry.Kind, entry.Cause = history.AuthorHarness, history.KindDenied, CauseNoFailure
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.contest_no_failure", map[string]string{
-			"unit": strconv.Quote(event),
+		e = errors.New(prompts.Default().MustRender(refusalContestNoFailure, map[string]string{
+			prompts.VarUnit: strconv.Quote(event),
 		}))
 	case len(budgets.Contests) >= p.Budgets.Contests+budgets.Allowance[history.BoundContests]:
 		entry.Author, entry.Kind, entry.Cause = history.AuthorHarness, history.KindDenied, history.BoundContests
-		e = errors.New(prompts.Default().MustRender("refusal.dispatch.contest_allowance_exhausted", map[string]string{
-			"limit": strconv.Itoa(p.Budgets.Contests),
-			"bound": history.BoundContests,
+		e = errors.New(prompts.Default().MustRender(refusalContestAllowanceExhausted, map[string]string{
+			prompts.VarLimit: strconv.Itoa(p.Budgets.Contests),
+			prompts.VarBound: history.BoundContests,
 		}))
+	}
+	if e == nil {
+		entry = causedBy(entry, failure)
 	}
 	return errors.Join(h.Append(entry), e)
 }
 
-// terminalFailure reports whether session's unit's attempt ended without a
-// result: failed, backtracked or interrupted. A completed attempt has nothing
-// to contest.
-func terminalFailure(entries []history.Entry, session, event, attempt string) bool {
-	return slices.ContainsFunc(entries, func(e history.Entry) bool {
+// terminalFailure finds the entry that recorded session's unit's attempt
+// ending without a result: failed, backtracked or interrupted. A completed
+// attempt has nothing to contest.
+func terminalFailure(entries []history.Entry, session, event, attempt string) (int, bool) {
+	i := slices.IndexFunc(entries, func(e history.Entry) bool {
 		return e.Kind == history.KindTerminated && e.SessionID == session && e.WorkUnitID == event && e.AttemptID == attempt &&
 			e.Outcome != history.OutcomeCompleted
 	})
+	return i, i >= 0
 }

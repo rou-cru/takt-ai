@@ -2,6 +2,8 @@ package vfs_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,9 +14,9 @@ import (
 // cycle is empty.
 func setCycle(t *testing.T, f *vfs.FS, cycle, phase string) {
 	t.Helper()
-	raw := `{"version":1}`
+	raw := `{}`
 	if cycle != "" {
-		raw = fmt.Sprintf(`{"version":1,"cycle":{"plan":{"cycle_id":%q},"phase":%q}}`, cycle, phase)
+		raw = fmt.Sprintf(`{"cycle":{"plan":{"cycle_id":%q},"phase":%q}}`, cycle, phase)
 	}
 	if err := f.SetMaintenance([]byte(raw)); err != nil {
 		t.Fatal(err)
@@ -30,62 +32,94 @@ func TestMaintenanceCycleNeverHoldsOrdinaryBinding(t *testing.T) {
 }
 
 func TestMaintenanceGuardRejectsCorruptState(t *testing.T) {
-	f, _ := openFS(t)
-	if err := f.SetMaintenance([]byte(`{"version":1,"cycle":"invalid"}`)); err != nil {
+	f, _, state := newStore(t)
+	c, _ := delegate(t, f, state, testSession, "dev", "wu", "a.go")
+	if err := f.SetMaintenance([]byte(`{"cycle":"invalid"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.GuardMaintenance("op", "read", "a.go", "agent"); err == nil {
-		t.Fatal("guard over corrupt maintenance state = nil; want fail-closed")
+	if _, err := f.Operate(c, vfs.CallerOperation{CallID: "w", Action: vfs.OpCreate, Path: "a.go", Content: []byte("x")}); err == nil {
+		t.Fatal("write over corrupt maintenance state = nil; want fail-closed")
 	}
 }
 
 func TestMaintenanceGuardLeavesOrdinaryWorkAlone(t *testing.T) {
-	f, _ := openFS(t)
-	key, err := f.Bind(vfs.Identity{SessionID: "s", WorkUnitID: "wu", AttemptID: "1", AgentID: "dev", Specialist: "dev"}, []string{"a.go"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f, _, state := newStore(t)
+	c, _ := delegate(t, f, state, testSession, "dev", "wu", "a.go")
 	setCycle(t, f, "c1", "baseline")
-	if err := f.GuardMaintenance("op", "patch", "a.go", key); err != nil {
+	if _, err := f.Operate(c, vfs.CallerOperation{CallID: "w", Action: vfs.OpCreate, Path: "a.go", Content: []byte("x")}); err != nil {
 		t.Fatalf("ordinary write during a cycle = %v; want allowed", err)
 	}
 }
 
-func TestMaintenanceGuardCycleRules(t *testing.T) {
-	f, _ := openFS(t)
-	key, err := f.Bind(vfs.Identity{SessionID: "s", WorkUnitID: "c1", AttemptID: "1", AgentID: "simplify", Specialist: "simplify", CycleID: "c1"}, []string{"in.go"})
+// cycleLanes prepares cycle c1's collector over in.go and its verifier gate,
+// each held by the host session of its admitted delegation.
+func cycleLanes(t *testing.T, f *vfs.FS, state string) (collector, verifier vfs.Caller, author vfs.BindingKey) {
+	t.Helper()
+	lane := func(agent, unit string) vfs.Identity {
+		identity := laneIdentity(agent, unit, "1")
+		identity.HostSession = hostOf(agent, unit)
+		return identity
+	}
+	author, _, err := f.PrepareMaintenance(lane("simplify", "c1"), lane("verify", "c1/verify"), []string{"in.go"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	setCycle(t, f, "c1", "collect")
-	for command, continuation := range map[string]string{"verify": `gc coordinate --request with action "verdict"`, "consolidate": `"acceptance"`} {
-		if err := f.GuardMaintenance(command, "", "", key); err == nil || !strings.Contains(err.Error(), continuation) {
-			t.Fatalf("%s through a collector = %v; want refused naming %s", command, err, continuation)
+	ensureAdmitted(t, f, state, testSession, "c1", "simplify")
+	ensureAdmitted(t, f, state, testSession, "c1/verify", "verify")
+	verifier = callerOf(testSession, "verify", "c1/verify")
+	if _, err := f.AdoptGates(verifier); err != nil {
+		t.Fatal(err)
+	}
+	return callerOf(testSession, "simplify", "c1"), verifier, author
+}
+
+func TestMaintenanceGuardCycleRules(t *testing.T) {
+	f, root, state := newStore(t)
+	for _, name := range []string{"in.go", "elsewhere.go", "out.go"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("old"), newFileMode); err != nil {
+			t.Fatal(err)
 		}
 	}
+	collector, verifier, author := cycleLanes(t, f, state)
+	setCycle(t, f, "c1", "collect")
+	for continuation, closeCycle := range map[string]func() error{
+		`gc coordinate --request with action "verdict"`: func() error { return f.VerifyAs(verifier, "v", author, true, "sound") },
+		`"acceptance"`: func() error { _, err := f.ConsolidateAs(orchestrator(testSession), author, "", nil); return err },
+	} {
+		if err := closeCycle(); err == nil || !strings.Contains(err.Error(), continuation) {
+			t.Fatalf("ordinary closure of a cycle change = %v; want refused naming %s", err, continuation)
+		}
+	}
+	operate := func(call string, action vfs.OperationType, path string) error {
+		_, err := f.Operate(collector, vfs.CallerOperation{CallID: call, Action: action, Path: path, Content: []byte("new")})
+		return err
+	}
 	for _, tc := range []struct {
-		name, phase, action, path string
-		ok                        bool
+		name, phase string
+		action      vfs.OperationType
+		path        string
+		ok          bool
 	}{
-		{"read context", "collect", "read", "elsewhere.go", true},
-		{"patch authorized", "collect", "patch", "in.go", true},
-		{"patch outside scope", "collect", "patch", "out.go", false},
-		{"inspect baseline", "baseline", "read", "in.go", true},
-		{"mutation outside collect", "baseline", "patch", "in.go", false},
+		{"read context", "collect", vfs.OpRead, "elsewhere.go", true},
+		{"patch authorized", "collect", vfs.OpPatch, "in.go", true},
+		{"patch outside scope", "collect", vfs.OpPatch, "out.go", false},
+		{"inspect baseline", "baseline", vfs.OpRead, "in.go", true},
+		{"mutation outside collect", "baseline", vfs.OpPatch, "in.go", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setCycle(t, f, "c1", tc.phase)
-			if err := f.GuardMaintenance("op", tc.action, tc.path, key); (err == nil) != tc.ok {
-				t.Fatalf("guard = %v; want allowed %v", err, tc.ok)
+			err := operate(tc.name, tc.action, tc.path)
+			if tc.ok && err != nil || !tc.ok && (err == nil || !strings.HasPrefix(err.Error(), "gc:")) {
+				t.Fatalf("operation = %v; want allowed %v", err, tc.ok)
 			}
 		})
 	}
 	setCycle(t, f, "other", "collect")
-	if err := f.GuardMaintenance("op", "read", "in.go", key); err == nil {
-		t.Fatal("collector of a foreign cycle = nil; want refused")
+	if err := operate("foreign", vfs.OpRead, "in.go"); err == nil || !strings.HasPrefix(err.Error(), "gc:") {
+		t.Fatalf("collector of a foreign cycle = %v; want refused by the guard", err)
 	}
 	setCycle(t, f, "", "")
-	if err := f.GuardMaintenance("op", "read", "in.go", key); err == nil {
-		t.Fatal("collector of a closed cycle = nil; want refused")
+	if err := operate("closed", vfs.OpRead, "in.go"); err == nil || !strings.HasPrefix(err.Error(), "gc:") {
+		t.Fatalf("collector of a closed cycle = %v; want refused by the guard", err)
 	}
 }

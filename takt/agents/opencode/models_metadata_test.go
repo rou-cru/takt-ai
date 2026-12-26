@@ -2,14 +2,13 @@ package opencode_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 const metadataModels = `{"data":[
@@ -31,9 +30,7 @@ func fakeMetadataCommand(t *testing.T) {
 	dir := t.TempDir()
 	escape := func(value string) string { return strings.ReplaceAll(value, "'", "'\"'\"'") }
 	script := "#!/bin/sh\ncase \"$*\" in\n  *'GET /api/model') printf '%s' '" + escape(metadataModels) + "' ;;\n  *'GET /api/provider') printf '%s' '" + escape(metadataProviders) + "' ;;\n  *) exit 1 ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, dir, "opencode", script)
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", t.TempDir())
 }

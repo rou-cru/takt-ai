@@ -42,5 +42,5 @@ For `.takt-outbox/` assets, inspect natively, promote approved files to their fi
 
 ## Across sessions
 
-The root context shows earlier sessions' claims, keys, files, and staging before you delegate. The store is external per-workspace state (`$TAKT_STATE_DIR` or `$XDG_STATE_HOME/takt-ai`); the former global store is not imported.
+The root context shows earlier sessions' claims, keys, files, and staging before you delegate.
 `claim_assign` without `author_key` never takes a path another root's claim holds: continue that work with its `author_key`, or release or discard it first.

@@ -16,8 +16,6 @@
 package vfs_test
 
 import (
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -28,8 +26,6 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/vfs"
-	// modernc.org/sqlite registers the "sqlite" driver the legacy-store test edits through.
-	_ "modernc.org/sqlite"
 )
 
 // otherSession is a second root session.
@@ -168,7 +164,7 @@ type gateFixture struct {
 	f              *vfs.FS
 	root, state    string
 	devA, devB     vfs.Caller
-	authorA, authB vfs.AgentID
+	authorA, authB vfs.BindingKey
 	verifier       vfs.Caller
 	gates          []vfs.AdoptedGate
 }
@@ -360,52 +356,6 @@ func TestReassignedKeyIsTakenOverByAnotherSpecialistAtTheAdmittedAttempt(t *test
 	}
 }
 
-func TestALegacyStoreLoadsAndAdoptsTheAdmittedAttempt(t *testing.T) {
-	root, state := t.TempDir(), filepath.Join(t.TempDir(), "private")
-	f, err := vfs.Open(root, state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pending, err := f.AssignScope(ident("dev", "u", "dev"), []string{"a.go"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// An adopted binding written before holders were recorded.
-	adopted, err := f.Bind(vfs.Identity{SessionID: testSession, WorkUnitID: "v", AttemptID: "1", AgentID: "fix", Specialist: "fix"}, []string{"b.go"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.Apply(vfs.Operation{Key: adopted, CallID: "w", Action: vfs.OpCreate, Path: "b.go", Content: []byte("kept")}); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	// The earlier store stamped its own attempt on a prelaunch claim.
-	stampLegacyAttempt(t, state, pending, "7")
-
-	f, err = vfs.Open(root, state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = f.Close() })
-	admit(t, state, testSession, "u", "1")
-	bound, err := f.BindAs(callerOf(testSession, "dev", "u"), nil, nil)
-	if err != nil || bound.Key != pending || bound.AttemptID != "1" {
-		t.Fatalf("adoption over a legacy claim = %+v, %v; want %s at attempt 1", bound, err, pending)
-	}
-	admit(t, state, testSession, "v", "1", "fix")
-	fix := callerOf(testSession, "fix", "v")
-	reassign(t, f, ident("fix", "v", "fix"), adopted, "b.go")
-	taken, err := f.BindAs(fix, nil, nil)
-	if err != nil || taken.Key != adopted || !taken.Staged {
-		t.Fatalf("takeover of an unheld binding = %+v, %v; want %s with its staged work", taken, err, adopted)
-	}
-	if got := readAs(t, f, fix, "r", "b.go", ""); string(got.Content) != "kept" {
-		t.Fatalf("staged work = %q; want it kept", got.Content)
-	}
-}
-
 // diskContent is the workspace content at rel, false when absent.
 func diskContent(t *testing.T, root, rel string) (string, bool) {
 	t.Helper()
@@ -414,39 +364,6 @@ func diskContent(t *testing.T, root, rel string) (string, bool) {
 		return "", false
 	}
 	return string(content), true
-}
-
-// stampLegacyAttempt rewrites the stored binding key with an attempt, the way
-// stores written before the history owned delegated attempts recorded it.
-func stampLegacyAttempt(t *testing.T, state string, key vfs.AgentID, attempt string) {
-	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(state, "vfs.sqlite"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = db.Close() }()
-	var raw []byte
-	if err := db.QueryRow("SELECT data FROM state WHERE id=1").Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	var stored map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		t.Fatal(err)
-	}
-	var bindings map[string]map[string]any
-	if err := json.Unmarshal(stored["Bindings"], &bindings); err != nil {
-		t.Fatal(err)
-	}
-	bindings[string(key)]["AttemptID"] = attempt
-	if stored["Bindings"], err = json.Marshal(bindings); err != nil {
-		t.Fatal(err)
-	}
-	if raw, err = json.Marshal(stored); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("UPDATE state SET data=? WHERE id=1", raw); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestAHeldWorkspaceLockTimesOutWithTheRetryRefusal(t *testing.T) {

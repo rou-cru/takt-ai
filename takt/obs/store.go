@@ -29,6 +29,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Telemetry modes keep the event database owner-only.
@@ -39,21 +40,21 @@ const (
 	PrivateTelemetryFileMode os.FileMode = 0o600
 )
 
-// StateDirName is the workspace-local state directory, shared with the execution history so all Takt state lives in one place.
+// StateDirName names Takt's state directory. The event store is never inside the workspace:
+// like the execution history, it lives under <state>/workspaces/<hash>/.
 const StateDirName = model.StateDirName
 
 // StoreFileName is the single event database, so every session and process of a workspace shares one stream.
 const StoreFileName = model.EventStoreFileName
 
 const storeSchema = `
-PRAGMA busy_timeout=5000;
+PRAGMA ` + model.StateStoreBusyPragma + `;
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id TEXT NOT NULL,
   written_at INTEGER NOT NULL,
-  schema_version TEXT NOT NULL,
   wall_timestamp INTEGER NOT NULL,
   source TEXT NOT NULL,
   acting_agent TEXT NOT NULL,
@@ -103,14 +104,14 @@ type StoredAction struct {
 func StorePath(workspace string) (string, error) {
 	root, err := model.WorkspaceStateRoot(workspace)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return filepath.Join(root, StoreFileName), nil
 }
 
 // ErrUnsafeStore reports a telemetry path that is not a private regular file in
 // a real state directory, such as a symlink planted in the workspace.
-var ErrUnsafeStore = errors.New("telemetry store is not a private regular file")
+var ErrUnsafeStore = errors.New(texts.ObsUnsafeStore)
 
 // ensurePrivateStore creates the database owner-only (modernc would create it
 // 0644), or accepts an existing one only when it is a private regular file in
@@ -124,10 +125,10 @@ func ensurePrivateStore(path string) error {
 	if info, err := os.Lstat(dir); err != nil {
 		return err
 	} else if !info.IsDir() {
-		return fmt.Errorf("%w: %s is not a directory", ErrUnsafeStore, dir)
+		return fmt.Errorf(texts.ObsUnsafeNotDirFmt, ErrUnsafeStore, dir)
 	} else if info.Mode().Perm()&0o022 != 0 {
 		// Another user could unlink the database or its journal from a shared directory.
-		return fmt.Errorf("%w: %s is group- or world-writable", ErrUnsafeStore, dir)
+		return fmt.Errorf(texts.ObsUnsafeWritableFmt, ErrUnsafeStore, dir)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, PrivateTelemetryFileMode)
 	if err == nil {
@@ -141,7 +142,7 @@ func ensurePrivateStore(path string) error {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&otherAccessBits != 0 {
-		return fmt.Errorf("%w: %s", ErrUnsafeStore, path)
+		return fmt.Errorf(texts.ErrorDetailFmt, ErrUnsafeStore, path)
 	}
 	return nil
 }
@@ -156,7 +157,7 @@ func OpenStore(workspace string) (*Store, error) {
 	if err = ensurePrivateStore(path); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
+	db, err := sql.Open(model.SQLiteDriver, (&url.URL{Scheme: model.SQLiteDSNScheme, Path: path}).String())
 	if err != nil {
 		return nil, err
 	}
@@ -171,14 +172,38 @@ func OpenStore(workspace string) (*Store, error) {
 // Close releases the database handle.
 func (s *Store) Close() error { return s.db.Close() }
 
-// AppendEvent validates then writes one event under its own session and returns its id. The session clock is
-// not stored: it restarts each process, so row id is the order.
+// AppendEvent validates then writes one event under its own session and returns its id; row id is the order.
 func (s *Store) AppendEvent(e Envelope) (int64, error) {
 	if err := e.Validate(); err != nil {
 		return 0, err
 	}
-	if e.Correlations.SessionID == "" {
-		return 0, errors.New("obs: event Correlations.SessionID is required")
+	return insertEvent(s.db.Exec, e)
+}
+
+// appendObserved writes an event Publish validated and its watch record in one
+// transaction, so neither lands without the other.
+func (s *Store) appendObserved(e Envelope, watch ControlRecord) (err error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, tx.Rollback())
+		}
+	}()
+	if _, err = insertEvent(tx.Exec, e); err != nil {
+		return err
+	}
+	if _, err = insertAction(tx.Exec, watch); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertEvent(exec func(string, ...any) (sql.Result, error), e Envelope) (int64, error) {
+	if e.Correlations.SessionID == model.Empty {
+		return 0, errors.New(texts.ObsEventSessionRequired)
 	}
 	var attrs any
 	if len(e.Attributes) > 0 {
@@ -192,9 +217,8 @@ func (s *Store) AppendEvent(e Envelope) (int64, error) {
 	if !e.WallTimestamp.IsZero() {
 		wall = e.WallTimestamp.UnixNano()
 	}
-	res, err := s.db.Exec(`INSERT INTO events (session_id, written_at, schema_version, wall_timestamp, source, acting_agent,
-		event_class, work_unit_id, attempt_id, journal_entry_ref, attributes) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		e.Correlations.SessionID, time.Now().UnixNano(), e.SchemaVersion, wall, string(e.Source), e.Authority,
+	res, err := exec(sqlInsertEvent,
+		e.Correlations.SessionID, time.Now().UnixNano(), wall, string(e.Source), e.Authority,
 		string(e.EventClass), e.Correlations.WorkUnitID, e.Correlations.AttemptID, e.Correlations.JournalEntryRef, attrs)
 	if err != nil {
 		return 0, err
@@ -204,7 +228,7 @@ func (s *Store) AppendEvent(e Envelope) (int64, error) {
 
 // eventRowColumns lists the columns Events scans, in the order scanEventRow
 // expects them.
-const eventRowColumns = `id, written_at, schema_version, wall_timestamp, source, acting_agent, event_class,
+const eventRowColumns = `id, written_at, wall_timestamp, source, acting_agent, event_class,
 	work_unit_id, attempt_id, journal_entry_ref, attributes`
 
 // Events returns up to limit persisted events for sessionID with id in
@@ -212,17 +236,17 @@ const eventRowColumns = `id, written_at, schema_version, wall_timestamp, source,
 // wall-clock time (PR-MNT-9/PR-MNT-11). class filters to one EventClass, the
 // zero value matching all; beforeID or limit of 0 means unbounded.
 func (s *Store) Events(sessionID string, class EventClass, afterID, beforeID int64, limit int) (out []StoredEvent, err error) {
-	query := `SELECT ` + eventRowColumns + ` FROM events WHERE session_id=? AND id>?`
+	query := sqlSelectEvents
 	args := []any{sessionID, afterID}
 	if beforeID > 0 {
-		query += ` AND id<=?`
+		query += sqlAndBeforeID
 		args = append(args, beforeID)
 	}
-	if class != "" {
-		query += ` AND event_class=?`
+	if class != model.Empty {
+		query += sqlAndEventClass
 		args = append(args, string(class))
 	}
-	query += ` ORDER BY id LIMIT ?`
+	query += sqlOrderByIDLimit
 	if limit <= 0 {
 		limit = -1
 	}
@@ -242,6 +266,13 @@ func (s *Store) Events(sessionID string, class EventClass, afterID, beforeID int
 	return out, rows.Err()
 }
 
+// Head is the id of the latest persisted event across all sessions; zero when
+// there is none, so every recorded event lies after it.
+func (s *Store) Head() (head int64, err error) {
+	err = s.db.QueryRow(sqlHead).Scan(&head)
+	return head, err
+}
+
 // scanEventRow decodes one row shaped like eventRowColumns into a StoredEvent.
 func scanEventRow(rows *sql.Rows, sessionID string) (StoredEvent, error) {
 	var (
@@ -251,7 +282,7 @@ func scanEventRow(rows *sql.Rows, sessionID string) (StoredEvent, error) {
 		attrs         sql.NullString
 	)
 	e := &ev.Envelope
-	if err := rows.Scan(&ev.ID, &written, &e.SchemaVersion, &wall, &source, &e.Authority, &class,
+	if err := rows.Scan(&ev.ID, &written, &wall, &source, &e.Authority, &class,
 		&e.Correlations.WorkUnitID, &e.Correlations.AttemptID, &e.Correlations.JournalEntryRef, &attrs); err != nil {
 		return StoredEvent{}, err
 	}
@@ -273,11 +304,14 @@ func (s *Store) AppendAction(r ControlRecord) (int64, error) {
 	if err := r.Validate(); err != nil {
 		return 0, err
 	}
-	if r.Correlations.SessionID == "" {
-		return 0, errors.New("obs: action Correlations.SessionID is required")
+	return insertAction(s.db.Exec, r)
+}
+
+func insertAction(exec func(string, ...any) (sql.Result, error), r ControlRecord) (int64, error) {
+	if r.Correlations.SessionID == model.Empty {
+		return 0, errors.New(texts.ObsActionSessionRequired)
 	}
-	res, err := s.db.Exec(`INSERT INTO control_actions (session_id, written_at, action_class, triggering_condition, policy_ref,
-		acting_agent, work_unit_id, attempt_id, journal_entry_ref) VALUES (?,?,?,?,?,?,?,?,?)`,
+	res, err := exec(sqlInsertAction,
 		r.Correlations.SessionID, time.Now().UnixNano(), string(r.ActionClass), r.TriggeringCondition, r.PolicyRef,
 		r.ActingAgent, r.Correlations.WorkUnitID, r.Correlations.AttemptID, r.Correlations.JournalEntryRef)
 	if err != nil {

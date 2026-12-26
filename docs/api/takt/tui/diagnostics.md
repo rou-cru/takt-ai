@@ -12,16 +12,18 @@ Package diagnostics presents functional checks without reinstalling.
 
 - [type Model](<#Model>)
   - [func New\(root string\) Model](<#New>)
+  - [func \(m Model\) Header\(\) ui.Header](<#Model.Header>)
   - [func \(m Model\) Init\(\) tea.Cmd](<#Model.Init>)
-  - [func \(m Model\) Title\(\) string](<#Model.Title>)
+  - [func \(m Model\) Stop\(\)](<#Model.Stop>)
   - [func \(m Model\) Update\(msg tea.Msg\) \(tea.Model, tea.Cmd\)](<#Model.Update>)
   - [func \(m Model\) View\(\) tea.View](<#Model.View>)
 - [type OpenRepairMsg](<#OpenRepairMsg>)
+- [type ReportMsg](<#ReportMsg>)
 - [type State](<#State>)
 
 
 <a name="Model"></a>
-## type Model
+## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L59-L72>)
 
 Model displays one asynchronous diagnostic collection.
 
@@ -32,7 +34,7 @@ type Model struct {
 ```
 
 <a name="New"></a>
-### func New
+### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L82>)
 
 ```go
 func New(root string) Model
@@ -40,8 +42,17 @@ func New(root string) Model
 
 New creates a diagnostic screen rooted at the installation directory.
 
+<a name="Model.Header"></a>
+### func \(Model\) [Header](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L175>)
+
+```go
+func (m Model) Header() ui.Header
+```
+
+Header identifies the task and current step for the stable header region.
+
 <a name="Model.Init"></a>
-### func \(Model\) Init
+### func \(Model\) [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L97>)
 
 ```go
 func (m Model) Init() tea.Cmd
@@ -49,17 +60,17 @@ func (m Model) Init() tea.Cmd
 
 Init collects diagnostics without modifying installation files; with nothing installed there is nothing to check, so collection is skipped.
 
-<a name="Model.Title"></a>
-### func \(Model\) Title
+<a name="Model.Stop"></a>
+### func \(Model\) [Stop](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L121>)
 
 ```go
-func (m Model) Title() string
+func (m Model) Stop()
 ```
 
-Title identifies the task and current step for the stable header region.
+Stop cancels the collection still running; there is none when nothing is installed.
 
 <a name="Model.Update"></a>
-### func \(Model\) Update
+### func \(Model\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L135>)
 
 ```go
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd)
@@ -68,7 +79,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd)
 Update receives checks or requests navigation back.
 
 <a name="Model.View"></a>
-### func \(Model\) View
+### func \(Model\) [View](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L184>)
 
 ```go
 func (m Model) View() tea.View
@@ -77,7 +88,7 @@ func (m Model) View() tea.View
 View renders the checking state, the empty report, or the collected report inside the shared screen shell.
 
 <a name="OpenRepairMsg"></a>
-## type OpenRepairMsg
+## type [OpenRepairMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L76>)
 
 OpenRepairMsg asks the controller to open the configure flow, whose sync re\-applies Takt's configuration, after a capability failed its check.
 
@@ -85,8 +96,20 @@ OpenRepairMsg asks the controller to open the configure flow, whose sync re\-app
 type OpenRepairMsg struct{}
 ```
 
+<a name="ReportMsg"></a>
+## type [ReportMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L37-L40>)
+
+ReportMsg delivers a collected report; ID names the collection that produced it, so the answer to another one is ignored.
+
+```go
+type ReportMsg struct {
+    ID     uint64
+    Report verify.Report
+}
+```
+
 <a name="State"></a>
-## type State
+## type [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/diagnostics/diagnostics.go#L19>)
 
 State identifies the visible diagnostics step, mirroring the drift and uninstall screens' state shape.
 

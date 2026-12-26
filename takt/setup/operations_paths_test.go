@@ -13,16 +13,14 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
-
-// providerActionID names the stub integration action used by cancellation tests.
-const providerActionID = "integration"
 
 // opsNameTooLongLength exceeds the 255-byte filename limit common to Linux and macOS filesystems.
 const opsNameTooLongLength = 300
 
 // opsPlan builds a single-target plan that manages the given path/content pairs.
-func opsPlan(target string, files map[string]string) []setup.TargetPlan {
+func opsPlan(target setup.OwnershipTarget, files map[string]string) []setup.TargetPlan {
 	plan := setup.TargetPlan{Target: target}
 	for path, content := range files {
 		plan.ManagedPaths = append(plan.ManagedPaths, path)
@@ -35,7 +33,7 @@ func opsPlan(target string, files map[string]string) []setup.TargetPlan {
 
 func mustApply(t *testing.T, root string, plans []setup.TargetPlan, preserve ...string) setup.DeploymentResult {
 	t.Helper()
-	result, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}, preserve...)
+	result, err := setup.ApplyContext(context.Background(), root, plans, preserve...)
 	if err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
@@ -64,31 +62,29 @@ func opsSHA256(content []byte) string {
 func TestApplyContextProgressReportsStages(t *testing.T) {
 	root := t.TempDir()
 	var stages []string
-	progress := func(event setup.DeploymentProgress) { stages = append(stages, event.Stage) }
+	progress := func(event setup.DeploymentProgress) { stages = append(stages, event.Message) }
 
-	result, err := setup.ApplyContextProgress(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "a"}), setup.ProviderRuntime{}, progress)
+	result, err := setup.ApplyContextProgress(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "a"}), progress)
 	if err != nil || !slices.Equal(result.Changed, []string{"a.txt"}) {
 		t.Fatalf("result = %+v, err = %v", result, err)
 	}
-	if !slices.Contains(stages, "preparing") || !slices.Contains(stages, "applied") {
+	if !slices.Contains(stages, texts.PhasePreparingFiles) || !slices.Contains(stages, texts.PhaseApplyingFiles) {
 		t.Errorf("stages = %v, want preparing and applied", stages)
 	}
 }
 
-func TestCancelledApplyListsSkippedProviderActionsAsNotApplied(t *testing.T) {
+func TestCancelledApplyListsSkippedFilesAsNotApplied(t *testing.T) {
 	root := t.TempDir()
 	plans := opsPlan("opencode", map[string]string{"a.txt": "a"})
-	plans[0].Actions = []setup.ProviderAction{{ID: providerActionID, Program: "stub"}}
-	runtime := setup.ProviderRuntime{LookPath: func(string) (string, error) { return "/stub", nil }}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, err := setup.ApplyContext(ctx, root, plans, runtime)
+	result, err := setup.ApplyContext(ctx, root, plans)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	if !slices.Equal(result.NotApplied, []string{"a.txt", providerActionID}) {
-		t.Errorf("NotApplied = %v, want file then provider action", result.NotApplied)
+	if !slices.Equal(result.NotApplied, []string{"a.txt"}) {
+		t.Errorf("NotApplied = %v, want the skipped file", result.NotApplied)
 	}
 	if _, statErr := os.Stat(filepath.Join(root, setup.OwnershipManifestFilename)); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("manifest written for a deployment that applied nothing: %v", statErr)
@@ -97,15 +93,15 @@ func TestCancelledApplyListsSkippedProviderActionsAsNotApplied(t *testing.T) {
 
 func TestSyncContextProgressInputErrors(t *testing.T) {
 	plans := opsPlan("opencode", map[string]string{"a.txt": "a"})
-	if _, err := setup.SyncContextProgress(context.Background(), " ", plans, setup.ProviderRuntime{}, nil); err == nil || !strings.Contains(err.Error(), "deployment root is required") {
+	if _, err := setup.SyncContextProgress(context.Background(), " ", plans, nil); err == nil || !strings.Contains(err.Error(), "deployment root is required") {
 		t.Errorf("blank root error = %v", err)
 	}
-	if _, err := setup.SyncContextProgress(context.Background(), t.TempDir(), nil, setup.ProviderRuntime{}, nil); err == nil || !strings.Contains(err.Error(), "at least one target plan") {
+	if _, err := setup.SyncContextProgress(context.Background(), t.TempDir(), nil, nil); err == nil || !strings.Contains(err.Error(), "at least one target plan") {
 		t.Errorf("no plans error = %v", err)
 	}
 	corrupt := t.TempDir()
 	opsWriteFile(t, filepath.Join(corrupt, setup.OwnershipManifestFilename), "{")
-	if _, err := setup.SyncContextProgress(context.Background(), corrupt, plans, setup.ProviderRuntime{}, nil); err == nil || !strings.Contains(err.Error(), "parse ownership manifest") {
+	if _, err := setup.SyncContextProgress(context.Background(), corrupt, plans, nil); err == nil || !strings.Contains(err.Error(), "parse ownership manifest") {
 		t.Errorf("corrupt manifest error = %v", err)
 	}
 }
@@ -119,7 +115,7 @@ func TestSyncPreservesLocalEditsAndRedeploysDeletedFiles(t *testing.T) {
 	}
 
 	result, err := setup.SyncContextProgress(context.Background(), root,
-		opsPlan("opencode", map[string]string{"edited.txt": "v2", "deleted.txt": "v2", "clean.txt": "v2"}), setup.ProviderRuntime{}, nil)
+		opsPlan("opencode", map[string]string{"edited.txt": "v2", "deleted.txt": "v2", "clean.txt": "v2"}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +142,7 @@ func TestSyncFailsWhenManagedPathIsUnreadable(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "a.txt"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := setup.SyncContextProgress(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "v2"}), setup.ProviderRuntime{}, nil)
+	_, err := setup.SyncContextProgress(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "v2"}), nil)
 	if err == nil || !strings.Contains(err.Error(), `inspect managed file "a.txt"`) {
 		t.Fatalf("error = %v, want inspect failure", err)
 	}
@@ -235,27 +231,24 @@ func TestConflictAcceptedRequiresMatchingUncertainRisk(t *testing.T) {
 }
 
 func TestUninstallAndPreviewInputErrors(t *testing.T) {
-	for name, call := range map[string]func(root string, targets ...setup.OwnershipTarget) (setup.UninstallResult, error){
-		"uninstall": func(root string, targets ...setup.OwnershipTarget) (setup.UninstallResult, error) {
-			return setup.UninstallContext(context.Background(), root, targets...)
+	for name, call := range map[string]func(root string) (setup.UninstallResult, error){
+		"uninstall": func(root string) (setup.UninstallResult, error) {
+			return setup.UninstallContext(context.Background(), root)
 		},
 		"preview": setup.PreviewUninstall,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := call(t.TempDir(), "cursor"); err == nil || !strings.Contains(err.Error(), "unknown ownership target") {
-				t.Errorf("unknown target error = %v", err)
-			}
 			corrupt := t.TempDir()
 			opsWriteFile(t, filepath.Join(corrupt, setup.OwnershipManifestFilename), "{")
-			if _, err := call(corrupt, setup.TargetOpenCode); err == nil || !strings.Contains(err.Error(), "parse ownership manifest") {
+			if _, err := call(corrupt); err == nil || !strings.Contains(err.Error(), "parse ownership manifest") {
 				t.Errorf("corrupt manifest error = %v", err)
 			}
 		})
 	}
-	if _, err := setup.PreviewUninstall("", setup.TargetOpenCode); err == nil {
+	if _, err := setup.PreviewUninstall(""); err == nil {
 		t.Error("PreviewUninstall with blank root succeeded")
 	}
-	empty, err := setup.PreviewUninstall(t.TempDir(), setup.TargetOpenCode)
+	empty, err := setup.PreviewUninstall(t.TempDir())
 	if err != nil || len(empty.Removed) != 0 || empty.Removed == nil || empty.Preserved == nil {
 		t.Errorf("preview of nothing installed = %+v, %v; want empty non-nil lists", empty, err)
 	}
@@ -276,14 +269,14 @@ func TestPreviewUninstallClassifiesEveryOutcome(t *testing.T) {
 	}
 	opsWriteFile(t, filepath.Join(root, "additions.txt"), "user changed after takeover")
 
-	preview, err := setup.PreviewUninstall(root, setup.TargetOpenCode)
+	preview, err := setup.PreviewUninstall(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(preview.Removed, []string{"clean.txt"}) {
 		t.Errorf("Removed = %v", preview.Removed)
 	}
-	want := map[string]string{"edited.txt": "user-edited", "preexisting.txt": "pre-existing", "additions.txt": "takt-additions"}
+	want := map[string]setup.Reason{"edited.txt": setup.ReasonUserEdited, "preexisting.txt": setup.ReasonPreExisting, "additions.txt": setup.ReasonTaktAdditions}
 	for path, reason := range want {
 		if preview.PreservedReasons[path] != reason {
 			t.Errorf("PreservedReasons[%s] = %q, want %q", path, preview.PreservedReasons[path], reason)
@@ -300,7 +293,7 @@ func TestUninstallCancelledLeavesEntriesNotApplied(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, err := setup.UninstallContext(ctx, root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(ctx, root)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -320,7 +313,7 @@ func TestUninstallReportsFilesAlreadyDeletedAndPrunesEmptyDirs(t *testing.T) {
 	}
 	opsWriteFile(t, filepath.Join(root, "top", "user.txt"), "user file")
 
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,39 +331,6 @@ func TestUninstallReportsFilesAlreadyDeletedAndPrunesEmptyDirs(t *testing.T) {
 	}
 }
 
-func TestPartialUninstallKeepsSharedSkillsAndRewritesManifest(t *testing.T) {
-	root := t.TempDir()
-	mustApply(t, root, opsPlan("opencode", map[string]string{"agent.md": "a"}))
-	manifest, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	skill, err := setup.NewOwnershipEntry("skill.md", []byte("s"), setup.ManagedFileMode, false, "", "", setup.TargetSkills)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opsWriteFile(t, filepath.Join(root, "skill.md"), "s")
-	if err := manifest.Add(skill); err != nil {
-		t.Fatal(err)
-	}
-	if err := manifest.Save(root); err != nil {
-		t.Fatal(err)
-	}
-
-	// Selecting only skills while opencode still owns files must leave the skill alone.
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetSkills)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Removed) != 0 || readString(t, filepath.Join(root, "skill.md")) != "s" {
-		t.Errorf("shared skill was removed: %+v", result)
-	}
-	reloaded, err := setup.LoadOwnershipManifest(root)
-	if err != nil || len(reloaded.Entries) != 2 {
-		t.Errorf("manifest = %+v, %v; want both entries kept", reloaded, err)
-	}
-}
-
 func TestUninstallRollsBackWhenStagingFails(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permission checks do not apply to root")
@@ -383,7 +343,7 @@ func TestUninstallRollsBackWhenStagingFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(subDir, 0o755) })
 
-	_, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	_, err := setup.UninstallContext(context.Background(), root)
 	if err == nil || !strings.Contains(err.Error(), "stage managed file") {
 		t.Fatalf("error = %v, want staging failure", err)
 	}
@@ -411,7 +371,7 @@ func TestUninstallFailsWhenBackupIsGoneForRestorableEntry(t *testing.T) {
 	if err := os.Mkdir(backup, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	_, err := setup.UninstallContext(context.Background(), root)
 	if err == nil || !strings.Contains(err.Error(), "read backup") {
 		t.Fatalf("error = %v, want backup read failure", err)
 	}
@@ -477,7 +437,7 @@ func TestApplyKeepsManagedEntryWhenFileWasDeleted(t *testing.T) {
 }
 
 func TestFlattenPlansValidation(t *testing.T) {
-	plan := func(target string, managed []string, artifacts ...string) setup.TargetPlan {
+	plan := func(target setup.OwnershipTarget, managed []string, artifacts ...string) setup.TargetPlan {
 		p := setup.TargetPlan{Target: target, ManagedPaths: managed}
 		for _, path := range artifacts {
 			p.Artifacts = append(p.Artifacts, setup.Artifact{Path: path, Content: []byte("x")})
@@ -490,7 +450,8 @@ func TestFlattenPlansValidation(t *testing.T) {
 		wantErr string
 	}{
 		{"no plans", nil, "at least one target plan"},
-		{"blank target", []setup.TargetPlan{plan(" ", []string{"a"})}, "identity is required"},
+		{"blank target", []setup.TargetPlan{plan("", []string{"a"})}, "identity is required"},
+		{"unsupported target", []setup.TargetPlan{plan("cursor", []string{"a"})}, "unsupported target"},
 		{"duplicate target", []setup.TargetPlan{plan("opencode", []string{"a"}), plan("opencode", []string{"b"})}, "duplicate target plan"},
 		{"no managed paths", []setup.TargetPlan{plan("opencode", nil)}, "no managed paths"},
 		{"bad managed path", []setup.TargetPlan{plan("opencode", []string{"../a"})}, "invalid managed path"},

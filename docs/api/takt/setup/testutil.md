@@ -10,11 +10,31 @@ Package testutil provides shared test helpers for setup and CLI test suites.
 
 ## Index
 
+- [func Object\(t testing.TB, parent map\[string\]any, keys ...string\) map\[string\]any](<#Object>)
+- [func TargetPlans\(t testing.TB, request setup.PlanRequest\) \[\]setup.TargetPlan](<#TargetPlans>)
 - [func TestPlanRequest\(\) setup.PlanRequest](<#TestPlanRequest>)
 
 
+<a name="Object"></a>
+## func [Object](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/testutil/testutil.go#L33>)
+
+```go
+func Object(t testing.TB, parent map[string]any, keys ...string) map[string]any
+```
+
+Object returns the JSON object reached from parent by following keys, failing the test when a step is missing or is not an object.
+
+<a name="TargetPlans"></a>
+## func [TargetPlans](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/testutil/testutil.go#L18>)
+
+```go
+func TargetPlans(t testing.TB, request setup.PlanRequest) []setup.TargetPlan
+```
+
+TargetPlans resolves request's components and builds its target plans.
+
 <a name="TestPlanRequest"></a>
-## func TestPlanRequest
+## func [TestPlanRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/testutil/testutil.go#L13>)
 
 ```go
 func TestPlanRequest() setup.PlanRequest

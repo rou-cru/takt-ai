@@ -43,7 +43,7 @@ entries:
     audience: [all]
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
-    text: "this shell command was not admitted; issue it again as a new tool call"
+    text: "Takt: this shell command was not admitted; issue it again as a new tool call"
 
   - id: refusal.vfs.shell_not_admitted_permission
     surface: refusal_guidance
@@ -52,16 +52,6 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
     text: "Takt refused this shell command: it was not admitted; issue it again as a new tool call"
-
-  - id: refusal.vfs.shell_refused
-    surface: refusal_guidance
-    owner: plugin/takt-vfs
-    audience: [all]
-    correlates_with:
-      - skills/takt-vfs-mutation/SKILL.md
-      - shared/BASELINE.md
-    vars: [reason]
-    text: "Takt refused this shell command: {{reason}}"
 
   - id: refusal.vfs.shell_eval_error
     surface: refusal_guidance
@@ -79,7 +69,7 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
     vars: [reason]
-    text: "shell plan unavailable ({{reason}}); issue the shell command again as a new tool call or continue using native read tools"
+    text: "Takt: shell plan unavailable ({{reason}}); issue the shell command again as a new tool call or continue using native read tools"
 
   - id: refusal.vfs.shell_workspace_is_cwd
     surface: refusal_guidance
@@ -170,15 +160,15 @@ entries:
     vars: [delegation]
     text: "dispatch {{delegation}} was already prepared; do not repeat its native launch; wait for its session, or retry the unit with a new subagent call after it settles"
 
-  - id: refusal.vfs.edit_claimed_path
+  - id: refusal.vfs.permission_denied
     surface: refusal_guidance
     owner: plugin/takt-vfs
-    audience: [orchestrator, interlocutors]
+    audience: [all]
     correlates_with:
-      - skills/takt-vfs-coordination/SKILL.md
-      - agents/takt/OPERATIONS.md
-    vars: [reason]
-    text: "Takt refused this edit: {{reason}}; retry the edit after ownership is released"
+      - shared/BASELINE.md
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [agent, action, scope]
+    text: "Takt denied {{agent}} the action {{action}} on {{scope}}: that role's permissions do not allow it. Continue with an action the role allows; when the work needs this one, name the action and scope as a blocker in your result so it is reassigned to a role that holds it"
 
   - id: refusal.vfs.dispatch_abandon_unknown
     surface: refusal_guidance
@@ -232,16 +222,6 @@ entries:
       - shared/BASELINE.md
     vars: [label, seconds]
     text: "{{label}} exceeded {{seconds}}s; the owned IPC process was cancelled; inspect its recorded disposition before repeating the operation"
-
-  - id: refusal.vfs.operation_orchestrator_only
-    surface: refusal_guidance
-    owner: plugin/takt-vfs
-    audience: [delegated]
-    correlates_with:
-      - skills/takt-vfs-coordination/SKILL.md
-      - skills/takt-vfs-mutation/SKILL.md
-    vars: [operation]
-    text: "{{operation}} belongs to the orchestrator"
 
   - id: refusal.vfs.root_orchestrator_only
     surface: refusal_guidance
@@ -300,16 +280,6 @@ entries:
     correlates_with:
       - agents/takt/OPERATIONS.md
     text: "Name the unit the delegation will be named after"
-
-  - id: refusal.vfs.inspect_invalid_source
-    surface: refusal_guidance
-    owner: plugin/takt-vfs
-    audience: [orchestrator, analyst, verify]
-    correlates_with:
-      - skills/takt-vfs-coordination/SKILL.md
-      - agents/takt-analyst/OPERATIONS.md
-      - agents/takt-verify/OPERATIONS.md
-    text: "source must be journal or history"
 
   - id: refusal.vfs.native_read_no_call_id
     surface: refusal_guidance
@@ -592,16 +562,6 @@ entries:
       - skills/takt-verification-consolidation/SKILL.md
     text: "no verdict describes the staged work and its invariant set as they are now; re-verify the work as it is now"
 
-  - id: refusal.vfs.git_mutation_denied
-    surface: refusal_guidance
-    owner: vfs
-    audience: [delegated]
-    correlates_with:
-      - shared/BASELINE.md
-      - skills/takt-vfs-mutation/SKILL.md
-    vars: [role, subcommands]
-    text: "role {{role}} cannot issue mutating git commands; read-only git subcommands: {{subcommands}}; return any other git to the orchestrator in your result"
-
   - id: refusal.vfs.path_outside_scope
     surface: refusal_guidance
     owner: vfs
@@ -630,7 +590,17 @@ entries:
       - skills/takt-vfs-mutation/SKILL.md
       - shared/BASELINE.md
     vars: [path]
-    text: "{{path}} is a protected workspace-relative path"
+    text: "{{path}} is a protected workspace-relative path (Git metadata or Takt state); choose a path that does not run through one"
+
+  - id: refusal.vfs.private_state
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - shared/BASELINE.md
+    vars: [path]
+    text: "{{path}} is Takt private state, which no agent reads; read the workspace files the work needs instead"
 
   - id: refusal.vfs.path_sensitive
     surface: refusal_guidance
@@ -676,3 +646,203 @@ entries:
       - skills/takt-failure-handling/SKILL.md
       - skills/takt-vfs-mutation/SKILL.md
     text: "incomplete consolidation requires the root orchestrator to request approval for its exact repair; return the manifest diagnostic to it"
+
+  - id: refusal.vfs.staged_work
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    text: "vfs: the claim holds staged work; consolidate it, reassign it with its author key, or discard it"
+
+  - id: refusal.vfs.revoke_staged_work
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [key, staged]
+    text: "(claim_key {{key}}, staged paths [{{staged}}]); claim_assign with author_key {{key}} continues it"
+
+  - id: refusal.vfs.claim_staged_exit
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [key]
+    text: "it holds staged work: vfs_consolidate or vfs_discard author_key {{key}} once its unit returns"
+
+  - id: refusal.vfs.no_active_binding
+    surface: refusal_guidance
+    owner: vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [key]
+    text: "key {{key}} has no active binding; its claim was released or its work discarded, so the orchestrator assigns the scope again with claim_assign and delegates the unit again"
+
+  - id: refusal.vfs.unit_holds_other_specialist
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator, vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [unit, key, specialist, requested_specialist]
+    text: "unit {{unit}} holds {{key}} for specialist {{specialist}}, not {{requested_specialist}}; reassign it with claim_assign and that author_key"
+
+  - id: refusal.vfs.unit_holds_other_scope
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator, vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [unit, key]
+    text: "unit {{unit}} already holds {{key}} for this attempt with another scope; reassign it with claim_assign and that author_key"
+
+  - id: refusal.vfs.claim_exposes_inspection
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [path]
+    text: "claim would expose {{path}} to an active governed inspection; retry claim_assign after that inspection completes"
+
+  - id: refusal.vfs.reads_collide
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [paths, selector]
+    text: "reads over {{paths}} collide with work in flight; wait for it to deliver, narrow reads away from those paths, or state {{selector}} to read all that is not in flight"
+
+  - id: refusal.vfs.path_read_in_flight
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-vfs-coordination/SKILL.md
+    vars: [path, unit]
+    text: "{{path}} is being read by unit {{unit}}, which is in flight or awaiting launch; wait for it to deliver, or narrow its reads away from that path"
+
+  - id: refusal.vfs.staged_revision_moved
+    surface: refusal_guidance
+    owner: vfs
+    audience: [orchestrator]
+    correlates_with:
+      - skills/takt-verification-consolidation/SKILL.md
+    vars: [revision, expected]
+    text: "the staged work is at revision {{revision}}, not {{expected}}; delegate a Verify of the author key again and consolidate against its revision"
+
+  - id: refusal.vfs.sensitive_inspection
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - shared/BASELINE.md
+    text: "sensitive path; use declared non-secret inputs"
+
+  - id: refusal.vfs.native_edit_refused
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [outbox]
+    text: "edit refused: VFS authors cannot use native edit; use vfs_write/vfs_delete in scope, or shell under {{outbox}}/ for non-VFS assets"
+
+  - id: refusal.vfs.call_consumed
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors, verifiers]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [call]
+    text: "{{call}} was already consumed by a prior request; issue a fresh call"
+
+  - id: refusal.vfs.shell_already_prepared
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "shell call already prepared; issue a new tool call"
+
+  - id: refusal.vfs.shell_moved
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "the staged work changed while the command ran; run the command again"
+
+  - id: refusal.vfs.shell_not_prepared
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "no command was prepared under this call; run the command again"
+
+  - id: refusal.vfs.shell_earlier_execution
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [call]
+    text: "shell {{call}} belongs to an earlier execution; issue the command again as a new tool call"
+
+  - id: refusal.vfs.shell_no_longer_owned
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [call]
+    text: "shell call {{call}} no longer belongs to this execution; issue the command again as a new tool call"
+
+  - id: refusal.vfs.shell_already_started
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "shell already started; issue a new tool call"
+
+  - id: refusal.vfs.shell_not_armed
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "shell was not armed or was already evaluated; issue a new tool call"
+
+  - id: refusal.vfs.code_query_unscoped
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "local code query has no verifiable scope while other authors hold files; read your inputs by ID or permitted files with read/vfs_read instead"
+
+  - id: refusal.vfs.sensitivity_unresolved
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "fix the path or its permissions, then retry"
+
+  - id: refusal.vfs.edit_claim_unresolved
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    text: "fix the path or its permissions, then retry the edit"

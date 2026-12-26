@@ -76,6 +76,11 @@ entries:
     vars: [code]
     text: "dag status exited {{code}}"
 
+  - id: dag.process.timeout
+    owner: plugin/takt-dag
+    vars: [label, seconds]
+    text: "{{label}} exceeded {{seconds}}s and was cancelled"
+
   - id: dag.status.unknown_error
     owner: plugin/takt-dag
     text: "Unknown DAG status error"

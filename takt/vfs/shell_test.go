@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 	"golang.org/x/sys/unix"
 )
@@ -109,7 +110,7 @@ func TestShellMutationIsStagedAndDiskUntouched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Decision != vfs.ShellAllow || !plan.Capture || plan.Mode != vfs.SandboxModeStaged || plan.SpecPath == "" {
+	if !plan.Capture || plan.Mode != vfs.SandboxModeStaged || plan.SpecPath == "" {
 		t.Fatalf("plan = %+v; want an allowed staged plan with spec_path", plan)
 	}
 	if strings.HasPrefix(plan.Cwd, canonical(t, root)) {
@@ -803,7 +804,7 @@ func TestShellKernelConfinementStagedView(t *testing.T) {
 	}
 }
 
-func stagedContentPtr(f *vfs.FS, key vfs.AgentID, rel string) string {
+func stagedContentPtr(f *vfs.FS, key vfs.BindingKey, rel string) string {
 	b, ok := stagedContent(f, key, rel)
 	if !ok {
 		return ""
@@ -913,10 +914,7 @@ func TestShellRegressions(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "does-not-exist"), filepath.Join(root, "dangling-link")); err != nil {
 		t.Fatal(err)
 	}
-	scriptPath := filepath.Join(root, "run.sh")
-	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\necho old\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, root, "run.sh", "#!/bin/sh\necho old\n")
 
 	c, key := delegate(t, f, state, testSession, "dev", "unit", "data.txt", "run.sh")
 	write(t, f, c, "write-script", "run.sh", "#!/bin/sh\necho ok\n")
@@ -1469,9 +1467,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(cargoHome, "bin", "cargo-stub"), []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, filepath.Join(cargoHome, "bin"), "cargo-stub", "#!/bin/sh\necho ok\n")
 	t.Setenv("CARGO_HOME", cargoHome)
 	t.Setenv("RUSTUP_HOME", rustupHome)
 	t.Setenv("UV_TOOL_BIN_DIR", uvToolBin)

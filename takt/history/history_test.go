@@ -44,9 +44,6 @@ func observed(t *testing.T, unit string, kind history.Kind, outcome history.Outc
 	t.Helper()
 	e := history.Entry{Author: history.AuthorOf(kind), Kind: kind, SessionID: "root", WorkUnitID: unit,
 		AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured, Outcome: outcome}
-	if kind == history.KindAdmitted {
-		e.NodeKind = history.NodeKindDelegated
-	}
 	return e
 }
 
@@ -54,8 +51,8 @@ func TestProjectionLifecycleAndReplay(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
 	h := open(t, state)
 	entries := []history.Entry{
-		{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root", WorkUnitID: "a", NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, Cause: history.CauseNone},
-		{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root", WorkUnitID: "b", NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, Cause: history.CauseNone},
+		{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root", WorkUnitID: "a", AttemptID: history.FirstAttempt, Cause: history.CauseNone},
+		{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root", WorkUnitID: "b", AttemptID: history.FirstAttempt, Cause: history.CauseNone},
 		observed(t, "a", history.KindAdmitted, ""),
 		observed(t, "a", history.KindLaunched, ""),
 		observed(t, "a", history.KindCancelRequested, ""),
@@ -76,10 +73,10 @@ func TestProjectionLifecycleAndReplay(t *testing.T) {
 		t.Fatalf("in flight %d; want 3", p.InFlight())
 	}
 	want := map[string]history.Unit{
-		history.UnitKey("root", "a"): {SessionID: "root", WorkUnitID: "a", NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, State: history.StateInFlight, Flight: history.FlightCancelling, Launched: true, CancelRequested: true, Committed: true},
-		history.UnitKey("root", "b"): {SessionID: "root", WorkUnitID: "b", NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, State: history.StateWithdrawn, Committed: true},
-		history.UnitKey("root", "c"): {SessionID: "root", WorkUnitID: "c", NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, State: history.StateInFlight, Flight: history.FlightPendingLaunch},
-		history.UnitKey("root", "e"): {SessionID: "root", WorkUnitID: "e", NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, State: history.StateInFlight, Flight: history.FlightUncertain},
+		history.UnitKey("root", "a"): {SessionID: "root", WorkUnitID: "a", AttemptID: history.FirstAttempt, State: history.StateInFlight, Flight: history.FlightCancelling, Launched: true, CancelRequested: true, Committed: true},
+		history.UnitKey("root", "b"): {SessionID: "root", WorkUnitID: "b", AttemptID: history.FirstAttempt, State: history.StateWithdrawn, Committed: true},
+		history.UnitKey("root", "c"): {SessionID: "root", WorkUnitID: "c", AttemptID: history.FirstAttempt, State: history.StateInFlight, Flight: history.FlightPendingLaunch},
+		history.UnitKey("root", "e"): {SessionID: "root", WorkUnitID: "e", AttemptID: history.FirstAttempt, State: history.StateInFlight, Flight: history.FlightUncertain},
 	}
 	if !reflect.DeepEqual(p.Units, want) {
 		t.Fatalf("projection %+v; want %+v", p.Units, want)
@@ -139,7 +136,7 @@ func TestBudgetsDerivedFromReplay(t *testing.T) {
 		recovery(history.KindRecoveryClosed, "other", history.OutcomeFailed),
 		recovery(history.KindRecoveryDeclared, "other", ""),
 		recovery(history.KindRecoveryClosed, "other", history.OutcomeCompleted),
-		{Author: history.AuthorHarness, Kind: history.KindException, SessionID: "root", WorkUnitID: "loose", AttemptID: history.FirstAttempt,
+		{Author: history.AuthorHarness, Kind: history.KindException, SessionID: "root",
 			Cause: history.CauseUncaptured, Bound: history.BoundRecovery, Objective: "goal", Allowance: 1},
 	} {
 		if err := h.Append(e); err != nil {
@@ -150,8 +147,8 @@ func TestBudgetsDerivedFromReplay(t *testing.T) {
 		Unplanned: 1,
 		Contests:  map[string]bool{"loose/1": true, "loose/2": true},
 		Recoveries: map[string]history.Recovery{
-			"goal":  {Failures: 2, Unit: "scope", Attempted: map[string]bool{}, Cursor: -1},
-			"other": {Unit: "scope", Attempted: map[string]bool{}, Cursor: -1},
+			"goal":  {Failures: 2, Unit: "scope", Attempted: map[string]bool{}},
+			"other": {Unit: "scope", Attempted: map[string]bool{}},
 		},
 		Allowance: map[string]int{history.AllowanceKey(history.BoundRecovery, "goal"): 1},
 	}
@@ -164,12 +161,43 @@ func TestBudgetsDerivedFromReplay(t *testing.T) {
 	}
 }
 
+// TestRecoveryConsumptionFollowsTheBusPosition pins how a recovery's position
+// on the control bus moves: an observation advances it, an uncertainty marks the
+// consumption unestablished, and only the harness's reconciliation clears that and
+// re-establishes the position, with what was already consumed standing.
+func TestRecoveryConsumptionFollowsTheBusPosition(t *testing.T) {
+	h := open(t, filepath.Join(t.TempDir(), "state"))
+	at := func(kind history.Kind, position int64, actions int) history.Entry {
+		e := observed(t, "scope", kind, "")
+		e.Objective, e.BusPosition, e.Actions = "goal", position, actions
+		return e
+	}
+	state := func() history.Recovery { return h.Project().Budgets("root").Recoveries["goal"] }
+	for step, want := range []struct {
+		entry        history.Entry
+		cursor       int64
+		used         int
+		unreconciled bool
+	}{
+		{at(history.KindRecoveryDeclared, 4, 0), 4, 0, false},
+		{at(history.KindActions, 9, 3), 9, 3, false},
+		{at(history.KindActionsUncertain, 0, 0), 9, 3, true},
+		{at(history.KindActionsReconciled, 2, 0), 2, 3, false},
+	} {
+		if err := h.Append(want.entry); err != nil {
+			t.Fatalf("step %d: append %+v: %v", step, want.entry, err)
+		}
+		if got := state(); got.Cursor != want.cursor || got.Used != want.used || got.Unreconciled != want.unreconciled {
+			t.Fatalf("step %d: recovery = %+v, want cursor %d used %d unreconciled %v", step, got, want.cursor, want.used, want.unreconciled)
+		}
+	}
+}
+
 // TestInterlocutorBudgets pins the interlocutor holder accounting a switch,
 // a denial and a handoff produce.
 func TestInterlocutorBudgets(t *testing.T) {
 	h := open(t, filepath.Join(t.TempDir(), "state"))
-	switched := observed(t, "child", history.KindInterlocutorSwitched, "")
-	switched.Agent = "specialist"
+	switched := history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindInterlocutorSwitched, SessionID: "root", HolderSession: "child", Cause: history.CauseUncaptured, Agent: "specialist"}
 	denied := observed(t, "child", history.KindDenied, "")
 	denied.Cause = history.CauseUncaptured
 	for _, e := range []history.Entry{switched, denied} {
@@ -181,8 +209,7 @@ func TestInterlocutorBudgets(t *testing.T) {
 	if got.InterlocutorHolder != "child" || got.InterlocutorAgent != "specialist" {
 		t.Fatalf("holder state %+v", got)
 	}
-	handoff := observed(t, "child", history.KindInterlocutorHandoff, "")
-	handoff.Result = "Handoff"
+	handoff := history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindInterlocutorHandoff, SessionID: "root", HolderSession: "child", Cause: history.CauseUncaptured, Result: "Handoff"}
 	if err := h.Append(handoff); err != nil {
 		t.Fatal(err)
 	}
@@ -218,23 +245,39 @@ func TestAppendRejectsInvalidEntries(t *testing.T) {
 	h := open(t, filepath.Join(t.TempDir(), "state"))
 	valid := observed(t, "a", history.KindAdmitted, "")
 	cases := map[string]func(history.Entry) history.Entry{
-		"author":    func(e history.Entry) history.Entry { e.Author = "auditor"; return e },
-		"kind":      func(e history.Entry) history.Entry { e.Kind = "consolidated"; return e },
-		"node kind": func(e history.Entry) history.Entry { e.NodeKind = "guess"; return e },
-		"identity":  func(e history.Entry) history.Entry { e.WorkUnitID = ""; return e },
-		"cause":     func(e history.Entry) history.Entry { e.Cause = ""; return e },
-		"outcome":   func(e history.Entry) history.Entry { e.Outcome = history.OutcomeCompleted; return e },
-		"terminal":  func(e history.Entry) history.Entry { e.Kind = history.KindTerminated; return e },
+		"author":   func(e history.Entry) history.Entry { e.Author = "auditor"; return e },
+		"kind":     func(e history.Entry) history.Entry { e.Kind = "consolidated"; return e },
+		"identity": func(e history.Entry) history.Entry { e.WorkUnitID = ""; return e },
+		"cause":    func(e history.Entry) history.Entry { e.Cause = ""; return e },
+		"outcome":  func(e history.Entry) history.Entry { e.Outcome = history.OutcomeCompleted; return e },
+		"terminal": func(e history.Entry) history.Entry { e.Kind = history.KindTerminated; return e },
 		"objective": func(e history.Entry) history.Entry {
 			e.Kind, e.Author = history.KindRecoveryDeclared, history.AuthorOrchestrator
 			return e
 		},
 		"unknown bound": func(e history.Entry) history.Entry {
-			e.Kind, e.Bound, e.Allowance = history.KindException, "budget/invented", 1
+			e.Kind, e.Bound, e.Allowance, e.WorkUnitID, e.AttemptID = history.KindException, "budget/invented", 1, "", ""
 			return e
 		},
 		"open-ended allowance": func(e history.Entry) history.Entry {
-			e.Kind, e.Bound = history.KindException, history.BoundContests
+			e.Kind, e.Bound, e.WorkUnitID, e.AttemptID = history.KindException, history.BoundContests, "", ""
+			return e
+		},
+		"exception naming an invented unit": func(e history.Entry) history.Entry {
+			e.Kind, e.Bound, e.Allowance = history.KindException, history.BoundContests, 1
+			return e
+		},
+		"interlocutor switch naming an invented unit": func(e history.Entry) history.Entry {
+			e.Kind, e.Author, e.HolderSession = history.KindInterlocutorSwitched, history.AuthorOrchestrator, "child"
+			return e
+		},
+		"interlocutor switch without its holder": func(e history.Entry) history.Entry {
+			e.Kind, e.Author, e.WorkUnitID, e.AttemptID = history.KindInterlocutorSwitched, history.AuthorOrchestrator, "", ""
+			return e
+		},
+		"holder on a work record": func(e history.Entry) history.Entry { e.HolderSession = "child"; return e },
+		"abandonment without the spent budget": func(e history.Entry) history.Entry {
+			e.Kind, e.Objective, e.Outcome = history.KindRecoveryClosed, "goal", history.OutcomeBacktracked
 			return e
 		},
 	}

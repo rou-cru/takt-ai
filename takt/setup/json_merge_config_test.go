@@ -96,7 +96,7 @@ func TestSetupReportsAndRetainsMalformedUnmanagedJSON(t *testing.T) {
 	}
 
 	// Keep: the file stays as the user wrote it.
-	if _, err := setup.ApplyContext(context.Background(), root, jsonFixturePlan(), setup.ProviderRuntime{}, jsonFixtureConfigPath); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, jsonFixturePlan(), jsonFixtureConfigPath); err != nil {
 		t.Fatalf("ApplyContext() preserving %s error = %v", jsonFixtureConfigPath, err)
 	}
 	if got := jsonFixtureRead(t, root, jsonFixtureConfigPath); !bytes.Equal(got, original) {
@@ -107,7 +107,7 @@ func TestSetupReportsAndRetainsMalformedUnmanagedJSON(t *testing.T) {
 	}
 
 	// Replace: Takt's config lands and the backup keeps the original.
-	if _, err := setup.ApplyContext(context.Background(), root, jsonFixturePlan(), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, jsonFixturePlan()); err != nil {
 		t.Fatalf("ApplyContext() replacing %s error = %v", jsonFixtureConfigPath, err)
 	}
 	if got := jsonFixtureRead(t, root, jsonFixtureConfigPath); string(got) != "{\"takt\": true}\n" {
@@ -127,7 +127,7 @@ func TestSetupMergesValidUnmanagedJSON(t *testing.T) {
 	if err != nil || len(conflicts) != 0 {
 		t.Fatalf("DetectConflicts() = %+v, %v; want no conflict for a valid unmanaged object", conflicts, err)
 	}
-	if _, err := setup.ApplyContext(context.Background(), root, jsonFixturePlan(), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, jsonFixturePlan()); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 	merged := jsonFixtureRead(t, root, jsonFixtureConfigPath)

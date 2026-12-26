@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // PollInterval is how often a waiting Exclusive retries the lock; a short
@@ -32,7 +34,7 @@ const PollInterval = 20 * time.Millisecond
 
 // ErrTimeout is returned when the wait ended before the lock was free; it
 // wraps the context error that ended it.
-var ErrTimeout = errors.New("lock wait ended")
+var ErrTimeout = errors.New(texts.FlockTimeout)
 
 // Exclusive takes the exclusive advisory lock on f, retrying until ctx ends or
 // wait elapses. It never closes f.
@@ -41,7 +43,7 @@ func Exclusive(ctx context.Context, f *os.File, wait time.Duration) error {
 	defer cancel()
 	for {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("%w: %w", ErrTimeout, err)
+			return fmt.Errorf(texts.ErrorWrapFmt, ErrTimeout, err)
 		}
 		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil {

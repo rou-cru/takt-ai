@@ -2,14 +2,12 @@ package memory_test
 
 import (
 	"bytes"
-	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/memory"
-	_ "modernc.org/sqlite"
 )
 
 func storeFile(dir string) string { return filepath.Join(dir, memory.StoreFile) }
@@ -53,26 +51,6 @@ func TestOpenWithoutStore(t *testing.T) {
 	}
 }
 
-func TestOpenRefusesNewerStore(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", storeFile(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("CREATE TABLE t (x); PRAGMA user_version = 999"); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	before, _ := os.ReadFile(storeFile(dir))
-	if _, err := memory.Open(dir); !errors.Is(err, memory.ErrNewerStore) {
-		t.Fatalf("got %v", err)
-	}
-	after, _ := os.ReadFile(storeFile(dir))
-	if !bytes.Equal(before, after) {
-		t.Fatal("newer store changed")
-	}
-}
-
 func TestOpenReportsCorruptStore(t *testing.T) {
 	dir := t.TempDir()
 	garbage := bytes.Repeat([]byte("not a sqlite database "), 100)
@@ -85,6 +63,25 @@ func TestOpenReportsCorruptStore(t *testing.T) {
 	after, _ := os.ReadFile(storeFile(dir))
 	if !bytes.Equal(garbage, after) {
 		t.Fatal("corrupt store changed")
+	}
+}
+
+// TestOpenReportsAnEmptyStoreCorrupt expects a zero-byte store, which passes
+// SQLite's integrity check, to be refused as corrupt and left untouched.
+func TestOpenReportsAnEmptyStoreCorrupt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(storeFile(dir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memory.Open(dir); !errors.Is(err, memory.ErrCorrupt) {
+		t.Fatalf("got %v", err)
+	}
+	info, err := os.Stat(storeFile(dir))
+	if err != nil || info.Size() != 0 {
+		t.Fatalf("store changed: %v %v", info, err)
+	}
+	if _, err := os.Stat(storeFile(dir) + "-wal"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a -wal file appeared: %v", err)
 	}
 }
 
@@ -159,26 +156,6 @@ func TestBackupIsPrivateAndNeverReplaces(t *testing.T) {
 	}
 	if _, _, err := s.Backup(t.Context(), dest); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("second backup to the same path: %v", err)
-	}
-}
-
-func TestOpenRefusesAStoreWithAnotherSchemaVersion(t *testing.T) {
-	dir := t.TempDir()
-	db, err := sql.Open("sqlite", storeFile(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("CREATE TABLE t (x)"); err != nil {
-		t.Fatal(err)
-	}
-	_ = db.Close()
-	before, _ := os.ReadFile(storeFile(dir))
-	if _, err := memory.Open(dir); !errors.Is(err, memory.ErrCorrupt) {
-		t.Fatalf("got %v", err)
-	}
-	after, _ := os.ReadFile(storeFile(dir))
-	if !bytes.Equal(before, after) {
-		t.Fatal("refused store changed")
 	}
 }
 

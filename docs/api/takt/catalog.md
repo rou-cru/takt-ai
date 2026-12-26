@@ -13,10 +13,8 @@ Package catalog is the single declarative source of Takt's installable content: 
 - [Constants](<#constants>)
 - [Variables](<#variables>)
 - [func AssetFS\(\) fs.FS](<#AssetFS>)
-- [func ComponentPurpose\(id model.ComponentID\) string](<#ComponentPurpose>)
 - [func LoadNativeContent\(\) \(map\[string\]NativeSubAgentContent, error\)](<#LoadNativeContent>)
 - [func ResolvePolicyPlaceholders\(content \[\]byte\) \(\[\]byte, error\)](<#ResolvePolicyPlaceholders>)
-- [func SelectableOrder\(\) \(\[\]model.ComponentID, error\)](<#SelectableOrder>)
 - [func SkillActive\(component model.ComponentID, selected \[\]model.ComponentID\) bool](<#SkillActive>)
 - [type AdmissionPolicy](<#AdmissionPolicy>)
   - [func LoadAdmissionPolicy\(\) \(AdmissionPolicy, error\)](<#LoadAdmissionPolicy>)
@@ -28,6 +26,7 @@ Package catalog is the single declarative source of Takt's installable content: 
 - [type Capabilities](<#Capabilities>)
   - [func LoadCapabilities\(\) \(Capabilities, error\)](<#LoadCapabilities>)
 - [type Capability](<#Capability>)
+  - [func SelectableOrder\(\) \(\[\]Capability, error\)](<#SelectableOrder>)
 - [type Catalog](<#Catalog>)
   - [func LoadFS\(fsys fs.FS\) \(Catalog, error\)](<#LoadFS>)
   - [func LoadPackages\(\) \(Catalog, error\)](<#LoadPackages>)
@@ -44,6 +43,19 @@ Package catalog is the single declarative source of Takt's installable content: 
 
 
 ## Constants
+
+<a name="SkillsDir"></a>Catalog source tree layout: the package directories and the files every tree carries.
+
+```go
+const (
+    // SkillsDir holds one directory per skill package.
+    SkillsDir = "skills"
+    // AgentsDir holds one directory per agent definition.
+    AgentsDir = "agents"
+    // ReadmePath is the catalog's own README, required in every tree.
+    ReadmePath = "README.md"
+)
+```
 
 <a name="AdmissionPolicyRef"></a>AdmissionPolicyRef names the admission rule on every record, so a record names the rule without copying its values.
 
@@ -78,7 +90,7 @@ var AgentGroups = []AgentGroup{"orchestrator", "planning", "building", "testing"
 ```
 
 <a name="AssetFS"></a>
-## func AssetFS
+## func [AssetFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L24>)
 
 ```go
 func AssetFS() fs.FS
@@ -86,17 +98,8 @@ func AssetFS() fs.FS
 
 AssetFS exposes the single declarative source tree, without its embedding prefix.
 
-<a name="ComponentPurpose"></a>
-## func ComponentPurpose
-
-```go
-func ComponentPurpose(id model.ComponentID) string
-```
-
-ComponentPurpose explains a component in plain words, falling back to its ID when unknown.
-
 <a name="LoadNativeContent"></a>
-## func LoadNativeContent
+## func [LoadNativeContent](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/native_content.go#L34>)
 
 ```go
 func LoadNativeContent() (map[string]NativeSubAgentContent, error)
@@ -105,7 +108,7 @@ func LoadNativeContent() (map[string]NativeSubAgentContent, error)
 LoadNativeContent returns specialist prose keyed by instance ID for joining with catalog models.
 
 <a name="ResolvePolicyPlaceholders"></a>
-## func ResolvePolicyPlaceholders
+## func [ResolvePolicyPlaceholders](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/admission_policy.go#L137>)
 
 ```go
 func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
@@ -113,17 +116,8 @@ func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
 
 ResolvePolicyPlaceholders replaces each \{\{policy.\<name\>\}\} marker in catalog prose with the admission policy's value. An unresolved marker is an error, because prose carrying a missing limit would hand an agent a rule that does not exist.
 
-<a name="SelectableOrder"></a>
-## func SelectableOrder
-
-```go
-func SelectableOrder() ([]model.ComponentID, error)
-```
-
-SelectableOrder lists user\-choosable components in manifest order so prompts stay stable.
-
 <a name="SkillActive"></a>
-## func SkillActive
+## func [SkillActive](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L147>)
 
 ```go
 func SkillActive(component model.ComponentID, selected []model.ComponentID) bool
@@ -132,13 +126,12 @@ func SkillActive(component model.ComponentID, selected []model.ComponentID) bool
 SkillActive reports whether a skill belonging to component should be deployed and projected for the selected component list. Core skills \(empty component\) are always active.
 
 <a name="AdmissionPolicy"></a>
-## type AdmissionPolicy
+## type [AdmissionPolicy](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/admission_policy.go#L79-L99>)
 
 AdmissionPolicy holds the ceiling and the session budgets so every fixed value is canonical policy data rather than a literal in an execution path \(PR\-HAR\-16, PR\-HAR\-19..22, PR\-HAR\-29\).
 
 ```go
 type AdmissionPolicy struct {
-    Version     int `yaml:"version"`
     Concurrency struct {
         Specialists int `yaml:"specialists"`
     }   `yaml:"concurrency"`
@@ -162,7 +155,7 @@ type AdmissionPolicy struct {
 ```
 
 <a name="LoadAdmissionPolicy"></a>
-### func LoadAdmissionPolicy
+### func [LoadAdmissionPolicy](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/admission_policy.go#L102>)
 
 ```go
 func LoadAdmissionPolicy() (AdmissionPolicy, error)
@@ -171,7 +164,7 @@ func LoadAdmissionPolicy() (AdmissionPolicy, error)
 LoadAdmissionPolicy returns the shared embedded policy; callers must not mutate the result.
 
 <a name="AgentDefinition"></a>
-## type AgentDefinition
+## type [AgentDefinition](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L71-L94>)
 
 AgentDefinition retains references until the target adapter composes its prompt. VFS grants are always declared separately by exact instance ID.
 
@@ -203,7 +196,7 @@ type AgentDefinition struct {
 ```
 
 <a name="AgentDefinition.ComposeText"></a>
-### func \(AgentDefinition\) ComposeText
+### func \(AgentDefinition\) [ComposeText](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L576>)
 
 ```go
 func (a AgentDefinition) ComposeText(fsys fs.FS) (string, error)
@@ -212,7 +205,7 @@ func (a AgentDefinition) ComposeText(fsys fs.FS) (string, error)
 ComposeText joins this agent's context files \(see ContextPaths\) into one flat prompt body; the fixed order is the composition contract, so an adapter never assembles a prompt differently.
 
 <a name="AgentDefinition.ContextPaths"></a>
-### func \(AgentDefinition\) ContextPaths
+### func \(AgentDefinition\) [ContextPaths](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L563>)
 
 ```go
 func (a AgentDefinition) ContextPaths() []string
@@ -221,7 +214,7 @@ func (a AgentDefinition) ContextPaths() []string
 ContextPaths is the declared composition order, not an authority hierarchy.
 
 <a name="AgentDefinition.VFSCapabilities"></a>
-### func \(AgentDefinition\) VFSCapabilities
+### func \(AgentDefinition\) [VFSCapabilities](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L99>)
 
 ```go
 func (a AgentDefinition) VFSCapabilities(instanceID string) ([]model.VFSCapability, bool)
@@ -230,7 +223,7 @@ func (a AgentDefinition) VFSCapabilities(instanceID string) ([]model.VFSCapabili
 VFSCapabilities returns the grants declared for this exact instance ID. The bool is false when the declaration is missing; no definition or role fallback is performed. The returned slice is independent of the catalog's map.
 
 <a name="AgentGroup"></a>
-## type AgentGroup
+## type [AgentGroup](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L63>)
 
 AgentGroup is the logical block an agent is listed under, so a listing shows the agent where its work belongs rather than where its directory sorts.
 
@@ -239,19 +232,18 @@ type AgentGroup string
 ```
 
 <a name="Capabilities"></a>
-## type Capabilities
+## type [Capabilities](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/capabilities.go#L48-L50>)
 
-Capabilities is the versioned install manifest installers reconcile user selections against; the version lets an installer refuse a manifest it does not understand instead of guessing.
+Capabilities is the install manifest installers reconcile user selections against.
 
 ```go
 type Capabilities struct {
-    Version    int          `yaml:"version"`
     Components []Capability `yaml:"components"`
 }
 ```
 
 <a name="LoadCapabilities"></a>
-### func LoadCapabilities
+### func [LoadCapabilities](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/capabilities.go#L53>)
 
 ```go
 func LoadCapabilities() (Capabilities, error)
@@ -260,22 +252,32 @@ func LoadCapabilities() (Capabilities, error)
 LoadCapabilities returns the shared parsed manifest; callers must not mutate the result.
 
 <a name="Capability"></a>
-## type Capability
+## type [Capability](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/capabilities.go#L37-L44>)
 
 Capability describes one installable unit and its dependencies so installers can explain choices.
 
 ```go
 type Capability struct {
-    ID         string   `yaml:"id"`
-    Purpose    string   `yaml:"purpose"`
-    Core       bool     `yaml:"core"`
-    Selectable bool     `yaml:"selectable"`
-    Deps       []string `yaml:"deps"`
+    ID          model.ComponentID `yaml:"id"`
+    Name        string            `yaml:"name"`
+    Description string            `yaml:"description"`
+    Core        bool              `yaml:"core"`
+    Selectable  bool              `yaml:"selectable"`
+    Deps        []string          `yaml:"deps"`
 }
 ```
 
+<a name="SelectableOrder"></a>
+### func [SelectableOrder](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/capabilities.go#L112>)
+
+```go
+func SelectableOrder() ([]Capability, error)
+```
+
+SelectableOrder lists user\-choosable capabilities in manifest order so prompts stay stable.
+
 <a name="Catalog"></a>
-## type Catalog
+## type [Catalog](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L176-L183>)
 
 Catalog is the validated declarative content Takt deploys: agent definitions, skill packages, and free files shared across agents. Everything deployable comes from here, so no installer invents content of its own.
 
@@ -291,16 +293,16 @@ type Catalog struct {
 ```
 
 <a name="LoadFS"></a>
-### func LoadFS
+### func [LoadFS](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L209>)
 
 ```go
 func LoadFS(fsys fs.FS) (Catalog, error)
 ```
 
-LoadFS validates the entire package before any deployment can be planned; skill executables are declared in frontmatter, not taken from file modes.
+LoadFS validates the entire package before any deployment can be planned.
 
 <a name="LoadPackages"></a>
-### func LoadPackages
+### func [LoadPackages](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L206>)
 
 ```go
 func LoadPackages() (Catalog, error)
@@ -309,7 +311,7 @@ func LoadPackages() (Catalog, error)
 LoadPackages loads and validates the embedded declarative catalog, so the binary validates exactly the content it ships.
 
 <a name="Catalog.ActiveAgentSkills"></a>
-### func \(Catalog\) ActiveAgentSkills
+### func \(Catalog\) [ActiveAgentSkills](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L162>)
 
 ```go
 func (c Catalog) ActiveAgentSkills(def AgentDefinition, selected []model.ComponentID) []string
@@ -318,7 +320,7 @@ func (c Catalog) ActiveAgentSkills(def AgentDefinition, selected []model.Compone
 ActiveAgentSkills returns def's skill IDs that remain active under selected components.
 
 <a name="Catalog.SkillComponent"></a>
-### func \(Catalog\) SkillComponent
+### func \(Catalog\) [SkillComponent](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L152>)
 
 ```go
 func (c Catalog) SkillComponent(skillID string) model.ComponentID
@@ -327,7 +329,7 @@ func (c Catalog) SkillComponent(skillID string) model.ComponentID
 SkillComponent returns the optional component owning skillID, or empty for core skills.
 
 <a name="Catalog.VFSAuthors"></a>
-### func \(Catalog\) VFSAuthors
+### func \(Catalog\) [VFSAuthors](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L110>)
 
 ```go
 func (c Catalog) VFSAuthors() []string
@@ -336,7 +338,7 @@ func (c Catalog) VFSAuthors() []string
 VFSAuthors lists, sorted, every instance granted VFS writes: the authors whose native inspections reserve their read scope. Sorting keeps the list stable, so two runs over the same catalog reserve the same scopes.
 
 <a name="ContextFiles"></a>
-## type ContextFiles
+## type [ContextFiles](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L54-L58>)
 
 ContextFiles names the agent context markdown files one agent definition references; keeping names instead of bodies lets composition read the files the package actually ships.
 
@@ -349,7 +351,7 @@ type ContextFiles struct {
 ```
 
 <a name="NativeSubAgentContent"></a>
-## type NativeSubAgentContent
+## type [NativeSubAgentContent](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/native.go#L23-L28>)
 
 NativeSubAgentContent holds a crew member's target\-neutral identity.
 
@@ -363,9 +365,9 @@ type NativeSubAgentContent struct {
 ```
 
 <a name="PackageFile"></a>
-## type PackageFile
+## type [PackageFile](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L125-L130>)
 
-PackageFile preserves binary bytes and an explicit deployment mode; carrying both means deployment writes exactly what the catalog authored, executables included.
+PackageFile preserves binary bytes, so deployment writes exactly what the catalog authored.
 
 ```go
 type PackageFile struct {
@@ -373,13 +375,11 @@ type PackageFile struct {
     Path string
     // Content holds the file's binary bytes, preserved as authored.
     Content []byte
-    // Mode is the deployment mode: 0755 only for scripts a skill declares executable.
-    Mode fs.FileMode
 }
 ```
 
 <a name="Removal"></a>
-## type Removal
+## type [Removal](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/capabilities.go#L131-L134>)
 
 Removal explains why a chosen capability was dropped so users can fix their selection.
 
@@ -391,7 +391,7 @@ type Removal struct {
 ```
 
 <a name="Reconcile"></a>
-### func Reconcile
+### func [Reconcile](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/capabilities.go#L137>)
 
 ```go
 func Reconcile(m Capabilities, selected []model.ComponentID) ([]model.ComponentID, []Removal)
@@ -400,7 +400,7 @@ func Reconcile(m Capabilities, selected []model.ComponentID) ([]model.ComponentI
 Reconcile drops selected capabilities whose dependencies are missing, without re\-adding anything the user removed.
 
 <a name="ReconcileSelection"></a>
-### func ReconcileSelection
+### func [ReconcileSelection](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/capabilities.go#L170>)
 
 ```go
 func ReconcileSelection(selected []model.ComponentID) ([]model.ComponentID, []Removal, error)
@@ -409,7 +409,7 @@ func ReconcileSelection(selected []model.ComponentID) ([]model.ComponentID, []Re
 ReconcileSelection reconciles a selection against the embedded manifest for callers that hold no manifest.
 
 <a name="SkillPackage"></a>
-## type SkillPackage
+## type [SkillPackage](<https://github.com/rou-cru/takt-ai/blob/main/takt/catalog/packages.go#L135-L142>)
 
 SkillPackage is one validated skill: its package ID, optional component owner, and deployed files. The package is the unit installation deploys, so its files and owner travel together.
 
@@ -419,7 +419,7 @@ type SkillPackage struct {
     ID  string
     // Component names the optional selectable component that owns this skill, or empty for core skills.
     Component model.ComponentID
-    // Files lists every file deployed for the skill, executables marked.
+    // Files lists every file deployed for the skill.
     Files []PackageFile
 }
 ```

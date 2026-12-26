@@ -68,7 +68,7 @@ class TaktOpenCode(OpenCode):
             "| takt-ai setup image --root \"$HOME\" --yes --json; "
             "takt-ai memory start --init; "
             "mkdir -p \"$HOME/.config/opencode/skills\"; "
-            "cp -a \"$HOME/.config/opencode/takt/skills/.\" \"$HOME/.config/opencode/skills/\"; "
+            "cp -a \"$HOME/.opencode/skills/.\" \"$HOME/.config/opencode/skills/\"; "
             "echo \"$HOME\"",
         )
         home = result.stdout.strip().splitlines()[-1]
@@ -88,18 +88,12 @@ class TaktOpenCode(OpenCode):
             "XDG_DATA_HOME": (logs / "opencode" / "xdg-data").as_posix(),
             "XDG_STATE_HOME": (logs / "opencode" / "xdg-state").as_posix(),
         }
-        try:
-            await self.exec_as_agent(
-                environment,
-                f"opencode run --format=json --thinking --auto --agent takt "
-                f"-m {shlex.quote(self.model_name or '')} -- {shlex.quote(instruction)} "
-                f"2>&1 </dev/null | stdbuf -oL tee {shlex.quote((logs / self._OUTPUT_FILENAME).as_posix())}",
-                env=env,
-            )
-        finally:
-            # Per-agent model_usage (cost, tokens) for the whole crew, not just the root session.
-            await self.exec_as_agent(
-                environment, f"cp .takt-ai/events.db {shlex.quote(logs.as_posix())}/ 2>/dev/null || true"
-            )
+        await self.exec_as_agent(
+            environment,
+            f"opencode run --format=json --thinking --auto --agent takt "
+            f"-m {shlex.quote(self.model_name or '')} -- {shlex.quote(instruction)} "
+            f"2>&1 </dev/null | stdbuf -oL tee {shlex.quote((logs / self._OUTPUT_FILENAME).as_posix())}",
+            env=env,
+        )
         if messages := self._error_messages():
             raise NonZeroAgentExitCodeError("OpenCode emitted error event(s): " + "; ".join(messages[:3]))

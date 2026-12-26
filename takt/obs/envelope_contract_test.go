@@ -13,8 +13,7 @@ import (
 // durable telemetry even when a producer bypasses Bus.Publish.
 func TestEveryEnvelopeClassRejectsUnknownAndNestedAttributesBeforePersistence(t *testing.T) {
 	store := openStore(t, t.TempDir())
-	clock := obs.NewClock()
-	bus := obs.NewBus("contract", clock)
+	bus := obs.NewBus("contract")
 	bus.AttachStore(store)
 	classes := []struct {
 		class obs.EventClass
@@ -30,7 +29,7 @@ func TestEveryEnvelopeClassRejectsUnknownAndNestedAttributesBeforePersistence(t 
 	}
 	for _, tt := range classes {
 		t.Run(string(tt.class), func(t *testing.T) {
-			e := obs.NewEnvelope(clock, obs.PlaneHarness, "actor")
+			e := obs.NewEnvelope(obs.PlaneHarness, "actor")
 			e.EventClass = tt.class
 			e.Correlations.SessionID = "contract"
 			for _, attrs := range []map[string]any{
@@ -64,8 +63,7 @@ func TestEveryEnvelopeClassRejectsUnknownAndNestedAttributesBeforePersistence(t 
 
 func TestEnvelopeRejectsUnknownClassSourceAndVersion(t *testing.T) {
 	store := openStore(t, t.TempDir())
-	clock := obs.NewClock()
-	bus := obs.NewBus("invalid-contract", clock)
+	bus := obs.NewBus("invalid-contract")
 	bus.AttachStore(store)
 	for _, tc := range []struct {
 		name   string
@@ -75,11 +73,9 @@ func TestEnvelopeRejectsUnknownClassSourceAndVersion(t *testing.T) {
 		{"empty-class", func(e *obs.Envelope) { e.EventClass = "" }},
 		{"unknown-source", func(e *obs.Envelope) { e.Source = "unregistered" }},
 		{"empty-source", func(e *obs.Envelope) { e.Source = "" }},
-		{"unknown-version", func(e *obs.Envelope) { e.SchemaVersion = "future" }},
-		{"empty-version", func(e *obs.Envelope) { e.SchemaVersion = "" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newEnv(clock, obs.PlaneHarness, "actor")
+			e := newEnv(obs.PlaneHarness, "actor")
 			e.Correlations.SessionID = "invalid-contract"
 			tc.change(&e)
 			if err := bus.Publish(e); err == nil {

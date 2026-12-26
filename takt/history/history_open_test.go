@@ -84,6 +84,8 @@ func TestOpenRefusesCorruptRecords(t *testing.T) {
 		"undecodable record": {0, "{not json", "invalid character"},
 		"sequence gap":       {gapSeq, `{"seq":5}`, "sequence corrupt"},
 		"sequence mismatch":  {0, `{"seq":3}`, "sequence corrupt"},
+		"missing attempt": {0, `{"seq":0,"author":"harness","kind":"admitted","session_id":"root",` +
+			`"work_unit_id":"a","cause":"none"}`, "attempt identity"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			state := t.TempDir()
@@ -117,8 +119,8 @@ func TestAppendFailsAfterCloseWithoutRecording(t *testing.T) {
 	}
 }
 
-func activityEntry(kind history.Kind, node history.NodeKind, outcome history.Outcome) history.Entry {
-	return history.Entry{Author: history.AuthorOf(kind), Kind: kind, SessionID: "root", ActivityID: "act", NodeKind: node,
+func activityEntry(kind history.Kind, outcome history.Outcome) history.Entry {
+	return history.Entry{Author: history.AuthorOf(kind), Kind: kind, SessionID: "root", ActivityID: "act",
 		Cause: history.CauseNone, Outcome: outcome}
 }
 
@@ -128,34 +130,27 @@ func TestAppendValidatesActivityRecords(t *testing.T) {
 		entry history.Entry
 		want  string
 	}{
-		"orchestrator start":                    {activityEntry(history.KindActivityStarted, history.NodeKindOrchestrator, ""), ""},
-		"orchestrator finish":                   {activityEntry(history.KindActivityFinished, history.NodeKindOrchestrator, history.OutcomeCompleted), ""},
-		"orchestrator unmonitored":              {activityEntry(history.KindUnmonitored, history.NodeKindOrchestrator, ""), ""},
-		"unmonitored activity without a source": {activityEntry(history.KindUnmonitored, "", ""), "work entries require"},
+		"orchestrator start":       {activityEntry(history.KindActivityStarted, ""), ""},
+		"orchestrator finish":      {activityEntry(history.KindActivityFinished, history.OutcomeCompleted), ""},
+		"orchestrator unmonitored": {activityEntry(history.KindUnmonitored, ""), ""},
 		"missing activity id": {func() history.Entry {
-			e := activityEntry(history.KindActivityStarted, history.NodeKindOrchestrator, "")
+			e := activityEntry(history.KindActivityStarted, "")
 			e.ActivityID = ""
 			return e
 		}(), "require activity_id"},
 		"carries work unit": {func() history.Entry {
-			e := activityEntry(history.KindActivityStarted, history.NodeKindOrchestrator, "")
+			e := activityEntry(history.KindActivityStarted, "")
 			e.WorkUnitID = "u"
 			return e
 		}(), "require activity_id"},
-		"wrong node kind":        {activityEntry(history.KindActivityStarted, history.NodeKindDelegated, ""), "requires node kind"},
-		"finish without outcome": {activityEntry(history.KindActivityFinished, history.NodeKindOrchestrator, ""), "only terminal"},
-		"finish backtracked":     {activityEntry(history.KindActivityFinished, history.NodeKindOrchestrator, history.OutcomeBacktracked), "invalid outcome"},
-		"start with outcome":     {activityEntry(history.KindActivityStarted, history.NodeKindOrchestrator, history.OutcomeCompleted), "only terminal"},
+		"finish without outcome": {activityEntry(history.KindActivityFinished, ""), "only terminal"},
+		"finish backtracked":     {activityEntry(history.KindActivityFinished, history.OutcomeBacktracked), "invalid outcome"},
+		"start with outcome":     {activityEntry(history.KindActivityStarted, history.OutcomeCompleted), "only terminal"},
 		"work entry with activity id": {func() history.Entry {
 			e := observed(t, "a", history.KindAdmitted, "")
 			e.ActivityID = "act"
 			return e
 		}(), "work entries require"},
-		"work entry on orchestrator node": {func() history.Entry {
-			e := observed(t, "a", history.KindAdmitted, "")
-			e.NodeKind = history.NodeKindOrchestrator
-			return e
-		}(), "require node kind delegated"},
 		"unknown outcome": {observed(t, "a", history.KindTerminated, "vanished"), "unknown outcome"},
 		"wrong author": {func() history.Entry {
 			e := observed(t, "a", history.KindAdmitted, "")
@@ -189,7 +184,7 @@ func TestAppendValidatesActivityRecords(t *testing.T) {
 func TestAppendValidatesRevisions(t *testing.T) {
 	h := open(t, t.TempDir())
 	revised := func(mutate func(*history.Entry)) history.Entry {
-		e := history.Entry{Author: history.AuthorOf(history.KindRevised), Kind: history.KindRevised, SessionID: "root", WorkUnitID: "plan", AttemptID: history.FirstAttempt,
+		e := history.Entry{Author: history.AuthorOf(history.KindRevised), Kind: history.KindRevised, SessionID: "root",
 			Cause: history.CauseNone, BaseVersion: "v1", PlanVersion: "v2", Classification: history.ClassificationTactical}
 		mutate(&e)
 		return e

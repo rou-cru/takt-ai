@@ -1,5 +1,4 @@
 {
-  "schema_version": 1,
   "projection_revision": 586,
   "history_position": 586,
   "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
@@ -8,7 +7,6 @@
   "nodes": [
     {
       "id": "Acceptance tooling repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "3",
       "state": "settled",
@@ -25,7 +23,6 @@
     },
     {
       "id": "Aligned risk ledge repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -40,7 +37,6 @@
     },
     {
       "id": "Audio Q2 runtime repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -56,7 +52,6 @@
     },
     {
       "id": "Audio acceptance test repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -72,7 +67,6 @@
     },
     {
       "id": "Audio trace time-origin clarification",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -87,7 +81,6 @@
     },
     {
       "id": "Blind acceptance test placement",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -102,7 +95,6 @@
     },
     {
       "id": "COMPLETE-REPORT",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "planned",
@@ -117,7 +109,6 @@
     },
     {
       "id": "Corrected candidate review snapshot",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "3",
       "state": "settled",
@@ -133,7 +124,6 @@
     },
     {
       "id": "Corrected startup rejudgment A",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -148,7 +138,6 @@
     },
     {
       "id": "Corrected startup rejudgment B",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -163,7 +152,6 @@
     },
     {
       "id": "Evidence execution interface closure",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -179,7 +167,6 @@
     },
     {
       "id": "Geometry and landing repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -194,7 +181,6 @@
     },
     {
       "id": "I-ART",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -210,7 +196,6 @@
     },
     {
       "id": "I-AUDIO",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -226,7 +211,6 @@
     },
     {
       "id": "I-INTEGRATION",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -242,7 +226,6 @@
     },
     {
       "id": "I-SIM",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -258,7 +241,6 @@
     },
     {
       "id": "Independent evidence interface closure",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -273,7 +255,6 @@
     },
     {
       "id": "Integrated gate candidate snapshot",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -289,7 +270,6 @@
     },
     {
       "id": "Level metadata compatibility repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -305,7 +285,6 @@
     },
     {
       "id": "Live audio scheduling evidence contract",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -320,7 +299,6 @@
     },
     {
       "id": "Live audio trace implementation",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -336,7 +314,6 @@
     },
     {
       "id": "MUTATION",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "planned",
@@ -349,7 +326,6 @@
     },
     {
       "id": "Offline scene parity ruling",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -364,7 +340,6 @@
     },
     {
       "id": "Preserved candidate blind review A",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -379,7 +354,6 @@
     },
     {
       "id": "Preserved candidate blind review B",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -394,7 +368,6 @@
     },
     {
       "id": "Preserved candidate review snapshot",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -414,7 +387,6 @@
     },
     {
       "id": "Preserved overhaul QA planning",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -426,7 +398,6 @@
     },
     {
       "id": "Preserved overhaul task decomposition",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -438,7 +409,6 @@
     },
     {
       "id": "Preserved revision identity audit",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -450,7 +420,6 @@
     },
     {
       "id": "Preserved task evidence correction",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -465,7 +434,6 @@
     },
     {
       "id": "Q2-AUDIO-EVIDENCE",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -481,7 +449,6 @@
     },
     {
       "id": "Q2-LAYOUT",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -497,7 +464,6 @@
     },
     {
       "id": "Q2-ROUTE",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -513,7 +479,6 @@
     },
     {
       "id": "Q3-AUDIO",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "planned",
@@ -526,7 +491,6 @@
     },
     {
       "id": "Q3-VISUAL",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "planned",
@@ -539,7 +503,6 @@
     },
     {
       "id": "Rev36 acceptance blind review A",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -554,7 +517,6 @@
     },
     {
       "id": "Rev36 acceptance blind review B",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -569,7 +531,6 @@
     },
     {
       "id": "Rev36 acceptance review snapshot",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -584,7 +545,6 @@
     },
     {
       "id": "Risk ledge placement reconciliation",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -599,7 +559,6 @@
     },
     {
       "id": "Room music single-source repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -614,7 +573,6 @@
     },
     {
       "id": "Route Q2 report repair",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -630,7 +588,6 @@
     },
     {
       "id": "Startup and terrain correction",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -646,7 +603,6 @@
     },
     {
       "id": "Tooling allowance accounting",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -661,7 +617,6 @@
     },
     {
       "id": "V-GEOMETRY",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -676,7 +631,6 @@
     },
     {
       "id": "V-PREFLIGHT",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "3",
       "state": "settled",
@@ -696,7 +650,6 @@
     },
     {
       "id": "V-REPAIRED",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "2",
       "state": "settled",
@@ -712,7 +665,6 @@
     },
     {
       "id": "V-STAGED",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "withdrawn",
@@ -731,7 +683,6 @@
     },
     {
       "id": "V-TOOLING",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "settled",
@@ -749,7 +700,6 @@
     },
     {
       "id": "V-VERIFY",
-      "node_kind": "delegated",
       "session_id": "ses_ecb983ed9ffeYN1o6NRd4jX5oG",
       "attempt_id": "1",
       "state": "planned",
@@ -1110,7 +1060,6 @@
   "activities": [
     {
       "activity_id": "tooling-budget-audit",
-      "node_kind": "orchestrator",
       "state": "settled",
       "outcome": "failed"
     }

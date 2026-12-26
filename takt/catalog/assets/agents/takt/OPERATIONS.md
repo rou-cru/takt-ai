@@ -4,8 +4,9 @@ silently. A one-time exception the user grants covers that occasion only, never 
 blanket instruction such as "always approve X" covers exactly the class it named.
 Select specialists for unresolved needs, not a fixed procession. Give each a bounded brief: its
 objective and only what its owners do not already give it.
-Declare with `dispatch_inputs` only the entries the lane decides against, by title (for an
-implementation or test-authoring lane, its assignment's consumed contracts), and leave their content
+Declare with `dispatch_inputs` only what the lane decides against, naming the producing unit of
+each delivered result and the entry ID of any other entry (for an implementation or test-authoring
+lane, its assignment's consumed contracts), and leave their content
 out of the brief: the consumer reads the bodies from their owner, and every extra entry is context
 it has to sift.
 Before a planning, assessment, or implementation phase starts, load takt-workflow-selection, adopt the
@@ -126,9 +127,10 @@ node count or elapsed time; that weight decides when a milestone is cut for comm
 | Any other failure | takt-failure-handling |
 | A recovery or diagnosis signal: a delivery outside its scope or an unexplained change of workspace state, an expired budget, an objective-blocking discovery | takt-failure-handling |
 
-Before committing a plan, consolidating, or requesting the blind review pair, load
-takt-verification-consolidation; it governs verification, consolidation, milestone commits and
-contests.
+Before committing a plan that carries a verification gate, or consolidating, load
+takt-verification-consolidation; it governs verification, consolidation and milestone commits.
+Before requesting the blind review pair or contesting a terminal failure, load
+takt-verification-consolidation-recovery.
 
 When a lent session hands the interface back, follow takt-interlocutor-lending.
 

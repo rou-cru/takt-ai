@@ -1,19 +1,13 @@
-# Single source of truth for every image takt-ai builds: the two published
-# product images (deploy/images/Dockerfile, targets `workspace` and `dev`)
-# and the two CI-only test images. CI (release.yml, ci.yml,
-# test-containerized.sh) builds through these same targets instead of
-# reimplementing the Dockerfile references, so there is exactly one
-# definition of each image. The OpenCode release every image installs is
-# pinned in deploy/images/install-opencode.sh.
-variable "GO_VERSION" {
-  default = "1.27.1"
-}
+# Bake targets for the product images (deploy/images/Dockerfile, targets
+# `workspace` and `dev`). The OpenCode release every image installs is pinned
+# in deploy/images/install-opencode.sh.
+variable "GO_VERSION" {}
+variable "NODE_VERSION" {}
 variable "VERSION" {
   default = "dev"
 }
 
-# Local-testing defaults only; CI overrides these with the real registry
-# tags computed by docker/metadata-action before pushing.
+# Local defaults; override with `--set <target>.tags=...` to push elsewhere.
 variable "WORKSPACE_TAG" {
   default = "roucru/takt-ai:workspace-local"
 }
@@ -26,17 +20,11 @@ variable "DEV_UID" {
 variable "DEV_GID" {
   default = "1000"
 }
-variable "TEST_TAG" {
-  default = "takt-test:local"
-}
-variable "E2E_TAG" {
-  default = "takt-e2e:local"
-}
 
-# Published as docker.io/roucru/takt-ai (+ ghcr.io/rou-cru/takt-ai) by the
-# release workflow, which builds each platform on a native runner (the
-# builder stage is target-arch) and pushes `workspace` and `dev` together so
-# the shared `toolchain` stage above them is only built once per arch.
+# The published runtime, docker.io/roucru/takt-ai (+ ghcr.io/rou-cru/takt-ai).
+# The release workflow builds this stage directly on a native runner per
+# platform (the builder stage is target-arch); this target is the local
+# equivalent.
 target "workspace" {
   context    = "."
   dockerfile = "deploy/images/Dockerfile"
@@ -45,12 +33,13 @@ target "workspace" {
   tags       = ["${WORKSPACE_TAG}"]
   args = {
     GO_VERSION       = "${GO_VERSION}"
+    NODE_VERSION     = "${NODE_VERSION}"
     VERSION          = "${VERSION}"
   }
 }
 
-# Published as docker.io/roucru/takt-ai:dev (+ ghcr.io mirror): same
-# toolchain as `workspace`, interactive shell instead of a server.
+# Local interactive image (not published; compose.yml builds the same stage):
+# same toolchain as `workspace`, interactive shell instead of a server.
 target "dev" {
   context    = "."
   dockerfile = "deploy/images/Dockerfile"
@@ -59,24 +48,9 @@ target "dev" {
   tags       = ["${DEV_TAG}"]
   args = {
     GO_VERSION       = "${GO_VERSION}"
+    NODE_VERSION     = "${NODE_VERSION}"
     VERSION          = "${VERSION}"
     DEV_UID          = "${DEV_UID}"
     DEV_GID          = "${DEV_GID}"
   }
-}
-
-# Never published: development/testing/test-containerized.sh's isolated
-# Go-test runner image (codegraph + deadcode + Go).
-target "test" {
-  context    = "."
-  dockerfile = "development/testing/Dockerfile"
-  tags       = ["${TEST_TAG}"]
-}
-
-# Never published: ci.yml's `e2e-container` job, the mandatory setup CLI
-# E2E contract.
-target "e2e-test" {
-  context    = "."
-  dockerfile = "development/testing/e2e/Dockerfile"
-  tags       = ["${E2E_TAG}"]
 }

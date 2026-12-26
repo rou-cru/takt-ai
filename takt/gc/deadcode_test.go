@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/gc"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 func writeFixture(t *testing.T, root, name, content string) {
@@ -34,8 +35,8 @@ func fakePreparation(t *testing.T, script string) (string, string, gc.Preparatio
 	root, state := t.TempDir(), t.TempDir()
 	writeFixture(t, root, "go.mod", "module fixture\n\ngo 1.25\n")
 	writeFixture(t, root, "lib.go", "package main\nfunc old() {}\ntype T struct{}\nfunc (T) Idle() {}\n")
-	writeFixture(t, root, "analyzer", "#!/bin/sh\nif [ \"$1\" = version ]; then echo fixture-v1; exit 0; fi\n"+script+"\n")
-	cfg := gc.ProjectConfig{Version: 1, Locks: []string{"go.mod"}, Checks: [][]string{{"/bin/sh", "-c", "exit 0"}}, Analyzers: []gc.Analyzer{{Language: "go", Mandate: gc.MandateDeadCode, Tool: "deadcode", Version: "fixture-v1", Command: []string{"./analyzer", "-json", "./..."}, VersionCommand: []string{"./analyzer", "version"}}}}
+	testutil.WriteFakeTool(t, root, "analyzer", "#!/bin/sh\nif [ \"$1\" = version ]; then echo fixture-v1; exit 0; fi\n"+script+"\n")
+	cfg := gc.ProjectConfig{Locks: []string{"go.mod"}, Checks: [][]string{{"/bin/sh", "-c", "exit 0"}}, Analyzers: []gc.Analyzer{{Language: "go", Mandate: gc.MandateDeadCode, Tool: "deadcode", Version: "fixture-v1", Command: []string{"./analyzer", "-json", "./..."}, VersionCommand: []string{"./analyzer", "version"}}}}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +78,7 @@ func TestFindingsSharePreparedSemanticsAndStableRefutationIDs(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, ".codegraph")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("analysis initialized an index: %v", err)
 	}
-	refs, err := gc.Refute(plan, first, nil, gc.Refutation{FindingID: "dead-code:lib.go#old", Class: gc.EvidenceReflection, Evidence: "external plugin contract", Instance: "reviewer", At: time.Now()})
+	refs, err := gc.Investigate(plan, first, nil, gc.Investigation{FindingID: "dead-code:lib.go#old", Outcome: "refuted", Class: gc.EvidenceReflection, Evidence: "external plugin contract", Instance: "reviewer", At: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,8 +117,7 @@ func TestFindingsFailuresAreNotEmptySuccess(t *testing.T) {
 			p.Config.Analyzers[0].Command = append(p.Config.Analyzers[0].Command, "-test")
 		}},
 		{"wrong engine", "echo null", func(p *gc.Preparation) { p.Config.Analyzers[0].Tool = "codegraph" }},
-		{"timeout", "echo null; exec sleep 20", func(p *gc.Preparation) { p.Config.AnalyzerTimeout = "20ms" }},
-		{"bad timeout", "echo null", func(p *gc.Preparation) { p.Config.AnalyzerTimeout = "0s" }},
+		{"timeout", "echo null; exec sleep 20", func(p *gc.Preparation) { p.Config.AnalyzerTimeout = gc.Timeout(20 * time.Millisecond) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, _, p := fakePreparation(t, tc.script)
@@ -146,11 +146,11 @@ func TestFindingsMissingLanguageCoverageAndDeletedFiles(t *testing.T) {
 	}
 }
 
-func TestPreparationBackwardCompatibilityAndCheckTimeout(t *testing.T) {
+func TestPreparationDefaultsAndCheckTimeout(t *testing.T) {
 	root, state, p := fakePreparation(t, "echo null")
 	loaded, err := gc.LoadPreparation(root, state)
-	if err != nil || loaded.Config.CheckTimeout != "" {
-		t.Fatalf("old state: %+v %v", loaded, err)
+	if err != nil || loaded.Config.CheckTimeout != 0 {
+		t.Fatalf("default check timeout: %+v %v", loaded, err)
 	}
 	writeFixture(t, root, "new.go", "package main\nfunc later(){}\n")
 	again, err := gc.Prepare(context.Background(), root, state, "s")
@@ -158,18 +158,14 @@ func TestPreparationBackwardCompatibilityAndCheckTimeout(t *testing.T) {
 		t.Fatalf("baseline lost on reprepare: %v", err)
 	}
 	if !gc.ChecksPass(gc.RunChecks(context.Background(), root, loaded)) {
-		t.Fatal("legacy checks failed")
+		t.Fatal("checks under the default timeout failed")
 	}
-	p.Config.CheckTimeout = "20ms"
+	p.Config.CheckTimeout = gc.Timeout(20 * time.Millisecond)
 	p.Config.Checks = [][]string{{"/bin/sh", "-c", "echo started; sleep 20; echo unexpected"}}
 	start := time.Now()
 	evs := gc.RunChecks(context.Background(), root, p)
 	if gc.ChecksPass(evs) || len(evs) != 1 || evs[0].Completed || !evs[0].TimedOut || !strings.Contains(evs[0].Output, "deadline exceeded") || time.Since(start) > 3*time.Second {
 		t.Fatalf("timeout lost: %+v", evs)
-	}
-	p.Config.CheckTimeout = "nonsense"
-	if gc.ChecksPass(gc.RunChecks(context.Background(), root, p)) {
-		t.Fatal("invalid timeout accepted")
 	}
 }
 

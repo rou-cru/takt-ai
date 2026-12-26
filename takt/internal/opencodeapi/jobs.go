@@ -7,9 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // The plugin runs inside OpenCode. The CLI discovers its server afresh on
@@ -20,15 +24,39 @@ func (c *Client) sameServer(ctx context.Context, pid int) error {
 		return err
 	}
 	if pid <= 1 || info.PID != pid {
-		return fmt.Errorf("%w: cannot confirm OpenCode server identity (plugin pid %d, API pid %d)", ErrUnavailable, pid, info.PID)
+		return fmt.Errorf(texts.OpenCodeAPIServerIdentityFmt, ErrUnavailable, pid, info.PID)
 	}
-	if info.Hostname != "" {
-		if host, herr := os.Hostname(); herr != nil || host == "" || info.Hostname != host {
-			return fmt.Errorf("%w: cannot confirm OpenCode server host %q", ErrUnavailable, info.Hostname)
+	if info.Hostname != model.Empty {
+		if host, herr := os.Hostname(); herr != nil || host == model.Empty || info.Hostname != host {
+			return fmt.Errorf(texts.OpenCodeAPIServerHostFmt, ErrUnavailable, info.Hostname)
 		}
 	}
 	return nil
 }
+
+// Native job wire values: the running status and the subagent kind, whose
+// job also names the child session.
+const (
+	jobStatusRunning = "running"
+	jobKindSubagent  = "subagent"
+)
+
+// Job routes and the query parts that scope, cancel, and interrupt them.
+const (
+	routeRunningJobs     = "/api/experimental/job?status=running"
+	queryJobSession      = "&sessionID="
+	queryJobDescendants  = "&descendants=true"
+	routeJobPrefix       = "/api/experimental/job/"
+	routeJobCancelSuffix = "/cancel?quiet=true"
+	routeSessionPrefix   = "/api/session/"
+	routeInterruptSuffix = "/interrupt?resume=false"
+)
+
+// Markers in an unavailable-call error that mean the session no longer exists.
+const (
+	sessionNotFoundStatus = "HTTP 404"
+	sessionNotFoundName   = "SessionNotFoundError"
+)
 
 type nativeJob struct {
 	ID             string
@@ -39,11 +67,11 @@ type nativeJob struct {
 }
 
 func validRunningJob(j nativeJob) bool {
-	return j.Status == "running" && j.SessionID != "" && j.ID != "" && j.Kind != "" && (j.Kind != "subagent" || j.ChildSessionID != "")
+	return j.Status == jobStatusRunning && j.SessionID != model.Empty && j.ID != model.Empty && j.Kind != model.Empty && (j.Kind != jobKindSubagent || j.ChildSessionID != model.Empty)
 }
 
 func (c *Client) runningJobs(ctx context.Context, query string) ([]nativeJob, error) {
-	raw, err := c.do(ctx, "GET", "/api/experimental/job?status=running"+query, nil)
+	raw, err := c.do(ctx, http.MethodGet, routeRunningJobs+query)
 	if err != nil {
 		return nil, err
 	}
@@ -52,26 +80,26 @@ func (c *Client) runningJobs(ctx context.Context, query string) ([]nativeJob, er
 		return nil, err
 	}
 	if jobs.Data == nil {
-		return nil, fmt.Errorf("%w: missing OpenCode job list", ErrInvalidResponse)
+		return nil, fmt.Errorf(texts.OpenCodeAPIMissingJobListFmt, ErrInvalidResponse)
 	}
 	for _, j := range jobs.Data {
 		if !validRunningJob(j) {
-			return nil, fmt.Errorf("%w: incomplete OpenCode running job", ErrInvalidResponse)
+			return nil, fmt.Errorf(texts.OpenCodeAPIIncompleteJobFmt, ErrInvalidResponse)
 		}
 	}
 	return jobs.Data, nil
 }
 
 func isSessionNotFound(err error) bool {
-	return errors.Is(err, ErrUnavailable) && (strings.Contains(err.Error(), "HTTP 404") || strings.Contains(err.Error(), "SessionNotFoundError"))
+	return errors.Is(err, ErrUnavailable) && (strings.Contains(err.Error(), sessionNotFoundStatus) || strings.Contains(err.Error(), sessionNotFoundName))
 }
 
 func matchesDirectJob(j nativeJob, caller, child string) bool {
-	return j.SessionID == child || (j.Kind == "subagent" && j.SessionID == caller && j.ChildSessionID == child)
+	return j.SessionID == child || (j.Kind == jobKindSubagent && j.SessionID == caller && j.ChildSessionID == child)
 }
 
 func (c *Client) collectDelegationJobs(ctx context.Context, caller, child string, absent bool) (map[string]bool, bool, error) {
-	jobs, err := c.runningJobs(ctx, "")
+	jobs, err := c.runningJobs(ctx, model.Empty)
 	if err != nil {
 		return nil, false, err
 	}
@@ -88,7 +116,7 @@ func (c *Client) collectDelegationJobs(ctx context.Context, caller, child string
 	}
 	// OpenCode cannot traverse a deleted session; a 404 here means child vanished
 	// after the plugin checked it, while its direct jobs stay visible above.
-	tree, err := c.runningJobs(ctx, "&sessionID="+url.QueryEscape(child)+"&descendants=true")
+	tree, err := c.runningJobs(ctx, queryJobSession+url.QueryEscape(child)+queryJobDescendants)
 	if isSessionNotFound(err) {
 		return ids, true, nil
 	}
@@ -106,7 +134,7 @@ func (c *Client) stopDelegationJobs(ctx context.Context, pid int, child string, 
 		if err := c.sameServer(ctx, pid); err != nil {
 			return err
 		}
-		if _, err := c.do(ctx, "POST", "/api/experimental/job/"+url.PathEscape(id)+"/cancel?quiet=true", nil); err != nil {
+		if _, err := c.do(ctx, http.MethodPost, routeJobPrefix+url.PathEscape(id)+routeJobCancelSuffix); err != nil {
 			return err
 		}
 	}
@@ -116,7 +144,7 @@ func (c *Client) stopDelegationJobs(ctx context.Context, pid int, child string, 
 	if err := c.sameServer(ctx, pid); err != nil {
 		return err
 	}
-	_, err := c.do(ctx, "POST", "/api/session/"+url.PathEscape(child)+"/interrupt?resume=false", nil)
+	_, err := c.do(ctx, http.MethodPost, routeSessionPrefix+url.PathEscape(child)+routeInterruptSuffix)
 	if isSessionNotFound(err) {
 		return nil
 	}
@@ -127,8 +155,8 @@ func (c *Client) stopDelegationJobs(ctx context.Context, pid int, child string, 
 // the subagent job, but the child tree owns jobs that can outlive it. A
 // stop only requests cancellation; a later observation must prove quiescence.
 func (c *Client) DelegationJobs(ctx context.Context, pid int, caller, child string, absent, stop bool) (bool, error) {
-	if child == "" || caller == "" || child == caller {
-		return false, fmt.Errorf("%w: missing distinct delegation sessions", ErrInvalidResponse)
+	if child == model.Empty || caller == model.Empty || child == caller {
+		return false, fmt.Errorf(texts.OpenCodeAPIDelegationPairFmt, ErrInvalidResponse)
 	}
 	if err := c.sameServer(ctx, pid); err != nil {
 		return false, err

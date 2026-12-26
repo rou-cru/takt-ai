@@ -14,6 +14,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
 
@@ -24,7 +25,7 @@ const memoryServerID = "mcp:opencode:" + memory.ServerKey
 const readyWait = 10 * time.Second
 
 // ownerManifest names OpenCode as an installed target, so the managed checks run.
-const ownerManifest = `{"version":1,"entries":{"a.txt":{"path":"a.txt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","mode":420,"targets":["opencode"]}}}`
+const ownerManifest = `{"entries":{"a.txt":{"path":"a.txt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","mode":420,"targets":["opencode"]}}}`
 
 // collectWithConfig verifies an install whose opencode.json holds config, against a fake OpenCode that
 // answers each route with its body.
@@ -44,24 +45,17 @@ func collectWithConfig(t *testing.T, config string, responses map[string]string)
 		script += "'api GET " + route + "') cat <<'RESPONSE'\n" + body + "\nRESPONSE\n;;\n"
 	}
 	script += "*) exit 1 ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, bin, "opencode", script)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return verify.Collect(context.Background(), root).Checks
 }
 
-func TestCollectRejectsLegacyOpenCodeMCPShapes(t *testing.T) {
+func TestCollectRejectsInvalidOpenCodeMCPServers(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		config  string
 		wantErr string
 	}{
-		{
-			name:    "flat server entry",
-			config:  `{"mcp":{"takt_memory":{"command":["takt-ai","memory","mcp","--crew"],"type":"local","disabled":false}}}`,
-			wantErr: "flat MCP entries",
-		},
 		{
 			name:    "missing type",
 			config:  `{"mcp":{"servers":{"takt_memory":{"command":["takt-ai","memory","mcp","--crew"],"disabled":false}}}}`,
@@ -71,16 +65,6 @@ func TestCollectRejectsLegacyOpenCodeMCPShapes(t *testing.T) {
 			name:    "local command string",
 			config:  `{"mcp":{"servers":{"takt_memory":{"type":"local","command":"takt-ai memory mcp --crew","disabled":false}}}}`,
 			wantErr: "command must be an array",
-		},
-		{
-			name:    "legacy enabled switch",
-			config:  `{"mcp":{"servers":{"takt_memory":{"type":"local","command":["takt-ai","memory","mcp","--crew"],"enabled":true}}}}`,
-			wantErr: "legacy enabled",
-		},
-		{
-			name:    "separate args",
-			config:  `{"mcp":{"servers":{"takt_memory":{"type":"local","command":["takt-ai"],"args":["memory","mcp","--crew"],"disabled":false}}}}`,
-			wantErr: "legacy args",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -176,6 +160,41 @@ func TestCollectReportsTheMemoryServiceStatus(t *testing.T) {
 		check := checkByID(t, collectWithConfig(t, config, nil), checkID)
 		if check.State != verify.NotVerified || !strings.Contains(check.Explanation, memory.StateNoStore) {
 			t.Fatalf("check = %+v, want not verified, naming %s", check, memory.StateNoStore)
+		}
+	})
+	t.Run("entries without a vector are not verified, with the embedding failure behind them", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir()) // no embedding model installed there
+		dir := serveMemory(t)
+		if err := memory.Init(dir); err != nil {
+			t.Fatal(err)
+		}
+		store, err := memory.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		external := memory.Identity{Principal: memory.PrincipalExternal, HostSession: "k1", Workspace: "ws"}
+		if _, err := store.Record(context.Background(), external, memory.RecordArgs{Nature: memory.NatureObservation, Scope: memory.ScopeWorkspace, Title: "a", Content: "body", Evidence: "seen"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		startService(t, dir, "test-version")
+		check := checkByID(t, collectWithConfig(t, config, nil), checkID)
+		if check.State != verify.NotVerified || !strings.Contains(check.Explanation, "1 of 1 entries have no semantic vector") || !strings.Contains(check.Explanation, "cannot embed entries: load the embedding model") {
+			t.Fatalf("check = %+v, want not verified, naming the uncovered entries and the embedding failure", check)
+		}
+	})
+	t.Run("an embedding failure with no entries is not verified", func(t *testing.T) {
+		t.Setenv("HOME", t.TempDir()) // no embedding model installed there
+		dir := serveMemory(t)
+		if err := memory.Init(dir); err != nil {
+			t.Fatal(err)
+		}
+		startService(t, dir, "test-version")
+		check := checkByID(t, collectWithConfig(t, config, nil), checkID)
+		if check.State != verify.NotVerified || !strings.Contains(check.Explanation, "cannot embed entries") || strings.Contains(check.Explanation, "have no semantic vector") {
+			t.Fatalf("check = %+v, want not verified, naming only the embedding failure", check)
 		}
 	})
 }

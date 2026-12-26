@@ -21,6 +21,8 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -31,6 +33,8 @@ const (
 	wordPieceType    = "WordPiece"
 	// replacementRune is dropped by BERT text cleaning together with NUL.
 	replacementRune = '�'
+	// wordPad is the space BERT puts on each side of an ideograph.
+	wordPad = " "
 )
 
 // chineseRanges are the code point ranges BERT pads with spaces so each ideograph is a word.
@@ -83,23 +87,23 @@ type tokenizerFileJSON struct {
 func loadTokenizer(path string) (*tokenizer, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read model tokenizer: %w", err)
+		return nil, fmt.Errorf(texts.MemoryModelReadTokenizerFmt, err)
 	}
 	var file tokenizerFileJSON
 	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, fmt.Errorf("parse model tokenizer: %w", err)
+		return nil, fmt.Errorf(texts.MemoryModelParseTokenizerFmt, err)
 	}
 	if file.Normalizer.Type != normalizerType || file.PreTokenizer.Type != preTokenizerType || file.Model.Type != wordPieceType {
-		return nil, fmt.Errorf("model tokenizer is not a BERT WordPiece tokenizer")
+		return nil, fmt.Errorf(texts.MemoryModelNotWordPiece)
 	}
 	unk, known := file.Model.Vocab[file.Model.UnkToken]
 	if !known || file.Model.MaxWordRunes <= 0 {
-		return nil, fmt.Errorf("model tokenizer has no usable unknown token or word limit")
+		return nil, fmt.Errorf(texts.MemoryModelNoUnknownToken)
 	}
 	tok := &tokenizer{vocab: file.Model.Vocab, unk: unk, prefix: file.Model.Prefix, maxWordRunes: file.Model.MaxWordRunes}
 	for _, added := range file.AddedTokens {
 		if _, known := file.Model.Vocab[added.Content]; added.Special && !known {
-			return nil, fmt.Errorf("special token %q is not in the vocabulary", added.Content)
+			return nil, fmt.Errorf(texts.MemoryModelSpecialTokenFmt, added.Content)
 		}
 		if added.Special {
 			tok.specialTokens = append(tok.specialTokens, added.Content)
@@ -126,7 +130,7 @@ func (t *tokenizer) encode(text string) []int {
 // nextSpecial finds the leftmost, then longest, special token, so overlapping
 // special tokens resolve the way the reference resolves them.
 func (t *tokenizer) nextSpecial(text string) (int, string) {
-	best, found := -1, ""
+	best, found := -1, model.Empty
 	for _, special := range t.specialTokens {
 		at := strings.Index(text, special)
 		if at >= 0 && (best < 0 || at < best || (at == best && len(special) > len(found))) {
@@ -159,7 +163,7 @@ func normalize(text string) string {
 		case unicode.IsSpace(r):
 			cleaned.WriteRune(' ')
 		case unicode.Is(&chineseRanges, r):
-			cleaned.WriteString(" " + string(r) + " ")
+			cleaned.WriteString(wordPad + string(r) + wordPad)
 		default:
 			cleaned.WriteRune(r)
 		}

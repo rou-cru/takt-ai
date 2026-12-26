@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // AssignScope atomically reserves explicit exclusive ownership for a target
@@ -30,82 +32,104 @@ import (
 // write; role alone never authorizes an assignment. Overlapping another claim,
 // of this root or another, refuses before anything is captured; a refusal over
 // another root's work names ReassignScope as its exit.
-func (f *FS) AssignScope(identity Identity, scope []string) (key AgentID, err error) {
+func (f *FS) AssignScope(identity Identity, scope []string) (key BindingKey, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	defer f.finishLocked(&err)
 	if !completeIdentity(identity) {
-		return "", errIncompleteIdentity
+		return model.Empty, errIncompleteIdentity
 	}
 	// A claim carries no attempt and no holder until its target adopts it.
-	identity.AttemptID, identity.HostSession = "", ""
+	identity.AttemptID, identity.HostSession = model.Empty, model.Empty
 	if key, held, err := f.heldBindingLocked(identity, scope); held || err != nil {
 		return key, err
 	}
-	if identity.Specialist == "" || len(scope) == 0 {
-		return "", fmt.Errorf("%w: an assignment names the specialist and at least one path", ErrIdentity)
+	if identity.Specialist == model.Empty || len(scope) == 0 {
+		return model.Empty, fmt.Errorf(texts.VFSAssignmentIncompleteFmt, ErrIdentity)
 	}
 	grants, _, grantErr := instanceVFSCapabilities(identity.Specialist)
 	if grantErr != nil {
-		return "", grantErr
+		return model.Empty, grantErr
 	}
 	if slices.Contains(grants, model.VFSCapabilityVerify) {
-		return "", fmt.Errorf("%w: verifier %q requires an empty-scope author_key gate assignment", ErrScopeDenied, identity.Specialist)
+		return model.Empty, fmt.Errorf(texts.VFSVerifierGateScopeFmt, ErrScopeDenied, identity.Specialist)
 	}
 	// Assigning the claim a unit already holds changes nothing; a different
 	// scope for it is a reassignment, which names the work it keeps.
 
 	identity.Prelaunch = true
 	if identity, err = f.bindableIdentity(identity, scope); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	// Assignment refusals are denial observations, not unresolved in-flight
 	// conflicts. Validate the complete request before capturing or claiming paths.
-	for _, path := range scope {
-		// Read every base before claiming anything, including invalid paths.
-		if _, err = f.physical(path); err != nil {
-			return "", err
-		}
+	// Read every base before claiming anything, including invalid paths.
+	if _, err = f.captureBasesLocked(scope); err != nil {
+		return model.Empty, err
 	}
-	if err = f.admitReadsLocked(identity); err != nil {
-		return "", err
+	if err = f.admitScopeReadsLocked(identity, scope); err != nil {
+		return model.Empty, err
 	}
-	if err = f.guardReadersLocked(identity, scope); err != nil {
-		return "", err
+	if err = f.refuseHeldPathsLocked(identity, scope); err != nil {
+		return model.Empty, err
 	}
-	// A request mixing free paths with any held path refuses whole before
-	// anything is captured.
+	return f.claimLocked(identity, scope)
+}
+
+// refuseHeldPathsLocked refuses a request mixing free paths with any held path
+// whole, before anything is captured. A path held by another root also names
+// the exit that releases it.
+func (f *FS) refuseHeldPathsLocked(identity Identity, scope []string) error {
 	for _, path := range scope {
 		for claimed, owner := range f.owners {
 			if !strings.EqualFold(path, claimed) {
 				continue
 			}
 			if f.bindings[owner].SessionID == identity.SessionID {
-				return "", f.collisionError(identity, path, owner)
+				return f.collisionError(identity, path, owner)
 			}
-			return "", fmt.Errorf("%w; %s", f.collisionError(identity, path, owner), f.releaseExitLocked(identity.SessionID, owner, f.bindings[owner]))
+			return fmt.Errorf(texts.VFSWrapGuidanceFmt, f.collisionError(identity, path, owner), f.releaseExitLocked(identity.SessionID, owner, f.bindings[owner]))
 		}
 	}
-	return f.claimLocked(identity, scope)
+	return nil
 }
 
-// claimLocked captures the base of every scoped path and registers identity as
-// its exclusive owner under a fresh key.
-func (f *FS) claimLocked(identity Identity, scope []string) (AgentID, error) {
-	if err := f.guardInspectionClaimLocked(identity, "", scope); err != nil {
-		return "", err
-	}
+// captureBasesLocked reads the physical base of every scoped path, refusing at
+// the first invalid one.
+func (f *FS) captureBasesLocked(scope []string) (map[string]baseFile, error) {
 	bases := make(map[string]baseFile, len(scope))
 	for _, p := range scope {
 		var err error
 		if bases[p], err = f.physical(p); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	key := AgentID(fmt.Sprintf("%x", randomID()))
+	return bases, nil
+}
+
+// admitScopeReadsLocked admits identity's declared reads and refuses a scope
+// that overlaps what other units are reading.
+func (f *FS) admitScopeReadsLocked(identity Identity, scope []string) error {
+	if err := f.admitReadsLocked(identity); err != nil {
+		return err
+	}
+	return f.guardReadersLocked(identity, scope)
+}
+
+// claimLocked captures the base of every scoped path and registers identity as
+// its exclusive owner under a fresh key.
+func (f *FS) claimLocked(identity Identity, scope []string) (BindingKey, error) {
+	if err := f.guardInspectionClaimLocked(identity, model.Empty, scope); err != nil {
+		return model.Empty, err
+	}
+	bases, err := f.captureBasesLocked(scope)
+	if err != nil {
+		return model.Empty, err
+	}
+	key := BindingKey(fmt.Sprintf(hexIDFmt, randomID()))
 	f.bindings[key] = identity
 	f.ensureDelta(key).bases = bases
 	for _, p := range scope {
@@ -120,7 +144,7 @@ func (f *FS) claimLocked(identity Identity, scope []string) (AgentID, error) {
 func (f *FS) OwnershipClaims(currentSessionID string) []OwnershipClaim {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	paths := make(map[AgentID][]string)
+	paths := make(map[BindingKey][]string)
 	for path, key := range f.owners {
 		paths[key] = append(paths[key], path)
 	}
@@ -132,7 +156,7 @@ func (f *FS) OwnershipClaims(currentSessionID string) []OwnershipClaim {
 		if identity.Superseded {
 			continue
 		}
-		if identity.Prelaunch || (identity.GateAuthorKey != "" && authorOwns) {
+		if identity.Prelaunch || (identity.GateAuthorKey != model.Empty && authorOwns) {
 			if _, exists := paths[key]; !exists {
 				paths[key] = []string{}
 			}
@@ -159,7 +183,7 @@ func (f *FS) OwnershipClaims(currentSessionID string) []OwnershipClaim {
 // RevokeOwnership frees the paths a claim holds. The binding is kept so the
 // unit's attempt count survives. A claim that holds staged work is refused
 // rather than left as a delta nobody owns, which could never be consolidated.
-func (f *FS) RevokeOwnership(key AgentID) (err error) {
+func (f *FS) RevokeOwnership(key BindingKey) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -169,15 +193,18 @@ func (f *FS) RevokeOwnership(key AgentID) (err error) {
 	return f.revokeLocked(key)
 }
 
-func (f *FS) revokeLocked(key AgentID) error {
+func (f *FS) revokeLocked(key BindingKey) error {
 	identity, ok := f.bindings[key]
 	if !ok {
-		return fmt.Errorf("%w: %q is not a known binding key", ErrIdentity, key)
+		return fmt.Errorf(texts.VFSUnknownBindingKeyFmt, ErrIdentity, key)
 	}
 	if f.stagedLocked(key) {
-		return fmt.Errorf("%w (claim_key %s, staged paths [%s]); claim_assign with author_key %s continues it", ErrStagedWork, key, strings.Join(f.stagedPathsLocked(key), ", "), key)
+		return fmt.Errorf(texts.ErrorSpacedFmt, ErrStagedWork, prompts.Default().MustRender(promptRevokeStagedWork, map[string]string{
+			prompts.VarKey:    string(key),
+			prompts.VarStaged: strings.Join(f.stagedPathsLocked(key), model.ListSeparator),
+		}))
 	}
-	identity.Prelaunch, identity.HostSession = false, ""
+	identity.Prelaunch, identity.HostSession = false, model.Empty
 	f.bindings[key] = identity
 	f.releaseOwnershipLocked(key)
 	f.dropAuthorRootLocked(key)
@@ -188,74 +215,78 @@ func (f *FS) revokeLocked(key AgentID) error {
 // agent and specialist the request names, under a new exact scope. Paths left
 // out of that scope stay with the old key, and only added paths are checked for
 // collisions. The verdict, bound to the old revision, is cleared.
-func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next AgentID, err error) {
+func (f *FS) ReassignScope(identity Identity, key BindingKey, scope []string) (next BindingKey, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	defer f.finishLocked(&err)
 	// The key locates the staged work; whoever the request names takes it over.
 	held, ok := f.bindings[key]
-	if !ok || held.GateAuthorKey != "" {
-		return "", fmt.Errorf("%w: %q is not an author key", ErrIdentity, key)
+	if !ok || held.GateAuthorKey != model.Empty {
+		return model.Empty, fmt.Errorf(texts.VFSNotAuthorKeyFmt, ErrIdentity, key)
 	}
 	role, err := SpecialistRole(identity.Specialist)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if len(scope) == 0 {
-		return "", fmt.Errorf("%w: the new scope names at least one path", ErrIdentity)
+		return model.Empty, fmt.Errorf(texts.VFSReassignScopeEmptyFmt, ErrIdentity)
 	}
 	// Grants are the adoption's to check, but a target that is incomplete or
 	// already holds a pending claim could never be told apart when it arrives.
 	if !completeIdentity(identity) {
-		return "", errIncompleteIdentity
+		return model.Empty, errIncompleteIdentity
 	}
-	identity.AttemptID, identity.HostSession, identity.Prelaunch = "", "", true
+	identity.AttemptID, identity.HostSession, identity.Prelaunch = model.Empty, model.Empty, true
 	if f.duplicateIdentity(identity, key) {
-		return "", fmt.Errorf("%w: agent %q already holds a binding for unit %q", ErrIdentity, identity.AgentID, identity.WorkUnitID)
+		return model.Empty, fmt.Errorf(texts.VFSAgentHoldsUnitFmt, ErrIdentity, identity.AgentID, identity.WorkUnitID)
 	}
 	if err := f.guardInspectionClaimLocked(identity, key, scope); err != nil {
-		return "", err
+		return model.Empty, err
 	}
-	if err := f.admitReadsLocked(identity); err != nil {
-		return "", err
-	}
-	if err := f.guardReadersLocked(identity, scope); err != nil {
-		return "", err
+	if err := f.admitScopeReadsLocked(identity, scope); err != nil {
+		return model.Empty, err
 	}
 	owned := f.ownedScopeLocked(key)
 	added := slices.DeleteFunc(slices.Clone(scope), func(path string) bool { return slices.Contains(owned, path) })
-	if d := f.staged[key]; d != nil && slices.ContainsFunc(slices.Collect(maps.Keys(d.files)), func(path string) bool { return !slices.Contains(scope, path) }) {
+	if f.stagedOutsideScopeLocked(key, scope) {
 		return f.handOverLocked(identity, key, scope, added)
 	}
-	bases := make(map[string]baseFile, len(scope))
-	for _, path := range scope {
-		if bases[path], err = f.physical(path); err != nil {
-			return "", err
-		}
+	bases, err := f.captureBasesLocked(scope)
+	if err != nil {
+		return model.Empty, err
 	}
 	if err = f.checkClaimScope(identity, added); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	hash, err := f.invariantsVersionLocked(identity.Invariants)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	d := f.ensureDelta(key)
 	held.SessionID, held.WorkUnitID, held.AgentID, held.Specialist, held.Role = identity.SessionID, identity.WorkUnitID, identity.AgentID, identity.Specialist, role
 	// The work awaits adoption again: no attempt until the history admits the
 	// unit and its target binds, and no holder until then.
-	held.AttemptID, held.Invariants, held.InvariantsHash, held.Prelaunch, held.HostSession = "", identity.Invariants, hash, true, ""
+	held.AttemptID, held.Invariants, held.InvariantsHash, held.Prelaunch, held.HostSession = model.Empty, identity.Invariants, hash, true, model.Empty
 	held.Reads = identity.Reads
 	f.bindings[key] = held
+	f.rehomeOwnershipLocked(key, d, owned, scope, bases)
+	return key, nil
+}
+
+// rehomeOwnershipLocked moves key's ownership from the owned paths to scope.
+// Paths left out forget their base, the others re-anchor to the current one,
+// and the verdict bound to the old revision is cleared.
+func (f *FS) rehomeOwnershipLocked(key BindingKey, d *agentDelta, owned, scope []string, bases map[string]baseFile) {
 	f.releaseOwnershipLocked(key)
 	for _, path := range scope {
 		f.owners[path] = key
 	}
+	keep := pathSet(scope)
 	for _, path := range owned {
-		if !slices.Contains(scope, path) {
+		if !keep[path] {
 			delete(d.bases, path)
 			delete(d.pendingBases, path)
 		}
@@ -264,7 +295,22 @@ func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next
 		d.reanchorBase(path, current)
 	}
 	d.verdicts = nil
-	return key, nil
+}
+
+// stagedOutsideScopeLocked reports whether key holds staged work on a path the
+// scope leaves out.
+func (f *FS) stagedOutsideScopeLocked(key BindingKey, scope []string) bool {
+	d := f.staged[key]
+	if d == nil {
+		return false
+	}
+	keep := pathSet(scope)
+	for path := range d.files {
+		if !keep[path] {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *FS) checkClaimScope(identity Identity, scope []string) error {
@@ -281,7 +327,7 @@ func (f *FS) checkClaimScope(identity Identity, scope []string) error {
 	return nil
 }
 
-func (f *FS) ownedScopeLocked(key AgentID) []string {
+func (f *FS) ownedScopeLocked(key BindingKey) []string {
 	var scope []string
 	for path, owner := range f.owners {
 		if owner == key {
@@ -295,11 +341,8 @@ func sameScope(a, b []string) bool {
 	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
-func (f *FS) collisionError(target Identity, path string, ownerKey AgentID) error {
-	owner, ok := f.bindings[ownerKey]
-	if !ok {
-		owner.AgentID = ownerKey
-	}
+func (f *FS) collisionError(target Identity, path string, ownerKey BindingKey) error {
+	owner := f.bindings[ownerKey]
 	return &CollisionError{
 		RequestedPath: path, TargetAgent: target.AgentID, TargetInstance: target.Specialist,
 		TargetSession: target.SessionID, TargetUnit: target.WorkUnitID,
@@ -307,9 +350,6 @@ func (f *FS) collisionError(target Identity, path string, ownerKey AgentID) erro
 	}
 }
 
-func (f *FS) recordCollision(identity Identity, path string, owner AgentID) {
-	if bound, ok := f.bindings[owner]; ok {
-		owner = bound.AgentID
-	}
-	f.collisions = append(f.collisions, CollisionEvent{SessionID: identity.SessionID, WorkUnitID: identity.WorkUnitID, AttemptID: identity.AttemptID, AttemptingAgent: identity.AgentID, OwningAgent: owner, Path: path, Timestamp: time.Now()})
+func (f *FS) recordCollision(identity Identity, path string, ownerKey BindingKey) {
+	f.collisions = append(f.collisions, CollisionEvent{SessionID: identity.SessionID, WorkUnitID: identity.WorkUnitID, AttemptID: identity.AttemptID, AttemptingAgent: identity.AgentID, OwningAgent: f.bindings[ownerKey].AgentID, Path: path, Timestamp: time.Now()})
 }

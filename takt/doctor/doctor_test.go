@@ -18,7 +18,6 @@ package doctor_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -36,8 +35,6 @@ import (
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
-
-	_ "modernc.org/sqlite"
 )
 
 // everyCheck is the report of a healthy machine, in the order doctor runs them.
@@ -46,7 +43,7 @@ var everyCheck = []string{
 	"deployment:manifest", "deployment:opencode",
 	"memory:service",
 	"codegraph:binary", "codegraph:version",
-	"opencode:version", "opencode:vfs-plugin", "opencode:memory-plugin", "opencode:dag-plugin",
+	"opencode:version", "opencode:vfs-plugin", "opencode:memory-plugin", "opencode:dag-plugin", "opencode:plugin-helpers",
 	"disk:space",
 }
 
@@ -62,8 +59,8 @@ func TestRunHealthyMachinePassesEveryCheck(t *testing.T) {
 	for _, name := range everyCheck {
 		expect(t, checks, name, passMark, "", "")
 	}
-	expect(t, checks, "deployment:manifest", passMark, "3 managed files deployed (opencode)", "")
-	for _, want := range []string{"Summary: 14 passed, 0 failed, 0 warnings", "Status:  healthy"} {
+	expect(t, checks, "deployment:manifest", passMark, "4 managed files deployed (opencode)", "")
+	for _, want := range []string{"Summary: 15 passed, 0 failed, 0 warnings", "Status:  healthy"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report missing %q:\n%s", want, out)
 		}
@@ -103,9 +100,7 @@ func TestRunFailsTheVerdictWhenACheckFails(t *testing.T) {
 func TestRunToolsFlagShadowedCopiesOnce(t *testing.T) {
 	h := newHost(t)
 	other, third := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, "opencode"), []byte("#!/bin/sh\n"), executableMode); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, other, "opencode", "#!/bin/sh\n")
 	// A directory named like the tool is not a copy of it.
 	if err := os.Mkdir(filepath.Join(third, "opencode"), 0o755); err != nil {
 		t.Fatal(err)
@@ -152,9 +147,7 @@ func TestRunDeploymentChecks(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := manifest.Add(entry); err != nil {
-					t.Fatal(err)
-				}
+				manifest.Add(entry)
 				if item.exists {
 					path := filepath.Join(h.home, filepath.FromSlash(item.path))
 					if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -193,7 +186,7 @@ func TestRunBinaryChecks(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHost(t)
-			h.tool("codegraph", []byte(tc.script))
+			testutil.WriteFakeTool(t, h.bin, "codegraph", tc.script)
 			checks, _, err := h.run()
 			if !errors.Is(err, doctor.ErrUnhealthy) {
 				t.Fatalf("Run() error = %v, want ErrUnhealthy", err)
@@ -224,22 +217,6 @@ func TestRunMemoryServiceStates(t *testing.T) {
 		h.serve()
 		expect(t, h.mustRun(), name, failMark, "not ready (corrupt)", "")
 	})
-	t.Run("a newer store is its own outcome", func(t *testing.T) {
-		h := newHostWithoutMemory(t)
-		if err := memory.Init(h.memoryDir); err != nil {
-			t.Fatal(err)
-		}
-		db, err := sql.Open("sqlite", filepath.Join(h.memoryDir, memory.StoreFile))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec("PRAGMA user_version = 999"); err != nil {
-			t.Fatal(err)
-		}
-		_ = db.Close()
-		h.serve()
-		expect(t, h.mustRun(), name, failMark, "newer than this "+texts.Brand+" build", texts.DoctorMemoryUpdateRemedy)
-	})
 	t.Run("unreachable", func(t *testing.T) {
 		h := newHostWithoutMemory(t)
 		expect(t, h.mustRun(), name, failMark, fmt.Sprintf(texts.MemoryServiceUnreachableFmt, h.memoryDir), "memory start")
@@ -268,6 +245,15 @@ func TestRunMemoryServiceStates(t *testing.T) {
 		}
 		h.serve()
 		expect(t, h.mustRun(), name, warnMark, "1 of 1 entries have no semantic vector", "")
+		expect(t, h.mustRun(), name, warnMark, "cannot embed entries: load the embedding model", "setup sync")
+	})
+	t.Run("a covered store whose model failed to load warns with the reason", func(t *testing.T) {
+		h := newHostWithoutMemory(t)
+		if err := memory.Init(h.memoryDir); err != nil {
+			t.Fatal(err)
+		}
+		h.serve()
+		expect(t, h.mustRun(), name, warnMark, "cannot embed entries: load the embedding model", "setup sync")
 	})
 }
 
@@ -289,7 +275,7 @@ func TestRunOpenCodeVersion(t *testing.T) {
 	for _, version := range older {
 		t.Run("below the minimum fails: "+version, func(t *testing.T) {
 			h := newHost(t)
-			h.tool("opencode", openCodeAt(version))
+			testutil.WriteFakeTool(t, h.bin, "opencode", string(openCodeAt(version)))
 			checks, _, err := h.run()
 			if !errors.Is(err, doctor.ErrUnhealthy) {
 				t.Fatalf("Run() error = %v, want ErrUnhealthy", err)
@@ -297,25 +283,26 @@ func TestRunOpenCodeVersion(t *testing.T) {
 			expect(t, checks, "opencode:version", failMark, "needs OpenCode "+opencodeapi.MinimumVersion+" or newer", "Upgrade OpenCode")
 		})
 	}
-	for _, version := range []string{opencodeapi.MinimumVersion, "2.2.6", "3.0.0"} {
+	for _, version := range []string{opencodeapi.MinimumVersion, "2.9.9", "3.0.0"} {
 		t.Run("at or above the minimum passes: "+version, func(t *testing.T) {
 			h := newHost(t)
-			h.tool("opencode", openCodeAt(version))
+			testutil.WriteFakeTool(t, h.bin, "opencode", string(openCodeAt(version)))
 			expect(t, h.mustRun(), "opencode:version", passMark, "OpenCode "+version, "")
 		})
 	}
 	t.Run("a broken API only warns", func(t *testing.T) {
 		h := newHost(t)
-		h.tool("opencode", []byte("#!/bin/sh\nexit 1\n"))
+		testutil.WriteFakeTool(t, h.bin, "opencode", "#!/bin/sh\nexit 1\n")
 		expect(t, h.mustRun(), "opencode:version", warnMark, "handshake failed", "opencode api GET /api/info")
 	})
 }
 
 func TestRunOpenCodePlugins(t *testing.T) {
 	plugins := map[string]string{
-		"opencode:vfs-plugin":    model.VFSPluginFile,
-		"opencode:memory-plugin": "takt-memory.ts",
-		"opencode:dag-plugin":    "takt-dag/tui.tsx",
+		"opencode:vfs-plugin":     model.VFSPluginFile,
+		"opencode:memory-plugin":  "takt-memory.ts",
+		"opencode:dag-plugin":     "takt-dag/tui.tsx",
+		"opencode:plugin-helpers": "takt-lib/shared.ts",
 	}
 	t.Run("missing", func(t *testing.T) {
 		h := newHost(t)
@@ -359,7 +346,7 @@ func TestRunControlPlane(t *testing.T) {
 				t.Errorf("close store: %v", err)
 			}
 		}()
-		e := obs.NewEnvelope(obs.NewClock(), obs.PlaneVFS, "agent-a")
+		e := obs.NewEnvelope(obs.PlaneVFS, "agent-a")
 		e.EventClass = obs.EventVFSDelta
 		e.Correlations.SessionID = "s1"
 		if _, err := store.AppendEvent(e); err != nil {
@@ -383,6 +370,25 @@ func TestRunControlPlane(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, passMark, "no events recorded", ""},
+		{"control bus degradation warns", func(t *testing.T, workspace string) {
+			record(t, workspace)
+			store, err := obs.OpenStore(workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := store.Close(); err != nil {
+					t.Errorf("close store: %v", err)
+				}
+			}()
+			bus := obs.NewBus("s1")
+			bus.AttachStore(store)
+			for range 2 {
+				if err := bus.Degrade(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, warnMark, "lost signal 2 time(s)", "start a new session"},
 		{"store readable by others warns", func(t *testing.T, workspace string) {
 			record(t, workspace)
 			path, err := obs.StorePath(workspace)
@@ -507,7 +513,7 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 		if _, _, err := testutil.FakeArchify(t).Acquire(context.Background(), http.DefaultClient, h.home); err != nil {
 			t.Fatal(err)
 		}
-		h.tool("node", []byte("#!/bin/sh\nif [ \"$2\" = \"doctor\" ]; then echo \"Archify ready\"; exit 0; fi\nexit 1\n"))
+		testutil.WriteFakeTool(t, h.bin, "node", "#!/bin/sh\nif [ \"$2\" = \"doctor\" ]; then echo \"Archify ready\"; exit 0; fi\nexit 1\n")
 		checks := h.mustRun()
 		expect(t, checks, "archify:skill", passMark, texts.ArchifyLabel+" ", "")
 	})
@@ -520,7 +526,7 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 		if _, _, err := testutil.FakeArchify(t).Acquire(context.Background(), http.DefaultClient, h.home); err != nil {
 			t.Fatal(err)
 		}
-		h.tool("node", []byte("#!/bin/sh\necho \"node runtime error\" >&2\nexit 1\n"))
+		testutil.WriteFakeTool(t, h.bin, "node", "#!/bin/sh\necho \"node runtime error\" >&2\nexit 1\n")
 		checks, _, err := h.run()
 		if !errors.Is(err, doctor.ErrUnhealthy) {
 			t.Fatalf("Run() error = %v, want ErrUnhealthy", err)
@@ -561,9 +567,7 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 					t.Fatal(err)
 				}
 				manifest := setup.NewOwnershipManifest()
-				if err := manifest.Add(entry); err != nil {
-					t.Fatal(err)
-				}
+				manifest.Add(entry)
 				if err := manifest.Save(h.home); err != nil {
 					t.Fatal(err)
 				}
@@ -577,7 +581,7 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			h.tool("node", []byte("#!/bin/sh\necho \"missing assets/template.html\" >&2\nexit 1\n"))
+			testutil.WriteFakeTool(t, h.bin, "node", "#!/bin/sh\necho \"missing assets/template.html\" >&2\nexit 1\n")
 			checks, _, err := h.run()
 			if !errors.Is(err, doctor.ErrUnhealthy) {
 				t.Fatalf("Run() error = %v, want ErrUnhealthy", err)
@@ -590,8 +594,8 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name, manifest, remedy, absent string
 	}{
-		{name: "stall with an unreadable manifest names both steps", manifest: "corrupt", remedy: "Separately, repair the ownership manifest", absent: "if the copy is at fault"},
-		{name: "stall with an unmanaged copy names the copy as a suspect", remedy: "if the copy is at fault, repair or move aside the Archify copy"},
+		{name: "stall with an unreadable manifest names both steps", manifest: "corrupt", remedy: "Separately: Repair the ownership manifest", absent: "If the copy is at fault"},
+		{name: "stall with an unmanaged copy names the copy as a suspect", remedy: "If the copy is at fault: Repair or move aside the Archify copy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHost(t)
@@ -608,7 +612,7 @@ func TestRunArchifyCheckFollowsInstallationSelection(t *testing.T) {
 				}
 			}
 			// A shell builtin loop: the host PATH is hidden from the probe.
-			h.tool("node", []byte("#!/bin/sh\nwhile :; do :; done\n"))
+			testutil.WriteFakeTool(t, h.bin, "node", "#!/bin/sh\nwhile :; do :; done\n")
 			checks, _, err := h.run()
 			if !errors.Is(err, doctor.ErrUnhealthy) {
 				t.Fatalf("Run() error = %v, want ErrUnhealthy", err)

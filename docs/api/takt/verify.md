@@ -10,6 +10,7 @@ Package verify collects functional evidence without invoking agent tools or auth
 
 ## Index
 
+- [Constants](<#constants>)
 - [type CheckResult](<#CheckResult>)
 - [type ReloadStatus](<#ReloadStatus>)
 - [type Report](<#Report>)
@@ -19,8 +20,19 @@ Package verify collects functional evidence without invoking agent tools or auth
 - [type State](<#State>)
 
 
+## Constants
+
+<a name="MemoryServiceCheckID"></a>Check IDs: one per probe the report lists.
+
+```go
+const (
+    // MemoryServiceCheckID names the memory service status probe.
+    MemoryServiceCheckID = "memory:service"
+)
+```
+
 <a name="CheckResult"></a>
-## type CheckResult
+## type [CheckResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L32-L36>)
 
 CheckResult pairs a capability ID with the evidence obtained, so a report distinguishes proof from an inability to check.
 
@@ -33,7 +45,7 @@ type CheckResult struct {
 ```
 
 <a name="ReloadStatus"></a>
-## type ReloadStatus
+## type [ReloadStatus](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L48-L51>)
 
 ReloadStatus carries the reload attempt and its error, since a successful deployment can still leave the running server unreloaded.
 
@@ -45,7 +57,7 @@ type ReloadStatus struct {
 ```
 
 <a name="Report"></a>
-## type Report
+## type [Report](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L40-L44>)
 
 Report states functional availability separately from installation success, because installed files can still fail to load.
 
@@ -58,7 +70,7 @@ type Report struct {
 ```
 
 <a name="Collect"></a>
-### func Collect
+### func [Collect](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L56>)
 
 ```go
 func Collect(ctx context.Context, rootDir string) Report
@@ -67,7 +79,7 @@ func Collect(ctx context.Context, rootDir string) Report
 Collect gathers evidence from installed configuration and native inventory only; it installs nothing and needs no credentials, so it is safe on a live setup.
 
 <a name="CollectWithReload"></a>
-### func CollectWithReload
+### func [CollectWithReload](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L62>)
 
 ```go
 func CollectWithReload(ctx context.Context, rootDir string, reload ReloadStatus) Report
@@ -76,7 +88,7 @@ func CollectWithReload(ctx context.Context, rootDir string, reload ReloadStatus)
 CollectWithReload extends Collect with the result of the post\-deployment OpenCode reload. It keeps the existing no\-reload API for diagnostics.
 
 <a name="Report.Failed"></a>
-### func \(Report\) Failed
+### func \(Report\) [Failed](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L186>)
 
 ```go
 func (r Report) Failed() bool
@@ -85,7 +97,7 @@ func (r Report) Failed() bool
 Failed reports whether any capability failed its check. A check that could not run \(NotVerifiable\) leaves its capability unconfirmed, not failed.
 
 <a name="State"></a>
-## type State
+## type [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/verify/verify.go#L19>)
 
 State distinguishes evidence from an inability to obtain evidence.
 

@@ -53,7 +53,7 @@ func runAttach(s *session, child string) attachOutcome {
 
 func TestGCLateTransportCannotActOnNewCycle(t *testing.T) {
 	s := newSession(t, buildTaktAI(t))
-	openCycle(t, s, gc.Coordinator{Version: 1, Session: "root", Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "current"}}, Phase: "baseline"}})
+	openCycle(t, s, gc.Coordinator{Session: "root", Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "current"}}, Phase: "baseline"}})
 	if _, err := gcCall(s, map[string]any{"action": "attach", "owner": testOwnerInstance, "event": "previous", "role": "verifier", "child": "late-child"}); err == nil {
 		t.Fatal("late child attached to new cycle")
 	}
@@ -71,7 +71,7 @@ func TestGCLateTransportCannotActOnNewCycle(t *testing.T) {
 
 func TestConcurrentGCAttachHasOneHistoryOwner(t *testing.T) {
 	s := newSession(t, buildTaktAI(t))
-	openCycle(t, s, gc.Coordinator{Version: 1, Session: "root", Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "current"}}, Phase: "baseline"}})
+	openCycle(t, s, gc.Coordinator{Session: "root", Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "current"}}, Phase: "baseline"}})
 	// The goroutines only run the processes; every assertion stays on the test goroutine.
 	children := []string{"one", "two"}
 	outcomes := make([]attachOutcome, len(children))
@@ -105,7 +105,7 @@ func TestConcurrentGCAttachHasOneHistoryOwner(t *testing.T) {
 
 func TestGCLaneCallKeepsCycleRootPace(t *testing.T) {
 	s := newSession(t, buildTaktAI(t))
-	openCycle(t, s, gc.Coordinator{Version: 1, Session: "root", Cursor: 100, Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "current"}}, Phase: "baseline"}})
+	openCycle(t, s, gc.Coordinator{Session: "root", Cursor: 100, Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "current"}}, Phase: "baseline"}})
 	c, err := gcCall(s, map[string]any{"action": "status", "session": "lane-child"})
 	if err != nil || c.Session != "root" || c.Cursor != 100 {
 		t.Fatalf("lane call rebound pace: session %q cursor %d err %v", c.Session, c.Cursor, err)

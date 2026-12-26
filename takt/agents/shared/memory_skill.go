@@ -16,45 +16,47 @@
 package shared
 
 import (
-	"path"
+	"fmt"
 	"strings"
 	"sync"
 
-	"github.com/rou-cru/takt-ai/takt/catalog"
-	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
-// contractSkillID is the catalog skill ID for the memory contract.
-const contractSkillID = "takt-memory-contract"
+// ContractSkillID is the memory contract skill every agent loads before memory calls.
+const ContractSkillID = "takt-memory-contract"
 
-// ContractSkillPath is the memory contract every agent loads before memory calls.
-var ContractSkillPath = path.Join(model.OpenCodeSkillsDir, contractSkillID, catalog.SkillFileName)
+// memorySkillPrefix starts the ID of every memory skill.
+const memorySkillPrefix = "takt-memory-"
 
-// specialties maps every declared instance to the id of the specialty definition it belongs to.
-var specialties = sync.OnceValue(func() map[string]string {
+// memorySkills maps every declared instance to the one memory skill its
+// agent.yaml lists besides the shared contract. A definition declaring none or
+// several is a broken build and fails fast, like the catalog itself.
+var memorySkills = sync.OnceValue(func() map[string]string {
 	byInstance := map[string]string{}
-	if cat, err := catalog.LoadPackages(); err == nil {
-		for _, def := range cat.Agents {
-			for _, instance := range def.Instances {
-				byInstance[instance] = def.ID
+	for _, def := range Catalog().Agents {
+		var declared []string
+		for _, skill := range def.Skills {
+			if strings.HasPrefix(skill, memorySkillPrefix) && skill != ContractSkillID {
+				declared = append(declared, skill)
 			}
+		}
+		if len(declared) != 1 {
+			panic(fmt.Sprintf(texts.OpenCodeCatalogMemorySkillsFmt, def.ID, declared, ContractSkillID))
+		}
+		for _, instance := range def.Instances {
+			byInstance[instance] = declared[0]
 		}
 	}
 	return byInstance
 })
 
-// roleSkillID maps an author to its specialty's memory skill.
-func roleSkillID(authorID string) string {
-	if authorID == OrchestratorID {
-		return "orchestrator"
+// MemorySkillID returns the memory skill ID the catalog declares for one
+// author. An author the catalog does not declare is a caller error and panics.
+func MemorySkillID(authorID string) string {
+	skill, ok := memorySkills()[authorID]
+	if !ok {
+		panic(fmt.Sprintf(texts.OpenCodeCatalogNoMemorySkillFmt, authorID))
 	}
-	if specialty, ok := specialties()[authorID]; ok {
-		authorID = specialty
-	}
-	return strings.TrimPrefix(authorID, "takt-")
-}
-
-// MemorySkillPath returns the deployed memory skill for one author.
-func MemorySkillPath(authorID string) string {
-	return path.Join(model.OpenCodeSkillsDir, "takt-memory-"+roleSkillID(authorID), catalog.SkillFileName)
+	return skill
 }

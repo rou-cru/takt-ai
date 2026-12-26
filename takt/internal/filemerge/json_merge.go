@@ -25,7 +25,12 @@ import (
 	"slices"
 
 	"github.com/tailscale/hujson"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
+
+// jsonWhitespace is the insignificant whitespace JSON allows between tokens.
+const jsonWhitespace = " \t\r\n"
 
 // InvalidJSONError locates why input cannot be read as a JSON object. The
 // position refers to the original input bytes, comments included, and the
@@ -41,7 +46,7 @@ type InvalidJSONError struct {
 
 // Error reports the position and reason of the failure.
 func (e *InvalidJSONError) Error() string {
-	return fmt.Sprintf("invalid JSON at line %d, column %d: %s", e.Line, e.Column, e.Reason)
+	return fmt.Sprintf(texts.FileMergeInvalidJSONFmt, e.Line, e.Column, e.Reason)
 }
 
 // ParseJSONObject reads raw as a JSON object: empty input reads as an empty
@@ -67,12 +72,12 @@ func ParseJSONObject(raw []byte) (map[string]any, error) {
 		return nil, invalidJSONAt(raw, decoder.InputOffset(), err.Error())
 	}
 	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return nil, invalidJSONAt(raw, decoder.InputOffset(), "data after the top-level value")
+		return nil, invalidJSONAt(raw, decoder.InputOffset(), texts.FileMergeTrailingData)
 	}
 	object, isObject := root.(map[string]any)
 	if !isObject {
-		start := len(raw) - len(bytes.TrimLeft(normalized, " \t\r\n"))
-		return nil, invalidJSONAt(raw, int64(start), fmt.Sprintf("root is %s, not an object", jsonKind(root)))
+		start := len(raw) - len(bytes.TrimLeft(normalized, jsonWhitespace))
+		return nil, invalidJSONAt(raw, int64(start), fmt.Sprintf(texts.FileMergeRootNotObjectFmt, jsonKind(root)))
 	}
 	huRoot, err := hujson.Parse(raw)
 	if err != nil {
@@ -91,7 +96,7 @@ func ParseJSONObject(raw []byte) (map[string]any, error) {
 			}
 			name := literal.String()
 			if _, duplicate := seen[name]; duplicate {
-				return nil, invalidJSONAt(raw, int64(member.Name.StartOffset), fmt.Sprintf("duplicate object key %q", name))
+				return nil, invalidJSONAt(raw, int64(member.Name.StartOffset), fmt.Sprintf(texts.FileMergeDuplicateKeyFmt, name))
 			}
 			seen[name] = struct{}{}
 		}
@@ -113,15 +118,15 @@ func invalidJSONAt(raw []byte, offset int64, reason string) *InvalidJSONError {
 func jsonKind(value any) string {
 	switch value.(type) {
 	case nil:
-		return "null"
+		return texts.FileMergeKindNull
 	case []any:
-		return "an array"
+		return texts.FileMergeKindArray
 	case string:
-		return "a string"
+		return texts.FileMergeKindString
 	case bool:
-		return "a boolean"
+		return texts.FileMergeKindBoolean
 	default:
-		return "a number"
+		return texts.FileMergeKindNumber
 	}
 }
 
@@ -309,7 +314,7 @@ var arrayUnionKeys = map[string]bool{
 // order and precedence, so re-running an install (or the merge twice) yields
 // the same array: idempotent by construction.
 func unionArrays(base, overlay []any) []any {
-	merged := make([]any, 0, safeCap(len(base), len(overlay)))
+	merged := make([]any, 0, len(base)+len(overlay))
 	merged = append(merged, base...)
 
 	for _, candidate := range overlay {
@@ -329,20 +334,8 @@ func containsArrayEntry(entries []any, candidate any) bool {
 	return slices.ContainsFunc(entries, func(entry any) bool { return reflect.DeepEqual(entry, candidate) })
 }
 
-// safeCap returns a+b as an allocation size hint, or 0 on int overflow
-// (lengths come from parsed JSON, so they are attacker-influenced). Zero only
-// drops the capacity hint; append still grows the allocation, so correctness
-// is unaffected.
-func safeCap(a, b int) int {
-	sum := a + b
-	if sum < a {
-		return 0
-	}
-	return sum
-}
-
 func mergeObjects(base, overlay map[string]any) map[string]any {
-	result := make(map[string]any, safeCap(len(base), len(overlay)))
+	result := make(map[string]any, len(base)+len(overlay))
 	for key, value := range base {
 		result[key] = value
 	}

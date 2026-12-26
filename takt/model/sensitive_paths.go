@@ -64,7 +64,7 @@ var secretFileExemptions = []string{"*.env.example"}
 func HomeSecretPaths() []string {
 	out := make([]string, 0, len(credentialStores)+len(homeOnlySecretFiles))
 	for _, pattern := range credentialStores {
-		out = append(out, strings.TrimSuffix(pattern, "/**"))
+		out = append(out, strings.TrimSuffix(pattern, GlobDescendants))
 	}
 	out = append(out, homeOnlySecretFiles...)
 	slices.Sort(out)
@@ -114,12 +114,12 @@ func MatchesSensitivePath(p string) bool {
 func MatchesSensitiveEntry(p string, isDir bool) bool {
 	// Stores are literal paths. Match at component boundaries without
 	// splitting and rejoining every ancestor for each file in a read grant.
-	clean := "/" + strings.Trim(path.Clean(p), "/")
+	clean := Slash + strings.Trim(path.Clean(p), Slash)
 	base := path.Base(clean)
 	for _, rule := range slices.Backward(sensitivePathRules) {
-		name, tree := strings.CutSuffix(rule.Glob, "/**")
+		name, tree := strings.CutSuffix(rule.Glob, GlobDescendants)
 		if tree {
-			if strings.HasSuffix(clean, "/"+name) || strings.Contains(clean, "/"+name+"/") {
+			if strings.HasSuffix(clean, Slash+name) || strings.Contains(clean, Slash+name+Slash) {
 				return !rule.Exempt
 			}
 			continue
@@ -127,8 +127,8 @@ func MatchesSensitiveEntry(p string, isDir bool) bool {
 		if isDir {
 			continue
 		}
-		if strings.Contains(rule.Glob, "/") {
-			if strings.HasSuffix(clean, "/"+rule.Glob) {
+		if strings.Contains(rule.Glob, Slash) {
+			if strings.HasSuffix(clean, Slash+rule.Glob) {
 				return !rule.Exempt
 			}
 		} else if ok, _ := path.Match(rule.Glob, base); ok {

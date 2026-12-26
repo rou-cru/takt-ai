@@ -33,16 +33,10 @@ type RecoveryItem = recoveryItem
 // AgentDelta is one binding's staged work.
 type AgentDelta = agentDelta
 
-// RecoveryDirectoryMode is the mode of directories a flush materializes.
-const RecoveryDirectoryMode = recoveryDirectoryMode
-
 // NewDelta is staged work with files and the bases they were staged over.
 func NewDelta(files map[string][]byte, bases map[string]BaseFile) *AgentDelta {
 	return &agentDelta{files: files, bases: bases}
 }
-
-// HashOf is the content hash the journal records for a path.
-func HashOf(content []byte, present bool) string { return hashOf(content, present) }
 
 // RemoveLocked unlinks rel under the parent directory fd.
 func RemoveLocked(fd int, rel string, parent *os.File) error { return removeLocked(fd, rel, parent) }
@@ -56,18 +50,18 @@ func WriteLocked(fd int, rel, temp string, value BaseFile, parent *os.File) erro
 func EnsurePrivateFile(path string) error { return ensurePrivateFile(path) }
 
 // SetBinding records identity under key.
-func (f *FS) SetBinding(key AgentID, identity Identity) { f.bindings[key] = identity }
+func (f *FS) SetBinding(key BindingKey, identity Identity) { f.bindings[key] = identity }
 
 // SetOwner records key as the owner of path.
-func (f *FS) SetOwner(path string, key AgentID) { f.owners[path] = key }
+func (f *FS) SetOwner(path string, key BindingKey) { f.owners[path] = key }
 
 // StageFile stages content for path in agent's delta.
-func (f *FS) StageFile(agent AgentID, path string, content []byte) {
+func (f *FS) StageFile(agent BindingKey, path string, content []byte) {
 	f.ensureDelta(agent).files[path] = content
 }
 
 // StagedBase is the base agent's delta captured for path.
-func (f *FS) StagedBase(agent AgentID, path string) (BaseFile, bool) {
+func (f *FS) StagedBase(agent BindingKey, path string) (BaseFile, bool) {
 	d, ok := f.staged[agent]
 	if !ok {
 		return BaseFile{}, false
@@ -76,20 +70,20 @@ func (f *FS) StagedBase(agent AgentID, path string) (BaseFile, bool) {
 	return base, ok
 }
 
-func (f *FS) StageLocked(agent AgentID, path string, content []byte) error {
+func (f *FS) StageLocked(agent BindingKey, path string, content []byte) error {
 	return f.stageLocked(agent, path, content)
 }
-func (f *FS) ReadLockedAs(agent AgentID, path string, authorizedStagedView bool) ([]byte, error) {
+func (f *FS) ReadLockedAs(agent BindingKey, path string, authorizedStagedView bool) ([]byte, error) {
 	return f.readLockedAs(agent, path, authorizedStagedView)
 }
-func (f *FS) ConsolidateLocked(agent AgentID) error { return f.consolidateLocked(agent) }
-func (f *FS) ReadMergedLocked(agent AgentID, rel string) ([]byte, bool, error) {
+func (f *FS) ConsolidateLocked(agent BindingKey) error { return f.consolidateLocked(agent) }
+func (f *FS) ReadMergedLocked(agent BindingKey, rel string) ([]byte, bool, error) {
 	return f.readMergedLocked(agent, rel)
 }
-func (f *FS) ClaimLocked(identity Identity, scope []string) (AgentID, error) {
+func (f *FS) ClaimLocked(identity Identity, scope []string) (BindingKey, error) {
 	return f.claimLocked(identity, scope)
 }
-func (f *FS) PlanFlush(agent AgentID, d *AgentDelta) (*RecoveryManifest, error) {
+func (f *FS) PlanFlush(agent BindingKey, d *AgentDelta) (*RecoveryManifest, error) {
 	return f.planFlush(agent, d)
 }
 func (f *FS) NoteMissingDirs(m *RecoveryManifest, rel string) error { return f.noteMissingDirs(m, rel) }
@@ -104,8 +98,9 @@ func (f *FS) RemoveIfPresentLocked(rel string) error          { return f.removeI
 func (f *FS) RemoveLeftovers(m *RecoveryManifest) error       { return f.removeLeftovers(m) }
 func (f *FS) CheckSiblings(parent, part string) (bool, error) { return f.checkSiblings(parent, part) }
 func (f *FS) CheckEntry(rel string, last bool) (bool, error)  { return f.checkEntry(rel, last, false) }
+func (f *FS) ValidatePath(rel string) error                   { return f.validatePath(rel) }
 func (f *FS) Physical(rel string) (BaseFile, error)           { return f.physical(rel) }
-func (f *FS) CaptureBaseLocked(agent AgentID, rel string) error {
+func (f *FS) CaptureBaseLocked(agent BindingKey, rel string) error {
 	return f.captureBaseLocked(agent, rel)
 }
 func (f *FS) AppendJournalLocked(entry JournalEntry) { f.appendJournalLocked(entry) }
@@ -115,18 +110,3 @@ func (f *FS) ReplayJournal(count int) error          { return f.replayJournal(co
 
 // CloseDB closes the store's database under the open handle.
 func (f *FS) CloseDB() error { return f.db.Close() }
-
-// QueryInt runs a single-value integer query against the store's database.
-func (f *FS) QueryInt(query string) (n int, err error) {
-	err = f.db.QueryRow(query).Scan(&n)
-	return n, err
-}
-
-// StateSchema creates the store's tables in an empty database.
-const StateSchema = stateSchema
-
-// StateFileMode and StateDirectoryMode are the modes of the private store.
-const (
-	StateFileMode      = stateFileMode
-	StateDirectoryMode = stateDirectoryMode
-)

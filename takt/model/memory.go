@@ -41,8 +41,14 @@ const (
 	MemoryAdminDescribe = "describe"
 )
 
+// MemoryEntryRefMarker prefixes a memory entry ID (#<id>), so a reference resolves as an entry instead of a path.
+const MemoryEntryRefMarker = "#"
+
+// memoryToolNameSeparator joins the server key and the tool in the name OpenCode exposes.
+const memoryToolNameSeparator = "_"
+
 // MemoryPrefixedToolName derives the name OpenCode exposes from the server
 // key that registers it, so callers never assemble the prefix themselves.
 func MemoryPrefixedToolName(tool string) string {
-	return MemoryServerKey + "_" + tool
+	return MemoryServerKey + memoryToolNameSeparator + tool
 }

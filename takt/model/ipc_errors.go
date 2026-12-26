@@ -19,25 +19,23 @@ package model
 // `takt-ai dispatch` so OpenCode plugins branch on typed codes rather than
 // matching refusal prose substrings (STR-1).
 const (
-	IPCErrorFailingVerdict      = "failing_verdict"
-	IPCErrorBaseChanged         = "base_changed"
-	IPCErrorRecoveryRequired    = "recovery_required"
-	IPCErrorSeatUnprovenModel   = "seat_unproven_model"
-	IPCErrorMissingClaim        = "missing_claim"
-	IPCErrorSensitivePath       = "sensitive_path"
-	IPCErrorAbandonChildChanged = "abandon_child_changed"
+	IPCErrorFailingVerdict    = "failing_verdict"
+	IPCErrorBaseChanged       = "base_changed"
+	IPCErrorRecoveryRequired  = "recovery_required"
+	IPCErrorSeatUnprovenModel = "seat_unproven_model"
+	IPCErrorMissingClaim      = "missing_claim"
+	IPCErrorSensitivePath     = "sensitive_path"
 )
 
 // VFSErrorCodes returns the canonical error-code map injected into the VFS
 // plugin at deploy time.
 func VFSErrorCodes() map[string]string {
 	return map[string]string{
-		"failing_verdict":       IPCErrorFailingVerdict,
-		"base_changed":          IPCErrorBaseChanged,
-		"recovery_required":     IPCErrorRecoveryRequired,
-		"seat_unproven_model":   IPCErrorSeatUnprovenModel,
-		"missing_claim":         IPCErrorMissingClaim,
-		"sensitive_path":        IPCErrorSensitivePath,
-		"abandon_child_changed": IPCErrorAbandonChildChanged,
+		IPCErrorFailingVerdict:    IPCErrorFailingVerdict,
+		IPCErrorBaseChanged:       IPCErrorBaseChanged,
+		IPCErrorRecoveryRequired:  IPCErrorRecoveryRequired,
+		IPCErrorSeatUnprovenModel: IPCErrorSeatUnprovenModel,
+		IPCErrorMissingClaim:      IPCErrorMissingClaim,
+		IPCErrorSensitivePath:     IPCErrorSensitivePath,
 	}
 }

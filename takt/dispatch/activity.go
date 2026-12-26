@@ -20,6 +20,7 @@ import (
 	"strconv"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
@@ -27,60 +28,52 @@ import (
 // in ActivityID, never WorkUnitID, because delegated work keeps the ordinary
 // unit lifecycle. owner names the capturing harness instance so a takeover is
 // visible; empty when none captures.
-func StartActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, owner string) error {
-	if session == "" || activityID == "" {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_start_identity_required", nil))
-	}
-	kind, err := activityRecordKind(nodeKind, true)
-	if err != nil {
-		return err
+func StartActivity(h *history.History, session, activityID, owner string) error {
+	if session == model.Empty || activityID == model.Empty {
+		return errors.New(prompts.Default().MustRender(refusalActivityStartIdentityRequired, nil))
 	}
 	if prior, exists := h.Project().Activities[activityID]; exists {
-		if prior.SessionID != session || prior.NodeKind != nodeKind || prior.State != history.StateInFlight {
-			return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_already_recorded", map[string]string{
-				"activity_id": strconv.Quote(activityID),
+		if prior.SessionID != session || prior.State != history.StateInFlight {
+			return errors.New(prompts.Default().MustRender(refusalActivityAlreadyRecorded, map[string]string{
+				prompts.VarActivityID: strconv.Quote(activityID),
 			}))
 		}
 		// A repeat from the capturing instance is a no-op; one from another
 		// instance records that it now captures the activity.
-		if owner == "" || owner == prior.Owner {
+		if owner == model.Empty || owner == prior.Owner {
 			return nil
 		}
 	}
 	return h.Append(history.Entry{
-		Author: history.AuthorOf(kind), Kind: kind, SessionID: session, ActivityID: activityID,
-		NodeKind: nodeKind, Owner: owner, Cause: history.CauseNone,
+		Author: history.AuthorOf(history.KindActivityStarted), Kind: history.KindActivityStarted, SessionID: session, ActivityID: activityID,
+		Owner: owner, Cause: history.CauseNone,
 	})
 }
 
 // FinishActivity settles a prior non-work-unit activity without creating a
 // work-unit identity or affecting delegated admission accounting.
-func FinishActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, outcome history.Outcome) error {
-	if session == "" || activityID == "" {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_finish_identity_required", nil))
+func FinishActivity(h *history.History, session, activityID string, outcome history.Outcome) error {
+	if session == model.Empty || activityID == model.Empty {
+		return errors.New(prompts.Default().MustRender(refusalActivityFinishIdentityRequired, nil))
 	}
 	prior, exists := h.Project().Activities[activityID]
-	if !exists || prior.SessionID != session || prior.NodeKind != nodeKind {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_not_active", map[string]string{
-			"activity_id": strconv.Quote(activityID),
+	if !exists || prior.SessionID != session {
+		return errors.New(prompts.Default().MustRender(refusalActivityNotActive, map[string]string{
+			prompts.VarActivityID: strconv.Quote(activityID),
 		}))
 	}
 	if prior.State == history.StateSettled {
 		if prior.Outcome == outcome {
 			return nil
 		}
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_already_finished", map[string]string{
-			"activity_id": strconv.Quote(activityID),
-			"outcome":     strconv.Quote(string(prior.Outcome)),
+		return errors.New(prompts.Default().MustRender(refusalActivityAlreadyFinished, map[string]string{
+			prompts.VarActivityID: strconv.Quote(activityID),
+			prompts.VarOutcome:    strconv.Quote(string(prior.Outcome)),
 		}))
 	}
-	kind, err := activityRecordKind(nodeKind, false)
-	if err != nil {
-		return err
-	}
 	return h.Append(history.Entry{
-		Author: history.AuthorOf(kind), Kind: kind, SessionID: session, ActivityID: activityID,
-		NodeKind: nodeKind, Cause: history.CauseNone, Outcome: outcome,
+		Author: history.AuthorOf(history.KindActivityFinished), Kind: history.KindActivityFinished, SessionID: session, ActivityID: activityID,
+		Cause: history.CauseNone, Outcome: outcome,
 	})
 }
 
@@ -89,13 +82,13 @@ func FinishActivity(h *history.History, session, activityID string, nodeKind his
 // failed, and no agent is blamed (PR-OBS-BUS-5). A repeat, or a loss reported
 // after the activity settled, changes nothing.
 func MarkActivityUnmonitored(h *history.History, session, activityID string) error {
-	if session == "" || activityID == "" {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_unmonitored_identity_required", nil))
+	if session == model.Empty || activityID == model.Empty {
+		return errors.New(prompts.Default().MustRender(refusalActivityUnmonitoredIdentityRequired, nil))
 	}
 	prior, exists := h.Project().Activities[activityID]
-	if !exists || prior.SessionID != session || prior.NodeKind != history.NodeKindOrchestrator {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.activity_orchestrator_not_active", map[string]string{
-			"activity_id": strconv.Quote(activityID),
+	if !exists || prior.SessionID != session {
+		return errors.New(prompts.Default().MustRender(refusalActivityOrchestratorNotActive, map[string]string{
+			prompts.VarActivityID: strconv.Quote(activityID),
 		}))
 	}
 	if prior.State == history.StateSettled || prior.Flight == history.FlightUnmonitored {
@@ -103,19 +96,6 @@ func MarkActivityUnmonitored(h *history.History, session, activityID string) err
 	}
 	return h.Append(history.Entry{
 		Author: history.AuthorOf(history.KindUnmonitored), Kind: history.KindUnmonitored, SessionID: session,
-		ActivityID: activityID, NodeKind: history.NodeKindOrchestrator, Cause: history.CauseNone,
+		ActivityID: activityID, Cause: history.CauseNone,
 	})
-}
-
-func activityRecordKind(nodeKind history.NodeKind, start bool) (history.Kind, error) {
-	switch {
-	case nodeKind == history.NodeKindOrchestrator && start:
-		return history.KindActivityStarted, nil
-	case nodeKind == history.NodeKindOrchestrator:
-		return history.KindActivityFinished, nil
-	default:
-		return "", errors.New(prompts.Default().MustRender("refusal.dispatch.activity_invalid_node_kind", map[string]string{
-			"node_kind": strconv.Quote(string(nodeKind)),
-		}))
-	}
 }

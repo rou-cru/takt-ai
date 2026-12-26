@@ -10,7 +10,9 @@ package gc
 import (
 	"fmt"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // BarrierPolicyRef names the barrier rule on every record, so a stopped
@@ -30,15 +32,11 @@ const (
 type BarrierInput struct {
 	// Decision is the trigger result; only OutcomeRun is subject to the barrier.
 	Decision Decision
-	// ActiveUnits counts all unfinished ordinary dispatches, even outside scope.
-	ActiveUnits int
-	// ActiveUnitIDs names the units ActiveUnits counts; diagnostics only, it
-	// never affects Proceed or Reason.
+	// ActiveUnitIDs names all unfinished ordinary dispatches, even outside
+	// scope; any holds the barrier.
 	ActiveUnitIDs []string
-	// PendingOrdinaryDeltas counts ordinary VFS deltas not yet resolved.
-	PendingOrdinaryDeltas int
-	// PendingDeltaIdentities names the deltas PendingOrdinaryDeltas counts;
-	// diagnostics only, it never affects Proceed or Reason.
+	// PendingDeltaIdentities names the ordinary VFS deltas not yet resolved;
+	// any holds the barrier.
 	PendingDeltaIdentities []string
 	// Deferrals is the current consecutive-deferral count carried by the caller (TriggerInput.Deferrals).
 	Deferrals int
@@ -64,7 +62,7 @@ type BarrierVerdict struct {
 // Held says whether the barrier itself stopped a due cycle; a verdict without
 // a reason did not hold it, so callers can tell a barrier stop from a
 // decision that was never due.
-func (v BarrierVerdict) Held() bool { return v.Reason != "" }
+func (v BarrierVerdict) Held() bool { return v.Reason != model.Empty }
 
 // Barrier gates a due cycle on unfinished work: only a run decision is
 // checked, and a held cycle increments deferrals toward the policy's limit,
@@ -75,9 +73,9 @@ func Barrier(in BarrierInput) BarrierVerdict {
 		return v
 	}
 	switch {
-	case in.ActiveUnits != 0:
+	case len(in.ActiveUnitIDs) != 0:
 		v.Reason = ReasonActiveUnits
-	case in.PendingOrdinaryDeltas != 0:
+	case len(in.PendingDeltaIdentities) != 0:
 		v.Reason = ReasonPendingDeltas
 	}
 	if v.Held() {
@@ -95,12 +93,12 @@ func (v BarrierVerdict) ControlRecord(agent string) (obs.ControlRecord, bool) {
 		return obs.ControlRecord{}, false
 	}
 	d := v.Decision
-	cond := fmt.Sprintf("gc barrier stopped (trigger=%s units=%d mutations=%d deferrals=%d) reason=%s", d.Trigger, d.Units, d.Mutations, v.Deferrals, v.Reason)
+	cond := fmt.Sprintf(texts.GCBarrierRecordFmt, d.Trigger, d.Units, d.Mutations, v.Deferrals, v.Reason)
 	if len(v.ActiveUnitIDs) > 0 {
-		cond += fmt.Sprintf(" blocking_units=%v", v.ActiveUnitIDs)
+		cond += fmt.Sprintf(texts.GCBarrierBlockingUnitsFmt, v.ActiveUnitIDs)
 	}
 	if len(v.PendingDeltaIdentities) > 0 {
-		cond += fmt.Sprintf(" blocking_deltas=%v", v.PendingDeltaIdentities)
+		cond += fmt.Sprintf(texts.GCBarrierBlockingDeltasFmt, v.PendingDeltaIdentities)
 	}
-	return obs.ControlRecord{ActionClass: obs.ActionEscalate, TriggeringCondition: cond, PolicyRef: BarrierPolicyRef, ActingAgent: agent}, true
+	return obs.ControlRecord{ActionClass: obs.ActionThrottle, TriggeringCondition: cond, PolicyRef: BarrierPolicyRef, ActingAgent: agent}, true
 }

@@ -27,9 +27,4 @@ const (
 	ArchifyLabel = "Archify"
 	// CodeGraphLabel is the CodeGraph capability display name.
 	CodeGraphLabel = "CodeGraph"
-	// Context7Label is the Context7 capability display name.
-	Context7Label = "Context7"
-
-	// ListSeparator joins inline summary tokens.
-	ListSeparator = " · "
 )

@@ -13,16 +13,17 @@ Package models lets the user reassign specialists' models after install, keeping
 - [type Model](<#Model>)
   - [func New\(root string\) Model](<#New>)
   - [func \(m Model\) Dirty\(\) bool](<#Model.Dirty>)
+  - [func \(m Model\) Header\(\) ui.Header](<#Model.Header>)
   - [func \(m Model\) Init\(\) tea.Cmd](<#Model.Init>)
   - [func \(m Model\) Run\(\) runtime.Run](<#Model.Run>)
-  - [func \(m Model\) Title\(\) string](<#Model.Title>)
+  - [func \(m Model\) Stop\(\)](<#Model.Stop>)
   - [func \(m Model\) Update\(msg tea.Msg\) \(tea.Model, tea.Cmd\)](<#Model.Update>)
   - [func \(m Model\) View\(\) tea.View](<#Model.View>)
 - [type State](<#State>)
 
 
 <a name="Model"></a>
-## type Model
+## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L72-L92>)
 
 Model owns model\-reassignment interaction state.
 
@@ -33,7 +34,7 @@ type Model struct {
 ```
 
 <a name="New"></a>
-### func New
+### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L96>)
 
 ```go
 func New(root string) Model
@@ -42,7 +43,7 @@ func New(root string) Model
 New creates a model\-reassignment screen rooted at the installation directory; a missing configuration is reported in View instead of blocking.
 
 <a name="Model.Dirty"></a>
-### func \(Model\) Dirty
+### func \(Model\) [Dirty](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L285>)
 
 ```go
 func (m Model) Dirty() bool
@@ -50,8 +51,17 @@ func (m Model) Dirty() bool
 
 Dirty reports draft assignments that differ from the installed baseline.
 
+<a name="Model.Header"></a>
+### func \(Model\) [Header](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L290>)
+
+```go
+func (m Model) Header() ui.Header
+```
+
+Header identifies the flow and current step for the stable header region.
+
 <a name="Model.Init"></a>
-### func \(Model\) Init
+### func \(Model\) [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L147>)
 
 ```go
 func (m Model) Init() tea.Cmd
@@ -60,7 +70,7 @@ func (m Model) Init() tea.Cmd
 Init discovers the available models for the picker New opened.
 
 <a name="Model.Run"></a>
-### func \(Model\) Run
+### func \(Model\) [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L152>)
 
 ```go
 func (m Model) Run() runtime.Run
@@ -68,17 +78,17 @@ func (m Model) Run() runtime.Run
 
 Run exposes the flow's action state so the shell gates quit and cancel.
 
-<a name="Model.Title"></a>
-### func \(Model\) Title
+<a name="Model.Stop"></a>
+### func \(Model\) [Stop](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L128>)
 
 ```go
-func (m Model) Title() string
+func (m Model) Stop()
 ```
 
-Title identifies the flow and current step for the stable header region.
+Stop cancels the request still asking OpenCode for models.
 
 <a name="Model.Update"></a>
-### func \(Model\) Update
+### func \(Model\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L199>)
 
 ```go
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd)
@@ -87,7 +97,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd)
 Update handles interaction and action results without performing lifecycle work.
 
 <a name="Model.View"></a>
-### func \(Model\) View
+### func \(Model\) [View](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L302>)
 
 ```go
 func (m Model) View() tea.View
@@ -96,7 +106,7 @@ func (m Model) View() tea.View
 View renders the active reassignment step.
 
 <a name="State"></a>
-## type State
+## type [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/models/models.go#L41>)
 
 State identifies the visible reassignment step.
 

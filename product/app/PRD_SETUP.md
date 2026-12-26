@@ -45,7 +45,7 @@
 | PR-SET-15 | For each selected capability, setup composes the minimum supporting managed assets required for a functional result and includes them in the reviewable plan. Invalid compositions with unresolved dependencies are rejected before mutation. |
 | PR-SET-16 | Each installable capability defines a clear responsibility and adapts to available capabilities without silently producing a degraded or broken function. |
 | PR-SET-17 | Setup resolves dependencies internally where possible. If deselecting a capability breaks other selected optional capabilities, setup drops those dependent optional capabilities from the draft, states the affected items and reason briefly, and never silently restores an excluded item. |
-| PR-SET-31 | A versioned manifest declares each catalog capability's user-facing purpose, mandatory or optional status, and capability/asset dependencies. Setup resolves composition against that manifest. |
+| PR-SET-31 | A manifest declares each catalog capability's user-facing purpose, mandatory or optional status, and capability/asset dependencies. Setup resolves composition against that manifest. |
 | PR-SET-34 | A capability may declare a host hardware requirement. Such capabilities are always optional: included in the default stack only when supported, omittable in custom setup, and listed as unavailable with a one-line reason when unsupported without breaking other capabilities. |
 | PR-SET-18 | Dependency reconciliation updates only the draft plan before authorization (`PR-INS-4`). |
 

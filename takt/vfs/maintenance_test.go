@@ -51,11 +51,11 @@ func newGCRig(t *testing.T) *gcRig {
 	return &gcRig{t: t, f: f, root: root, state: state}
 }
 
-func (g *gcRig) bind(agent, specialist string, scope ...string) vfs.AgentID {
+func (g *gcRig) bind(agent, specialist string, scope ...string) vfs.BindingKey {
 	g.t.Helper()
 	identity := vfs.Identity{SessionID: "s", WorkUnitID: "u", AttemptID: "1", AgentID: vfs.AgentID(agent), Specialist: specialist, InvariantsHash: "inv", CycleID: "cycle-1", MandateClass: "dead-code"}
 	if specialist == "verify" {
-		var author vfs.AgentID
+		var author vfs.BindingKey
 		for _, claim := range g.f.OwnershipClaims("s") {
 			if claim.AgentID != identity.AgentID && len(claim.Scope) > 0 {
 				author = claim.Key
@@ -76,7 +76,7 @@ func (g *gcRig) bind(agent, specialist string, scope ...string) vfs.AgentID {
 }
 
 // stage has key rewrite a.txt, delete b.txt and create c.txt.
-func (g *gcRig) stage(key vfs.AgentID) vfs.OperationResult {
+func (g *gcRig) stage(key vfs.BindingKey) vfs.OperationResult {
 	g.t.Helper()
 	var r vfs.OperationResult
 	var err error
@@ -98,7 +98,7 @@ func (g *gcRig) disk(name string) (string, bool) {
 	return string(b), err == nil
 }
 
-func (g *gcRig) verdict(author vfs.AgentID, r vfs.OperationResult, pass bool) error {
+func (g *gcRig) verdict(author vfs.BindingKey, r vfs.OperationResult, pass bool) error {
 	verifier := g.bind("judge-"+string(author), "verify")
 	finding := ""
 	if !pass {
@@ -107,7 +107,7 @@ func (g *gcRig) verdict(author vfs.AgentID, r vfs.OperationResult, pass bool) er
 	return g.f.Verify(verifier, author, "verdict-"+string(author), r.Revision, r.DeltaHash, pass, finding)
 }
 
-func (g *gcRig) journalOps(agent vfs.AgentID, op vfs.OperationType) (paths []string) {
+func (g *gcRig) journalOps(agent vfs.BindingKey, op vfs.OperationType) (paths []string) {
 	id, _ := g.f.BindingIdentity(agent)
 	for _, e := range g.f.JournalPage("s", "u", -1, 500) {
 		if e.Agent == id.AgentID && e.Operation == op {
@@ -198,7 +198,7 @@ func TestMaintenanceCannotVerifyItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := g.bind("peer-collector", gcSpecialist)
-	for _, judge := range []vfs.AgentID{key, peer} {
+	for _, judge := range []vfs.BindingKey{key, peer} {
 		if err = g.f.Verify(judge, key, "self-"+string(judge), r.Revision, r.DeltaHash, true, ""); !errors.Is(err, vfs.ErrScopeDenied) {
 			t.Fatalf("collector verdict by %q = %v; want explicit-capability denial (collector holds no verify grant)", judge, err)
 		}

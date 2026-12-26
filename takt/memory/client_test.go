@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rou-cru/takt-ai/takt/memory"
 )
 
@@ -58,6 +60,38 @@ func TestProbeDistinguishesUnreachableFromMalformed(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 	if _, err := memory.Probe(context.Background(), dir); !errors.Is(err, memory.ErrMalformed) {
 		t.Fatalf("garbage answer: got %v, want ErrMalformed", err)
+	}
+}
+
+func TestAdminCloseReleasesItsConnections(t *testing.T) {
+	dir := shortDir(t)
+	ln, err := net.Listen("unix", filepath.Join(dir, memory.SocketFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{}, 8)
+	mcpServer := mcp.NewServer(&mcp.Implementation{Name: "probe", Version: "1"}, nil)
+	mux := http.NewServeMux()
+	mux.Handle(memory.PathAdmin, mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer }, nil))
+	srv := &http.Server{Handler: mux, ConnState: func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	admin, err := memory.DialAdmin(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close left its connection to the service open")
 	}
 }
 

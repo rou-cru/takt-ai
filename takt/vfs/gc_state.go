@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Maintenance is stored with bindings, shell calls and retained rollback state,
@@ -13,6 +16,9 @@ func (f *FS) Maintenance() json.RawMessage {
 	defer f.mu.RUnlock()
 	return slices.Clone(f.maintenance)
 }
+
+// SetMaintenance stores the coordinator's state, the sole owner of the active
+// cycle and its phase that the maintenance guard reads.
 func (f *FS) SetMaintenance(raw json.RawMessage) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -20,52 +26,57 @@ func (f *FS) SetMaintenance(raw json.RawMessage) (err error) {
 		return err
 	}
 	if !json.Valid(raw) {
-		return errors.New("gc: malformed maintenance state refused; retry the same coordination call")
+		return errors.New(texts.VFSGCMaintenanceMalformed)
 	}
 	f.maintenance = slices.Clone(raw)
 	f.finishLocked(&err)
 	return err
 }
 
+// maintenanceState is the part of the coordinator's stored state the guard
+// reads: the active cycle, its plan's ID and its phase.
+type maintenanceState struct {
+	Cycle *struct {
+		Plan struct {
+			CycleID string `json:"cycle_id"`
+		} `json:"plan"`
+		Phase string `json:"phase"`
+	} `json:"cycle"`
+}
+
 // guardMaintenanceLocked applies the active cycle's lane rules to one command
-// acting through key.
-func (f *FS) guardMaintenanceLocked(command, action, path string, key AgentID) error {
-	var state struct {
-		Cycle *struct {
-			Plan struct {
-				CycleID string `json:"cycle_id"`
-			} `json:"plan"`
-			Phase string `json:"phase"`
-		} `json:"cycle"`
-	}
+// acting through key. It reads the cycle from the stored maintenance state on
+// every call and fails closed when that state has the wrong shape.
+func (f *FS) guardMaintenanceLocked(command, action, path string, key BindingKey) error {
+	var state maintenanceState
 	if len(f.maintenance) > 0 {
 		if err := json.Unmarshal(f.maintenance, &state); err != nil {
 			return err
 		}
 	}
 	b, ok := f.bindings[key]
-	if !ok || b.CycleID == "" {
+	if !ok || b.CycleID == model.Empty {
 		return nil
 	}
 	if state.Cycle == nil || state.Cycle.Plan.CycleID != b.CycleID {
-		return errors.New("gc: cycle no longer active")
+		return errors.New(texts.VFSGCCycleInactive)
 	}
 	switch command {
-	case "verify", "consolidate":
-		return errors.New(`gc: GC cycle changes close through gc coordinate --request with action "verdict", "acceptance" or "no-change", not ordinary VFS closure`)
-	case "op", "shell-prepare":
-		if action == "read" {
+	case model.IPCVFSVerify, model.IPCVFSConsolidate:
+		return errors.New(texts.VFSGCCloseThroughCoordinate)
+	case model.IPCVFSOp, model.IPCVFSShellPrepare:
+		if action == string(OpRead) {
 			return nil
 		}
-		if state.Cycle.Phase != "collect" {
-			return errors.New(`gc: mutation refused outside collector phase; call gc coordinate --request with action "authorize" before vfs_write or vfs_delete`)
+		if state.Cycle.Phase != model.GCPhaseCollect {
+			return errors.New(texts.VFSGCMutationOutsideCollect)
 		}
 		author := key
-		if b.GateAuthorKey != "" {
+		if b.GateAuthorKey != model.Empty {
 			author = b.GateAuthorKey
 		}
-		if command == "op" && !slices.Contains(f.scopeLocked(author), path) {
-			return errors.New("gc: path outside authorized scope; mutate only files the authorization returned")
+		if command == model.IPCVFSOp && !slices.Contains(f.scopeLocked(author), path) {
+			return errors.New(texts.VFSGCPathOutsideScope)
 		}
 	}
 	return nil

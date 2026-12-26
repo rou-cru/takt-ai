@@ -24,6 +24,9 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // File modes merged writes use; private modes protect merge scratch space.
@@ -41,11 +44,11 @@ const (
 func SyncDir(dir string) error {
 	fd, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("open parent directory %q: %w", dir, err)
+		return fmt.Errorf(texts.FileMergeOpenParentFmt, dir, err)
 	}
 	defer func() { _ = fd.Close() }()
 	if err := fd.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) {
-		return fmt.Errorf("sync parent directory %q: %w", dir, err)
+		return fmt.Errorf(texts.FileMergeSyncParentFmt, dir, err)
 	}
 	return nil
 }
@@ -55,7 +58,7 @@ func SyncDir(dir string) error {
 func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ string, err error) {
 	tmp, err := os.CreateTemp(dir, pattern)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	name := tmp.Name()
 	defer func() {
@@ -65,16 +68,16 @@ func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ str
 		}
 	}()
 	if _, err = tmp.Write(content); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err = tmp.Chmod(perm); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err = tmp.Sync(); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err = tmp.Close(); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return name, nil
 }
@@ -84,6 +87,9 @@ func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ str
 var syncDirFn = SyncDir
 
 const maxAtomicFileSize = 16 << 20
+
+// TempFilePattern names the staging file an atomic write renames into place.
+const TempFilePattern = ".takt-ai-*.tmp"
 
 // WriteResult reports the outcome of an atomic file write; Changed
 // distinguishes a rewrite from a no-op, so callers report only the files they
@@ -113,7 +119,7 @@ func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult
 	// Content larger than ReadRegularFile reads is refused, so no write
 	// leaves a file the next one cannot compare.
 	if len(content) > maxAtomicFileSize {
-		return WriteResult{}, fmt.Errorf("content of %d bytes for %q exceeds the %d bytes a managed file may hold", len(content), path, maxAtomicFileSize)
+		return WriteResult{}, fmt.Errorf(texts.FileMergeContentTooLargeFmt, len(content), path, maxAtomicFileSize)
 	}
 
 	existing, err := ReadRegularFile(path)
@@ -122,7 +128,7 @@ func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult
 			return WriteResult{}, nil
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return WriteResult{}, fmt.Errorf("read existing file %q: %w", path, err)
+		return WriteResult{}, fmt.Errorf(texts.FileMergeReadExistingFmt, path, err)
 	}
 
 	dir := filepath.Dir(path)
@@ -130,9 +136,9 @@ func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult
 		return WriteResult{}, err
 	}
 
-	tmpPath, err := StageTempFile(dir, ".takt-ai-*.tmp", content, perm)
+	tmpPath, err := StageTempFile(dir, TempFilePattern, content, perm)
 	if err != nil {
-		return WriteResult{}, fmt.Errorf("stage temp file for %q: %w", path, err)
+		return WriteResult{}, fmt.Errorf(texts.FileMergeStageTempFmt, path, err)
 	}
 
 	cleanup := true
@@ -143,12 +149,12 @@ func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult
 	}()
 
 	if err := os.Rename(tmpPath, path); err != nil {
-		return WriteResult{}, fmt.Errorf("replace %q atomically: %w", path, err)
+		return WriteResult{}, fmt.Errorf(texts.FileMergeReplaceFmt, path, err)
 	}
 
 	// Sync the parent directory to flush the new directory entry to disk.
 	if err := syncDirFn(dir); err != nil {
-		return WriteResult{}, fmt.Errorf("sync parent directory for %q: %w", path, err)
+		return WriteResult{}, fmt.Errorf(texts.FileMergeSyncParentForFmt, path, err)
 	}
 
 	cleanup = false
@@ -164,14 +170,14 @@ func ReadRegularFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("refusing to read symlink %q", path)
+		return nil, fmt.Errorf(texts.FileMergeSymlinkRefusedFmt, path)
 	}
 	// Opening a FIFO or a device can block or read without end.
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("refusing to read %q: not a regular file", path)
+		return nil, fmt.Errorf(texts.FileMergeNotRegularFmt, path)
 	}
 	if info.Size() > maxAtomicFileSize {
-		return nil, fmt.Errorf("file %q exceeds max atomic compare size %d bytes", path, maxAtomicFileSize)
+		return nil, fmt.Errorf(texts.FileMergeFileTooLargeFmt, path, maxAtomicFileSize)
 	}
 
 	file, err := os.Open(path)
@@ -185,7 +191,7 @@ func ReadRegularFile(path string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > maxAtomicFileSize {
-		return nil, fmt.Errorf("file %q exceeds max atomic compare size %d bytes", path, maxAtomicFileSize)
+		return nil, fmt.Errorf(texts.FileMergeFileTooLargeFmt, path, maxAtomicFileSize)
 	}
 	return data, nil
 }
@@ -194,33 +200,33 @@ func ensureAtomicParentDir(dir, path string) error {
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(dir, PrivateDirectoryMode); err != nil {
-			return fmt.Errorf("create parent directories for %q: %w", path, err)
+			return fmt.Errorf(texts.FileMergeCreateParentsFmt, path, err)
 		}
 		info, err = os.Lstat(dir)
 	}
 	if err != nil {
-		return fmt.Errorf("stat parent directory for %q: %w", path, err)
+		return fmt.Errorf(texts.FileMergeStatParentFmt, path, err)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		// Parent is a symlink (e.g. ~/.config/opencode/agents → dotfiles repo).
 		// Resolve the target and continue checks against the real directory.
 		resolved, err := filepath.EvalSymlinks(dir)
 		if err != nil {
-			return fmt.Errorf("resolving symlink parent %q for %q: %w", dir, path, err)
+			return fmt.Errorf(texts.FileMergeResolveParentFmt, dir, path, err)
 		}
 		info, err = os.Stat(resolved)
 		if err != nil {
-			return fmt.Errorf("stat symlink target %q for %q: %w", resolved, path, err)
+			return fmt.Errorf(texts.FileMergeStatSymlinkTargetFmt, resolved, path, err)
 		}
 		dir = resolved
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("parent path %q for %q is not a directory", dir, path)
+		return fmt.Errorf(texts.FileMergeParentNotDirFmt, dir, path)
 	}
 	if info.Mode().Perm()&0o200 == 0 {
 		// Add owner write only: group and other access stays as the user set it.
 		if err := os.Chmod(dir, info.Mode().Perm()|0o700); err != nil {
-			return fmt.Errorf("relax parent directory permissions for %q: %w", path, err)
+			return fmt.Errorf(texts.FileMergeRelaxParentFmt, path, err)
 		}
 	}
 	return nil

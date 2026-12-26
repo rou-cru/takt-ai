@@ -8,6 +8,30 @@ entries:
       - skills/takt-session-resume/SKILL.md
     text: "Only the root session of a conversation may call this; from any other session it is refused, and the root session makes the call instead."
 
+  - id: directive.memory.read_untitled_section
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: "(no heading)"
+
+  - id: directive.memory.search_marker_disputed
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: " [disputed]"
+
+  - id: directive.memory.search_marker_exception
+    surface: tool_output_directive
+    owner: memory/mcp
+    audience: [all]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+    text: " [exception]"
+
 tools:
   - name: record
     owner: memory/mcp

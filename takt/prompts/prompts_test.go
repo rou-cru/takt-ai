@@ -186,3 +186,41 @@ func TestLoadFSRejectsInvalidFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadUI(t *testing.T) {
+	reg, err := prompts.LoadUI([]byte("entries:\n  - id: dag.a\n    owner: plugin/takt-dag\n    vars: [count]\n    text: 'items: {{count}}'\n  - id: vfs.b\n    owner: plugin/takt-vfs\n    text: hi\n"))
+	if err != nil {
+		t.Fatalf("LoadUI(valid) error = %v", err)
+	}
+	if _, ok := reg.Entry("dag.a"); !ok {
+		t.Fatal("Entry(dag.a) missing")
+	}
+	if got := reg.MustRender("dag.a", map[string]string{"count": "3"}); got != "items: 3" {
+		t.Fatalf("Render(dag.a) = %q, want %q", got, "items: 3")
+	}
+	if bundle := reg.BundleForOwner("plugin/takt-vfs"); len(bundle) != 1 || bundle["vfs.b"] != "hi" {
+		t.Fatalf("BundleForOwner(plugin/takt-vfs) = %v, want only vfs.b", bundle)
+	}
+
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"invalid yaml", "entries: [\n", "parse UI texts"},
+		{"unknown field", "entries:\n  - id: dag.a\n    owner: plugin/takt-dag\n    text: hi\n    extra: nope\n", "parse UI texts"},
+		{"empty entries", "entries: []\n", "declare no entries"},
+		{"duplicate id", "entries:\n  - id: dag.a\n    owner: plugin/takt-dag\n    text: hi\n  - id: dag.a\n    owner: plugin/takt-dag\n    text: bye\n", "duplicate prompt id"},
+		{"invalid owner", "entries:\n  - id: dag.a\n    owner: bogus\n    text: hi\n", "invalid owner"},
+		{"empty text", "entries:\n  - id: dag.a\n    owner: plugin/takt-dag\n    text: \"\"\n", "empty text"},
+		{"undeclared placeholder", "entries:\n  - id: dag.a\n    owner: plugin/takt-dag\n    text: 'hi {{who}}'\n", "undeclared placeholder"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := prompts.LoadUI([]byte(tc.raw))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("LoadUI() error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

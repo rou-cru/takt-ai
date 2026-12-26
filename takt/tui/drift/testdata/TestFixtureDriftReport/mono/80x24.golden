@@ -1,0 +1,24 @@
+   Takt AI                                                             Report   
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+   ┌────────────────────────────────────────────────────────────────────────┐   
+   │ Warning: 3 managed files differ from their installed definition.       │   
+   │                                                                        │   
+   │ [missing/corrupt] .config/opencode/takt/README.md, expected on disk    │   
+   │ but not found                                                          │   
+   │ [modified] .config/opencode/takt/agents/takt-analyst/OPERATIONS.md,    │   
+   │ content no longer matches what Takt AI deployed                        │   
+   │ [pre-existing] .config/opencode/takt/agents/takt-                      │   
+   │ architect/OPERATIONS.md, unmanaged file Takt AI would otherwise        │   
+   │ overwrite                                                              │   
+   └────────────────────────────────────────────────────────────────────────┘   
+                                                                                
+                 [ Select files to restore ]    Back to menu                    
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                

@@ -7,6 +7,8 @@ import (
 	"path"
 	"path/filepath"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // SetAsideEntry is managed content moved into BackupDir before Takt replaces
@@ -25,31 +27,31 @@ type SetAsideEntry struct {
 func SetAside(root, rel string) (SetAsideEntry, error) {
 	source, err := SafeJoin(root, filepath.FromSlash(rel))
 	if err != nil {
-		return SetAsideEntry{}, fmt.Errorf("set aside %q: %w", rel, err)
+		return SetAsideEntry{}, fmt.Errorf(texts.SetupSetAsideFmt, rel, err)
 	}
 	copyRel := path.Join(BackupDir, rel)
 	dest, err := SafeJoin(root, filepath.FromSlash(copyRel))
 	if err != nil {
-		return SetAsideEntry{}, fmt.Errorf("set aside %q: %w", rel, err)
+		return SetAsideEntry{}, fmt.Errorf(texts.SetupSetAsideFmt, rel, err)
 	}
 	if _, statErr := os.Lstat(dest); statErr == nil {
-		copyRel += "." + time.Now().UTC().Format("20060102T150405Z")
+		copyRel += copySuffixSeparator + time.Now().UTC().Format(copyStampLayout)
 		if dest, err = SafeJoin(root, filepath.FromSlash(copyRel)); err != nil {
-			return SetAsideEntry{}, fmt.Errorf("set aside %q: %w", rel, err)
+			return SetAsideEntry{}, fmt.Errorf(texts.SetupSetAsideFmt, rel, err)
 		}
 		if _, statErr := os.Lstat(dest); statErr == nil {
-			return SetAsideEntry{}, fmt.Errorf("set aside %q: %s already holds other content", rel, copyRel)
+			return SetAsideEntry{}, fmt.Errorf(texts.SetupSetAsideOccupiedFmt, rel, copyRel)
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), backupDirectoryMode); err != nil {
-		return SetAsideEntry{}, fmt.Errorf("set aside %q: %w", rel, err)
+		return SetAsideEntry{}, fmt.Errorf(texts.SetupSetAsideFmt, rel, err)
 	}
 	if err := renameFile(source, dest); err != nil {
-		return SetAsideEntry{}, fmt.Errorf("set aside %q: %w", rel, err)
+		return SetAsideEntry{}, fmt.Errorf(texts.SetupSetAsideFmt, rel, err)
 	}
 	entry := SetAsideEntry{root: root, path: rel, copy: copyRel}
 	if err := errors.Join(syncDir(filepath.Dir(source)), syncDir(filepath.Dir(dest))); err != nil {
-		return entry, fmt.Errorf("set aside %q: %w", rel, err)
+		return entry, fmt.Errorf(texts.SetupSetAsideFmt, rel, err)
 	}
 	return entry, nil
 }
@@ -60,10 +62,10 @@ func SetAside(root, rel string) (SetAsideEntry, error) {
 func (entry SetAsideEntry) Restore() error {
 	source := filepath.Join(entry.root, filepath.FromSlash(entry.path))
 	if err := os.RemoveAll(source); err != nil {
-		return fmt.Errorf("restore %q: %w", entry.path, err)
+		return fmt.Errorf(texts.SetupRestoreFmt, entry.path, err)
 	}
 	if err := renameFile(filepath.Join(entry.root, filepath.FromSlash(entry.copy)), source); err != nil {
-		return fmt.Errorf("restore %q from %s: %w", entry.path, entry.copy, err)
+		return fmt.Errorf(texts.SetupRestoreFromFmt, entry.path, entry.copy, err)
 	}
 	return syncDir(filepath.Dir(source))
 }

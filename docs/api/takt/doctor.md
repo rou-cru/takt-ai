@@ -23,11 +23,11 @@ Package doctor implements the \`takt\-ai doctor\` system health check: tool avai
 <a name="ErrUnhealthy"></a>ErrUnhealthy reports that at least one check failed, so scripts can act on the exit status; the report itself was already written.
 
 ```go
-var ErrUnhealthy = errors.New("doctor: unhealthy")
+var ErrUnhealthy = errors.New(texts.DoctorUnhealthy)
 ```
 
 <a name="Run"></a>
-## func Run
+## func [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/doctor/doctor.go#L150>)
 
 ```go
 func Run(stdout io.Writer) error
@@ -36,7 +36,7 @@ func Run(stdout io.Writer) error
 Run executes every doctor check and renders the report to stdout. Failed checks do not affect the returned error: only internal failures \(home resolution, write errors\) are returned as errors.
 
 <a name="CheckResult"></a>
-## type CheckResult
+## type [CheckResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/doctor/doctor.go#L89-L94>)
 
 CheckResult is one health check outcome with an optional remediation hint.
 
@@ -50,7 +50,7 @@ type CheckResult struct {
 ```
 
 <a name="ClassifyFreeSpace"></a>
-### func ClassifyFreeSpace
+### func [ClassifyFreeSpace](<https://github.com/rou-cru/takt-ai/blob/main/takt/doctor/doctor.go#L603>)
 
 ```go
 func ClassifyFreeSpace(dir string, free uint64) CheckResult
@@ -59,7 +59,7 @@ func ClassifyFreeSpace(dir string, free uint64) CheckResult
 ClassifyFreeSpace turns the bytes free on the filesystem holding dir into a check result: a failure under 10 MB, a warning under 100 MB, a pass above.
 
 <a name="CheckStatus"></a>
-## type CheckStatus
+## type [CheckStatus](<https://github.com/rou-cru/takt-ai/blob/main/takt/doctor/doctor.go#L73>)
 
 CheckStatus is the outcome of a single doctor check.
 
@@ -84,7 +84,7 @@ const (
 ```
 
 <a name="DoctorReport"></a>
-## type DoctorReport
+## type [DoctorReport](<https://github.com/rou-cru/takt-ai/blob/main/takt/doctor/doctor.go#L97-L99>)
 
 DoctorReport aggregates every check executed in one doctor run.
 

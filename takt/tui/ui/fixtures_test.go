@@ -33,7 +33,7 @@ func TestFixtureShellPrimitives(t *testing.T) {
 			{Label: "Remove", Danger: true},
 			{Label: "Apply changes", Unavailable: "no changes to apply"},
 		}, 1, true)
-		return ui.Shell(ui.Frame{Header: "Install · Review", Body: body, Footer: footer, Width: width, Height: height})
+		return ui.Shell(ui.Frame{Header: ui.Header{Task: "Install", Step: "Review"}, Body: body, Footer: footer, Width: width, Height: height})
 	})
 }
 
@@ -41,7 +41,7 @@ func TestFixtureShellPrimitives(t *testing.T) {
 func TestFixtureFocusedDangerButton(t *testing.T) {
 	testutil.RequireFixtures(t, func(width, height int) string {
 		footer := ui.FooterActions([]ui.FooterAction{{Label: "Uninstall", Danger: true}, {Label: "Back"}}, 0, true)
-		return ui.Shell(ui.Frame{Header: "Uninstall · Review", Body: "Remove: 139 files installed by Takt", Footer: footer, Width: width, Height: height})
+		return ui.Shell(ui.Frame{Header: ui.Header{Task: "Uninstall", Step: "Review"}, Body: "Remove: 139 files installed by Takt", Footer: footer, Width: width, Height: height})
 	})
 }
 
@@ -52,12 +52,12 @@ func TestFixtureShellOverflow(t *testing.T) {
 		for index := range 60 {
 			rows = append(rows, ".config/opencode/takt/skills/takt-memory-architect/references/adr-"+strings.Repeat("x", index%9)+".md")
 		}
-		footer := ui.FooterActions(ui.Actions("Back to menu"), 0, true)
-		return ui.Shell(ui.Frame{Header: "Uninstall · Review", Body: strings.Join(rows, "\n"), Footer: footer, Width: width, Height: height, Scroll: 10})
+		footer := ui.FooterActions([]ui.FooterAction{{Label: "Back to menu"}}, 0, true)
+		return ui.Shell(ui.Frame{Header: ui.Header{Task: "Uninstall", Step: "Review"}, Body: strings.Join(rows, "\n"), Footer: footer, Width: width, Height: height, Scroll: 10})
 	})
 }
 
 func TestFixtureShellTooSmall(t *testing.T) {
 	theme.SetMode(theme.ModeColor)
-	golden.RequireEqual(t, ui.Shell(ui.Frame{Header: "Install", Body: "Body", Width: 50, Height: 16}))
+	golden.RequireEqual(t, ui.Shell(ui.Frame{Header: ui.Header{Task: "Install"}, Body: "Body", Width: 50, Height: 16}))
 }

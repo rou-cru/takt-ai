@@ -1,5 +1,3 @@
-replicaCount: 1
-
 nameOverride: ""
 fullnameOverride: ""
 commonLabels: {}
@@ -62,8 +60,8 @@ gateway:
   image:
     repository: cr.agentgateway.dev/agentgateway
     tag: v1.7.0
-    # Optional sha256:... digest; when set it pins the image and takes precedence over tag.
-    digest: ""
+    # sha256 digest of the tag; when set it pins the image and takes precedence over tag.
+    digest: "sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b"
     pullPolicy: IfNotPresent
   # Native agentgateway configuration (gateways, routes, backends, policies),
   # rendered as given. The chart keeps the admin interface off and owns the
@@ -121,8 +119,8 @@ workspace:
     url: ""
     revision: ""
     cloneImage: alpine/git:2.47.2
-    # Optional sha256:... digest; when set it pins the clone image.
-    cloneImageDigest: ""
+    # sha256 digest of cloneImage; when set it pins the clone image.
+    cloneImageDigest: "sha256:062a01ad7a0eb17cff382bc5e26086b4d710e56dfdfdf001109a49b6d9bd378c"
     authSecret:
       name: ""
       usernameKey: username

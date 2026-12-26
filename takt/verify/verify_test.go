@@ -55,7 +55,7 @@ func TestCollectNoManifest(t *testing.T) {
 
 func TestCollectNoTargets(t *testing.T) {
 	root := t.TempDir()
-	writeManifest(t, root, `{"version": 1, "entries": {}}`)
+	writeManifest(t, root, `{"entries": {}}`)
 
 	report := verify.Collect(context.Background(), root)
 

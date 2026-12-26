@@ -1,5 +1,8 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.27.5-trixie AS builder
+# check=skip=InvalidDefaultArgInFrom
+ARG GO_VERSION
+ARG NODE_VERSION
+FROM golang:${GO_VERSION}-trixie AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -7,7 +10,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /usr/local/bin/takt-ai ./takt/cli
 
 # Node stays in the runtime: `takt-ai setup install` provisions CodeGraph via npm.
-FROM node:26.15.0-trixie-slim
+FROM node:${NODE_VERSION}-trixie-slim
 # Takt requires the OpenCode v2 API (`opencode api`); install the release
 # pinned in deploy/images/install-opencode.sh, as deploy/images/Dockerfile does.
 RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl jq && \

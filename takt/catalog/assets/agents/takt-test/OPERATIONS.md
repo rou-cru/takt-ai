@@ -4,4 +4,4 @@ Test observable behavior at the levels the test plan chose, through the interfac
 
 Change test files only.
 
-Run no checks against your staged work: Verify demonstrates it after consolidation. Return the matrix rows covered, and each assigned row left uncovered with the reason. Do not delegate.
+Run your tests in your staged view before returning: report each one's failure for missing behavior apart from environment errors. With a mutation report consumed, run each strengthened test repeatedly and report its result. Return the matrix rows covered, and each assigned row left uncovered with the reason.

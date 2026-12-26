@@ -11,7 +11,10 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/rou-cru/takt-ai/takt/lifecycle"
+	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
+	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
@@ -42,12 +45,15 @@ func TestGlyphRenderHelper(t *testing.T) {
 			Completed: 1,
 			Total:     4,
 		}),
+		runtime.BackedUpNote(runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{BackedUp: []setup.Backup{{Path: "a.md", Copy: "b.md"}}}}}),
 	}, "\n")
-	footer := ui.FooterActions(ui.Actions(texts.ActionBack), 0, true)
+	footer := ui.FooterActions(ui.ActionsOf(map[string]string{"back": texts.ActionBack}, "back"), 0, true)
 	var screens []string
 	for _, size := range [][2]int{{120, 32}, {80, 24}, {60, 20}} {
-		screens = append(screens, ui.Shell(ui.Frame{Header: "Install", Body: body, Footer: footer, Width: size[0], Height: size[1]}))
+		screens = append(screens, ui.Shell(ui.Frame{Header: ui.Header{Task: "Install"}, Body: body, Footer: footer, Width: size[0], Height: size[1]}))
 	}
+	// A body taller than the screen shows its scroll position.
+	screens = append(screens, ui.Shell(ui.Frame{Header: ui.Header{Task: "Install"}, Body: strings.Repeat("row\n", 80), Footer: footer, Width: 80, Height: 24}))
 	if err := os.WriteFile(out, []byte(strings.Join(screens, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}

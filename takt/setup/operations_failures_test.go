@@ -12,10 +12,11 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 func TestApplyContextRejectsEmptyPlans(t *testing.T) {
-	if _, err := setup.ApplyContext(context.Background(), t.TempDir(), nil, setup.ProviderRuntime{}); err == nil || !strings.Contains(err.Error(), "at least one target plan") {
+	if _, err := setup.ApplyContext(context.Background(), t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), "at least one target plan") {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -25,7 +26,7 @@ func TestApplyContextFailsWhenExistingConfigIsUnreadable(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "cfg.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := setup.ApplyContext(context.Background(), root, opsPlan("opencode", map[string]string{"cfg.json": "{}"}), setup.ProviderRuntime{})
+	_, err := setup.ApplyContext(context.Background(), root, opsPlan("opencode", map[string]string{"cfg.json": "{}"}))
 	if err == nil || !strings.Contains(err.Error(), "cfg.json") {
 		t.Fatalf("error = %v", err)
 	}
@@ -34,14 +35,14 @@ func TestApplyContextFailsWhenExistingConfigIsUnreadable(t *testing.T) {
 func TestApplyContextFailsWhenManifestCannotBeSaved(t *testing.T) {
 	root := t.TempDir()
 	progress := func(event setup.DeploymentProgress) {
-		if event.Stage == "applied" {
+		if event.Message == texts.PhaseApplyingFiles {
 			// Obstruct the manifest destination with a non-empty directory after files commit so Save fails.
 			if err := os.MkdirAll(filepath.Join(root, setup.OwnershipManifestFilename, "keep"), 0o755); err != nil {
 				t.Errorf("plant manifest obstruction: %v", err)
 			}
 		}
 	}
-	_, err := setup.ApplyContextProgress(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "a"}), setup.ProviderRuntime{}, progress)
+	_, err := setup.ApplyContextProgress(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "a"}), progress)
 	if err == nil || !strings.Contains(err.Error(), "ownership manifest") {
 		t.Fatalf("error = %v", err)
 	}
@@ -50,7 +51,7 @@ func TestApplyContextFailsWhenManifestCannotBeSaved(t *testing.T) {
 func TestApplyContextFailsOnUninspectableArtifactPath(t *testing.T) {
 	root := t.TempDir()
 	long := strings.Repeat("n", opsNameTooLongLength)
-	_, err := setup.ApplyContext(context.Background(), root, opsPlan("opencode", map[string]string{long: "a"}), setup.ProviderRuntime{})
+	_, err := setup.ApplyContext(context.Background(), root, opsPlan("opencode", map[string]string{long: "a"}))
 	if err == nil || !strings.Contains(err.Error(), "inspect managed file") {
 		t.Fatalf("error = %v", err)
 	}
@@ -84,7 +85,7 @@ func TestTakeoverBackupFailures(t *testing.T) {
 			root := t.TempDir()
 			opsWriteFile(t, filepath.Join(root, "a.txt"), "original")
 			tt.prepare(t, root, t.TempDir())
-			_, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{})
+			_, err := setup.ApplyContext(context.Background(), root, plans)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
@@ -100,7 +101,7 @@ func TestSyncPreserveListAndNewArtifacts(t *testing.T) {
 	mustApply(t, root, opsPlan("opencode", map[string]string{"old.txt": "v1"}))
 
 	result, err := setup.SyncContextProgress(context.Background(), root,
-		opsPlan("opencode", map[string]string{"old.txt": "v2", "fresh.txt": "n", "held.txt": "h"}), setup.ProviderRuntime{}, nil, "held.txt")
+		opsPlan("opencode", map[string]string{"old.txt": "v2", "fresh.txt": "n", "held.txt": "h"}), nil, "held.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func TestUninstallPreservesEditedPreExistingFileWithoutRestore(t *testing.T) {
 	mustApply(t, root, opsPlan("opencode", map[string]string{"a.txt": "takt"}))
 	opsWriteFile(t, filepath.Join(root, "a.txt"), "user edit")
 
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,10 +149,10 @@ func TestUninstallAndPreviewFailWhenManagedPathBecameADirectory(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "a.txt"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.PreviewUninstall(root, setup.TargetOpenCode); err == nil || !strings.Contains(err.Error(), "inspect managed file") {
+	if _, err := setup.PreviewUninstall(root); err == nil || !strings.Contains(err.Error(), "inspect managed file") {
 		t.Errorf("preview error = %v", err)
 	}
-	if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err == nil || !strings.Contains(err.Error(), "inspect managed file") {
+	if _, err := setup.UninstallContext(context.Background(), root); err == nil || !strings.Contains(err.Error(), "inspect managed file") {
 		t.Errorf("uninstall error = %v", err)
 	}
 	if _, err := setup.LoadOwnershipManifest(root); err != nil {
@@ -171,7 +172,7 @@ func TestUninstallFailsWhenAFileCannotBeStaged(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(subDir, 0o755) })
 
-	_, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	_, err := setup.UninstallContext(context.Background(), root)
 	if err == nil || !strings.Contains(err.Error(), "stage managed file") {
 		t.Fatalf("error = %v", err)
 	}
@@ -187,6 +188,8 @@ func TestPartialUninstallFailsWhenManifestCannotBeSaved(t *testing.T) {
 		opsPlan("skills", map[string]string{"skill.md": "s"})...,
 	)
 	mustApply(t, root, plans)
+	// The user's edit keeps the skills entry recorded.
+	opsWriteFile(t, filepath.Join(root, "skill.md"), "edited")
 
 	// Obstruct the manifest path after UninstallContext loads it into memory, so
 	// removing a.txt succeeds and rewriting the remaining skills entry fails.
@@ -204,8 +207,8 @@ func TestPartialUninstallFailsWhenManifestCannotBeSaved(t *testing.T) {
 		},
 	}
 
-	// The skills entry stays owned, so the manifest must be rewritten, and that write fails.
-	if _, err := setup.UninstallContext(ctx, root, setup.TargetOpenCode); err == nil || !strings.Contains(err.Error(), "ownership manifest") {
+	// The skills entry stays recorded, so the manifest must be rewritten, and that write fails.
+	if _, err := setup.UninstallContext(ctx, root); err == nil || !strings.Contains(err.Error(), "ownership manifest") {
 		t.Fatalf("error = %v", err)
 	}
 	if readString(t, filepath.Join(root, "a.txt")) != "a" {
@@ -220,7 +223,7 @@ func TestApplyModelOverrideChangeRejectsUnknownInstalledComponent(t *testing.T) 
 	if err := setup.RecordInstallation(root, request); err != nil {
 		t.Fatal(err)
 	}
-	_, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"takt-dev": {Model: "provider/model"}}, setup.ProviderRuntime{})
+	_, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"takt-dev": {Model: "provider/model"}})
 	if err == nil || !strings.Contains(err.Error(), "unknown component") {
 		t.Fatalf("error = %v", err)
 	}
@@ -274,7 +277,7 @@ func TestUninstallRollbackKeepsASaveThatLandedOnAReleasedConfig(t *testing.T) {
 			}
 		},
 	}
-	_, err := setup.UninstallContext(ctx, root, setup.TargetOpenCode)
+	_, err := setup.UninstallContext(ctx, root)
 	if err == nil || !strings.Contains(err.Error(), "is kept at") {
 		t.Fatalf("error = %v, want the original that could not go back named", err)
 	}
@@ -290,7 +293,7 @@ func TestUninstallRollbackKeepsASaveThatLandedOnAReleasedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	opsWriteFile(t, bBackup, `{"mine":1}`)
-	if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
+	if _, err := setup.UninstallContext(context.Background(), root); err != nil {
 		t.Fatalf("retry error = %v", err)
 	}
 	for _, path := range recovery {

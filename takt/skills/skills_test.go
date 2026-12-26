@@ -25,7 +25,6 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/agents/shared"
 	"github.com/rou-cru/takt-ai/takt/catalog"
-	"github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/skills"
@@ -59,7 +58,7 @@ func TestLoadSkillsPreservesAllEmbeddedFiles(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if want, err = dispatch.ResolvePolicyPlaceholders(want); err != nil {
+		if want, err = catalog.ResolvePolicyPlaceholders(want); err != nil {
 			return err
 		}
 		got, ok := loaded[name]
@@ -140,7 +139,7 @@ func TestBuildSkillPlanManagesReferenceFiles(t *testing.T) {
 			// Markdown skill files deploy with admission placeholders resolved
 			// (LoadSkills), so compare against the resolved embedded content.
 			if strings.HasSuffix(name, ".md") {
-				if want, err = dispatch.ResolvePolicyPlaceholders(want); err != nil {
+				if want, err = catalog.ResolvePolicyPlaceholders(want); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -239,8 +238,8 @@ func TestBuildSkillPlan(t *testing.T) {
 		t.Fatalf("BuildSkillPlan() error = %v", err)
 	}
 
-	if plan.Target != skills.TargetSkills {
-		t.Errorf("plan.Target = %q, want %q", plan.Target, skills.TargetSkills)
+	if plan.Target != setup.TargetSkills {
+		t.Errorf("plan.Target = %q, want %q", plan.Target, setup.TargetSkills)
 	}
 	if len(plan.ManagedPaths) == 0 {
 		t.Error("plan.ManagedPaths is empty")
@@ -274,8 +273,10 @@ func memorySkills(t *testing.T) map[string]string {
 // TestEveryAuthorHasExactlyOneMemoryRoleSkill verifies no specialist ships without memory rules and no role skill is orphaned.
 func TestEveryAuthorHasExactlyOneMemoryRoleSkill(t *testing.T) {
 	skills := memorySkills(t)
-	if _, ok := skills[shared.ContractSkillPath]; !ok {
-		t.Fatalf("contract skill missing at %s", shared.ContractSkillPath)
+	deployedPath := func(id string) string { return path.Join(model.OpenCodeSkillsDir, id, catalog.SkillFileName) }
+	contractPath := deployedPath(shared.ContractSkillID)
+	if _, ok := skills[contractPath]; !ok {
+		t.Fatalf("contract skill missing at %s", contractPath)
 	}
 	content, err := catalog.LoadNativeContent()
 	if err != nil {
@@ -285,9 +286,9 @@ func TestEveryAuthorHasExactlyOneMemoryRoleSkill(t *testing.T) {
 	for id := range content {
 		authors = append(authors, id)
 	}
-	used := map[string]bool{shared.ContractSkillPath: true}
+	used := map[string]bool{contractPath: true}
 	for _, author := range authors {
-		rolePath := shared.MemorySkillPath(author)
+		rolePath := deployedPath(shared.MemorySkillID(author))
 		if _, ok := skills[rolePath]; !ok {
 			t.Errorf("author %s has no memory skill at %s", author, rolePath)
 		}

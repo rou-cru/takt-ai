@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // TestApplyReportsContentWrittenAfterValidation checks that a file an external
@@ -25,7 +26,7 @@ func TestApplyReportsContentWrittenAfterValidation(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	result, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{})
+	result, err := setup.ApplyContext(context.Background(), root, plans)
 	if err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
@@ -43,10 +44,10 @@ func TestApplyReportsContentWrittenAfterValidation(t *testing.T) {
 // Takt still owns unchanged reports nothing as backed up.
 func TestApplyReportsNoBackupForUneditedRedeploy(t *testing.T) {
 	root := t.TempDir()
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello")); err != nil {
 		t.Fatalf("first ApplyContext() error = %v", err)
 	}
-	result, err := setup.ApplyContext(context.Background(), root, simplePlan("hello again"), setup.ProviderRuntime{})
+	result, err := setup.ApplyContext(context.Background(), root, simplePlan("hello again"))
 	if err != nil {
 		t.Fatalf("second ApplyContext() error = %v", err)
 	}
@@ -64,13 +65,13 @@ func TestApplyReportsTheCopyWrittenForEachReplacement(t *testing.T) {
 	if err := os.WriteFile(target, []byte("first"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello")); err != nil {
 		t.Fatalf("first ApplyContext() error = %v", err)
 	}
 	if err := os.WriteFile(target, []byte("second edit"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{})
+	result, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"))
 	if err != nil {
 		t.Fatalf("second ApplyContext() error = %v", err)
 	}
@@ -100,13 +101,13 @@ func TestApplyRefusesAnEditMadeWhileApplying(t *testing.T) {
 		Artifacts:    []setup.Artifact{{Path: "a.txt", Content: []byte("A")}, {Path: "b.txt", Content: []byte("B")}},
 	}}
 	edit := func(p setup.DeploymentProgress) {
-		if p.Stage == "applied" && p.Path == "a.txt" {
+		if p.Message == texts.PhaseApplyingFiles && p.Path == "a.txt" {
 			if err := os.WriteFile(filepath.Join(root, "b.txt"), []byte("user edit"), 0o644); err != nil {
 				t.Error(err)
 			}
 		}
 	}
-	_, err := setup.ApplyContextProgress(context.Background(), root, plans, setup.ProviderRuntime{}, edit)
+	_, err := setup.ApplyContextProgress(context.Background(), root, plans, edit)
 	if err == nil || !strings.Contains(err.Error(), `"b.txt" changed`) {
 		t.Fatalf("ApplyContextProgress() error = %v, want the concurrent edit reported", err)
 	}

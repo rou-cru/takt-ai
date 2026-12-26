@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // MaxUnitNameCells bounds a unit name's display width (PR-DAG-REP-8). The DAG
@@ -33,10 +34,10 @@ func NormalizeUnitName(name string) string {
 func ValidateUnitName(name string) error {
 	breaks := func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp) }
 	if strings.IndexFunc(name, breaks) >= 0 {
-		return fmt.Errorf("unit name %q has a control character or line break; a unit name is one line of at most %d cells: rename it as a short label of the work", name, MaxUnitNameCells)
+		return fmt.Errorf(texts.HistoryUnitNameBreakFmt, name, MaxUnitNameCells)
 	}
 	if cells := ansi.StringWidth(name); cells > MaxUnitNameCells {
-		return fmt.Errorf("unit name %q is %d cells wide; a unit name is one line of at most %d cells: rename it as a short label of the work", name, cells, MaxUnitNameCells)
+		return fmt.Errorf(texts.HistoryUnitNameWideFmt, name, cells, MaxUnitNameCells)
 	}
 	return nil
 }

@@ -59,7 +59,7 @@ func (idle) Unused() {}
 	if len(versionFields) < 3 {
 		t.Fatalf("unexpected go version output: %q", goVersion)
 	}
-	writeFixture(t, root, ".takt/gc.json", `{"version":1,"locks":["go.mod"],"checks":[["go","test","./..."]],"analyzers":[{"language":"go","mandate":"dead-code","tool":"deadcode","version":"`+versionFields[2]+`","command":["./deadcode","-json","./..."],"version_command":["go","version","./deadcode"]}]}`)
+	writeFixture(t, root, ".takt/gc.json", `{"locks":["go.mod"],"checks":[["go","test","./..."]],"analyzers":[{"language":"go","mandate":"dead-code","tool":"deadcode","version":"`+versionFields[2]+`","command":["./deadcode","-json","./..."],"version_command":["go","version","./deadcode"]}]}`)
 	p, err := gc.Prepare(context.Background(), root, t.TempDir(), "s")
 	if err != nil {
 		t.Fatal(err)

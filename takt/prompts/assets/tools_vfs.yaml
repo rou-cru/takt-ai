@@ -6,12 +6,14 @@ tools:
       - agents/takt/OPERATIONS.md
       - skills/takt-sdd-workflow/SKILL.md
       - skills/takt-failure-handling/SKILL.md
+    vars: [max_rationale]
     params:
       sessionID: "Omit it: every delegation, a retry included, starts a new session. Set it only to continue a returned delegation that delivered a blocker, with the datum that unblocks it."
       model: 'Set only for a model or variant the user explicitly requests, or to restore an unavailable seat under the restoration conditions in your Takt operations. Otherwise omit it. It must be a chat model; image and decision models cannot run subagents. Use "providerID/modelID" or "providerID/modelID#variant". Do not guess the ID: look it up with the models tool, filtering to your own provider first.'
       author_keys: "Staged author keys to review in this delegation; access is ready automatically, including retries."
       seat_reason: "Only when this delegation restores an unavailable seat with another model or a substitute: the recorded evidence of why its instance cannot run"
       seat_substitute: "Only after a recorded model reassignment of this seat still fails: fill it with a Takt substitute without the specialist's identity"
+      rationale: "Optional short reason for this delegation, at most {{max_rationale}} characters; recorded with it"
 
   - name: dispatch_commit
     owner: plugin/takt-vfs
@@ -20,6 +22,7 @@ tools:
       - agents/takt/OPERATIONS.md
       - skills/takt-sdd-workflow/SKILL.md
       - skills/takt-bounded-workflow/SKILL.md
+    vars: [max_rationale]
     description: "Commit a plan baseline: every listed unit becomes planned, with its contract and explicit prerequisites. Commit before delegating more work than may run without a plan, or when the active workflow calls for one. To change a standing plan, name its current version as base_version and list only the units the revision adds or replaces; withdrawn units leave the plan, and delegated units stand as committed."
     params:
       version: "Identifier of this baseline version"
@@ -31,6 +34,8 @@ tools:
       qa_round_objective: "Stable acceptance objective; never rename it to reset strengthening"
       qa_round_units: "This round's test-authoring units, declared before admission; gates and mutation are not members"
       withdraw: "Still-planned unit identities a revision removes"
+      rationale: "Optional short reason for a revision, at most {{max_rationale}} characters; recorded with it. A baseline records none"
+      origin: 'Set "user" only when the user directed this plan change; omit it, or set "orchestrator", when you decided it'
 
   - name: dispatch_inputs
     owner: plugin/takt-vfs
@@ -38,10 +43,10 @@ tools:
     correlates_with:
       - agents/takt/OPERATIONS.md
       - skills/takt-sdd-workflow/SKILL.md
-    description: "Before delegating a unit, declare the invariants it consumes: the work units of this session whose delivered results it consumes, and any other Takt memory entry by ID; both empty declares that none exists yet. Each is carried to its current version, and the specialist receives them with its delegation; redeclaring replaces the declaration."
+    description: "Declare the invariants a unit consumes before delegating it: the work units of this session whose delivered results it consumes, and any other Takt memory entry by ID. Each is carried to its current version, and the specialist receives them with its delegation. A unit that declares nothing launches consuming nothing; both lists empty states that no input exists yet; redeclaring replaces the declaration."
     params:
       work_unit_id: "The unit the delegation will be named after"
-      result_ids: "Takt memory entry IDs this unit consumes that no unit of this session delivered, such as a document the user supplied; empty when there are none"
+      result_ids: "Takt memory entry IDs this unit consumes that no unit of this session delivered, such as a document the user supplied; omit when there are none"
       units: "Work units of this session whose delivered results this unit consumes"
 
   - name: claim_list
@@ -82,7 +87,6 @@ tools:
     description: "Record direct orchestrator work activity (not a delegated unit)."
     params:
       activity_id: "Stable identity of this direct activity; its finish names the same one"
-      node_kind: "The node that performs the activity: the orchestrator"
 
   - name: dispatch_activity_finish
     owner: plugin/takt-vfs
@@ -92,7 +96,6 @@ tools:
     description: "Finish direct orchestrator work activity with its outcome."
     params:
       activity_id: "The identity its start recorded"
-      node_kind: "The node kind its start recorded"
       outcome: "How the activity ended: completed, failed, or interrupted"
 
   - name: dispatch_declare_recovery
@@ -139,7 +142,6 @@ tools:
       - skills/takt-sdd-recovery/SKILL.md
     description: "Propose raising one bound by a finite allowance, with the evidence for it; it is recorded only once the user accepts the confirmation this raises. Granting attempts or actions of an abandoned recovery reopens it with its staged work intact."
     params:
-      event: "Optional label for the record"
       bound: "The bound being raised; ceiling/concurrent-specialists counts concurrent delegations, budget/unplanned-units counts units delegated without a committed plan"
       objective: "Stable objective the exception applies to; required for recovery and QA-strengthening bounds"
       allowance: "Finite additional allowance in that bound's own unit"
@@ -149,7 +151,7 @@ tools:
     owner: plugin/takt-vfs
     audience: [orchestrator]
     correlates_with:
-      - skills/takt-verification-consolidation/SKILL.md
+      - skills/takt-verification-consolidation-recovery/SKILL.md
       - skills/takt-failure-handling/SKILL.md
     description: "Contest the recorded terminal failure of a unit attempt, one that ended without a result: it records the contest and spends one of the contests. Judging the contested work is a Verify delegation of yours."
     params:

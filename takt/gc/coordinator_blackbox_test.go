@@ -18,8 +18,8 @@ func TestLoadCoordinatorMissingFileIsFresh(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCoordinator() error = %v", err)
 	}
-	if c.Version != 1 || c.Cursor != -1 {
-		t.Errorf("LoadCoordinator() on a fresh state dir = %+v, want Version=1, Cursor=-1", c)
+	if c.Cursor != -1 {
+		t.Errorf("LoadCoordinator() on a fresh state dir = %+v, want Cursor=-1", c)
 	}
 	if c.Held() {
 		t.Error("Held() on a fresh coordinator = true, want false")
@@ -48,19 +48,8 @@ func TestSaveLoadCoordinatorRoundTrip(t *testing.T) {
 	}
 }
 
-func TestLoadCoordinatorRejectsCorruptState(t *testing.T) {
-	state := coordinatorFS(t)
-	c := &gc.Coordinator{Version: 2, Cursor: -1}
-	if err := gc.SaveCoordinator(state, c); err != nil {
-		t.Fatalf("SaveCoordinator() error = %v", err)
-	}
-	if _, err := gc.LoadCoordinator(state); err == nil {
-		t.Fatal("LoadCoordinator() with an out-of-range NextMandate error = nil, want an error")
-	}
-}
-
 func TestCoordinatorObserveCountsEffectiveMutations(t *testing.T) {
-	c := &gc.Coordinator{Version: 1, Cursor: -1}
+	c := &gc.Coordinator{Cursor: -1}
 	entries := []vfs.JournalEntry{
 		{Seq: 0, Operation: vfs.OpCreate, BeforeHash: "", AfterHash: "a"},
 		{Seq: 1, Operation: vfs.OpPatch, BeforeHash: "a", AfterHash: "a"}, // no-op: before == after
@@ -83,7 +72,7 @@ func TestCoordinatorObserveCountsEffectiveMutations(t *testing.T) {
 }
 
 func TestCoordinatorObserveNilIsNoop(t *testing.T) {
-	c := &gc.Coordinator{Version: 1, Cursor: -1}
+	c := &gc.Coordinator{Cursor: -1}
 	c.Observe(nil)
 	if c.Cursor != -1 || c.Mutations != 0 {
 		t.Errorf("Observe(nil) = Cursor:%d Mutations:%d, want unchanged", c.Cursor, c.Mutations)
@@ -91,7 +80,7 @@ func TestCoordinatorObserveNilIsNoop(t *testing.T) {
 }
 
 func TestCoordinatorCloseArchivesCycleAndRotatesMandate(t *testing.T) {
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Cycle: &gc.Cycle{Reason: ""}}
+	c := &gc.Coordinator{Cursor: -1, Cycle: &gc.Cycle{Reason: ""}}
 	c.Close("done")
 	if c.Cycle != nil {
 		t.Error("Close() left Cycle non-nil, want it cleared")
@@ -105,7 +94,7 @@ func TestCoordinatorCloseArchivesCycleAndRotatesMandate(t *testing.T) {
 }
 
 func TestCoordinatorCloseWithoutCycleIsNoop(t *testing.T) {
-	c := &gc.Coordinator{Version: 1, Cursor: -1}
+	c := &gc.Coordinator{Cursor: -1}
 	c.Close("done")
 	if len(c.History) != 0 {
 		t.Errorf("Close() without a cycle History = %+v, want none archived", c.History)
@@ -113,7 +102,7 @@ func TestCoordinatorCloseWithoutCycleIsNoop(t *testing.T) {
 }
 
 func TestCoordinatorAttachAndRequire(t *testing.T) {
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Cycle: &gc.Cycle{Sessions: map[string]string{}}}
+	c := &gc.Coordinator{Cursor: -1, Cycle: &gc.Cycle{Sessions: map[string]string{}}}
 	h, err := history.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -169,7 +158,7 @@ func TestCoordinatorAttachRequiresActiveCycle(t *testing.T) {
 }
 
 func TestCoordinatorBindStartsPaceOverForAnotherSession(t *testing.T) {
-	c := &gc.Coordinator{Version: 1, Cursor: 100, Units: 4, Mutations: 18, Session: "old"}
+	c := &gc.Coordinator{Cursor: 100, Units: 4, Mutations: 18, Session: "old"}
 	c.Bind("")
 	if c.Units != 4 || c.Mutations != 18 || c.Session != "old" {
 		t.Fatalf("Bind(\"\") = %+v, want no change", c)
@@ -216,7 +205,7 @@ func TestAuthorizedScopeRejectsFindingOutsideClosure(t *testing.T) {
 }
 
 func TestCoordinatorObserveCountsOnlyTheBoundSession(t *testing.T) {
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Session: "root"}
+	c := &gc.Coordinator{Cursor: -1, Session: "root"}
 	c.Observe([]vfs.JournalEntry{
 		{Seq: 0, SessionID: "old", Operation: vfs.OpCreate, AfterHash: "a"},
 		{Seq: 1, SessionID: "root", Operation: vfs.OpCreate, AfterHash: "b"},
@@ -259,7 +248,7 @@ func TestCoordinatorCycleKeysAndScopeAreNeverPersisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = fs.Close() })
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{CycleID: "c1"}}, Phase: "investigate", Scope: []string{"never-granted.go"}, AuthorKey: "stale", VerifierKey: "stale"}}
+	c := &gc.Coordinator{Cursor: -1, Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{CycleID: "c1"}}, Phase: "investigate", Scope: []string{"never-granted.go"}, AuthorKey: "stale", VerifierKey: "stale"}}
 	if err := gc.SaveCoordinator(fs, c); err != nil {
 		t.Fatal(err)
 	}

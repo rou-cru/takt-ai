@@ -18,11 +18,12 @@ package setup
 import (
 	"errors"
 	"fmt"
-	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 	"os"
 	"path/filepath"
 
-	"github.com/rou-cru/takt-ai/takt/internal/artifacts"
+	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // FileConflict reasons, one per destination state restore refuses to overwrite.
@@ -103,17 +104,17 @@ type restorePlan struct {
 // RestoreResult.Conflicts.
 func Restore(rootDir string, manifest *OwnershipManifest) (RestoreResult, error) {
 	if manifest == nil {
-		return RestoreResult{}, fmt.Errorf("ownership manifest is required")
+		return RestoreResult{}, fmt.Errorf(texts.SetupOwnershipManifestRequired)
 	}
 	root, err := filepath.Abs(rootDir)
 	if err != nil {
-		return RestoreResult{}, fmt.Errorf("resolve deployment root: %w", err)
+		return RestoreResult{}, fmt.Errorf(texts.SetupRootResolveFmt, err)
 	}
 	result := RestoreResult{}
 	var failures []error
 	for _, entryPath := range sortedEntryPaths(manifest) {
 		entry := manifest.Entries[entryPath]
-		if entry.BackupPath == "" {
+		if entry.BackupPath == model.Empty {
 			// Entries without a backup hold no pre-existing content to restore.
 			continue
 		}
@@ -155,15 +156,15 @@ func loadRestorePlan(root string, entry OwnershipEntry) (restorePlan, error) {
 	}
 	backupSrc, err := SafeJoin(root, filepath.FromSlash(cleanBackup))
 	if err != nil {
-		return restorePlan{}, fmt.Errorf("resolve backup for %q: %w", cleanPath, err)
+		return restorePlan{}, fmt.Errorf(texts.SetupBackupResolveFmt, cleanPath, err)
 	}
 	content, err := filemerge.ReadRegularFile(backupSrc)
 	if err != nil {
-		return restorePlan{}, fmt.Errorf("read backup for %q: %w", cleanPath, err)
+		return restorePlan{}, fmt.Errorf(texts.SetupBackupReadFmt, cleanPath, err)
 	}
 	destination, err := SafeJoin(root, filepath.FromSlash(cleanPath))
 	if err != nil {
-		return restorePlan{}, fmt.Errorf("resolve destination for %q: %w", cleanPath, err)
+		return restorePlan{}, fmt.Errorf(texts.SetupDestinationResolveFmt, cleanPath, err)
 	}
 	return restorePlan{
 		path:            cleanPath,
@@ -187,7 +188,7 @@ func classifyRestoreEntry(root string, entry OwnershipEntry) (restorePlan, error
 	}
 	// Only the bytes recorded at takeover are restored, never a substitute.
 	if plan.replacementHash != entry.PriorSHA256 {
-		return restorePlan{}, fmt.Errorf("read backup for %q: content does not match the recorded prior SHA-256", plan.path)
+		return restorePlan{}, fmt.Errorf(texts.SetupBackupMismatchFmt, plan.path)
 	}
 	if current != nil {
 		plan.currentHash = hashOf(current)
@@ -225,18 +226,18 @@ func classifyRestoreEntry(root string, entry OwnershipEntry) (restorePlan, error
 func applyRestorePlan(plan restorePlan) error {
 	directory := filepath.Dir(plan.destination)
 	if err := os.MkdirAll(directory, ManagedDirectoryMode); err != nil {
-		return fmt.Errorf("prepare destination for %q: %w", plan.path, err)
+		return fmt.Errorf(texts.SetupDestinationPrepareFmt, plan.path, err)
 	}
 	staged, err := stageFile(directory, plan.content, plan.mode)
 	if err != nil {
-		return fmt.Errorf("stage restore for %q: %w", plan.path, err)
+		return fmt.Errorf(texts.SetupRestoreStageFmt, plan.path, err)
 	}
 	if err := renameFile(staged, plan.destination); err != nil {
 		_ = os.Remove(staged)
-		return fmt.Errorf("restore %q: %w", plan.path, err)
+		return fmt.Errorf(texts.SetupRestoreFmt, plan.path, err)
 	}
 	if err := syncDir(directory); err != nil {
-		return fmt.Errorf("restore %q: %w", plan.path, err)
+		return fmt.Errorf(texts.SetupRestoreFmt, plan.path, err)
 	}
 	return nil
 }
@@ -254,13 +255,13 @@ func restoreMode(mode uint32) os.FileMode {
 // root-relative locations, so neither can address outside the deployment
 // root.
 func normalizeRestorePaths(entry OwnershipEntry) (string, string, error) {
-	cleanPath, err := artifacts.NormalizeRelPath(entry.Path)
+	cleanPath, err := model.NormalizeRelPath(entry.Path)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid managed path %q: %w", entry.Path, err)
+		return model.Empty, model.Empty, fmt.Errorf(texts.SetupManagedPathInvalidQuoteFmt, entry.Path, err)
 	}
-	cleanBackup, err := artifacts.NormalizeRelPath(entry.BackupPath)
+	cleanBackup, err := model.NormalizeRelPath(entry.BackupPath)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid backup path %q: %w", entry.BackupPath, err)
+		return model.Empty, model.Empty, fmt.Errorf(texts.SetupBackupPathInvalidFmt, entry.BackupPath, err)
 	}
 	return cleanPath, cleanBackup, nil
 }

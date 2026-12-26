@@ -25,8 +25,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/internal/semver"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 const (
@@ -45,10 +47,36 @@ const (
 	regularFileMode  = os.FileMode(0o644)
 	scriptFileMode   = os.FileMode(0o755)
 	updateCheckOff   = "ARCHIFY_UPDATE_CHECK_DISABLED=1"
-	packageJSONFile  = "package.json"
-	skillDescriptor  = "SKILL.md"
 	archiveRootEntry = "archify/"
 )
+
+// Archify doctor probe command line.
+const (
+	doctorArg = "doctor"
+)
+
+// Receipt and archive path tokens.
+const (
+	// stagingDirPattern names the temporary directory an archive is extracted into.
+	stagingDirPattern = ".takt-archify-stage-*"
+	// dirSuffix marks a directory path in the receipt listing.
+	dirSuffix = "/"
+	// parentPrefix opens a path that escapes its root.
+	parentPrefix = model.ParentDir + model.Slash
+	// scriptExt marks an extracted module that keeps the script mode.
+	scriptExt = ".mjs"
+	// receiptFields is the field count of a receipt line: digest, mode and path.
+	receiptFields = 3
+	// receiptDirLineFmt renders one directory line of the receipt listing.
+	receiptDirLineFmt = "- %04o %s/\n"
+	// receiptFileLineFmt renders one file line of the receipt listing.
+	receiptFileLineFmt = "%s %04o %s\n"
+)
+
+// packageManifest is the part of the Archify package.json acquisition reads.
+type packageManifest struct {
+	Version string `json:"version"`
+}
 
 var (
 	// binaryRelPath and receiptFile are relative to the Archify skill directory.
@@ -84,19 +112,17 @@ func InstalledVersion(root string) (string, error) {
 }
 
 func packageVersion(skillDir string) (string, error) {
-	raw, err := os.ReadFile(filepath.Join(skillDir, packageJSONFile))
+	raw, err := os.ReadFile(filepath.Join(skillDir, model.PackageJSONFile))
 	if err != nil {
-		return "", fmt.Errorf("read archify %s: %w", packageJSONFile, err)
+		return model.Empty, fmt.Errorf(texts.ArchifyReadPackageFmt, model.PackageJSONFile, err)
 	}
-	var pkg struct {
-		Version string `json:"version"`
-	}
+	var pkg packageManifest
 	if err := json.Unmarshal(raw, &pkg); err != nil {
-		return "", fmt.Errorf("parse archify %s: %w", packageJSONFile, err)
+		return model.Empty, fmt.Errorf(texts.ArchifyParsePackageFmt, model.PackageJSONFile, err)
 	}
 	version := strings.TrimSpace(pkg.Version)
-	if version == "" {
-		return "", fmt.Errorf("archify %s has no version", packageJSONFile)
+	if version == model.Empty {
+		return model.Empty, fmt.Errorf(texts.ArchifyPackageNoVersionFmt, model.PackageJSONFile)
 	}
 	return version, nil
 }
@@ -111,11 +137,11 @@ func Resolve(root string) (string, bool) {
 // acquisition only skips a tree that meets the pinned release.
 func (m Manifest) Resolve(root string) (string, bool) {
 	if _, found := installedVersionIn(model.ArchifySkillDir(root), m.Version); !found {
-		return "", false
+		return model.Empty, false
 	}
 	abs, err := filepath.Abs(model.ArchifyBinaryPath(root))
 	if err != nil {
-		return "", false
+		return model.Empty, false
 	}
 	return abs, true
 }
@@ -156,10 +182,10 @@ func RemoveExtracted(root, receiptDigest string) error {
 	skillDir := model.ArchifySkillDir(root)
 	paths, err := removablePaths(skillDir, receiptDigest)
 	if err != nil {
-		return fmt.Errorf("inspect archify tree at %s: %w", skillDir, err)
+		return fmt.Errorf(texts.ArchifyInspectTreeFmt, skillDir, err)
 	}
 	if paths == nil {
-		return fmt.Errorf("archify tree at %s is not the one its recorded receipt lists", skillDir)
+		return fmt.Errorf(texts.ArchifyTreeNotReceiptFmt, skillDir)
 	}
 	tree, err := os.OpenRoot(skillDir)
 	if err != nil {
@@ -168,8 +194,8 @@ func RemoveExtracted(root, receiptDigest string) error {
 	defer func() { _ = tree.Close() }()
 	var dirs []string
 	for _, rel := range paths {
-		if strings.HasSuffix(rel, "/") {
-			dirs = append(dirs, strings.TrimSuffix(rel, "/"))
+		if strings.HasSuffix(rel, dirSuffix) {
+			dirs = append(dirs, strings.TrimSuffix(rel, dirSuffix))
 			continue
 		}
 		if err := removeIfPresent(tree, rel); err != nil {
@@ -219,8 +245,8 @@ func removablePaths(skillDir, receiptDigest string) ([]string, error) {
 		return nil, nil
 	}
 	recorded := make(map[string]bool)
-	for _, line := range strings.SplitAfter(string(raw), "\n") {
-		if line == "" {
+	for _, line := range strings.SplitAfter(string(raw), model.Newline) {
+		if line == model.Empty {
 			continue
 		}
 		if _, ok := listedPath(line); !ok {
@@ -236,8 +262,8 @@ func removablePaths(skillDir, receiptDigest string) ([]string, error) {
 		return nil, err
 	}
 	paths := []string{}
-	for _, line := range strings.SplitAfter(string(current), "\n") {
-		if line == "" {
+	for _, line := range strings.SplitAfter(string(current), model.Newline) {
+		if line == model.Empty {
 			continue
 		}
 		if !recorded[line] {
@@ -252,15 +278,15 @@ func removablePaths(skillDir, receiptDigest string) ([]string, error) {
 // listedPath validates a receipt line before it is trusted, so a malformed or
 // escaping path can never select an entry outside the tree.
 func listedPath(line string) (string, bool) {
-	fields := strings.SplitN(strings.TrimSuffix(line, "\n"), " ", 3)
-	if len(fields) != 3 || !strings.HasSuffix(line, "\n") {
-		return "", false
+	fields := strings.SplitN(strings.TrimSuffix(line, model.Newline), model.Space, receiptFields)
+	if len(fields) != receiptFields || !strings.HasSuffix(line, model.Newline) {
+		return model.Empty, false
 	}
 	rel := fields[2]
-	clean := strings.TrimSuffix(rel, "/")
-	if clean == "" || clean == receiptFile || strings.Contains(clean, "\\") || path.IsAbs(clean) ||
-		path.Clean(clean) != clean || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", false
+	clean := strings.TrimSuffix(rel, dirSuffix)
+	if clean == model.Empty || clean == receiptFile || strings.Contains(clean, model.Backslash) || path.IsAbs(clean) ||
+		path.Clean(clean) != clean || clean == model.ParentDir || strings.HasPrefix(clean, parentPrefix) {
+		return model.Empty, false
 	}
 	return rel, true
 }
@@ -274,13 +300,6 @@ func removeIfPresent(tree *os.Root, rel string) error {
 	return nil
 }
 
-// Acquire returns an existing compatible Archify installation under root, or
-// downloads, verifies, and extracts the pinned archive into <root>/.opencode/skills/archify.
-// installed is true only when Acquire wrote the directory itself.
-func Acquire(ctx context.Context, root string) (binPath string, installed bool, err error) {
-	return Pinned().Acquire(ctx, http.DefaultClient, root)
-}
-
 // Acquire installs m only when Resolve finds no compatible copy, so repeated
 // runs never replace a usable tree.
 func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string) (binPath string, installed bool, err error) {
@@ -290,20 +309,20 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string)
 	destDir := model.ArchifySkillDir(root)
 	if _, err := os.Lstat(destDir); !errors.Is(err, os.ErrNotExist) {
 		if err == nil {
-			return "", false, fmt.Errorf("archify directory %s already exists and does not satisfy >= %s", destDir, m.Version)
+			return model.Empty, false, fmt.Errorf(texts.ArchifyDirUnsatisfiedFmt, destDir, m.Version)
 		}
-		return "", false, fmt.Errorf("inspect %s: %w", destDir, err)
+		return model.Empty, false, fmt.Errorf(texts.ArchifyInspectDirFmt, destDir, err)
 	}
 	body, err := downloadArchive(ctx, client, m)
 	if err != nil {
-		return "", false, err
+		return model.Empty, false, err
 	}
 	if err := extractArchive(body, root, destDir, m.Version); err != nil {
-		return "", false, err
+		return model.Empty, false, err
 	}
 	abs, err := filepath.Abs(model.ArchifyBinaryPath(root))
 	if err != nil {
-		return "", false, err
+		return model.Empty, false, err
 	}
 	return abs, true, nil
 }
@@ -313,22 +332,22 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, root string)
 func Verify(ctx context.Context, root string) (string, error) {
 	binPath, found := Resolve(root)
 	if !found {
-		return "", fmt.Errorf("archify >= %s not found under %s", Version, model.ArchifySkillDir(root))
+		return model.Empty, fmt.Errorf(texts.ArchifyNotFoundFmt, Version, model.ArchifySkillDir(root))
 	}
 	version, err := InstalledVersion(root)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
-	cmd := exec.CommandContext(ctx, "node", binPath, "doctor")
+	cmd := exec.CommandContext(ctx, model.NodeBinary, binPath, doctorArg)
 	cmd.Env = append(os.Environ(), updateCheckOff)
 	// A descendant that outlives a cancelled probe must not hold its output open.
 	cmd.WaitDelay = doctorWaitDelay
 	if out, err := cmd.CombinedOutput(); err != nil {
 		msg := strings.TrimSpace(string(out))
-		if msg == "" {
-			return "", fmt.Errorf("archify doctor failed: %w", err)
+		if msg == model.Empty {
+			return model.Empty, fmt.Errorf(texts.ArchifyDoctorFailedFmt, err)
 		}
-		return "", fmt.Errorf("archify doctor failed: %w: %s", err, msg)
+		return model.Empty, fmt.Errorf(texts.ArchifyDoctorFailedOutputFmt, err, msg)
 	}
 	return version, nil
 }
@@ -338,26 +357,26 @@ func downloadArchive(ctx context.Context, client *http.Client, m Manifest) (body
 	defer cancel()
 	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, m.URL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("download archify archive: %w", err)
+		return nil, fmt.Errorf(texts.ArchifyDownloadFmt, err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("download archify archive: %w", err)
+		return nil, fmt.Errorf(texts.ArchifyDownloadFmt, err)
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download archify archive %s: HTTP %d", m.URL, resp.StatusCode)
+		return nil, fmt.Errorf(texts.ArchifyDownloadHTTPFmt, m.URL, resp.StatusCode)
 	}
 	body, err = io.ReadAll(io.LimitReader(resp.Body, m.Size+1))
 	if err != nil {
-		return nil, fmt.Errorf("read archify archive: %w", err)
+		return nil, fmt.Errorf(texts.ArchifyReadArchiveFmt, err)
 	}
 	if int64(len(body)) != m.Size {
-		return nil, fmt.Errorf("archify archive has %d bytes, want %d", len(body), m.Size)
+		return nil, fmt.Errorf(texts.ArchifyArchiveSizeFmt, len(body), m.Size)
 	}
 	sum := sha256.Sum256(body)
 	if got := hex.EncodeToString(sum[:]); got != m.SHA256 {
-		return nil, fmt.Errorf("archify archive checksum mismatch: got %s, want %s", got, m.SHA256)
+		return nil, fmt.Errorf(texts.ArchifyArchiveChecksumFmt, got, m.SHA256)
 	}
 	return body, nil
 }
@@ -365,21 +384,21 @@ func downloadArchive(ctx context.Context, client *http.Client, m Manifest) (body
 func extractArchive(body []byte, root, destDir, minVersion string) error {
 	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
-		return fmt.Errorf("open archify zip: %w", err)
+		return fmt.Errorf(texts.ArchifyOpenZipFmt, err)
 	}
 	skillsRoot := filepath.Join(root, filepath.FromSlash(model.OpenCodeSkillsDir))
 	if err := os.MkdirAll(skillsRoot, dirMode); err != nil {
-		return fmt.Errorf("prepare skills dir: %w", err)
+		return fmt.Errorf(texts.ArchifyPrepareSkillsDirFmt, err)
 	}
-	stage, err := os.MkdirTemp(skillsRoot, ".takt-archify-stage-*")
+	stage, err := os.MkdirTemp(skillsRoot, stagingDirPattern)
 	if err != nil {
-		return fmt.Errorf("create archify staging dir: %w", err)
+		return fmt.Errorf(texts.ArchifyCreateStagingDirFmt, err)
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 
 	stageArchify := filepath.Join(stage, model.ArchifySkillID)
 	if err := os.MkdirAll(stageArchify, dirMode); err != nil {
-		return fmt.Errorf("prepare staged archify dir: %w", err)
+		return fmt.Errorf(texts.ArchifyPrepareStagedDirFmt, err)
 	}
 	for _, f := range zr.File {
 		if err := extractZipEntry(f, stageArchify); err != nil {
@@ -387,48 +406,67 @@ func extractArchive(body []byte, root, destDir, minVersion string) error {
 		}
 	}
 	if _, found := installedVersionIn(stageArchify, minVersion); !found {
-		return fmt.Errorf("archify archive lacks valid >= %s payload", minVersion)
+		return fmt.Errorf(texts.ArchifyArchiveNoPayloadFmt, minVersion)
 	}
 	// The receipt lands with the tree in the same rename, so a tree in place
 	// always carries the proof that Takt wrote it.
 	listing, err := treeListing(stageArchify)
 	if err != nil {
-		return fmt.Errorf("record archify receipt: %w", err)
+		return fmt.Errorf(texts.ArchifyRecordReceiptFmt, err)
 	}
 	if err := os.WriteFile(filepath.Join(stageArchify, receiptFile), listing, regularFileMode); err != nil {
-		return fmt.Errorf("record archify receipt: %w", err)
+		return fmt.Errorf(texts.ArchifyRecordReceiptFmt, err)
 	}
 	if err := os.Rename(stageArchify, destDir); err != nil {
-		return fmt.Errorf("install archify skill: %w", err)
+		return fmt.Errorf(texts.ArchifyInstallSkillFmt, err)
 	}
 	return nil
 }
 
+// extractZipEntry extracts one archive entry under stageArchify, refusing any
+// entry whose path, type or target escapes the staged skill.
 func extractZipEntry(f *zip.File, stageArchify string) error {
-	clean := path.Clean(f.Name)
-	if strings.Contains(f.Name, "\\") || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
-		return fmt.Errorf("unsafe archify archive path %q", f.Name)
-	}
-	if f.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("archify archive symlink refused: %q", f.Name)
-	}
-	if clean == model.ArchifySkillID {
-		return nil
-	}
-	if !strings.HasPrefix(clean, archiveRootEntry) {
-		return fmt.Errorf("unexpected archify archive entry %q", f.Name)
-	}
-	rel := strings.TrimPrefix(clean, archiveRootEntry)
-	if rel == "" || rel == "." {
-		return nil
-	}
-	target := filepath.Join(stageArchify, filepath.FromSlash(rel))
-	if !strings.HasPrefix(target, stageArchify+string(filepath.Separator)) {
-		return fmt.Errorf("unsafe archify archive target %q", f.Name)
+	target, err := zipEntryTarget(f, stageArchify)
+	if err != nil || target == model.Empty {
+		return err
 	}
 	if f.FileInfo().IsDir() {
 		return os.MkdirAll(target, dirMode)
 	}
+	return writeZipFile(f, target)
+}
+
+// zipEntryTarget validates an entry's path and type and returns where it lands
+// under stageArchify; an empty target means the entry is the archive root and
+// has nothing to extract.
+func zipEntryTarget(f *zip.File, stageArchify string) (string, error) {
+	clean := path.Clean(f.Name)
+	if strings.Contains(f.Name, model.Backslash) || path.IsAbs(clean) || clean == model.ParentDir || strings.HasPrefix(clean, parentPrefix) {
+		return model.Empty, fmt.Errorf(texts.ArchifyArchiveUnsafePathFmt, f.Name)
+	}
+	if f.Mode()&os.ModeSymlink != 0 {
+		return model.Empty, fmt.Errorf(texts.ArchifyArchiveSymlinkFmt, f.Name)
+	}
+	if clean == model.ArchifySkillID {
+		return model.Empty, nil
+	}
+	if !strings.HasPrefix(clean, archiveRootEntry) {
+		return model.Empty, fmt.Errorf(texts.ArchifyArchiveUnexpectedFmt, f.Name)
+	}
+	rel := strings.TrimPrefix(clean, archiveRootEntry)
+	if rel == model.Empty || rel == model.CurrentDir {
+		return model.Empty, nil
+	}
+	target := filepath.Join(stageArchify, filepath.FromSlash(rel))
+	if !strings.HasPrefix(target, stageArchify+string(filepath.Separator)) {
+		return model.Empty, fmt.Errorf(texts.ArchifyArchiveUnsafeTgtFmt, f.Name)
+	}
+	return target, nil
+}
+
+// writeZipFile writes a regular entry to target; executables and .mjs scripts
+// keep the script mode, everything else the regular one.
+func writeZipFile(f *zip.File, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), dirMode); err != nil {
 		return err
 	}
@@ -439,7 +477,7 @@ func extractZipEntry(f *zip.File, stageArchify string) error {
 	defer func() { _ = rc.Close() }()
 
 	mode := regularFileMode
-	if f.Mode()&0o111 != 0 || strings.HasSuffix(rel, ".mjs") {
+	if f.Mode()&0o111 != 0 || strings.HasSuffix(target, scriptExt) {
 		mode = scriptFileMode
 	}
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
@@ -457,15 +495,15 @@ func extractZipEntry(f *zip.File, stageArchify string) error {
 // be real files at or above minVersion, so a symlinked or partial tree never
 // counts as an install.
 func installedVersionIn(skillDir, minVersion string) (string, bool) {
-	for _, required := range []string{filepath.Join(skillDir, filepath.FromSlash(binaryRelPath)), filepath.Join(skillDir, skillDescriptor), filepath.Join(skillDir, packageJSONFile)} {
+	for _, required := range []string{filepath.Join(skillDir, filepath.FromSlash(binaryRelPath)), filepath.Join(skillDir, catalog.SkillFileName), filepath.Join(skillDir, model.PackageJSONFile)} {
 		info, err := os.Lstat(required)
 		if err != nil || !info.Mode().IsRegular() {
-			return "", false
+			return model.Empty, false
 		}
 	}
 	version, err := packageVersion(skillDir)
 	if err != nil || !semver.AtLeast(version, minVersion) {
-		return "", false
+		return model.Empty, false
 	}
 	return version, true
 }
@@ -473,7 +511,7 @@ func installedVersionIn(skillDir, minVersion string) (string, bool) {
 // errUnlistable stops a listing at an entry no receipt can describe, so
 // removablePaths refuses the tree instead of ignoring content it cannot
 // account for.
-var errUnlistable = errors.New("archify tree entry is not a regular file or directory")
+var errUnlistable = errors.New(texts.ArchifyTreeEntryUnlistable)
 
 // treeListing renders one "sha256 mode path" line per file and one "- mode
 // path/" line per directory below dir, in lexical order, leaving out the root
@@ -490,7 +528,7 @@ func treeListing(dir string) ([]byte, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if rel == "." || rel == receiptFile {
+		if rel == model.CurrentDir || rel == receiptFile {
 			return nil
 		}
 		info, err := entry.Info()
@@ -498,18 +536,18 @@ func treeListing(dir string) ([]byte, error) {
 			return err
 		}
 		if info.IsDir() {
-			fmt.Fprintf(&listing, "- %04o %s/\n", info.Mode().Perm(), rel)
+			fmt.Fprintf(&listing, receiptDirLineFmt, info.Mode().Perm(), rel)
 			return nil
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%w: %q", errUnlistable, rel)
+			return fmt.Errorf(texts.ErrorQuotedFmt, errUnlistable, rel)
 		}
 		content, err := os.ReadFile(file)
 		if err != nil {
 			return err
 		}
 		sum := sha256.Sum256(content)
-		fmt.Fprintf(&listing, "%s %04o %s\n", hex.EncodeToString(sum[:]), info.Mode().Perm(), rel)
+		fmt.Fprintf(&listing, receiptFileLineFmt, hex.EncodeToString(sum[:]), info.Mode().Perm(), rel)
 		return nil
 	})
 	if err != nil {

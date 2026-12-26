@@ -1,0 +1,32 @@
+   Takt AI                                                                                             Modified files   
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+            ┌──────────────────────────────────────────────────────────────────────────────────────────────┐            
+            │ These files were installed by Takt AI and changed since. Choose what to do with each one.    │            
+            │                                                                                              │            
+            │ .config/opencode/cli.json                                                                    │            
+            │ >   Keep my version                                                                          │            
+            │     Remove                                                                                   │            
+            │                                                                                              │            
+            │ .config/opencode/opencode.json                                                               │            
+            │     Keep my version                                                                          │            
+            │     Remove                                                                                   │            
+            │                                                                                              │            
+            │ Kept files move to takt-fixture-home/takt-retained/<date and time>/ so they are not left     │            
+            │ inside the removed installation.                                                             │            
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘            
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        

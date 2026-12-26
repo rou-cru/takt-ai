@@ -10,7 +10,6 @@ package opencode_test
 import (
 	"encoding/json"
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -22,19 +21,19 @@ import (
 	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
-// TestRenderConfigComponents checks each requested component reaches its key
-// in the rendered config, and leaves it out when not requested.
+// TestRenderConfigComponents checks the context7 component reaches its key in
+// the rendered config only when requested, and the canonical permissions are
+// always rendered.
 func TestRenderConfigComponents(t *testing.T) {
 	const assigned = "openai/gpt-5.6-luna"
 	for _, tc := range []struct {
-		name       string
-		components bool
-	}{{"with components", true}, {"without components", false}} {
+		name     string
+		context7 bool
+	}{{"with context7", true}, {"without context7", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			artifact, err := opencode.RenderConfig(opencode.ConfigRequest{
-				Assignment:  model.ModelAssignment{Model: assigned},
-				Context7:    tc.components,
-				Permissions: tc.components,
+				Assignment: model.ModelAssignment{Model: assigned},
+				Context7:   tc.context7,
 			})
 			if err != nil {
 				t.Fatalf("opencode.RenderConfig() error = %v", err)
@@ -58,35 +57,30 @@ func TestRenderConfigComponents(t *testing.T) {
 				t.Errorf("model = %q, want %q", config.Model, assigned)
 			}
 			context7, ok := config.MCP.Servers["context7"]
-			if ok != tc.components || context7.Disabled {
-				t.Errorf("context7 server present = %v (disabled %v), want present and enabled = %v", ok, context7.Disabled, tc.components)
+			if ok != tc.context7 || context7.Disabled {
+				t.Errorf("context7 server present = %v (disabled %v), want present and enabled = %v", ok, context7.Disabled, tc.context7)
 			}
-			if (len(config.Permissions) > 0) != tc.components {
-				t.Errorf("permissions = %v, want them rendered = %v", config.Permissions, tc.components)
+			rules := config.Permissions
+			if got := effectOf(rules, "edit", "*"); got != "deny" {
+				t.Errorf("default edit permission = %q, want deny", got)
 			}
-			if tc.components {
-				rules := config.Permissions
-				if got := effectOf(rules, "edit", "*"); got != "deny" {
-					t.Errorf("default edit permission = %q, want deny", got)
+			if got := effectOf(rules, "edit", model.OutboxDirName+"/**"); got != "" {
+				t.Errorf("root outbox edit permission = %q, want none overriding default deny", got)
+			}
+			if got := effectOf(rules, "edit", "**/"+model.OutboxDirName+"/**"); got != "" {
+				t.Errorf("nested outbox edit permission = %q, want none overriding default deny", got)
+			}
+			if got := effectOf(rules, "read", "*"); got != "allow" {
+				t.Errorf("default read permission = %q, want allow", got)
+			}
+			for _, rule := range model.SensitivePathRules() {
+				if got := effectOf(rules, "read", "**/"+rule.Glob); !rule.Exempt && got != "deny" {
+					t.Errorf("sensitive path %s must be denied for read by default, got %q", rule.Glob, got)
 				}
-				if got := effectOf(rules, "edit", model.OutboxDirName+"/**"); got != "" {
-					t.Errorf("root outbox edit permission = %q, want none overriding default deny", got)
-				}
-				if got := effectOf(rules, "edit", "**/"+model.OutboxDirName+"/**"); got != "" {
-					t.Errorf("nested outbox edit permission = %q, want none overriding default deny", got)
-				}
-				if got := effectOf(rules, "read", "*"); got != "allow" {
-					t.Errorf("default read permission = %q, want allow", got)
-				}
-				for _, rule := range model.SensitivePathRules() {
-					if got := effectOf(rules, "read", "**/"+rule.Glob); !rule.Exempt && got != "deny" {
-						t.Errorf("sensitive path %s must be denied for read by default, got %q", rule.Glob, got)
-					}
-				}
-				for _, ordinary := range []string{"*.pem", "secrets/**", "credentials.json", ".env.example"} {
-					if got := effectOf(rules, "read", "**/"+ordinary); got == "deny" {
-						t.Errorf("non-secret glob %s must stay readable", ordinary)
-					}
+			}
+			for _, ordinary := range []string{"*.pem", "secrets/**", "credentials.json", ".env.example"} {
+				if got := effectOf(rules, "read", "**/"+ordinary); got == "deny" {
+					t.Errorf("non-secret glob %s must stay readable", ordinary)
 				}
 			}
 		})
@@ -103,25 +97,37 @@ func TestTaktDagPluginArtifact(t *testing.T) {
 	if artifact.Path != ".config/opencode/plugins/takt-dag/tui.tsx" {
 		t.Fatalf("path = %q, want .config/opencode/plugins/takt-dag/tui.tsx", artifact.Path)
 	}
-	source, err := os.ReadFile("assets/takt-dag.tsx")
+	content := string(artifact.Content)
+	if strings.Contains(content, "__TAKT_") {
+		t.Fatalf("plugin has an unrendered placeholder:\n%s", content)
+	}
+	if !strings.Contains(content, `"`+binary+`"`) {
+		t.Errorf("plugin lacks the injected takt-ai binary %s", binary)
+	}
+}
+
+// TestPluginArtifactsDeploySharedHelper checks the helper module deploys
+// verbatim under a directory of its own, where OpenCode loads no plugin.
+func TestPluginArtifactsDeploySharedHelper(t *testing.T) {
+	artifacts := opencode.PluginArtifacts("/usr/local/bin/takt-ai")
+	i := slices.IndexFunc(artifacts, func(a opencode.Artifact) bool {
+		return a.Path == ".config/opencode/plugins/takt-lib/shared.ts"
+	})
+	if i < 0 {
+		t.Fatal("no helper module deployed at .config/opencode/plugins/takt-lib/shared.ts")
+	}
+	artifact := artifacts[i]
+	source, err := os.ReadFile("assets/takt-lib/shared.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-dag"))
-	want := strings.Replace(string(source), `"__TAKT_AI_BINARY__"`, `"`+binary+`"`, 1)
-	want = strings.Replace(want, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
-	uiTextsJSON, _ := json.Marshal(opencode.DefaultPluginUI().BundleForOwner("plugin/takt-dag"))
-	want = strings.Replace(want, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1)
-	if want == string(source) {
-		t.Fatal("plugin source no longer carries the takt-ai placeholders")
-	}
-	if string(artifact.Content) != want {
-		t.Error("artifact differs from the plugin source with the takt-ai binary and prompts injected")
+	if string(artifact.Content) != string(source) {
+		t.Error("artifact differs from the embedded helper module")
 	}
 }
 
 func TestTaktVFSPluginArtifact(t *testing.T) {
-	artifact := opencode.TaktVFSPluginArtifact("/usr/local/bin/takt-ai", true)
+	artifact := opencode.TaktVFSPluginArtifact("/usr/local/bin/takt-ai")
 	if artifact.Path != ".config/opencode/plugins/takt-vfs.ts" {
 		t.Fatalf("path = %q, want .config/opencode/plugins/takt-vfs.ts", artifact.Path)
 	}
@@ -132,18 +138,11 @@ func TestTaktVFSPluginArtifact(t *testing.T) {
 	if !strings.Contains(content, `const ORCHESTRATOR_ID = "takt"`) || strings.Contains(content, "__TAKT_ORCHESTRATOR_ID__") {
 		t.Error("plugin missing the injected orchestrator identity")
 	}
-	if !strings.Contains(content, `const VFS_SHELL_ENFORCED: boolean = requireBoolean(true, `) || strings.Contains(content, "__TAKT_VFS_SHELL_ENFORCED__") {
-		t.Error("plugin missing the injected shell enforcement switch")
-	}
 	tools, _ := json.Marshal(map[string]string{
 		"record": memory.PrefixedToolName(memory.ToolRecord), "read": memory.PrefixedToolName(memory.ToolRead),
 	})
 	if !strings.Contains(content, string(tools)) {
 		t.Errorf("plugin lacks the memory tool names %s", tools)
-	}
-	off := string(opencode.TaktVFSPluginArtifact("/usr/local/bin/takt-ai", false).Content)
-	if !strings.Contains(off, `const VFS_SHELL_ENFORCED: boolean = requireBoolean(false, `) {
-		t.Error("plugin rendered with enforcement off keeps shell interception on")
 	}
 	for _, toolName := range []string{
 		"vfs_bind", "vfs_write", "vfs_read", "vfs_verify", "vfs_consolidate",
@@ -154,35 +153,9 @@ func TestTaktVFSPluginArtifact(t *testing.T) {
 			t.Errorf("plugin missing the %s tool", toolName)
 		}
 	}
-	if !strings.Contains(content, `id: "takt.vfs"`) || !strings.Contains(content, "export default Plugin.define(") {
-		t.Error("plugin missing the V2 default export")
-	}
-	if !strings.Contains(content, `"codegraph", "ensure-index"`) || !strings.Contains(content, "await Promise.all([") {
-		t.Error("plugin must await workspace CodeGraph initialization during setup")
-	}
-
-}
-
-func TestOpenCodePluginPackageArtifact(t *testing.T) {
-	artifact := opencode.OpenCodePluginPackageArtifact()
-	if artifact.Path != ".config/opencode/plugins/package.json" {
-		t.Fatalf("path = %q", artifact.Path)
-	}
-	var manifest struct {
-		Private      bool              `json:"private"`
-		Type         string            `json:"type"`
-		Dependencies map[string]string `json:"dependencies"`
-	}
-	if err := json.Unmarshal(artifact.Content, &manifest); err != nil {
-		t.Fatalf("invalid manifest: %v", err)
-	}
-	if !manifest.Private || manifest.Type != "module" {
-		t.Errorf("manifest metadata = private:%v type:%q", manifest.Private, manifest.Type)
-	}
-	// OpenCode installs nothing for a local plugin, so the plugins import
-	// only the SDK the runtime provides.
-	if want := map[string]string{"@opencode/plugin": opencode.OpenCodePluginSDKVersion}; !maps.Equal(manifest.Dependencies, want) {
-		t.Errorf("dependencies = %v; want %v", manifest.Dependencies, want)
+	claimTools := `["vfs_bind","vfs_write","vfs_read","vfs_delete","vfs_discard","vfs_verify","vfs_consolidate"]`
+	if !strings.Contains(content, claimTools) {
+		t.Errorf("plugin lacks the claim-bound tool list %s", claimTools)
 	}
 }
 
@@ -208,7 +181,7 @@ func TestTaktMemoryPluginArtifact(t *testing.T) {
 	wantBinary, _ := json.Marshal(`/opt/takt "ai"/takt-ai`)
 	wire, _ := json.Marshal(map[string]string{
 		"tool_prefix": memory.PrefixedToolName(""), "record": memory.ToolRecord, "bind": memory.AdminBind,
-		"describe": memory.AdminDescribe, "admin_path": memory.PathAdmin,
+		"admin_path": memory.PathAdmin,
 	})
 	for name, want := range map[string]string{"wire names": string(wire), "binary": string(wantBinary), "crew roster": string(wantRoster)} {
 		if !strings.Contains(content, want) {

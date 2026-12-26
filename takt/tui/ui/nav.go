@@ -24,25 +24,12 @@ func MoveCursor(cursor, count, delta int) int {
 	return cursor
 }
 
-// Nudge moves *cursor within n rows on Up or Down.
-func Nudge(cursor *int, n int, km keys.KeyMap, msg tea.Msg) bool {
+// Nudge moves *cursor within n rows: back on the prev binding, forward on next.
+func Nudge(cursor *int, n int, prev, next keys.Binding, msg tea.Msg) bool {
 	switch {
-	case km.Up.Matches(msg):
+	case prev.Matches(msg):
 		*cursor = MoveCursor(*cursor, n, -1)
-	case km.Down.Matches(msg):
-		*cursor = MoveCursor(*cursor, n, 1)
-	default:
-		return false
-	}
-	return true
-}
-
-// NudgeHorizontal moves a cursor across options rendered in one row.
-func NudgeHorizontal(cursor *int, n int, km keys.KeyMap, msg tea.Msg) bool {
-	switch {
-	case km.Left.Matches(msg):
-		*cursor = MoveCursor(*cursor, n, -1)
-	case km.Right.Matches(msg):
+	case next.Matches(msg):
 		*cursor = MoveCursor(*cursor, n, 1)
 	default:
 		return false
@@ -54,9 +41,9 @@ func NudgeHorizontal(cursor *int, n int, km keys.KeyMap, msg tea.Msg) bool {
 func Scroll(scroll, height int, key string) (int, bool) {
 	page := max(1, BodyHeight(height)/pageScrollDivisor)
 	switch key {
-	case "pgdown":
+	case keys.PgDown:
 		return scroll + page, true
-	case "pgup":
+	case keys.PgUp:
 		return max(0, scroll-page), true
 	}
 	return scroll, false
@@ -68,5 +55,14 @@ type BackMsg struct{}
 // Back requests navigation to the previous screen.
 func Back() tea.Msg { return BackMsg{} }
 
-// Dirtier marks flows with unapplied drafts.
-type Dirtier interface{ Dirty() bool }
+// Stopper marks flows with in-flight work: the controller stops it when it
+// drops the flow.
+type Stopper interface {
+	Stop()
+}
+
+// Dirtier marks flows with unapplied drafts; the guard names the task by its header.
+type Dirtier interface {
+	Dirty() bool
+	Header() Header
+}

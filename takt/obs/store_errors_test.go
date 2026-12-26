@@ -113,7 +113,7 @@ func TestOpenStoreCreatesOwnerOnlyDatabase(t *testing.T) {
 
 func TestStoreRequiresSessionID(t *testing.T) {
 	s := openStore(t, t.TempDir())
-	e := newEnv(obs.NewClock(), obs.PlaneVFS, "agent-a")
+	e := newEnv(obs.PlaneVFS, "agent-a")
 	e.Correlations.SessionID = ""
 	if _, err := s.AppendEvent(e); err == nil || !strings.Contains(err.Error(), "SessionID is required") {
 		t.Fatalf("AppendEvent without session: %v", err)
@@ -139,10 +139,9 @@ func TestStoreRejectsInvalidControlRecord(t *testing.T) {
 
 func TestStoreEventsRoundTripWallTimestampAndBounds(t *testing.T) {
 	s := openStore(t, t.TempDir())
-	clock := obs.NewClock()
 	var ids []int64
 	for i := 0; i < 4; i++ {
-		e := newEnv(clock, obs.PlaneVFS, "agent-a")
+		e := newEnv(obs.PlaneVFS, "agent-a")
 		e.Correlations.SessionID = testSession
 		if i == 0 {
 			e.WallTimestamp = time.Unix(0, wallStampNanos)
@@ -175,7 +174,7 @@ func TestStoreEventsRoundTripWallTimestampAndBounds(t *testing.T) {
 func TestStoreReadsFailOnCorruptAttributes(t *testing.T) {
 	ws := t.TempDir()
 	s := openStore(t, ws)
-	e := newEnv(obs.NewClock(), obs.PlaneVFS, "agent-a")
+	e := newEnv(obs.PlaneVFS, "agent-a")
 	e.Correlations.SessionID = testSession
 	id, err := s.AppendEvent(e)
 	if err != nil {
@@ -211,7 +210,7 @@ func TestStoreOperationsFailAfterClose(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	e := newEnv(obs.NewClock(), obs.PlaneVFS, "agent-a")
+	e := newEnv(obs.PlaneVFS, "agent-a")
 	e.Correlations.SessionID = testSession
 	r := obs.ControlRecord{ActionClass: obs.ActionGate, TriggeringCondition: "c", PolicyRef: "p", ActingAgent: "a",
 		Correlations: obs.CorrelationIDs{SessionID: testSession}}

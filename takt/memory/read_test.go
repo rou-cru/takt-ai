@@ -97,7 +97,7 @@ func TestReadSupplementsBelongToTheWholeChain(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 	w := external("w1")
-	revise := func(title, content string, id int64, kind string) int64 {
+	revise := func(title, content string, id int64, kind memory.Relation) int64 {
 		return mustRecord(t, s, w, memory.RecordArgs{Nature: memory.NatureObservation, Scope: memory.ScopeWorkspace, Title: title,
 			Content: content, Evidence: "seen", RelatesTo: rel(id, kind)}).ID
 	}

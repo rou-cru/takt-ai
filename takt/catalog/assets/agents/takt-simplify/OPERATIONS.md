@@ -6,4 +6,4 @@ Before removing code, try to refute the finding: dynamic dispatch, reflection, w
 
 The independent verify agent judges behavior preservation against the reference invariants and executed evidence. An absent check is not a pass.
 
-Run no checks against your staged work: Verify demonstrates it after consolidation. Return each changed file/line with the finding it resolves, and each finding you reported instead of applying it. Do not delegate.
+Run bounded checks in your staged view: build, lint and the tests covering the files you changed; global suites and acceptance run after consolidation. Report each check with its command and result. Return each changed file/line with the finding it resolves, and each finding you reported instead of applying it.

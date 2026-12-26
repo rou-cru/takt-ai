@@ -12,15 +12,23 @@ import (
 	"unicode"
 
 	"github.com/rou-cru/takt-ai/takt/memory/embed"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // Search modes. Lexical matches the full-text index and always works; semantic
 // matches vectors and needs the loaded model.
+type Mode string
+
 const (
-	ModeLexical  = "lexical"
-	ModeSemantic = "semantic"
+	ModeLexical  Mode = "lexical"
+	ModeSemantic Mode = "semantic"
 )
+
+// modes lists every valid mode; the MCP input schema enum and the decoder are built from it.
+var modes = []Mode{ModeLexical, ModeSemantic}
+
+func (m *Mode) UnmarshalJSON(data []byte) error { return unmarshalEnum(m, modes, data) }
 
 // dateLayout is the one date format of hit and read lines, so both outputs
 // agree.
@@ -38,8 +46,8 @@ const (
 // Limit to defaultSearchLimit.
 type SearchArgs struct {
 	Query          string `json:"query"`
-	Mode           string `json:"mode,omitempty"`
-	Scope          string `json:"scope"`
+	Mode           Mode   `json:"mode,omitempty"`
+	Scope          Scope  `json:"scope"`
 	Limit          int    `json:"limit,omitempty"`
 	IncludeHistory bool   `json:"include_history,omitempty"`
 	AllWorkspaces  bool   `json:"all_workspaces,omitempty"`
@@ -50,8 +58,8 @@ type SearchArgs struct {
 // current version.
 type Hit struct {
 	ID        int64
-	Nature    string
-	Tier      string
+	Nature    Nature
+	Tier      Scope
 	Title     string
 	Author    string
 	CreatedAt int64
@@ -69,10 +77,18 @@ type SearchResult struct {
 	Uncovered int64
 }
 
+// candidate is one ranked entry; a higher score is better, and scores are comparable only among
+// candidates of one search (see rankCandidates).
 type candidate struct {
 	id    int64
 	score float64
+	// superseded marks a candidate of the history set, which ranks after every current one.
+	superseded bool
 }
+
+// rrfK is the damping constant of reciprocal rank fusion (Cormack et al., SIGIR 2009); 60 is the value
+// the method was published with.
+const rrfK = 60
 
 func formatDate(ms int64) string { return time.UnixMilli(ms).UTC().Format(dateLayout) }
 
@@ -87,26 +103,26 @@ func terms(query string) []string {
 func ftsQuery(words []string, op string) string {
 	quoted := make([]string, len(words))
 	for i, w := range words {
-		quoted[i] = `"` + strings.ReplaceAll(w, `"`, `""`) + `"`
+		quoted[i] = ftsQuote + strings.ReplaceAll(w, ftsQuote, ftsQuoteEscaped) + ftsQuote
 	}
 	return strings.Join(quoted, op)
 }
 
 func validateSearch(a SearchArgs) error {
-	if strings.TrimSpace(a.Query) == "" {
-		return refusePrompt("refusal.memory.search_query_required", nil)
+	if strings.TrimSpace(a.Query) == model.Empty {
+		return refusePrompt(promptSearchQueryRequired, nil)
 	}
 	if a.Mode != ModeSemantic && len(terms(a.Query)) == 0 {
-		return refusePrompt("refusal.memory.search_no_terms", nil)
+		return refusePrompt(promptSearchNoTerms, nil)
 	}
 	if a.Limit < 0 {
-		return refusePrompt("refusal.memory.search_invalid_limit", map[string]string{
-			"limit":         strconv.Itoa(a.Limit),
-			"default_limit": strconv.Itoa(defaultSearchLimit),
+		return refusePrompt(promptSearchInvalidLimit, map[string]string{
+			prompts.VarLimit:        strconv.Itoa(a.Limit),
+			prompts.VarDefaultLimit: strconv.Itoa(defaultSearchLimit),
 		})
 	}
 	if a.AllWorkspaces && a.Scope != ScopeWorkspace {
-		return refusePrompt("refusal.memory.search_all_workspaces_scope", nil)
+		return refusePrompt(promptSearchAllWorkspacesScope, nil)
 	}
 	return nil
 }
@@ -122,7 +138,7 @@ func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *em
 	}
 	semantic := a.Mode == ModeSemantic
 	if semantic && model == nil {
-		return SearchResult{}, refusePrompt("refusal.memory.search_semantic_unavailable", nil)
+		return SearchResult{}, refusePrompt(promptSearchSemanticUnavailable, nil)
 	}
 	limit := a.Limit
 	if limit == 0 {
@@ -137,7 +153,7 @@ func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *em
 	if err != nil {
 		return SearchResult{}, err
 	}
-	partitions, err := selectPartitions(ctx, tx, w, a)
+	partitions, err := selectPartitions(ctx, tx, a.Scope, w.workspace, a.AllWorkspaces)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -145,42 +161,11 @@ func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *em
 	if a.IncludeHistory {
 		kinds = append(kinds, kindSuperseded)
 	}
-	res := SearchResult{Semantic: semantic}
-	var found []candidate
-	var vector []byte
-	if semantic {
-		vector = encodeVector(model.Embed(a.Query))
+	found, uncovered, err := rankCandidates(ctx, tx, partitions, kinds, a, model, limit)
+	if err != nil {
+		return SearchResult{}, err
 	}
-	for _, p := range partitions {
-		for _, kind := range kinds {
-			var part []candidate
-			if semantic {
-				part, err = semanticCandidates(ctx, tx, p, kind, vector, limit)
-			} else {
-				part, err = lexicalCandidates(ctx, tx, p, kind, ftsQuery(terms(a.Query), " OR "), limit)
-			}
-			if err != nil {
-				return SearchResult{}, err
-			}
-			found = append(found, part...)
-			if semantic {
-				n, err := countUncovered(ctx, tx, p, kind)
-				if err != nil {
-					return SearchResult{}, err
-				}
-				res.Uncovered += n
-			}
-		}
-	}
-	sort.Slice(found, func(i, j int) bool {
-		if found[i].score != found[j].score {
-			return found[i].score > found[j].score
-		}
-		return found[i].id > found[j].id
-	})
-	if len(found) > limit {
-		found = found[:limit]
-	}
+	res := SearchResult{Semantic: semantic, Uncovered: uncovered}
 	for _, c := range found {
 		h, err := loadHit(ctx, tx, c.id)
 		if err != nil {
@@ -191,19 +176,78 @@ func (s *Store) Search(ctx context.Context, id Identity, a SearchArgs, model *em
 	return res, nil
 }
 
+// rankCandidates gathers the candidates of every partition and kind in the
+// mode of the search, orders them current before superseded and then best first, ties to the higher ID, and cuts
+// them to limit. In semantic mode it also counts the candidates the model
+// cannot rank (MEM-RET-9). Cosine distance is comparable across partitions, but BM25 is not: it
+// depends on the statistics of its own index, so lexical lists are fused by reciprocal rank.
+func rankCandidates(ctx context.Context, tx *sql.Tx, partitions []int64, kinds []string, a SearchArgs, model *embed.Model, limit int) (found []candidate, uncovered int64, err error) {
+	semantic := a.Mode == ModeSemantic
+	var vector []byte
+	if semantic {
+		vector = encodeVector(model.Embed(a.Query))
+	}
+	for _, p := range partitions {
+		for _, kind := range kinds {
+			var part []candidate
+			if semantic {
+				part, err = semanticCandidates(ctx, tx, p, kind, vector, limit)
+			} else {
+				part, err = lexicalCandidates(ctx, tx, p, kind, ftsQuery(terms(a.Query), orOperator), limit)
+				reciprocalRank(part)
+			}
+			if err != nil {
+				return nil, 0, err
+			}
+			for i := range part {
+				part[i].superseded = kind == kindSuperseded
+			}
+			found = append(found, part...)
+			if semantic {
+				n, err := countUncovered(ctx, tx, p, kind)
+				if err != nil {
+					return nil, 0, err
+				}
+				uncovered += n
+			}
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].superseded != found[j].superseded {
+			return !found[i].superseded
+		}
+		if found[i].score != found[j].score {
+			return found[i].score > found[j].score
+		}
+		return found[i].id > found[j].id
+	})
+	if len(found) > limit {
+		found = found[:limit]
+	}
+	return found, uncovered, nil
+}
+
+// reciprocalRank replaces the scores of one best-first list with 1/(rrfK+rank), a measure that
+// means the same in every list.
+func reciprocalRank(list []candidate) {
+	for i := range list {
+		list[i].score = 1 / float64(rrfK+i+1)
+	}
+}
+
 // selectPartitions returns the partitions the scope selects for the writer's workspace; the global tier
 // has one, the workspace tier one per workspace unless all_workspaces is set.
-func selectPartitions(ctx context.Context, tx *sql.Tx, w writer, a SearchArgs) (ids []int64, err error) {
-	q := `SELECT id FROM partitions WHERE tier = ?`
-	args := []any{a.Scope}
-	if a.Scope == ScopeWorkspace && !a.AllWorkspaces {
-		if w.workspace == "" {
-			return nil, refusePrompt("refusal.memory.search_workspace_required", map[string]string{"flag": workspaceFlag})
+func selectPartitions(ctx context.Context, tx *sql.Tx, scope Scope, workspace string, allWorkspaces bool) (ids []int64, err error) {
+	q := sqlPartitionsOfTier
+	args := []any{scope}
+	if scope == ScopeWorkspace && !allWorkspaces {
+		if workspace == model.Empty {
+			return nil, refusePrompt(promptSearchWorkspaceRequired, map[string]string{prompts.VarFlag: workspaceFlag})
 		}
-		q += ` AND workspace_key = ?`
-		args = append(args, w.workspace)
+		q += sqlAndWorkspaceKey
+		args = append(args, workspace)
 	}
-	rows, err := tx.QueryContext(ctx, q+` ORDER BY id`, args...)
+	rows, err := tx.QueryContext(ctx, q+sqlOrderByID, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -240,8 +284,8 @@ func scanCandidates(rows *sql.Rows, err error) (out []candidate, scanErr error) 
 // lexicalCandidates ranks one full-text index by BM25 and negates it, so a
 // higher score is better and a tie falls to the newer entry.
 func lexicalCandidates(ctx context.Context, tx *sql.Tx, partition int64, kind, match string, limit int) ([]candidate, error) {
-	table := fmt.Sprintf("fts_%s_%d", kind, partition)
-	q := fmt.Sprintf(`SELECT rowid, -bm25(%[1]s) AS score FROM %[1]s WHERE %[1]s MATCH ? ORDER BY score DESC, rowid DESC LIMIT ?`, table)
+	table := fmt.Sprintf(ftsTableFmt, kind, partition)
+	q := fmt.Sprintf(sqlLexicalCandidates, table)
 	rows, err := tx.QueryContext(ctx, q, match, limit)
 	return scanCandidates(rows, err)
 }
@@ -251,19 +295,15 @@ func lexicalCandidates(ctx context.Context, tx *sql.Tx, partition int64, kind, m
 // lexical index holds.
 func candidateSource(kind string, partition int64) string {
 	if kind == kindCurrent {
-		return fmt.Sprintf(`SELECT entry_id AS id FROM current WHERE partition_id = %d`, partition)
+		return fmt.Sprintf(sqlCurrentSource, partition)
 	}
-	return fmt.Sprintf(`SELECT rowid AS id FROM fts_superseded_%d`, partition)
+	return fmt.Sprintf(sqlSupersededSource, partition)
 }
 
 // semanticCandidates scores each candidate entry by its best chunk of the current model: negated cosine
 // distance, so a higher score is better. Entries with no usable chunk are not candidates here.
 func semanticCandidates(ctx context.Context, tx *sql.Tx, partition int64, kind string, vector []byte, limit int) ([]candidate, error) {
-	q := fmt.Sprintf(`SELECT id, -d AS score FROM (
-		SELECT e.id AS id, MIN(vec_distance_cosine(c.vector, ?)) AS d
-		FROM (%s) s JOIN entries e ON e.id = s.id
-		JOIN chunks c ON c.entry_id = e.id AND c.model_identity = ?
-		GROUP BY e.id) WHERE d IS NOT NULL ORDER BY d ASC, id DESC LIMIT ?`, candidateSource(kind, partition))
+	q := fmt.Sprintf(sqlSemanticCandidates, candidateSource(kind, partition))
 	rows, err := tx.QueryContext(ctx, q, vector, embed.ModelIdentity, limit)
 	return scanCandidates(rows, err)
 }
@@ -272,8 +312,7 @@ func semanticCandidates(ctx context.Context, tx *sql.Tx, partition int64, kind s
 // semantic mode can report what it cannot rank and point to lexical
 // (MEM-RET-9).
 func countUncovered(ctx context.Context, tx *sql.Tx, partition int64, kind string) (int64, error) {
-	q := fmt.Sprintf(`SELECT COUNT(*) FROM (%s) s JOIN entries e ON e.id = s.id
-		WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.entry_id = e.id AND c.model_identity = ?)`, candidateSource(kind, partition))
+	q := fmt.Sprintf(sqlCountUncovered, candidateSource(kind, partition))
 	var n int64
 	err := tx.QueryRowContext(ctx, q, embed.ModelIdentity).Scan(&n)
 	return n, err
@@ -283,11 +322,7 @@ func countUncovered(ctx context.Context, tx *sql.Tx, partition int64, kind strin
 func loadHit(ctx context.Context, tx *sql.Tx, id int64) (Hit, error) {
 	h := Hit{ID: id}
 	var current bool
-	err := tx.QueryRowContext(ctx, `SELECT e.nature, e.tier, e.title, e.author, e.created_at,
-		EXISTS (SELECT 1 FROM current WHERE entry_id = e.id),
-		EXISTS (SELECT 1 FROM relations r WHERE r.kind = ? AND (r.source = e.id OR r.target = e.id)),
-		EXISTS (SELECT 1 FROM relations r WHERE r.kind = ? AND (r.source = e.id OR r.target = e.id))
-		FROM entries e WHERE e.id = ?`, RelationDisputes, RelationExceptionTo, id).
+	err := tx.QueryRowContext(ctx, sqlLoadHit, RelationDisputes, RelationExceptionTo, id).
 		Scan(&h.Nature, &h.Tier, &h.Title, &h.Author, &h.CreatedAt, &current, &h.Disputed, &h.Exception)
 	if err != nil {
 		return Hit{}, err
@@ -306,34 +341,34 @@ func (r SearchResult) Text() string {
 	reg := prompts.Default()
 	var b strings.Builder
 	if len(r.Hits) == 0 {
-		b.WriteString(reg.MustRender("directive.memory.search_empty", nil))
+		b.WriteString(reg.MustRender(promptSearchEmpty, nil))
 	}
 	for _, h := range r.Hits {
 		var markers strings.Builder
 		if h.Disputed {
-			markers.WriteString(" [disputed]")
+			markers.WriteString(reg.MustRender(promptSearchMarkerDisputed, nil))
 		}
 		if h.Exception {
-			markers.WriteString(" [exception]")
+			markers.WriteString(reg.MustRender(promptSearchMarkerException, nil))
 		}
 		if h.SupersededBy != 0 {
-			markers.WriteString(reg.MustRender("directive.memory.search_marker_superseded", map[string]string{
-				"id": strconv.FormatInt(h.SupersededBy, 10),
+			markers.WriteString(reg.MustRender(promptSearchMarkerSuperseded, map[string]string{
+				prompts.VarID: strconv.FormatInt(h.SupersededBy, 10),
 			}))
 		}
-		b.WriteString(reg.MustRender("directive.memory.search_hit", map[string]string{
-			"id":      strconv.FormatInt(h.ID, 10),
-			"nature":  h.Nature,
-			"tier":    h.Tier,
-			"title":   h.Title,
-			"author":  h.Author,
-			"date":    formatDate(h.CreatedAt),
-			"markers": markers.String(),
+		b.WriteString(reg.MustRender(promptSearchHit, map[string]string{
+			prompts.VarID:      strconv.FormatInt(h.ID, 10),
+			prompts.VarNature:  string(h.Nature),
+			prompts.VarTier:    string(h.Tier),
+			prompts.VarTitle:   h.Title,
+			prompts.VarAuthor:  h.Author,
+			prompts.VarDate:    formatDate(h.CreatedAt),
+			prompts.VarMarkers: markers.String(),
 		}))
 	}
 	if r.Semantic {
-		b.WriteString(reg.MustRender("directive.memory.search_semantic_uncovered", map[string]string{
-			"count": strconv.FormatInt(r.Uncovered, 10),
+		b.WriteString(reg.MustRender(promptSearchSemanticUncovered, map[string]string{
+			prompts.VarCount: strconv.FormatInt(r.Uncovered, 10),
 		}))
 	}
 	return b.String()

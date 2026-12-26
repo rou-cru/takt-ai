@@ -2,6 +2,7 @@ package opencode_test
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,7 +12,6 @@ import (
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
-	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
 // pluginConfirmationPrefix is the consent action prefix both rendered plugins
@@ -20,7 +20,7 @@ func pluginConfirmationPrefix(t *testing.T) string {
 	t.Helper()
 	declared := regexp.MustCompile(`const CONFIRMATION_PREFIX = ("[^"]+")`)
 	var prefixes []string
-	for _, artifact := range []opencode.Artifact{opencode.TaktMemoryPluginArtifact("takt-ai"), opencode.TaktVFSPluginArtifact("takt-ai", true)} {
+	for _, artifact := range []opencode.Artifact{opencode.TaktMemoryPluginArtifact("takt-ai"), opencode.TaktVFSPluginArtifact("takt-ai")} {
 		match := declared.FindSubmatch(artifact.Content)
 		if match == nil {
 			t.Fatalf("%s declares no rendered confirmation prefix", artifact.Path)
@@ -39,6 +39,22 @@ func pluginConfirmationPrefix(t *testing.T) string {
 
 func vfsCaps(capabilities ...model.VFSCapability) []model.VFSCapability {
 	return append([]model.VFSCapability{}, capabilities...)
+}
+
+// Native automations fire a shell no tool call started, which the VFS plugin
+// lets run as the user's own, so no agent, crew or not, may schedule one.
+func TestNoAgentSchedulesAutomations(t *testing.T) {
+	r := renderCatalog(t)
+	for _, tool := range []string{"automation_create", "automation_update"} {
+		if got := effectOf(r.config.Permissions, tool, "*"); got != "deny" {
+			t.Errorf("unrendered agents get %s = %q, want deny", tool, got)
+		}
+		for _, spec := range r.specs {
+			if got := effectOf(r.config.Agents[spec.ID].Permissions, tool, "*"); got != "deny" {
+				t.Errorf("%s %s = %q, want deny", spec.ID, tool, got)
+			}
+		}
+	}
 }
 
 func TestAnalystDocumentEditsKeepSensitiveDenies(t *testing.T) {
@@ -98,7 +114,7 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 			specs = append(specs, opencode.AgentSpec{ID: id, Description: def.Description, Mode: opencode.AgentMode(def.Role), System: opencode.ComposePrompt(def, id), Role: def.Role, VFSCapabilities: grants, Skills: def.Skills})
 		}
 	}
-	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{Permissions: true, Agents: specs})
+	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{Agents: specs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +226,7 @@ func TestArchifyProjectionRespectsComponentSelectionAndRoleBoundaries(t *testing
 	}
 
 	// Disabled: zero mentions of Archify anywhere in rendered config or prompts.
-	offArtifact, err := opencode.RenderConfig(opencode.ConfigRequest{Permissions: true, Archify: false, Agents: buildSpecs()})
+	offArtifact, err := opencode.RenderConfig(opencode.ConfigRequest{Archify: false, Agents: buildSpecs()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +235,7 @@ func TestArchifyProjectionRespectsComponentSelectionAndRoleBoundaries(t *testing
 	}
 
 	// Enabled: role-scoped prompt clauses, skill denies, and read-only shell ergonomics.
-	onArtifact, err := opencode.RenderConfig(opencode.ConfigRequest{Permissions: true, Archify: true, Agents: buildSpecs(model.ComponentArchify)})
+	onArtifact, err := opencode.RenderConfig(opencode.ConfigRequest{Archify: true, Agents: buildSpecs(model.ComponentArchify)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,9 +390,6 @@ func TestRenderConfig(t *testing.T) {
 	if dev["description"] != "Development specialist" || dev["mode"] != "subagent" || dev["system"] != "Implement the requested change." || dev["model"] != "openai/gpt-5.6-luna" {
 		t.Errorf("dev agent = %#v", dev)
 	}
-	if _, hasPrompt := dev["prompt"]; hasPrompt {
-		t.Errorf("dev agent uses legacy prompt field: %#v", dev)
-	}
 	if _, ok := agents["pm"]; !ok {
 		t.Errorf("agent config missing pm, got %#v", agents)
 	}
@@ -422,13 +435,13 @@ func TestRenderConfigAppliesGitShellPermissionForNonOrchestratorRole(t *testing.
 		slices.IndexFunc(rules, func(r rule) bool { return r.Resource == "git diff *" }) > slices.IndexFunc(rules, func(r rule) bool { return r.Resource == "git diff *--output*" }) {
 		t.Errorf("git rule order must keep the last match the effective one: %v", rules)
 	}
-	if effectOf(rules, "read", eventStoreGlob) != "deny" {
+	if pathEffect(rules, "read", eventStorePath(t)) != "deny" {
 		t.Errorf("dev may read the workspace event store: %v", rules)
 	}
 }
 
 // TestRenderConfigProjectsCanonicalGitRules checks the orchestrator's and a
-// specialist's Git rules are the vfs.GitPermissionRules projection, pattern
+// specialist's Git rules are the model.GitPermissionRules projection, pattern
 // for pattern, effect for effect, and in the same order, so the renderer keeps
 // no second Git classification of its own.
 func TestRenderConfigProjectsCanonicalGitRules(t *testing.T) {
@@ -452,7 +465,7 @@ func TestRenderConfigProjectsCanonicalGitRules(t *testing.T) {
 				got = append(got, r)
 			}
 		}
-		want := vfs.GitPermissionRules(role)
+		want := model.GitPermissionRules(role)
 		if len(got) != len(want) {
 			t.Fatalf("role %s: git rules = %v, want the %d canonical patterns", role, got, len(want))
 		}
@@ -471,8 +484,16 @@ func TestRenderConfigProjectsCanonicalGitRules(t *testing.T) {
 	}
 }
 
-// eventStoreGlob is the workspace event store as a permission resource.
-var eventStoreGlob = "**/" + obs.StateDirName + "/" + obs.StoreFileName + "*"
+// eventStorePath is where a workspace's event store really lives, so a rule is
+// checked against the store, not against a copy of its pattern.
+func eventStorePath(t *testing.T) string {
+	t.Helper()
+	path, err := obs.StorePath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(path)
+}
 
 func TestRenderConfigOrchestratorRoleHasEditAndSubagentPermission(t *testing.T) {
 	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{
@@ -487,7 +508,7 @@ func TestRenderConfigOrchestratorRoleHasEditAndSubagentPermission(t *testing.T) 
 	if effectOf(rules, "edit", "*") != "allow" || effectOf(rules, "subagent", "*") != "allow" {
 		t.Errorf("orchestrator role must get edit/subagent permission, got %v", rules)
 	}
-	if effectOf(rules, "read", eventStoreGlob) == "deny" {
+	if pathEffect(rules, "read", eventStorePath(t)) == "deny" {
 		t.Errorf("orchestrator must keep reading the workspace event store: %v", rules)
 	}
 }
@@ -502,15 +523,18 @@ func TestRenderConfigJoinsModelAndVariant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var config map[string]any
+	var config struct {
+		Agents map[string]struct {
+			Model string `json:"model"`
+		} `json:"agents"`
+	}
 	if err := json.Unmarshal(artifact.Content, &config); err != nil {
 		t.Fatal(err)
 	}
-	agents := config["agents"].(map[string]any)
-	if got := agents["dev"].(map[string]any)["model"]; got != "openai/gpt-5.6-luna#high" {
+	if got := config.Agents["dev"].Model; got != "openai/gpt-5.6-luna#high" {
 		t.Errorf("model = %v, want the variant joined with #", got)
 	}
-	if got := agents["verify"].(map[string]any)["model"]; got != "openai/gpt-5.6-luna" {
+	if got := config.Agents["verify"].Model; got != "openai/gpt-5.6-luna" {
 		t.Errorf("model = %v, want no variant suffix", got)
 	}
 }
@@ -664,8 +688,8 @@ func TestRenderConfigProjectsExplicitVFSGrants(t *testing.T) {
 }
 
 func TestVFSPluginToolsAllHaveRolePermissions(t *testing.T) {
-	plugin := string(opencode.TaktVFSPluginArtifact("/test/takt-ai", false).Content)
-	matches := regexp.MustCompile(`name: "(vfs_[a-z_]+)"`).FindAllStringSubmatch(plugin, -1)
+	plugin := string(opencode.TaktVFSPluginArtifact("/test/takt-ai").Content)
+	matches := regexp.MustCompile(`name: TOOL_NAMES\.(vfs_[a-z_]+)`).FindAllStringSubmatch(plugin, -1)
 	if len(matches) == 0 {
 		t.Fatal("plugin exposes no VFS tools")
 	}
@@ -690,6 +714,27 @@ func TestVFSPluginToolsAllHaveRolePermissions(t *testing.T) {
 			if got := effectOf(config.Agents[id].Permissions, name, "*"); got != "deny" {
 				t.Errorf("%s sees registered tool %s: effect %q, want deny", id, name, got)
 			}
+		}
+	}
+}
+
+// TestRenderConfigDeniesOrchestratorAndVFSToolsToUnrenderedAgents proves an
+// agent Takt does not render inherits a deny for the orchestrator's tools and
+// the VFS tools, while the orchestrator's own rules still grant them.
+func TestRenderConfigDeniesOrchestratorAndVFSToolsToUnrenderedAgents(t *testing.T) {
+	configArtifact, err := opencode.RenderConfig(opencode.ConfigRequest{Agents: []opencode.AgentSpec{
+		{ID: "takt", Description: "Orchestrator", Mode: "primary", System: "p", Role: model.RoleOrchestrator, VFSCapabilities: vfsCaps(model.VFSCapabilityClaimList, model.VFSCapabilityClaimAssign, model.VFSCapabilityClaimRelease, model.VFSCapabilityDiscard, model.VFSCapabilityConsolidate)},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := decodeConfig(t, configArtifact.Content)
+	for _, name := range []string{"dispatch_inputs", "dispatch_abandon", "claim_list", "claim_assign", "claim_release", "vfs_discard", "vfs_consolidate"} {
+		if got := effectOf(config.Permissions, name, "*"); got != "deny" {
+			t.Errorf("unrendered agents get %s: effect %q, want deny", name, got)
+		}
+		if got := effectOf(config.Agents["takt"].Permissions, name, "*"); got != "allow" {
+			t.Errorf("orchestrator %s = %q, want allow", name, got)
 		}
 	}
 }
@@ -885,7 +930,7 @@ func TestRenderConfigNativeEditNeverReachesTheEventStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := decodeConfig(t, artifact.Content).Agents["pm"].Permissions
-	if effectOf(rules, "edit", "*") != "allow" || effectOf(rules, "edit", eventStoreGlob) != "deny" {
+	if effectOf(rules, "edit", "*") != "allow" || pathEffect(rules, "edit", eventStorePath(t)) != "deny" {
 		t.Errorf("pm may edit the workspace event store: %v", rules)
 	}
 }

@@ -78,6 +78,7 @@ Commands:
 	CLIUninstallPreserveFmt   = "  [preserve] %s — %s (%s)\n"
 	CLIUninstallRestoreFmt    = "  [restore] %s — content from before " + Brand + " was installed\n"
 	CLIUninstallCompleteFmt   = "Uninstall complete: %d removed, %d preserved.\n"
+	CLIUninstallIncompleteFmt = "Uninstall incomplete: %d removed, %d preserved, %d not finished.\n"
 	CLIPartialFailedFmt       = "%s failed after applying partial work: %v\n"
 	CLIDeploymentSummaryFmt   = "%s %s: %d changed, %d unchanged.\n"
 
@@ -90,7 +91,6 @@ Commands:
 	CLITagPreserved  = "preserved"
 	CLITagRestored   = "restored"
 	CLITagChanged    = "changed"
-	CLITagAction     = "action"
 	CLITagIncomplete = "incomplete"
 	CLITagRetained   = "retained"
 	CLITagApplied    = "applied"
@@ -106,4 +106,28 @@ Commands:
 
 	CLIBlockOnConflictsFmt = "setup %s: %d file(s) require a decision the CLI cannot make; open the TUI to resolve them:\n"
 	CLIBlockOnModifiedFmt  = "setup uninstall: %d modified file(s) need a keep or remove decision the CLI cannot make; open the TUI to decide:\n"
+)
+
+// Setup command errors and the wraps around its I/O.
+const (
+	CLISetupCancelled                 = "setup cancelled"
+	CLIOpenInputFmt                   = "open input: %w"
+	CLIWriteNoticeFmt                 = "write notice: %w"
+	CLIWriteWarningFmt                = "write warning: %w"
+	CLIWriteOutputFmt                 = "write output: %w"
+	CLIPlanFailedFmt                  = "plan %s: %w"
+	CLISetupFailedFmt                 = "setup %s: %w"
+	CLIRestoreFailedFmt               = "restore: %w"
+	CLIUninstallInspectMemoryDirsFmt  = "setup uninstall: inspect memory directories beside %s: %w"
+	CLIUninstallInspectMemoryStoreFmt = "setup uninstall: inspect memory store %s: %w"
+	CLIMultipleJSONValues             = "multiple JSON values"
+	CLIRenderPlanUnsupportedFmt       = "render plan: unsupported plan type %T"
+	CLIRenderResultUnsupportedFmt     = "render result: unsupported result type %T"
+)
+
+// Flag help shared by takt-ai commands.
+const (
+	FlagWorkspaceUsage      = "workspace"
+	FlagWorkspaceStoreUsage = "workspace governed by the store"
+	FlagRequestUsage        = "harness JSON request"
 )

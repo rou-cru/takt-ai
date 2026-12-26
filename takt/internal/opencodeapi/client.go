@@ -22,35 +22,52 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
-// runner executes the opencode binary and returns its output streams. It is
-// injectable so tests can stub the CLI without shipping a fake binary.
+// runner executes the opencode binary and returns its output streams. Only
+// export_test.go injects another one, so tests can stub the CLI without
+// shipping a fake binary.
 type runner func(ctx context.Context, args []string) (stdout []byte, stderr []byte, err error)
 
 // Typed failures of the adapter. Consumers branch on these with errors.Is;
 // the wrapped causes only matter for humans reading the message.
 var (
 	// ErrBinaryMissing means no opencode binary could be located.
-	ErrBinaryMissing = errors.New("opencode binary not found")
+	ErrBinaryMissing = errors.New(texts.OpenCodeAPIBinaryMissing)
 
 	// ErrUnavailable means the binary exists but the OpenCode API did not
 	// answer as expected: server down, unreachable, call failed or timed out.
-	ErrUnavailable = errors.New("opencode API is not available")
+	ErrUnavailable = errors.New(texts.OpenCodeAPIUnavailable)
 
 	// ErrVersion means the server answered but its version predates
 	// MinimumVersion. Consumers must abort before mutating.
-	ErrVersion = errors.New("opencode version is too old for Takt")
+	ErrVersion = errors.New(texts.OpenCodeAPIVersionTooOld)
 
 	// ErrInvalidResponse means the API answered but the body could not be
 	// interpreted as the documented V2 shape. This signals drift between
 	// OpenCode and this adapter, not a broken installation.
-	ErrInvalidResponse = errors.New("opencode API returned an unexpected response")
+	ErrInvalidResponse = errors.New(texts.OpenCodeAPIInvalidResponse)
 )
 
 // DefaultTimeout bounds every single CLI call, mirroring the 10s budget used
 // for "opencode models" in takt/agents/opencode.
 const DefaultTimeout = 10 * time.Second
+
+// OpenCode CLI tokens: its api subcommand and server flag, and the service
+// restart command.
+const (
+	apiCommand     = "api"
+	serverFlag     = "--server"
+	serviceCommand = "service"
+	restartCommand = "restart"
+	restartLabel   = serviceCommand + model.Space + restartCommand
+)
+
+// stdoutCapturePattern names the temp file a CLI call's stdout is captured in.
+const stdoutCapturePattern = "takt-opencode-api-*"
 
 // opencodeArgumentCapacity reserves the usual method/path argument slots, so
 // building a call does not reallocate for its flags and method/path pair.
@@ -68,16 +85,6 @@ type Client struct {
 // Option customises a Client at construction time, so applying options only
 // while building keeps the client immutable and safe to share.
 type Option func(*Client)
-
-// WithRunner replaces the process execution layer. It is a test-support seam
-// for callers that need to stub the CLI without shipping a fake binary.
-func WithRunner(r runner) Option {
-	return func(c *Client) {
-		if r != nil {
-			c.run = r
-		}
-	}
-}
 
 // WithEnv adds environment overrides to every CLI call. The adapter keeps the
 // caller's environment and replaces only variables named here.
@@ -101,7 +108,7 @@ func New(options ...Option) *Client {
 		option(c)
 	}
 	if c.run == nil {
-		c.run = execRunner("opencode", c.env, c.dir)
+		c.run = execRunner(model.OpenCodeBinary, c.env, c.dir)
 	}
 	return c
 }
@@ -112,14 +119,14 @@ func New(options ...Option) *Client {
 func execRunner(binary string, env []string, dir string) runner {
 	return func(ctx context.Context, args []string) ([]byte, []byte, error) {
 		if _, err := exec.LookPath(binary); err != nil {
-			return nil, nil, fmt.Errorf("looking up %q: %w", binary, err)
+			return nil, nil, fmt.Errorf(texts.OpenCodeAPILookupFmt, binary, err)
 		}
 		// stdout goes to a file, not a pipe: opencode exits before draining a
 		// pipe, truncating large bodies at a 64 KiB boundary (GET /api/skill
 		// returns ~1 MiB), which surfaced as "unexpected end of JSON input".
-		stdout, err := os.CreateTemp("", "takt-opencode-api-*")
+		stdout, err := os.CreateTemp(model.Empty, stdoutCapturePattern)
 		if err != nil {
-			return nil, nil, fmt.Errorf("create stdout capture: %w", err)
+			return nil, nil, fmt.Errorf(texts.OpenCodeAPICreateCaptureFmt, err)
 		}
 		defer func() {
 			_ = stdout.Close()
@@ -134,7 +141,7 @@ func execRunner(binary string, env []string, dir string) runner {
 		runErr := cmd.Run()
 		body, err := os.ReadFile(stdout.Name())
 		if err != nil {
-			return nil, stderr.Bytes(), fmt.Errorf("read stdout capture: %w", err)
+			return nil, stderr.Bytes(), fmt.Errorf(texts.OpenCodeAPIReadCaptureFmt, err)
 		}
 		return body, stderr.Bytes(), runErr
 	}
@@ -146,7 +153,7 @@ func execRunner(binary string, env []string, dir string) runner {
 const serverURLEnv = "TAKT_OPENCODE_URL"
 
 func (c *Client) serverURL() string {
-	prefix := serverURLEnv + "="
+	prefix := serverURLEnv + model.EnvAssign
 	for i := len(c.env) - 1; i >= 0; i-- {
 		if strings.HasPrefix(c.env[i], prefix) {
 			return strings.TrimSpace(strings.TrimPrefix(c.env[i], prefix))
@@ -159,20 +166,17 @@ func (c *Client) serverURL() string {
 // non-zero exit or timeout means no answer and collapses into ErrUnavailable;
 // a missing binary stays distinct because it describes a different
 // installation state.
-func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]byte, error) {
-	// Flag order mirrors the CLI's own help: connection flags, request flags,
-	// then the "METHOD path" pair. The CLI accepts raw "METHOD /path" input,
+func (c *Client) do(ctx context.Context, method, path string) ([]byte, error) {
+	// Flag order mirrors the CLI's own help: connection flags, then the
+	// "METHOD path" pair. The CLI accepts raw "METHOD /path" input,
 	// so no OpenAPI operation lookup is involved.
 	args := make([]string, 0, opencodeArgumentCapacity)
-	args = append(args, "api")
-	if server := c.serverURL(); server != "" {
-		args = append(args, "--server", server)
-	}
-	if body != nil {
-		args = append(args, "--data", string(body))
+	args = append(args, apiCommand)
+	if server := c.serverURL(); server != model.Empty {
+		args = append(args, serverFlag, server)
 	}
 	args = append(args, method, path)
-	return c.invoke(ctx, method+" "+path, args)
+	return c.invoke(ctx, method+model.Space+path, args)
 }
 
 // invoke runs one opencode CLI command under the per-call timeout, mapping
@@ -185,13 +189,13 @@ func (c *Client) invoke(ctx context.Context, label string, args []string) ([]byt
 	stdout, stderr, err := c.run(ctx, args)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%w: %w", ErrBinaryMissing, err)
+			return nil, fmt.Errorf(texts.ErrorWrapFmt, ErrBinaryMissing, err)
 		}
 		stderrText := redactSensitiveText(string(stderr))
-		if stderrText == "" {
+		if stderrText == model.Empty {
 			stderrText = redactSensitiveText(err.Error())
 		}
-		return nil, fmt.Errorf("%w: opencode %s: %s", ErrUnavailable, label, stderrText)
+		return nil, fmt.Errorf(texts.OpenCodeAPICallFailedFmt, ErrUnavailable, label, stderrText)
 	}
 	return stdout, nil
 }

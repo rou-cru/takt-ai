@@ -25,7 +25,15 @@ import (
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
+
+// deployedModelsConfig is the slice of the OpenCode config that carries each agent's model.
+type deployedModelsConfig struct {
+	Agents map[string]struct {
+		Model any `json:"model"`
+	} `json:"agents"`
+}
 
 // LoadDeployedModels reads the model each agent actually runs on from the
 // OpenCode config on disk, the sole owner of that fact: the installed record
@@ -38,19 +46,15 @@ func LoadDeployedModels(rootDir string) (map[string]model.ModelAssignment, error
 		return map[string]model.ModelAssignment{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read deployed models from %q: %w", path, err)
+		return nil, fmt.Errorf(texts.SetupDeployedModelsReadFmt, path, err)
 	}
-	var config struct {
-		Agents map[string]struct {
-			Model any `json:"model"`
-		} `json:"agents"`
-	}
+	var config deployedModelsConfig
 	if err := json.Unmarshal(filemerge.NormalizeJSON(raw), &config); err != nil {
-		return nil, fmt.Errorf("parse deployed models in %q: %w", path, err)
+		return nil, fmt.Errorf(texts.SetupDeployedModelsParseFmt, path, err)
 	}
 	deployed := make(map[string]model.ModelAssignment, len(config.Agents))
 	for id, agent := range config.Agents {
-		if ref, ok := agent.Model.(string); ok && ref != "" {
+		if ref, ok := agent.Model.(string); ok && ref != model.Empty {
 			deployed[id] = model.ModelAssignment{Model: ref}
 		}
 	}

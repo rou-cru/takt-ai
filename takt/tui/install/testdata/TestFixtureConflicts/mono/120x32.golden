@@ -1,0 +1,32 @@
+   Takt AI                                                                                             Existing files   
+                                                                                                                        
+                                                                                                                        
+            ┌──────────────────────────────────────────────────────────────────────────────────────────────┐            
+            │ These files differ from what Takt AI would write. Choose what to do with each one; nothing   │            
+            │ changes until you apply the review.                                                          │            
+            │                                                                                              │            
+            │ .config/opencode/opencode.json                                                               │            
+            │   Source: pre-existing, not created by Takt AI                                               │            
+            │   Affects: OpenCode orchestrator agent and Takt AI configuration                             │            
+            │   Known incompatibility: Your version is not valid JSON, so Takt AI memory setup would       │            
+            │   replace its content instead of merging into it. Its JSON does not parse at line 1, column  │            
+            │   2.                                                                                         │            
+            │   Alternative: Restore Takt AI version, or fix the JSON in .config/opencode/opencode.json    │            
+            │   and run this operation again.                                                              │            
+            │ > • Keep my version                                                                          │            
+            │     Restore Takt AI version                                                                  │            
+            │                                                                                              │            
+            │ .config/opencode/plugins/takt-dag/tui.tsx                                                    │            
+            │   Source: pre-existing, not created by Takt AI                                               │            
+            │   Affects: OpenCode tui.tsx                                                                  │            
+            │   Uncertain: Takt AI cannot guarantee the OpenCode tui.tsx while your version is kept.       │            
+            │   Recommended: restore Takt AI version.                                                      │            
+            │   • Keep my version                                                                          │            
+            │     Restore Takt AI version                                                                  │            
+            │                                                                                              │            
+            │ Keeping .config/opencode/opencode.json cannot work. Restore Takt AI version, or fix the JSON │            
+            │ in .config/opencode/opencode.json and run this operation again.                              │            
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘            
+                                                                                                                        
+                                                                                                                        
+                                                                                                                        

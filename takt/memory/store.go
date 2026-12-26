@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -18,13 +20,6 @@ import (
 // StoreFile names the store inside the memory directory, so every command
 // finds it at the same path.
 const StoreFile = "memory.db"
-
-// busyWaitMillis bounds how long a write waits for the lock before it fails as retryable.
-const busyWaitMillis = 5000
-
-// driverName is the name modernc.org/sqlite registers with database/sql;
-// opening the store goes through it, so the driver is chosen in one place.
-const driverName = "sqlite"
 
 // storeFileMode keeps the store private to the local user.
 const storeFileMode = 0o600
@@ -36,15 +31,13 @@ const sqliteResultMask = 0xff
 
 var (
 	// ErrNoStore reports that the memory directory holds no store file.
-	ErrNoStore = errors.New("the Takt memory store does not exist; create it with init")
+	ErrNoStore = errors.New(texts.MemoryNoStore)
 	// ErrStoreExists reports that a store file already exists; init never replaces one.
-	ErrStoreExists = errors.New("memory store already exists; open it instead of running init")
-	// ErrNewerStore reports a store whose schema version is newer than this build supports; the file is left unchanged.
-	ErrNewerStore = errors.New("the Takt memory store schema is newer than this build; use a newer takt-ai")
-	// ErrCorrupt reports a store that fails its integrity check or is not a store of this schema; the file is left unchanged.
-	ErrCorrupt = errors.New("the Takt memory store is corrupt; restore it from a backup")
+	ErrStoreExists = errors.New(texts.MemoryStoreExists)
+	// ErrCorrupt reports a store that fails its integrity check; the file is left unchanged.
+	ErrCorrupt = errors.New(texts.MemoryCorrupt)
 	// ErrBusy reports a write that could not take the write lock in time; it had no effect and can be retried.
-	ErrBusy = errors.New("the Takt memory store is busy; retry the call")
+	ErrBusy = errors.New(texts.MemoryBusy)
 )
 
 // Store is an open memory store: one writer connection serializes every write
@@ -58,19 +51,17 @@ type Store struct {
 func storePath(dir string) string { return filepath.Join(dir, StoreFile) }
 
 func dsn(path string, query url.Values) string {
-	u := url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: query.Encode()}
+	u := url.URL{Scheme: model.SQLiteDSNScheme, OmitHost: true, Path: path, RawQuery: query.Encode()}
 	return u.String()
 }
-
-func busyPragma() string { return fmt.Sprintf("busy_timeout(%d)", busyWaitMillis) }
 
 // openWriter opens the single writer connection in WAL mode; write transactions take the lock up front.
 func openWriter(path string) (*sql.DB, error) {
 	q := url.Values{}
-	q.Add("_pragma", busyPragma())
-	q.Add("_pragma", "journal_mode(WAL)")
-	q.Set("_txlock", "immediate")
-	db, err := sql.Open(driverName, dsn(path, q))
+	q.Add(dsnPragma, model.StateStoreBusyPragma)
+	q.Add(dsnPragma, dsnJournalWAL)
+	q.Set(dsnTxLock, dsnTxLockImmediate)
+	db, err := sql.Open(model.SQLiteDriver, dsn(path, q))
 	if err != nil {
 		return nil, err
 	}
@@ -82,10 +73,7 @@ func openWriter(path string) (*sql.DB, error) {
 }
 
 func openReader(path string) (*sql.DB, error) {
-	q := url.Values{}
-	q.Set("mode", "ro")
-	q.Add("_pragma", busyPragma())
-	db, err := sql.Open(driverName, dsn(path, q))
+	db, err := sql.Open(model.SQLiteDriver, model.ReadOnlyStoreDSN(path))
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +88,7 @@ func openReader(path string) (*sql.DB, error) {
 func mapBusy(err error) error {
 	var se *sqlite.Error
 	if errors.As(err, &se) && se.Code()&sqliteResultMask == sqlite3.SQLITE_BUSY {
-		return fmt.Errorf("%w: %v", ErrBusy, err)
+		return fmt.Errorf(texts.ErrorWrapFmt, ErrBusy, err)
 	}
 	return err
 }
@@ -129,7 +117,7 @@ func asCorrupt(err error) error {
 	if errors.As(err, &se) {
 		switch se.Code() & sqliteResultMask {
 		case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
-			return fmt.Errorf("%w: %v", ErrCorrupt, err)
+			return fmt.Errorf(texts.ErrorWrapFmt, ErrCorrupt, err)
 		}
 	}
 	return mapBusy(err)
@@ -142,17 +130,7 @@ func verify(path string) (err error) {
 		return asCorrupt(err)
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	var version int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
-		return asCorrupt(err)
-	}
-	if version > schemaVersion {
-		return fmt.Errorf("%w (store %d, build %d)", ErrNewerStore, version, schemaVersion)
-	}
-	if version != schemaVersion {
-		return fmt.Errorf("%w: schema version %d", ErrCorrupt, version)
-	}
-	rows, err := db.Query("PRAGMA quick_check")
+	rows, err := db.Query(model.SQLiteQuickCheck)
 	if err != nil {
 		return asCorrupt(err)
 	}
@@ -163,7 +141,7 @@ func verify(path string) (err error) {
 		if err := rows.Scan(&line); err != nil {
 			return asCorrupt(err)
 		}
-		if line != "ok" {
+		if line != model.SQLiteQuickCheckOK {
 			problems = append(problems, line)
 		}
 	}
@@ -171,14 +149,20 @@ func verify(path string) (err error) {
 		return asCorrupt(err)
 	}
 	if len(problems) > 0 {
-		return fmt.Errorf("%w: %s", ErrCorrupt, strings.Join(problems, "; "))
+		return fmt.Errorf(texts.ErrorDetailFmt, ErrCorrupt, strings.Join(problems, texts.ProblemListSep))
 	}
-	return nil
+	// An empty or foreign database passes the integrity check but holds no store.
+	var table string
+	err = db.QueryRow(sqlEntriesTable).Scan(&table)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf(texts.MemoryNoEntriesTableFmt, ErrCorrupt)
+	}
+	return asCorrupt(err)
 }
 
 // Open opens the existing store in the existing memory directory dir. It never creates the
-// directory or the store: it returns ErrNoStore when there is no store file, ErrNewerStore
-// for a newer schema, and ErrCorrupt when the integrity check fails, leaving the file unchanged.
+// directory or the store: it returns ErrNoStore when there is no store file and ErrCorrupt
+// when the integrity check fails, leaving the file unchanged.
 func Open(dir string) (*Store, error) {
 	path := storePath(dir)
 	if _, err := os.Stat(path); err != nil {
@@ -216,7 +200,7 @@ func Init(dir string) error {
 		return errors.Join(err, os.Remove(path))
 	}
 	if err := initSchema(path); err != nil {
-		for _, suffix := range []string{"", "-wal", "-shm"} {
+		for _, suffix := range []string{model.Empty, walSuffix, shmSuffix} {
 			// The sidecar files exist only while the database was open.
 			if rerr := os.Remove(path + suffix); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 				err = errors.Join(err, rerr)
@@ -244,17 +228,17 @@ func initSchema(path string) (err error) {
 func (s *Store) Backup(ctx context.Context, path string) (string, int64, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, storeFileMode)
 	if err != nil {
-		return "", 0, err
+		return model.Empty, 0, err
 	}
 	if err := f.Close(); err != nil {
-		return "", 0, errors.Join(err, os.Remove(path))
+		return model.Empty, 0, errors.Join(err, os.Remove(path))
 	}
-	if _, err := s.reader.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {
-		return "", 0, errors.Join(err, os.Remove(path))
+	if _, err := s.reader.ExecContext(ctx, sqlBackup, path); err != nil {
+		return model.Empty, 0, errors.Join(err, os.Remove(path))
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return "", 0, err
+		return model.Empty, 0, err
 	}
 	return path, info.Size(), nil
 }

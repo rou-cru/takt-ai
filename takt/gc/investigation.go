@@ -1,28 +1,100 @@
 package gc
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
+
+// EvidenceClass names a blind spot the analysis could not see; the closed set
+// is what a refuting investigation may cite, so a refutation always states a
+// recognized reason.
+type EvidenceClass string
+
+// Evidence classes are the closed set of blind spots a refutation may cite.
+const (
+	// EvidenceDynamicDispatch cites a call site the analyzer could not resolve statically.
+	EvidenceDynamicDispatch EvidenceClass = "dynamic-dispatch"
+	// EvidenceReflection cites a reflective access hiding the actual target.
+	EvidenceReflection EvidenceClass = "reflection"
+	// EvidenceConfigWiring cites wiring decided by configuration, not code.
+	EvidenceConfigWiring EvidenceClass = "config-wiring"
+	// EvidenceFrameworkEntry cites a live entry the framework invokes directly.
+	EvidenceFrameworkEntry EvidenceClass = "framework-entrypoint"
+	// EvidenceSerialization cites a type read or written through serialization.
+	EvidenceSerialization EvidenceClass = "serialization"
+	// EvidenceReExport cites a re-exported symbol whose use is outside the analyzed set.
+	EvidenceReExport EvidenceClass = "re-export"
+	// EvidenceValueReference cites a value use the analyzer treated as a reference.
+	EvidenceValueReference EvidenceClass = "value-reference"
+	// EvidencePublicContract cites a published contract consumers rely on.
+	EvidencePublicContract EvidenceClass = "public-contract"
+)
+
+var evidenceClasses = []EvidenceClass{
+	EvidenceDynamicDispatch, EvidenceReflection, EvidenceConfigWiring, EvidenceFrameworkEntry,
+	EvidenceSerialization, EvidenceReExport, EvidenceValueReference, EvidencePublicContract,
+}
+
+// InvestigationOutcome is what an investigation concluded about a finding.
+type InvestigationOutcome string
+
+// The investigation outcomes; the set is closed and checked where an
+// investigation is acquired.
+const (
+	// InvestigationRefuted means the analysis missed a live use of the candidate.
+	InvestigationRefuted InvestigationOutcome = "refuted"
+	// InvestigationConfirmed means the finding stands and may authorize mutation.
+	InvestigationConfirmed InvestigationOutcome = "confirmed"
+	// InvestigationProposal means the finding is only proposed, never mutated.
+	InvestigationProposal InvestigationOutcome = "proposal"
+)
+
+var investigationOutcomes = []InvestigationOutcome{InvestigationRefuted, InvestigationConfirmed, InvestigationProposal}
+
+// UnmarshalJSON rejects an outcome outside the closed set where it is acquired.
+func (o *InvestigationOutcome) UnmarshalJSON(b []byte) error {
+	return decodeMember(b, investigationOutcomes, texts.GCMemberInvestigationOutcome, o)
+}
+
+// decodeMember decodes a JSON string into into, refusing any value outside set.
+func decodeMember[T ~string](b []byte, set []T, what string, into *T) error {
+	var raw string
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	v := T(raw)
+	if !slices.Contains(set, v) {
+		return fmt.Errorf(texts.GCInvalidMemberFmt, what, v)
+	}
+	*into = v
+	return nil
+}
 
 // Investigation records both successful and unsuccessful attempts to refute.
 // A candidate is not mutation authority until explicit evidence survives review.
 type Investigation struct {
-	FindingID string `json:"finding_id"`
-	CycleID   string `json:"cycle_id"`
-	SessionID string `json:"session_id"`
-	Instance  string `json:"instance"`
-	// Outcome is refuted, confirmed or proposal.
-	Outcome  string    `json:"outcome"`
-	Evidence string    `json:"evidence"`
-	At       time.Time `json:"at"`
+	FindingID string               `json:"finding_id"`
+	CycleID   string               `json:"cycle_id"`
+	SessionID string               `json:"session_id"`
+	Instance  string               `json:"instance"`
+	Outcome   InvestigationOutcome `json:"outcome"`
+	// Class names what the analysis missed; a refutation requires it and no other outcome carries it.
+	Class    EvidenceClass `json:"class,omitempty"`
+	Evidence string        `json:"evidence"`
+	At       time.Time     `json:"at"`
 }
 
 // Investigate validates r against the report, stamps it with the cycle
@@ -43,14 +115,36 @@ func Investigate(plan Plan, report Report, prior []Investigation, r Investigatio
 	return append(append([]Investigation{}, prior...), r), nil
 }
 
-var errDuplicateInvestigation = errors.New("gc: duplicate investigation")
+// Investigation errors reject invalid investigation records.
+var (
+	// ErrUnknownFinding rejects an investigation of an ID the analyzer never produced
+	// for the cycle: a record that matches nothing would hide a typo.
+	ErrUnknownFinding = errors.New(texts.GCUnknownFinding)
+	// ErrNoEvidence rejects an investigation that does not say what it found.
+	ErrNoEvidence = errors.New(texts.GCNoEvidence)
+	// ErrEvidenceClass rejects a refutation without one recognized class, or a class on another outcome.
+	ErrEvidenceClass = fmt.Errorf(texts.GCEvidenceClassFmt, joinClasses())
+)
+
+func joinClasses() string {
+	names := make([]string, len(evidenceClasses))
+	for i, c := range evidenceClasses {
+		names[i] = string(c)
+	}
+	return strings.Join(names, model.ListSeparator)
+}
+
+var errDuplicateInvestigation = errors.New(texts.GCDuplicateInvestigation)
 
 func validateInvestigation(report Report, r Investigation) error {
-	if strings.TrimSpace(r.Evidence) == "" || r.Instance == "" || r.At.IsZero() {
+	if strings.TrimSpace(r.Evidence) == model.Empty || r.Instance == model.Empty || r.At.IsZero() {
 		return ErrNoEvidence
 	}
-	if r.Outcome != "refuted" && r.Outcome != "confirmed" && r.Outcome != "proposal" {
-		return errors.New("gc: invalid investigation outcome")
+	if !slices.Contains(investigationOutcomes, r.Outcome) {
+		return errors.New(texts.GCInvalidInvestigationOutcome)
+	}
+	if (r.Outcome == InvestigationRefuted) != (r.Class != model.Empty) || (r.Class != model.Empty && !slices.Contains(evidenceClasses, r.Class)) {
+		return ErrEvidenceClass
 	}
 	for _, f := range report.Findings {
 		if f.ID == r.FindingID {
@@ -65,10 +159,10 @@ func checkPrior(prior []Investigation, r Investigation) error {
 		if p.FindingID != r.FindingID {
 			continue
 		}
-		if p.Outcome == r.Outcome && p.Evidence == r.Evidence {
+		if p.Outcome == r.Outcome && p.Evidence == r.Evidence && p.Class == r.Class {
 			return errDuplicateInvestigation
 		}
-		return errors.New(prompts.Default().MustRender("refusal.gc.conflicting_investigation", nil))
+		return errors.New(prompts.Default().MustRender(promptConflictingInvestigation, nil))
 	}
 	return nil
 }
@@ -82,7 +176,7 @@ func AuthorizedFinding(f Finding, rs []Investigation, demoted []MandateClass) bo
 		return false
 	}
 	for _, r := range rs {
-		if r.FindingID == f.ID && r.Outcome == "confirmed" && strings.TrimSpace(r.Evidence) != "" {
+		if r.FindingID == f.ID && r.Outcome == InvestigationConfirmed && strings.TrimSpace(r.Evidence) != model.Empty {
 			return true
 		}
 	}
@@ -93,7 +187,7 @@ func eligibleFinding(f Finding, demoted []MandateClass) bool {
 	if f.ProposalOnly || f.Introduced || f.Exported || f.Mandate == MandateAnalyzerIntegrity || f.Status == StatusPending || slices.Contains(demoted, f.Mandate) {
 		return false
 	}
-	return f.Tool != "" && f.ToolVersion != "" && f.Rule != "" && f.Evidence != ""
+	return f.Tool != model.Empty && f.ToolVersion != model.Empty && f.Rule != model.Empty && f.Evidence != model.Empty
 }
 
 // ─── PR-MNT-32: demotion by reversion rate ──────────────────────────────────
@@ -130,27 +224,8 @@ type MandateReversionRateInput struct {
 // and their attributed re-edits from the journal. Reads, repeated edits and
 // unrelated work cannot change the denominator. No registered work publishes no
 // rate, preserving the last measured value on the bus.
-func EvaluateMandateReversionRate(entries []vfs.JournalEntry, bus *obs.Bus, clock *obs.Clock, in MandateReversionRateInput) (MandateRateDecision, error) {
-	type subject struct{ cycle, path string }
-	registeredWork, revertedWork := map[subject]bool{}, map[subject]bool{}
-	for _, e := range entries {
-		if e.SessionID != in.SessionID || e.Outcome != "" || e.Path == "" {
-			continue
-		}
-		if e.Operation == vfs.OpFlush && e.CycleID != "" && e.MandateClass == string(in.Mandate) {
-			registeredWork[subject{e.CycleID, e.Path}] = true
-		}
-		if (e.Operation == vfs.OpCreate || e.Operation == vfs.OpPatch || e.Operation == vfs.OpDelete) && e.ReeditOfCycleID != "" && e.ReeditOfMandateClass == string(in.Mandate) {
-			revertedWork[subject{e.ReeditOfCycleID, e.Path}] = true
-		}
-	}
-	var reversions int64
-	for key := range revertedWork {
-		if registeredWork[key] {
-			reversions++
-		}
-	}
-	registered := int64(len(registeredWork))
+func EvaluateMandateReversionRate(entries []vfs.JournalEntry, bus *obs.Bus, in MandateReversionRateInput) (MandateRateDecision, error) {
+	reversions, registered := countMandateWork(entries, in)
 	d := MandateRateDecision{Mandate: in.Mandate, Reversions: reversions, RegisteredWork: registered}
 	if registered == 0 {
 		return d, nil
@@ -161,19 +236,100 @@ func EvaluateMandateReversionRate(entries []vfs.JournalEntry, bus *obs.Bus, cloc
 	}
 	threshold, minWork := p.Demotion.ReversionRate, p.Demotion.MinRegisteredWork
 	d.Rate = float64(reversions) / float64(registered)
-	signal := "cycle_reedit:" + string(in.Mandate)
-	if err := obs.PublishProblemRateEvent(bus, clock, in.Agent, signal, reversions, registered, d.Rate, in.WorkUnitID); err != nil {
+	signal := reeditSignalPrefix + string(in.Mandate)
+	if err := obs.PublishProblemRateEvent(bus, in.Agent, signal, reversions, registered, d.Rate, in.WorkUnitID); err != nil {
 		return d, err
 	}
 	if registered >= minWork && d.Rate > threshold {
 		d.Demoted = true
 		// The record carries every input the decision read, so replaying the
 		// same events under the same policy reproduces it.
-		cond := fmt.Sprintf("gc mandate %s reversion rate %.2f (reversions=%d registered_work=%d) exceeds threshold %g (policy %s v%d, min_registered_work=%d)",
-			in.Mandate, d.Rate, reversions, registered, threshold, TriggerPolicyRef, p.Version, minWork)
-		if err := obs.PublishControlEffectEvent(bus, clock, obs.ActionContain, in.Agent, "gc.mandate-reversion-rate", cond, in.WorkUnitID); err != nil {
+		cond := fmt.Sprintf(texts.GCMandateReversionRecordFmt,
+			in.Mandate, d.Rate, reversions, registered, threshold, TriggerPolicyRef, minWork)
+		if err := obs.PublishControlEffectEvent(bus, obs.ActionContain, in.Agent, mandateReversionPolicyRef, cond, in.WorkUnitID); err != nil {
 			return d, err
 		}
 	}
 	return d, nil
+}
+
+// countMandateWork returns how many distinct cycle/path pairs the mandate
+// registered through a flush and how many of those were later re-edited.
+func countMandateWork(entries []vfs.JournalEntry, in MandateReversionRateInput) (reversions, registered int64) {
+	type subject struct{ cycle, path string }
+	registeredWork, revertedWork := map[subject]bool{}, map[subject]bool{}
+	for _, e := range entries {
+		if e.SessionID != in.SessionID || e.Outcome != model.Empty || e.Path == model.Empty {
+			continue
+		}
+		if e.Operation == vfs.OpFlush && e.CycleID != model.Empty && e.MandateClass == string(in.Mandate) {
+			registeredWork[subject{e.CycleID, e.Path}] = true
+		}
+		if slices.Contains([]vfs.OperationType{vfs.OpCreate, vfs.OpPatch, vfs.OpDelete}, e.Operation) && e.ReeditOfCycleID != model.Empty && e.ReeditOfMandateClass == string(in.Mandate) {
+			revertedWork[subject{e.ReeditOfCycleID, e.Path}] = true
+		}
+	}
+	for key := range revertedWork {
+		if registeredWork[key] {
+			reversions++
+		}
+	}
+	return reversions, int64(len(registeredWork))
+}
+
+// Actionable returns findings judged dead and not refuted: what the manual
+// cycle still considers removable. It never authorizes an edit; that is
+// AuthorizedFinding.
+func Actionable(findings []Finding, rs []Investigation) []Finding {
+	out := []Finding{}
+	for _, f := range findings {
+		if f.Status == StatusDead && !slices.ContainsFunc(rs, func(r Investigation) bool { return r.FindingID == f.ID && r.Outcome == InvestigationRefuted }) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+const (
+	// investigationsFile lives in the private state directory beside the VFS store: like
+	// verdicts and findings it never enters the content-free journal.
+	investigationsFile = "gc-investigations.json"
+	// investigationFileMode keeps persisted investigation evidence private.
+	investigationFileMode os.FileMode = 0o600
+)
+
+// LoadInvestigations returns the investigations a manual cycle recorded. A
+// missing file is an empty record, not an error.
+func LoadInvestigations(state, cycleID string) ([]Investigation, error) {
+	all, err := readInvestigations(state)
+	return all[cycleID], err
+}
+
+// SaveInvestigations replaces the cycle's investigations. Callers serialize
+// writers (the CLI holds the workspace lock); the rename keeps a crash from
+// leaving a torn file.
+func SaveInvestigations(state, cycleID string, rs []Investigation) error {
+	all, err := readInvestigations(state)
+	if err != nil {
+		return err
+	}
+	all[cycleID] = rs
+	data, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	_, err = filemerge.WriteFileAtomic(filepath.Join(state, investigationsFile), data, investigationFileMode)
+	return err
+}
+
+func readInvestigations(state string) (map[string][]Investigation, error) {
+	all := map[string][]Investigation{}
+	data, err := os.ReadFile(filepath.Join(state, investigationsFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return all, nil
+	}
+	if err != nil {
+		return all, err
+	}
+	return all, json.Unmarshal(data, &all)
 }

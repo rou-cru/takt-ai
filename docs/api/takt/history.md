@@ -17,11 +17,13 @@ Package history keeps the execution history: the append\-only, totally ordered r
 - [func StateDir\(workspace string\) \(string, error\)](<#StateDir>)
 - [func UnitKey\(session, unit string\) string](<#UnitKey>)
 - [func ValidateUnitName\(name string\) error](<#ValidateUnitName>)
+- [func WireNames\(\) map\[string\]string](<#WireNames>)
 - [type Activity](<#Activity>)
 - [type ActivityNode](<#ActivityNode>)
 - [type Assurance](<#Assurance>)
 - [type Author](<#Author>)
   - [func AuthorOf\(k Kind\) Author](<#AuthorOf>)
+- [type Authority](<#Authority>)
 - [type Budgets](<#Budgets>)
   - [func \(b Budgets\) QARoundFor\(unit string\) \(string, Strengthening\)](<#Budgets.QARoundFor>)
   - [func \(b Budgets\) Scope\(unit string\) \(string, Recovery\)](<#Budgets.Scope>)
@@ -47,7 +49,6 @@ Package history keeps the execution history: the append\-only, totally ordered r
   - [func \(h \*History\) Project\(\) Projection](<#History.Project>)
 - [type Kind](<#Kind>)
 - [type Node](<#Node>)
-- [type NodeKind](<#NodeKind>)
 - [type Outcome](<#Outcome>)
 - [type Projection](<#Projection>)
   - [func Project\(entries \[\]Entry\) Projection](<#Project>)
@@ -76,6 +77,19 @@ Package history keeps the execution history: the append\-only, totally ordered r
 
 ## Constants
 
+<a name="File"></a>History storage lives in the private state directory and FirstAttempt names a unit's first attempt, so history stays outside the workspace and an attempt always has one baseline.
+
+```go
+const (
+    // File lives in the same private state directory as the VFS store:
+    // the execution history is not hot telemetry (PR-DAG-REP-2).
+    File = "history.sqlite"
+
+    // FirstAttempt is the attempt identity of a work unit's first attempt.
+    FirstAttempt = "1"
+)
+```
+
 <a name="ClassificationTactical"></a>Classification is a plan revision's derived tactical/strategic label \(PR\-DAG\-MUT\-4\). The harness computes it from the compared plans; it is never accepted as a caller\-supplied value.
 
 ```go
@@ -90,26 +104,28 @@ const (
 )
 ```
 
-<a name="CauseNone"></a>Causal status of PR\-DAG\-REP\-3 when no cause is referenced. A missing reference is recorded as uncaptured, never silently read as CauseNone.
+<a name="CauseReferenced"></a>Causal status of PR\-DAG\-REP\-3 when no cause is referenced. A missing reference is recorded as uncaptured, never silently read as CauseNone.
 
 ```go
 const (
+    // CauseReferenced names an earlier entry as the cause, through CauseRef.
+    CauseReferenced = "referenced"
     // CauseNone is an explicit declaration that no cause exists beyond the plan.
     CauseNone = "none"
     // CauseUncaptured records that the cause was not captured.
     CauseUncaptured = "uncaptured"
     // CauseInterlocutorRole records a switch denied because the specialist's
     // role is ineligible to hold the interface.
-    CauseInterlocutorRole = "interlocutor/role-ineligible"
+    CauseInterlocutorRole = causeInterlocutorPrefix + "role-ineligible"
     // CauseInterlocutorHeld records a switch denied because the interface is
     // already held by another temporary holder.
-    CauseInterlocutorHeld = "interlocutor/already-held"
+    CauseInterlocutorHeld = causeInterlocutorPrefix + "already-held"
     // CauseInterlocutorOrigin records a switch denied because the root session
     // named is not a valid origin for a switch.
-    CauseInterlocutorOrigin = "interlocutor/origin-invalid"
+    CauseInterlocutorOrigin = causeInterlocutorPrefix + "origin-invalid"
     // CauseInterlocutorHolder records a handoff denied because the caller is
     // not the current holder of the interface.
-    CauseInterlocutorHolder = "interlocutor/not-current-holder"
+    CauseInterlocutorHolder = causeInterlocutorPrefix + "not-current-holder"
 )
 ```
 
@@ -152,16 +168,6 @@ const (
 )
 ```
 
-<a name="FirstAttempt"></a>History storage lives in the private state directory and FirstAttempt names a unit's first attempt, so history stays outside the workspace and an attempt always has one baseline.
-
-```go
-const (
-
-    // FirstAttempt is the attempt identity of a work unit's first attempt.
-    FirstAttempt = "1"
-)
-```
-
 <a name="LeaseTTL"></a>LeaseTTL is how long a harness instance's last lease renewal keeps its executions owned: three renewal intervals of the plugin \(30 s each\), so one missed renewal never hands live work to another instance.
 
 ```go
@@ -174,20 +180,20 @@ const LeaseTTL = 90 * time.Second
 const MaxPageSize = 500
 ```
 
+<a name="MaxRationale"></a>MaxRationale bounds a rationale's length in runes: a rationale is short by requirement \(PR\-DAG\-MUT\-5\), so a longer text is not one.
+
+```go
+const MaxRationale = 280
+```
+
 <a name="MaxUnitNameCells"></a>MaxUnitNameCells bounds a unit name's display width \(PR\-DAG\-REP\-8\). The DAG view sizes every box to it, so a name is never cut to fit.
 
 ```go
 const MaxUnitNameCells = 26
 ```
 
-<a name="SnapshotSchemaVersion"></a>SnapshotSchemaVersion is the wire shape version every snapshot reports, so a future breaking change to the contract is visible to a caller instead of silently changing shape under it.
-
-```go
-const SnapshotSchemaVersion = 1
-```
-
 <a name="AllowanceKey"></a>
-## func AllowanceKey
+## func [AllowanceKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L195>)
 
 ```go
 func AllowanceKey(bound, objective string) string
@@ -196,7 +202,7 @@ func AllowanceKey(bound, objective string) string
 AllowanceKey names the scope an exception's allowance applies to: a bound, narrowed by objective where the exception is objective\-scoped, so an exception never authorizes unrelated work \(PR\-HAR\-22\).
 
 <a name="LaneUnit"></a>
-## func LaneUnit
+## func [LaneUnit](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L329>)
 
 ```go
 func LaneUnit(cycle, role string) (unit, agent string)
@@ -205,7 +211,7 @@ func LaneUnit(cycle, role string) (unit, agent string)
 LaneUnit is the work unit and catalog agent of a maintenance cycle's lane for role: the collector runs as the cycle itself, the verifier as its own unit.
 
 <a name="NormalizeUnitName"></a>
-## func NormalizeUnitName
+## func [NormalizeUnitName](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/unitname.go#L26>)
 
 ```go
 func NormalizeUnitName(name string) string
@@ -214,7 +220,7 @@ func NormalizeUnitName(name string) string
 NormalizeUnitName is the one spelling of a unit name a request delivers: case and surrounding space never tell two units apart. Inner characters are kept, so ValidateUnitName still refuses a line break instead of hiding it.
 
 <a name="StateDir"></a>
-## func StateDir
+## func [StateDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L439>)
 
 ```go
 func StateDir(workspace string) (string, error)
@@ -223,7 +229,7 @@ func StateDir(workspace string) (string, error)
 StateDir is the private state directory of a workspace, shared by the VFS store and the execution history and located outside the workspace tree, so one private directory holds both and none of it lands in the repository.
 
 <a name="UnitKey"></a>
-## func UnitKey
+## func [UnitKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L363>)
 
 ```go
 func UnitKey(session, unit string) string
@@ -232,7 +238,7 @@ func UnitKey(session, unit string) string
 UnitKey names session's work unit in Projection.Units, so two roots may reuse a unit name without sharing state.
 
 <a name="ValidateUnitName"></a>
-## func ValidateUnitName
+## func [ValidateUnitName](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/unitname.go#L34>)
 
 ```go
 func ValidateUnitName(name string) error
@@ -240,41 +246,48 @@ func ValidateUnitName(name string) error
 
 ValidateUnitName is the contract a unit name keeps in a plan declaration and in the admission of work without a plan \(PR\-DAG\-REP\-8\): one line of at most MaxUnitNameCells display cells, without control characters or Unicode line and paragraph separators. The refusal names the rule and how to satisfy it.
 
+<a name="WireNames"></a>
+## func [WireNames](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L54>)
+
+```go
+func WireNames() map[string]string
+```
+
+WireNames returns, keyed by itself, every name the plugins compare in history answers: snapshot states, flights, outcomes and capture states as the JSON carries them, and the authors and authority a request's origin names.
+
 <a name="Activity"></a>
-## type Activity
+## type [Activity](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L240-L248>)
 
 Activity is a non\-work\-unit execution record. Its ActivityID is a real activity identity and is never inserted into Projection.Units.
 
 ```go
 type Activity struct {
-    ActivityID string   `json:"activity_id"`
-    SessionID  string   `json:"session_id"`
-    NodeKind   NodeKind `json:"node_kind"`
-    State      State    `json:"state"`
-    Flight     Flight   `json:"flight,omitempty"`
-    Outcome    Outcome  `json:"outcome,omitempty"`
+    ActivityID string  `json:"activity_id"`
+    SessionID  string  `json:"session_id"`
+    State      State   `json:"state"`
+    Flight     Flight  `json:"flight,omitempty"`
+    Outcome    Outcome `json:"outcome,omitempty"`
     // Owner is the harness instance that captures the activity.
     Owner string `json:"owner,omitempty"`
 }
 ```
 
 <a name="ActivityNode"></a>
-## type ActivityNode
+## type [ActivityNode](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L118-L123>)
 
 ActivityNode is a non\-work\-unit activity projected separately from Nodes. ActivityID retains the source identity \(for GC, the exact CycleID\) and is never used as a work\-unit ID or edge endpoint.
 
 ```go
 type ActivityNode struct {
-    ActivityID string   `json:"activity_id"`
-    NodeKind   NodeKind `json:"node_kind"`
-    State      State    `json:"state"`
-    Flight     Flight   `json:"flight,omitempty"`
-    Outcome    Outcome  `json:"outcome,omitempty"`
+    ActivityID string  `json:"activity_id"`
+    State      State   `json:"state"`
+    Flight     Flight  `json:"flight,omitempty"`
+    Outcome    Outcome `json:"outcome,omitempty"`
 }
 ```
 
 <a name="Assurance"></a>
-## type Assurance
+## type [Assurance](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L110-L115>)
 
 Assurance is the prevailing result of a unit's current attempt, recorded apart from its delivery outcome so evidence can land after settlement without rewriting it \(PR\-DAG\-TMP\-9\); Revision is nil when no revision was evaluated.
 
@@ -288,7 +301,7 @@ type Assurance struct {
 ```
 
 <a name="Author"></a>
-## type Author
+## type [Author](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L63>)
 
 Author is the semantic author of an entry \(PR\-DAG\-REP\-5\). It says whose act the entry records, never who physically appended it.
 
@@ -311,7 +324,7 @@ const (
 ```
 
 <a name="AuthorOf"></a>
-### func AuthorOf
+### func [AuthorOf](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L229>)
 
 ```go
 func AuthorOf(k Kind) Author
@@ -319,8 +332,23 @@ func AuthorOf(k Kind) Author
 
 AuthorOf returns the semantic author a kind must carry.
 
+<a name="Authority"></a>
+## type [Authority](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L233>)
+
+Authority is the order behind a recorded act when it is not the actor's own judgment \(PR\-DAG\-REP\-3\).
+
+```go
+type Authority string
+```
+
+<a name="AuthorityUser"></a>AuthorityUser marks an act the user ordered; the entry's Author stays the semantic actor that carried it out \(PR\-DAG\-MUT\-5\).
+
+```go
+const AuthorityUser Authority = "user"
+```
+
 <a name="Budgets"></a>
-## type Budgets
+## type [Budgets](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L310-L335>)
 
 Budgets is a session's derived consumption of the bounds of PR\-HAR\-19..21. Consumption only grows: a recorded exception adds allowance beside it rather than erasing it \(PR\-HAR\-22\).
 
@@ -354,7 +382,7 @@ type Budgets struct {
 ```
 
 <a name="Budgets.QARoundFor"></a>
-### func \(Budgets\) QARoundFor
+### func \(Budgets\) [QARoundFor](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L171>)
 
 ```go
 func (b Budgets) QARoundFor(unit string) (string, Strengthening)
@@ -363,7 +391,7 @@ func (b Budgets) QARoundFor(unit string) (string, Strengthening)
 QARoundFor finds a unit's declared membership in this session's rounds, so an admission marks the round it belongs to from the declaration rather than from timing.
 
 <a name="Budgets.Scope"></a>
-### func \(Budgets\) Scope
+### func \(Budgets\) [Scope](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L298>)
 
 ```go
 func (b Budgets) Scope(unit string) (string, Recovery)
@@ -372,7 +400,7 @@ func (b Budgets) Scope(unit string) (string, Recovery)
 Scope returns the objective of the unresolved recovery whose declared scope contains unit. Membership is declared, never inferred \(PR\-DAG\-MUT\-9\), and an overlapping declaration is refused, so at most one recovery matches.
 
 <a name="Budgets.StrengtheningUsed"></a>
-### func \(Budgets\) StrengtheningUsed
+### func \(Budgets\) [StrengtheningUsed](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L182>)
 
 ```go
 func (b Budgets) StrengtheningUsed(objective string) int
@@ -381,7 +409,7 @@ func (b Budgets) StrengtheningUsed(objective string) int
 StrengtheningUsed counts started rounds, because the bound limits rounds, so retries and plan revisions cannot spend it.
 
 <a name="Counts"></a>
-## type Counts
+## type [Counts](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L161-L169>)
 
 Counts is the number of units in each state the view tells apart; withdrawn units are counted apart from settled ones, so revoked work never reads as completed.
 
@@ -398,7 +426,7 @@ type Counts struct {
 ```
 
 <a name="Edge"></a>
-## type Edge
+## type [Edge](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L128-L131>)
 
 Edge is one declared prerequisite, directed from the prerequisite to its dependent \(PRD\_DAG\_TUI.md §5\). It describes declared structure only; it grants no scheduling or blocking authority.
 
@@ -410,7 +438,7 @@ type Edge struct {
 ```
 
 <a name="Entry"></a>
-## type Entry
+## type [Entry](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L272-L396>)
 
 Entry is one recorded act. Its Seq is assigned by Append: the harness is the sole sequencer. Entries carry references, never copies of referenced content.
 
@@ -422,17 +450,20 @@ type Entry struct {
     Author Author `json:"author"`
     // Kind is the recorded act.
     Kind Kind `json:"kind"`
-    // SessionID scopes either a unit or a non-unit activity. WorkUnitID and
-    // AttemptID are present only for work-unit lifecycle entries.
+    // SessionID scopes the entry. WorkUnitID and AttemptID are present only for
+    // work-unit lifecycle entries: a session record (a plan record or a user
+    // exception) names its session alone and an activity record names its
+    // ActivityID (PR-DAG-REP-2).
     SessionID  string `json:"session_id"`
     WorkUnitID string `json:"work_unit_id,omitempty"`
     AttemptID  string `json:"attempt_id,omitempty"`
+    // HolderSession is the session that holds, or was asked to hold, the
+    // interface on an interlocutor record; it is that record's own scope and
+    // never a work unit.
+    HolderSession string `json:"holder_session,omitempty"`
     // ActivityID is the real stable identity of a direct activity;
     // it is never copied into WorkUnitID.
     ActivityID string `json:"activity_id,omitempty"`
-    // NodeKind classifies a work unit or activity. Work-unit entries may be
-    // delegated only; the orchestrator value belongs to activity records.
-    NodeKind NodeKind `json:"node_kind,omitempty"`
     // Dispatch identifies the host delegation an admission came from, so a
     // transport repetition of that delegation is told apart from a deliberate
     // new attempt of the same unit (PR-HAR-17).
@@ -440,11 +471,28 @@ type Entry struct {
     // Agent is the acting specialist identity, distinct from the authority
     // behind the act.
     Agent string `json:"agent,omitempty"`
-    // Cause is a referenced cause, CauseNone or CauseUncaptured; never prose.
+    // Cause is the causal status: CauseReferenced with CauseRef naming the
+    // causing entry, CauseNone, CauseUncaptured or a named bound; never prose
+    // (PR-DAG-REP-3).
     Cause string `json:"cause"`
+    // CauseRef is the Seq of the earlier entry that caused this one; present
+    // exactly when Cause is CauseReferenced.
+    CauseRef *int `json:"cause_ref,omitempty"`
+    // Authority names the order behind the act when it is not the actor's own
+    // judgment; empty means the actor's own, so a user order stays distinct
+    // from the orchestrator that recorded it (PR-DAG-REP-3, PR-DAG-MUT-5).
+    Authority Authority `json:"authority,omitempty"`
+    // Rationale is the orchestrator's short reason for a dispatch or a
+    // revision; it never changes a revision's structural classification
+    // (PR-DAG-MUT-5).
+    Rationale string `json:"rationale,omitempty"`
     // JournalRef is the Action Journal position the entry was recorded against
     // (`journal/<seq>`, from vfs.JournalEntry.Ref), a reference and never a copy.
     JournalRef string `json:"journal_ref,omitempty"`
+    // BusPosition is the control-bus event position through which a recovery's
+    // action consumption is established (PR-OBS-PRG-2); bus positions start
+    // at 1, so zero reads as before every recorded action.
+    BusPosition int64 `json:"bus_position,omitempty"`
     // Outcome is the prevailing outcome; terminal entries only.
     Outcome Outcome `json:"outcome,omitempty"`
     // PolicyRef names the policy that governed the act, so a recorded prefix
@@ -455,7 +503,8 @@ type Entry struct {
     // exception it narrows the scope the allowance applies to.
     Objective string `json:"objective,omitempty"`
     // Bound and Allowance are the limit a user exception scopes and the finite
-    // additional allowance it grants (PR-HAR-22).
+    // additional allowance it grants (PR-HAR-22). A recovery closure that
+    // abandons its scope names in Bound the budget it spent.
     Bound     string `json:"bound,omitempty"`
     Allowance int    `json:"allowance,omitempty"`
     // Result and Scope are a recovery declaration's binary expected result and
@@ -522,7 +571,7 @@ type Entry struct {
 ```
 
 <a name="ReadEntries"></a>
-### func ReadEntries
+### func [ReadEntries](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L460>)
 
 ```go
 func ReadEntries(stateDir string) (_ []Entry, err error)
@@ -531,7 +580,7 @@ func ReadEntries(stateDir string) (_ []Entry, err error)
 ReadEntries reads the recorded order read\-only, without creating a store or schema, so a reader outside the workspace lock never writes. An absent history has no entries.
 
 <a name="ReadPage"></a>
-### func ReadPage
+### func [ReadPage](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L490>)
 
 ```go
 func ReadPage(stateDir, sessionID, unitID string, after, limit int) ([]Entry, error)
@@ -540,7 +589,7 @@ func ReadPage(stateDir, sessionID, unitID string, after, limit int) ([]Entry, er
 ReadPage pages the recorded order read\-only, oldest first: entries after the exclusive cursor, optionally of one session and unit, at most limit of them \(clamped to 1..MaxPageSize\).
 
 <a name="Execution"></a>
-## type Execution
+## type [Execution](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L45-L80>)
 
 Execution is the current linkage of one exact host dispatch. A unit retry creates a new record; no callback may move its predecessor to that attempt.
 
@@ -578,14 +627,13 @@ type Execution struct {
     Model string `json:"model,omitempty"`
     // Substitute marks a Takt substitute filling the instance's seat.
     Substitute bool `json:"substitute,omitempty"`
-    // Owner is the harness instance that prepared or attached this execution;
-    // empty for one recorded before owners were.
+    // Owner is the harness instance that prepared or attached this execution.
     Owner string `json:"owner,omitempty"`
 }
 ```
 
 <a name="Flight"></a>
-## type Flight
+## type [Flight](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L36>)
 
 Flight distinguishes the in\-flight conditions PR\-DAG\-TMP\-1 keeps visible. Reservation is not proof of execution.
 
@@ -614,7 +662,7 @@ const (
 ```
 
 <a name="Flight.MarshalJSON"></a>
-### func \(Flight\) MarshalJSON
+### func \(Flight\) [MarshalJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L87>)
 
 ```go
 func (f Flight) MarshalJSON() ([]byte, error)
@@ -623,7 +671,7 @@ func (f Flight) MarshalJSON() ([]byte, error)
 MarshalJSON emits the flight's snake\_case wire name, so the JSON contract stays stable while in\-memory comparisons keep the projection's prose values.
 
 <a name="History"></a>
-## type History
+## type [History](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L400-L403>)
 
 History is the append\-only store. All access is serialized by the workspace lock the caller already holds through vfs.Open.
 
@@ -634,7 +682,7 @@ type History struct {
 ```
 
 <a name="Open"></a>
-### func Open
+### func [Open](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L407>)
 
 ```go
 func Open(stateDir string) (*History, error)
@@ -643,7 +691,7 @@ func Open(stateDir string) (*History, error)
 Open opens the execution history under the private state directory, creating it if absent. A corrupt or incomplete record is an error, never a reset.
 
 <a name="History.Append"></a>
-### func \(\*History\) Append
+### func \(\*History\) [Append](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L552>)
 
 ```go
 func (h *History) Append(e Entry) error
@@ -652,7 +700,7 @@ func (h *History) Append(e Entry) error
 Append assigns the next position and durably records the entry. A rejected entry is not recorded: an invalid state never becomes representable here.
 
 <a name="History.AppendBatch"></a>
-### func \(\*History\) AppendBatch
+### func \(\*History\) [AppendBatch](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L559>)
 
 ```go
 func (h *History) AppendBatch(entries []Entry) (err error)
@@ -661,7 +709,7 @@ func (h *History) AppendBatch(entries []Entry) (err error)
 AppendBatch makes a declaration and all of its plan effects indivisible, so either every entry lands or none does; validation or persistence failure leaves both the store and replay unchanged.
 
 <a name="History.AttachChild"></a>
-### func \(\*History\) AttachChild
+### func \(\*History\) [AttachChild](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L257>)
 
 ```go
 func (h *History) AttachChild(dispatch, child, agent string) (Execution, error)
@@ -670,7 +718,7 @@ func (h *History) AttachChild(dispatch, child, agent string) (Execution, error)
 
 
 <a name="History.AttachMaintenance"></a>
-### func \(\*History\) AttachMaintenance
+### func \(\*History\) [AttachMaintenance](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L339>)
 
 ```go
 func (h *History) AttachMaintenance(root, cycle, role, child, owner string) error
@@ -679,7 +727,7 @@ func (h *History) AttachMaintenance(root, cycle, role, child, owner string) erro
 AttachMaintenance records a native lane under the cycle the core authorized and holds each child to one role, so the collector and verifier never share a session and each lane stays resumable on its own.
 
 <a name="History.Close"></a>
-### func \(\*History\) Close
+### func \(\*History\) [Close](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L509>)
 
 ```go
 func (h *History) Close() error
@@ -688,7 +736,7 @@ func (h *History) Close() error
 Close releases the store handle, so the owner that opened the private store is the one that closes it.
 
 <a name="History.Deliver"></a>
-### func \(\*History\) Deliver
+### func \(\*History\) [Deliver](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L242>)
 
 ```go
 func (h *History) Deliver(d Execution, ids []int64, blocker bool) error
@@ -697,7 +745,7 @@ func (h *History) Deliver(d Execution, ids []int64, blocker bool) error
 Deliver records the result IDs a running execution delivers and whether they record a blocker, so only a blocked delivery can later justify continuing the same session \(PR\-HAR\-38\).
 
 <a name="History.Entries"></a>
-### func \(\*History\) Entries
+### func \(\*History\) [Entries](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L543>)
 
 ```go
 func (h *History) Entries() []Entry
@@ -706,7 +754,7 @@ func (h *History) Entries() []Entry
 Entries returns the recorded prefix in its total order; every projection is derived from that prefix, so callers read the same sequence the store recorded.
 
 <a name="History.ExecutionFact"></a>
-### func \(\*History\) ExecutionFact
+### func \(\*History\) [ExecutionFact](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L235>)
 
 ```go
 func (h *History) ExecutionFact(d Execution, kind Kind, child, phase string, ids []int64) error
@@ -715,7 +763,7 @@ func (h *History) ExecutionFact(d Execution, kind Kind, child, phase string, ids
 
 
 <a name="History.Project"></a>
-### func \(\*History\) Project
+### func \(\*History\) [Project](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L548>)
 
 ```go
 func (h *History) Project() Projection
@@ -724,7 +772,7 @@ func (h *History) Project() Projection
 Project derives the current projection from the whole recorded prefix; it reads no clock or external state, so the same prefix always yields the same projection.
 
 <a name="Kind"></a>
-## type Kind
+## type [Kind](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L80>)
 
 Kind is the recorded act. Kinds carry no authority: they describe lifecycle facts, never dispatch eligibility.
 
@@ -769,8 +817,7 @@ const (
     // KindUnmonitored records that capture of a running execution was lost. The
     // execution stays in flight and keeps its reserved capacity: a missing
     // stream is never an empty or completed session (PR-OBS-BUS-5, PR-OBS-BUS-7).
-    // Carrying an activity_id and an activity node kind, it marks that activity
-    // instead of a work unit.
+    // Carrying an activity_id, it marks that activity instead of a work unit.
     KindUnmonitored Kind = "unmonitored"
     // KindSuspended records execution held, typically on a VFS collision.
     KindSuspended Kind = "suspended"
@@ -794,6 +841,10 @@ const (
     // KindActionsUncertain records that consumption could not be established
     // after a failure, so budgeted admission waits instead of starting fresh.
     KindActionsUncertain Kind = "actions_uncertain"
+    // KindActionsReconciled records the harness re-establishing consumption
+    // after KindActionsUncertain: counting resumes from the bus position it
+    // carries, and what was already consumed stands (PR-OBS-PRG-2).
+    KindActionsReconciled Kind = "actions_reconciled"
     // KindRestored records confirmed restoration of an abandoned recovery
     // scope's virtual state: a fact of its own, later than abandonment and
     // termination (PR-DAG-TMP-5, PR-VFS-STG-6).
@@ -808,8 +859,8 @@ const (
     // beyond a reached bound (PR-HAR-22).
     KindException Kind = "user_exception"
     // KindInterlocutorSwitched records a new temporary interlocutor holder for a
-    // root session (IR-14..19); WorkUnitID names the child session, Agent the
-    // specialist.
+    // root session (IR-14..19); HolderSession names the child session, Agent
+    // the specialist.
     KindInterlocutorSwitched Kind = "interlocutor_switched"
     // KindInterlocutorHandoff records the temporary holder returning the
     // interface to the base; Result carries the envelope's IR-23 value.
@@ -844,20 +895,17 @@ const (
 ```
 
 <a name="Node"></a>
-## type Node
+## type [Node](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L96-L113>)
 
-Node is one work unit's content\-free projection. Temporal fields and declared prerequisites map Project's own state; NodeKind carries the recorded classification.
+Node is one work unit's content\-free projection. Temporal fields and declared prerequisites map Project's own state.
 
 ```go
 type Node struct {
-    ID  string `json:"id"`
-    // Work-unit nodes are delegated only; direct records live in the separate
-    // Activities array.
-    NodeKind  NodeKind `json:"node_kind"`
-    SessionID string   `json:"session_id,omitempty"`
-    AttemptID string   `json:"attempt_id,omitempty"`
-    State     State    `json:"state"`
-    Flight    Flight   `json:"flight,omitempty"`
+    ID        string `json:"id"`
+    SessionID string `json:"session_id,omitempty"`
+    AttemptID string `json:"attempt_id,omitempty"`
+    State     State  `json:"state"`
+    Flight    Flight `json:"flight,omitempty"`
     // Outcome is set only once the unit is settled.
     Outcome       Outcome  `json:"outcome,omitempty"`
     Launched      bool     `json:"launched"`
@@ -872,29 +920,8 @@ type Node struct {
 }
 ```
 
-<a name="NodeKind"></a>
-## type NodeKind
-
-NodeKind identifies the source of a projected work unit or non\-unit activity. It is descriptive metadata only: it does not grant authority or scheduling.
-
-```go
-type NodeKind string
-```
-
-<a name="NodeKindDelegated"></a>
-
-```go
-const (
-    // NodeKindDelegated is work actually delegated through the ordinary dispatch
-    // path.
-    NodeKindDelegated NodeKind = "delegated"
-    // NodeKindOrchestrator is non-unit activity performed directly by the orchestrator.
-    NodeKindOrchestrator NodeKind = "orchestrator"
-)
-```
-
 <a name="Outcome"></a>
-## type Outcome
+## type [Outcome](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L69>)
 
 Outcome is the prevailing outcome of settled work; it is set only once a unit settles, so in\-flight work never carries one.
 
@@ -918,7 +945,7 @@ const (
 ```
 
 <a name="Projection"></a>
-## type Projection
+## type [Projection](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L339-L356>)
 
 Projection is the derived execution DAG state. It is never edited in place: it is recomputed from the record.
 
@@ -944,7 +971,7 @@ type Projection struct {
 ```
 
 <a name="Project"></a>
-### func Project
+### func [Project](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L410>)
 
 ```go
 func Project(entries []Entry) Projection
@@ -953,7 +980,7 @@ func Project(entries []Entry) Projection
 Project derives the projection from a recorded prefix. It reads no external state and no clock, so the same prefix always yields the same projection.
 
 <a name="ReadProjection"></a>
-### func ReadProjection
+### func [ReadProjection](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/history.go#L449>)
 
 ```go
 func ReadProjection(stateDir string) (Projection, error)
@@ -962,7 +989,7 @@ func ReadProjection(stateDir string) (Projection, error)
 ReadProjection reads the existing history without creating a store or schema. An absent history is the empty projection; malformed existing history fails.
 
 <a name="Projection.Budgets"></a>
-### func \(Projection\) Budgets
+### func \(Projection\) [Budgets](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L377>)
 
 ```go
 func (p Projection) Budgets(session string) Budgets
@@ -971,7 +998,7 @@ func (p Projection) Budgets(session string) Budgets
 Budgets returns a session's consumption, and a session with nothing recorded returns the zero value, so callers never handle a missing session separately.
 
 <a name="Projection.Delivered"></a>
-### func \(Projection\) Delivered
+### func \(Projection\) [Delivered](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L224>)
 
 ```go
 func (p Projection) Delivered(root, unit string) ([]int64, bool)
@@ -980,7 +1007,7 @@ func (p Projection) Delivered(root, unit string) ([]int64, bool)
 Delivered is what unit last delivered in root: what its latest ordinary execution not ending on a blocker delivered without a blocker mark.
 
 <a name="Projection.ExecutionForChild"></a>
-### func \(Projection\) ExecutionForChild
+### func \(Projection\) [ExecutionForChild](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L196>)
 
 ```go
 func (p Projection) ExecutionForChild(child, agent string) (Execution, bool)
@@ -989,7 +1016,7 @@ func (p Projection) ExecutionForChild(child, agent string) (Execution, bool)
 ExecutionForChild never uses a host title as authority. Titles only propose the initial association, recorded by AttachChild under the workspace lock.
 
 <a name="Projection.HeldRoot"></a>
-### func \(Projection\) HeldRoot
+### func \(Projection\) [HeldRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L741>)
 
 ```go
 func (p Projection) HeldRoot(session string) (root string, ok bool)
@@ -998,7 +1025,7 @@ func (p Projection) HeldRoot(session string) (root string, ok bool)
 HeldRoot returns the root whose interlocutor holder is session, so a caller can tell from a false result that the base still holds the interface itself \(IR\-14..17\).
 
 <a name="Projection.InFlight"></a>
-### func \(Projection\) InFlight
+### func \(Projection\) [InFlight](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L398>)
 
 ```go
 func (p Projection) InFlight() int
@@ -1007,16 +1034,16 @@ func (p Projection) InFlight() int
 InFlight counts the units holding a concurrency slot: admitted pending launch, running, suspended, cancellation\-pending and uncertain alike \(PR\-HAR\-16, PR\-HAR\-18\), so the count never understates admitted work.
 
 <a name="Projection.LeaseLapsed"></a>
-### func \(Projection\) LeaseLapsed
+### func \(Projection\) [LeaseLapsed](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L189>)
 
 ```go
 func (p Projection) LeaseLapsed(owner string, now time.Time) bool
 ```
 
-LeaseLapsed reports whether harness instance owner has stopped renewing its lease by now. Work recorded without an owner has none to wait for.
+LeaseLapsed reports whether harness instance owner has stopped renewing its lease by now.
 
 <a name="Projection.NextAttempt"></a>
-### func \(Projection\) NextAttempt
+### func \(Projection\) [NextAttempt](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L291>)
 
 ```go
 func (p Projection) NextAttempt(root, unit string) string
@@ -1025,7 +1052,7 @@ func (p Projection) NextAttempt(root, unit string) string
 NextAttempt is issued from execution history for ordinary and maintenance work alike. A denied ordinary admission does not spend an attempt.
 
 <a name="Projection.Orphaned"></a>
-### func \(Projection\) Orphaned
+### func \(Projection\) [Orphaned](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L183>)
 
 ```go
 func (p Projection) Orphaned(d Execution, now time.Time) bool
@@ -1034,7 +1061,7 @@ func (p Projection) Orphaned(d Execution, now time.Time) bool
 Orphaned reports whether d's owner has stopped renewing its lease by now, so another harness instance may reconcile it.
 
 <a name="Projection.ReturnedExecution"></a>
-### func \(Projection\) ReturnedExecution
+### func \(Projection\) [ReturnedExecution](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/execution.go#L211>)
 
 ```go
 func (p Projection) ReturnedExecution(child string) (Execution, bool)
@@ -1043,7 +1070,7 @@ func (p Projection) ReturnedExecution(child string) (Execution, bool)
 ReturnedExecution is the latest settled ordinary execution that ran in child, so a continuation of that session resumes the delegation that last ran in it.
 
 <a name="Projection.Unit"></a>
-### func \(Projection\) Unit
+### func \(Projection\) [Unit](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L369>)
 
 ```go
 func (p Projection) Unit(session, unit string) (Unit, bool)
@@ -1052,9 +1079,9 @@ func (p Projection) Unit(session, unit string) (Unit, bool)
 Unit returns session's work unit named unit and whether it is known; the session is part of the lookup, so a name from another root never matches.
 
 <a name="QARound"></a>
-## type QARound
+## type [QARound](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L155-L158>)
 
-QARound is a plan's explicit authoring membership, never inferred for older histories. The plan version identifies the round across later replanning.
+QARound is a plan's explicit authoring membership. The plan version identifies the round across later replanning.
 
 ```go
 type QARound struct {
@@ -1064,7 +1091,7 @@ type QARound struct {
 ```
 
 <a name="Recovery"></a>
-## type Recovery
+## type [Recovery](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L252-L288>)
 
 Recovery is one objective's bounded\-recovery accounting; both budgets are derived from recorded facts, so neither is reset by a runtime restart.
 
@@ -1090,12 +1117,13 @@ type Recovery struct {
     Attempts  int             `json:"attempts,omitempty"`
     Used      int             `json:"used"`
     Attempted map[string]bool `json:"attempted,omitempty"`
-    // Cursor is the bus position through which action consumption is
+    // Cursor is the control-bus position through which action consumption is
     // established; an interval with no recorded action consumes nothing.
-    Cursor int `json:"cursor"`
+    Cursor int64 `json:"cursor"`
     // Unreconciled marks consumption that could not be established: the
-    // uncertainty stays visible and budgeted admission waits for an enabling
-    // decision instead of receiving a fresh allowance (PR-OBS-PRG-2).
+    // uncertainty stays visible and budgeted admission waits until the harness
+    // reconciles it, never receiving a fresh allowance meanwhile
+    // (PR-OBS-PRG-2).
     Unreconciled bool `json:"unreconciled,omitempty"`
     // Backtracked and Restored are the separate observable facts of the
     // abandonment decision and of confirmed restoration (PR-DAG-TMP-5).
@@ -1108,7 +1136,7 @@ type Recovery struct {
 ```
 
 <a name="Recovery.Unresolved"></a>
-### func \(Recovery\) Unresolved
+### func \(Recovery\) [Unresolved](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L293>)
 
 ```go
 func (r Recovery) Unresolved() bool
@@ -1117,7 +1145,7 @@ func (r Recovery) Unresolved() bool
 Unresolved reports a recovery that still governs its declared scope: open, or abandoned and not yet restored. Both keep admission waiting until the scope is resolved.
 
 <a name="ResultStatus"></a>
-## type ResultStatus
+## type [ResultStatus](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L86>)
 
 ResultStatus is the typed status of a recorded result \(PR\-OBS\-RES\-1\). A missing result never implies success: the absence of one is not a status.
 
@@ -1139,13 +1167,12 @@ const (
 ```
 
 <a name="Snapshot"></a>
-## type Snapshot
+## type [Snapshot](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L136-L156>)
 
 Snapshot is the read\-only, content\-free DAG projection PRD\_DAG\_TUI.md §8 contracts: identities, states and structural references only, never prompts, responses, or other free\-text content.
 
 ```go
 type Snapshot struct {
-    SchemaVersion      int    `json:"schema_version"`
     ProjectionRevision int    `json:"projection_revision"`
     HistoryPosition    int    `json:"history_position"`
     SessionID          string `json:"session_id"`
@@ -1169,7 +1196,7 @@ type Snapshot struct {
 ```
 
 <a name="BuildSnapshot"></a>
-### func BuildSnapshot
+### func [BuildSnapshot](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L179>)
 
 ```go
 func BuildSnapshot(entries []Entry, continued ...string) Snapshot
@@ -1178,7 +1205,7 @@ func BuildSnapshot(entries []Entry, continued ...string) Snapshot
 BuildSnapshot projects recorded entries into the content\-free DAG snapshot every view reads \(PR\-DTUI\-3\), scoped to one root: the earliest recorded, or, with continued, the newest root in that chain \(PR\-DAG\-USE\-1\). The entry count is a monotonic projection\_revision because Project is a pure fold \(PR\-DAG\-REP\-1\). Delegated work without a committed plan stays a node with no edges, since the projection records observed work and never invents prerequisites \(PR\-DAG\-REP\-3\). Units are scoped to one root because a name is unique only within it.
 
 <a name="State"></a>
-## type State
+## type [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L19>)
 
 State is the temporal state of PR\-DAG\-TMP\-1. Every work unit holds exactly one.
 
@@ -1202,7 +1229,7 @@ const (
 ```
 
 <a name="State.MarshalJSON"></a>
-### func \(State\) MarshalJSON
+### func \(State\) [MarshalJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/snapshot.go#L77>)
 
 ```go
 func (s State) MarshalJSON() ([]byte, error)
@@ -1211,7 +1238,7 @@ func (s State) MarshalJSON() ([]byte, error)
 MarshalJSON emits the state's snake\_case wire name, so the JSON contract stays stable while in\-memory comparisons keep the projection's prose values.
 
 <a name="Strengthening"></a>
-## type Strengthening
+## type [Strengthening](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L163-L166>)
 
 Strengthening is one declared round as replay derives it; the first admitted member starts it and siblings and later attempts continue it, so usage counts rounds rather than attempts.
 
@@ -1223,7 +1250,7 @@ type Strengthening struct {
 ```
 
 <a name="Unit"></a>
-## type Unit
+## type [Unit](<https://github.com/rou-cru/takt-ai/blob/main/takt/history/projection.go#L204-L236>)
 
 Unit is one work unit as replay derives it; every field comes from recorded entries, so the view never holds a fact the record lacks.
 
@@ -1232,8 +1259,6 @@ type Unit struct {
     SessionID string `json:"session_id"`
     // WorkUnitID is the unit's name within its root session.
     WorkUnitID string `json:"work_unit_id"`
-    // NodeKind is the classification recorded on the unit's first entry.
-    NodeKind NodeKind `json:"node_kind,omitempty"`
     // AttemptID identifies the attempt; FirstAttempt for the first one.
     AttemptID string `json:"attempt_id"`
     // Dispatch is the host delegation that admitted the current attempt.

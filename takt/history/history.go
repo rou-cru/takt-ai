@@ -22,8 +22,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	// modernc.org/sqlite registers the "sqlite" database/sql driver via init.
 	_ "modernc.org/sqlite"
 )
@@ -32,9 +34,9 @@ import (
 // a unit's first attempt, so history stays outside the workspace and an
 // attempt always has one baseline.
 const (
-	// historyFile lives in the same private state directory as the VFS store:
+	// File lives in the same private state directory as the VFS store:
 	// the execution history is not hot telemetry (PR-DAG-REP-2).
-	historyFile = "history.sqlite"
+	File = "history.sqlite"
 	// vfsStateDir locates the shared VFS/history directory under a workspace's private state root.
 	vfsStateDir = "vfs"
 	// stateDirectoryMode keeps the execution history unreadable to other users.
@@ -45,10 +47,16 @@ const (
 	FirstAttempt = "1"
 )
 
-const schema = `PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;
+const schema = `PRAGMA ` + model.StateStoreBusyPragma + `; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;
  CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY, data BLOB NOT NULL);
  CREATE TRIGGER IF NOT EXISTS history_no_update BEFORE UPDATE ON history BEGIN SELECT RAISE(ABORT,'append-only execution history'); END;
  CREATE TRIGGER IF NOT EXISTS history_no_delete BEFORE DELETE ON history BEGIN SELECT RAISE(ABORT,'append-only execution history'); END;`
+
+// The SQL that replays the recorded order and appends one entry to it.
+const (
+	selectEntries = "SELECT data FROM history ORDER BY seq"
+	insertEntry   = "INSERT INTO history(seq,data) VALUES(?,?)"
+)
 
 // Author is the semantic author of an entry (PR-DAG-REP-5). It says whose act
 // the entry records, never who physically appended it.
@@ -65,18 +73,6 @@ const (
 	AuthorHarness Author = "harness"
 	// AuthorVerification authors gate verdicts and acceptance results.
 	AuthorVerification Author = "verification"
-)
-
-// NodeKind identifies the source of a projected work unit or non-unit activity.
-// It is descriptive metadata only: it does not grant authority or scheduling.
-type NodeKind string
-
-const (
-	// NodeKindDelegated is work actually delegated through the ordinary dispatch
-	// path.
-	NodeKindDelegated NodeKind = "delegated"
-	// NodeKindOrchestrator is non-unit activity performed directly by the orchestrator.
-	NodeKindOrchestrator NodeKind = "orchestrator"
 )
 
 // Kind is the recorded act. Kinds carry no authority: they describe lifecycle
@@ -101,8 +97,7 @@ const (
 	// KindUnmonitored records that capture of a running execution was lost. The
 	// execution stays in flight and keeps its reserved capacity: a missing
 	// stream is never an empty or completed session (PR-OBS-BUS-5, PR-OBS-BUS-7).
-	// Carrying an activity_id and an activity node kind, it marks that activity
-	// instead of a work unit.
+	// Carrying an activity_id, it marks that activity instead of a work unit.
 	KindUnmonitored Kind = "unmonitored"
 	// KindSuspended records execution held, typically on a VFS collision.
 	KindSuspended Kind = "suspended"
@@ -126,6 +121,10 @@ const (
 	// KindActionsUncertain records that consumption could not be established
 	// after a failure, so budgeted admission waits instead of starting fresh.
 	KindActionsUncertain Kind = "actions_uncertain"
+	// KindActionsReconciled records the harness re-establishing consumption
+	// after KindActionsUncertain: counting resumes from the bus position it
+	// carries, and what was already consumed stands (PR-OBS-PRG-2).
+	KindActionsReconciled Kind = "actions_reconciled"
 	// KindRestored records confirmed restoration of an abandoned recovery
 	// scope's virtual state: a fact of its own, later than abandonment and
 	// termination (PR-DAG-TMP-5, PR-VFS-STG-6).
@@ -140,8 +139,8 @@ const (
 	// beyond a reached bound (PR-HAR-22).
 	KindException Kind = "user_exception"
 	// KindInterlocutorSwitched records a new temporary interlocutor holder for a
-	// root session (IR-14..19); WorkUnitID names the child session, Agent the
-	// specialist.
+	// root session (IR-14..19); HolderSession names the child session, Agent
+	// the specialist.
 	KindInterlocutorSwitched Kind = "interlocutor_switched"
 	// KindInterlocutorHandoff records the temporary holder returning the
 	// interface to the base; Result carries the envelope's IR-23 value.
@@ -221,6 +220,7 @@ var authorOf = map[Kind]Author{
 	KindException:            AuthorHarness,
 	KindActions:              AuthorHarness,
 	KindActionsUncertain:     AuthorHarness,
+	KindActionsReconciled:    AuthorHarness,
 	KindRestored:             AuthorHarness,
 	KindInterlocutorAborted:  AuthorHarness,
 }
@@ -228,26 +228,44 @@ var authorOf = map[Kind]Author{
 // AuthorOf returns the semantic author a kind must carry.
 func AuthorOf(k Kind) Author { return authorOf[k] }
 
+// Authority is the order behind a recorded act when it is not the actor's own
+// judgment (PR-DAG-REP-3).
+type Authority string
+
+// AuthorityUser marks an act the user ordered; the entry's Author stays the
+// semantic actor that carried it out (PR-DAG-MUT-5).
+const AuthorityUser Authority = "user"
+
+// MaxRationale bounds a rationale's length in runes: a rationale is short by
+// requirement (PR-DAG-MUT-5), so a longer text is not one.
+const MaxRationale = 280
+
 // Causal status of PR-DAG-REP-3 when no cause is referenced. A missing
 // reference is recorded as uncaptured, never silently read as CauseNone.
 const (
+	// CauseReferenced names an earlier entry as the cause, through CauseRef.
+	CauseReferenced = "referenced"
 	// CauseNone is an explicit declaration that no cause exists beyond the plan.
 	CauseNone = "none"
 	// CauseUncaptured records that the cause was not captured.
 	CauseUncaptured = "uncaptured"
 	// CauseInterlocutorRole records a switch denied because the specialist's
 	// role is ineligible to hold the interface.
-	CauseInterlocutorRole = "interlocutor/role-ineligible"
+	CauseInterlocutorRole = causeInterlocutorPrefix + "role-ineligible"
 	// CauseInterlocutorHeld records a switch denied because the interface is
 	// already held by another temporary holder.
-	CauseInterlocutorHeld = "interlocutor/already-held"
+	CauseInterlocutorHeld = causeInterlocutorPrefix + "already-held"
 	// CauseInterlocutorOrigin records a switch denied because the root session
 	// named is not a valid origin for a switch.
-	CauseInterlocutorOrigin = "interlocutor/origin-invalid"
+	CauseInterlocutorOrigin = causeInterlocutorPrefix + "origin-invalid"
 	// CauseInterlocutorHolder records a handoff denied because the caller is
 	// not the current holder of the interface.
-	CauseInterlocutorHolder = "interlocutor/not-current-holder"
+	CauseInterlocutorHolder = causeInterlocutorPrefix + "not-current-holder"
 )
+
+// causeInterlocutorPrefix marks the causes of a denied interlocutor request,
+// which names a session and no work unit (PR-DAG-REP-2).
+const causeInterlocutorPrefix = "interlocutor/"
 
 // Entry is one recorded act. Its Seq is assigned by Append: the harness is the
 // sole sequencer. Entries carry references, never copies of referenced content.
@@ -258,17 +276,20 @@ type Entry struct {
 	Author Author `json:"author"`
 	// Kind is the recorded act.
 	Kind Kind `json:"kind"`
-	// SessionID scopes either a unit or a non-unit activity. WorkUnitID and
-	// AttemptID are present only for work-unit lifecycle entries.
+	// SessionID scopes the entry. WorkUnitID and AttemptID are present only for
+	// work-unit lifecycle entries: a session record (a plan record or a user
+	// exception) names its session alone and an activity record names its
+	// ActivityID (PR-DAG-REP-2).
 	SessionID  string `json:"session_id"`
 	WorkUnitID string `json:"work_unit_id,omitempty"`
 	AttemptID  string `json:"attempt_id,omitempty"`
+	// HolderSession is the session that holds, or was asked to hold, the
+	// interface on an interlocutor record; it is that record's own scope and
+	// never a work unit.
+	HolderSession string `json:"holder_session,omitempty"`
 	// ActivityID is the real stable identity of a direct activity;
 	// it is never copied into WorkUnitID.
 	ActivityID string `json:"activity_id,omitempty"`
-	// NodeKind classifies a work unit or activity. Work-unit entries may be
-	// delegated only; the orchestrator value belongs to activity records.
-	NodeKind NodeKind `json:"node_kind,omitempty"`
 	// Dispatch identifies the host delegation an admission came from, so a
 	// transport repetition of that delegation is told apart from a deliberate
 	// new attempt of the same unit (PR-HAR-17).
@@ -276,11 +297,28 @@ type Entry struct {
 	// Agent is the acting specialist identity, distinct from the authority
 	// behind the act.
 	Agent string `json:"agent,omitempty"`
-	// Cause is a referenced cause, CauseNone or CauseUncaptured; never prose.
+	// Cause is the causal status: CauseReferenced with CauseRef naming the
+	// causing entry, CauseNone, CauseUncaptured or a named bound; never prose
+	// (PR-DAG-REP-3).
 	Cause string `json:"cause"`
+	// CauseRef is the Seq of the earlier entry that caused this one; present
+	// exactly when Cause is CauseReferenced.
+	CauseRef *int `json:"cause_ref,omitempty"`
+	// Authority names the order behind the act when it is not the actor's own
+	// judgment; empty means the actor's own, so a user order stays distinct
+	// from the orchestrator that recorded it (PR-DAG-REP-3, PR-DAG-MUT-5).
+	Authority Authority `json:"authority,omitempty"`
+	// Rationale is the orchestrator's short reason for a dispatch or a
+	// revision; it never changes a revision's structural classification
+	// (PR-DAG-MUT-5).
+	Rationale string `json:"rationale,omitempty"`
 	// JournalRef is the Action Journal position the entry was recorded against
 	// (`journal/<seq>`, from vfs.JournalEntry.Ref), a reference and never a copy.
 	JournalRef string `json:"journal_ref,omitempty"`
+	// BusPosition is the control-bus event position through which a recovery's
+	// action consumption is established (PR-OBS-PRG-2); bus positions start
+	// at 1, so zero reads as before every recorded action.
+	BusPosition int64 `json:"bus_position,omitempty"`
 	// Outcome is the prevailing outcome; terminal entries only.
 	Outcome Outcome `json:"outcome,omitempty"`
 	// PolicyRef names the policy that governed the act, so a recorded prefix
@@ -291,7 +329,8 @@ type Entry struct {
 	// exception it narrows the scope the allowance applies to.
 	Objective string `json:"objective,omitempty"`
 	// Bound and Allowance are the limit a user exception scopes and the finite
-	// additional allowance it grants (PR-HAR-22).
+	// additional allowance it grants (PR-HAR-22). A recovery closure that
+	// abandons its scope names in Bound the budget it spent.
 	Bound     string `json:"bound,omitempty"`
 	Allowance int    `json:"allowance,omitempty"`
 	// Result and Scope are a recovery declaration's binary expected result and
@@ -371,7 +410,7 @@ func Open(stateDir string) (*History, error) {
 	}
 	// The VFS owns resolution and privacy checks of this shared state
 	// directory; opening 0600 is enough here.
-	path := filepath.Join(stateDir, historyFile)
+	path := filepath.Join(stateDir, File)
 	file, err := os.OpenFile(path, os.O_CREATE, stateFileMode)
 	if err != nil {
 		return nil, err
@@ -379,7 +418,7 @@ func Open(stateDir string) (*History, error) {
 	if err = file.Close(); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
+	db, err := sql.Open(model.SQLiteDriver, (&url.URL{Scheme: model.SQLiteDSNScheme, Path: path}).String())
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +439,7 @@ func Open(stateDir string) (*History, error) {
 func StateDir(workspace string) (string, error) {
 	root, err := model.WorkspaceStateRoot(workspace)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return filepath.Join(root, vfsStateDir), nil
 }
@@ -419,7 +458,7 @@ func ReadProjection(stateDir string) (Projection, error) {
 // schema, so a reader outside the workspace lock never writes. An absent
 // history has no entries.
 func ReadEntries(stateDir string) (_ []Entry, err error) {
-	path, err := filepath.Abs(filepath.Join(stateDir, historyFile))
+	path, err := filepath.Abs(filepath.Join(stateDir, File))
 	if err != nil {
 		return nil, err
 	}
@@ -428,8 +467,7 @@ func ReadEntries(stateDir string) (_ []Entry, err error) {
 	} else if err != nil {
 		return nil, err
 	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", uri.String())
+	db, err := sql.Open(model.SQLiteDriver, model.ReadOnlyStoreDSN(path))
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +495,7 @@ func ReadPage(stateDir, sessionID, unitID string, after, limit int) ([]Entry, er
 	limit = max(1, min(limit, MaxPageSize))
 	page := []Entry{}
 	for _, e := range entries {
-		if e.Seq > after && (sessionID == "" || e.SessionID == sessionID) && (unitID == "" || e.WorkUnitID == unitID) {
+		if e.Seq > after && (sessionID == model.Empty || e.SessionID == sessionID) && (unitID == model.Empty || e.WorkUnitID == unitID) {
 			if page = append(page, e); len(page) == limit {
 				break
 			}
@@ -474,7 +512,7 @@ func (h *History) Close() error { return h.db.Close() }
 // entry, so a damaged record is reported rather than silently truncated into
 // a shorter history.
 func (h *History) replay() (err error) {
-	rows, err := h.db.Query("SELECT data FROM history ORDER BY seq")
+	rows, err := h.db.Query(selectEntries)
 	if err != nil {
 		return err
 	}
@@ -489,7 +527,10 @@ func (h *History) replay() (err error) {
 			return err
 		}
 		if e.Seq != len(h.entries) {
-			return fmt.Errorf("history: sequence corrupt")
+			return fmt.Errorf(texts.HistorySequenceCorrupt)
+		}
+		if err = e.validate(); err != nil {
+			return fmt.Errorf(texts.HistoryEntryFmt, e.Seq, err)
 		}
 		h.entries = append(h.entries, e)
 	}
@@ -517,6 +558,9 @@ func (h *History) Append(e Entry) error {
 // leaves both the store and replay unchanged.
 func (h *History) AppendBatch(entries []Entry) (err error) {
 	entries = slices.Clone(entries)
+	if err := h.refuseRepeatedLanes(entries); err != nil {
+		return err
+	}
 	raws := make([][]byte, len(entries))
 	for i := range entries {
 		entries[i].Seq = len(h.entries) + i
@@ -533,7 +577,7 @@ func (h *History) AppendBatch(entries []Entry) (err error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 	for i, e := range entries {
-		if _, err = tx.Exec("INSERT INTO history(seq,data) VALUES(?,?)", e.Seq, raws[i]); err != nil {
+		if _, err = tx.Exec(insertEntry, e.Seq, raws[i]); err != nil {
 			return err
 		}
 	}
@@ -543,15 +587,35 @@ func (h *History) AppendBatch(entries []Entry) (err error) {
 	return err
 }
 
+// refuseRepeatedLanes rejects a maintenance lane whose dispatch is already
+// recorded, or repeated within the batch: the fold keeps the first execution of
+// a dispatch, so a second lane would be recorded and then silently ignored.
+func (h *History) refuseRepeatedLanes(entries []Entry) error {
+	var recorded map[string]Execution
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.Kind != KindLane {
+			continue
+		}
+		if recorded == nil {
+			recorded = h.Project().Executions
+		}
+		if _, held := recorded[e.Dispatch]; held || seen[e.Dispatch] {
+			return fmt.Errorf(texts.HistoryLaneRecordedFmt, e.Dispatch)
+		}
+		seen[e.Dispatch] = true
+	}
+	return nil
+}
+
 func (e Entry) validate() error {
+	if err := e.validateProvenance(); err != nil {
+		return err
+	}
 	if executionKind(e.Kind) {
 		return e.validateExecution()
 	}
-	isActivity, err := e.validateIdentity()
-	if err != nil {
-		return err
-	}
-	if err := e.validateNodeKind(isActivity); err != nil {
+	if err := e.validateIdentity(); err != nil {
 		return err
 	}
 	if err := e.validateOutcomeShape(); err != nil {
@@ -561,65 +625,111 @@ func (e Entry) validate() error {
 		return err
 	}
 	switch e.Outcome {
-	case "", OutcomeCompleted, OutcomeFailed, OutcomeBacktracked, OutcomeInterrupted:
+	case model.Empty, OutcomeCompleted, OutcomeFailed, OutcomeBacktracked, OutcomeInterrupted:
 		return nil
 	}
-	return fmt.Errorf("history: unknown outcome %q", e.Outcome)
+	return fmt.Errorf(texts.HistoryUnknownOutcomeFmt, e.Outcome)
 }
 
 // validateIdentity checks authorship, session, activity-or-work identity and
-// causal status, and reports whether the entry is an activity record.
-func (e Entry) validateIdentity() (bool, error) {
+// causal status.
+func (e Entry) validateIdentity() error {
 	author, ok := authorOf[e.Kind]
 	if !ok {
-		return false, fmt.Errorf("history: unknown entry kind %q", e.Kind)
+		return fmt.Errorf(texts.HistoryUnknownKindFmt, e.Kind)
 	}
 	// A result is authored by the verifier, or by the harness for its own checks
 	// (PR-DAG-REP-5).
 	if e.Author != author && (e.Kind != KindResult || e.Author != AuthorHarness) {
-		return false, fmt.Errorf("history: %q is authored by the %s, not by %q", e.Kind, author, e.Author)
+		return fmt.Errorf(texts.HistoryWrongAuthorFmt, e.Kind, author, e.Author)
 	}
-	if e.SessionID == "" {
-		return false, errors.New("history: session identity required")
+	if e.SessionID == model.Empty {
+		return errors.New(texts.HistorySessionRequired)
 	}
-	activityKind, isActivity := activityKindOf(e)
-	if isActivity {
-		if e.ActivityID == "" || e.WorkUnitID != "" || e.AttemptID != "" {
-			return false, errors.New("history: activity records require activity_id and must not carry work_unit_id or attempt_id")
-		}
-		if e.NodeKind != activityKind {
-			return false, fmt.Errorf("history: %q requires node kind %q", e.Kind, activityKind)
-		}
-	} else if e.WorkUnitID == "" || e.AttemptID == "" || e.ActivityID != "" {
-		return false, errors.New("history: work entries require work-unit and attempt identity, not activity_id")
+	if err := e.validateScope(); err != nil {
+		return err
 	}
-	if e.Cause == "" {
-		return false, errors.New("history: causal status required")
+	if e.Cause == model.Empty {
+		return errors.New(texts.HistoryCauseRequired)
 	}
-	return isActivity, nil
+	return nil
 }
 
-func (e Entry) validateNodeKind(isActivity bool) error {
-	switch e.NodeKind {
-	case "", NodeKindDelegated, NodeKindOrchestrator:
-	default:
-		return fmt.Errorf("history: unknown node kind %q", e.NodeKind)
+// validateScope checks that an entry names its actual scope and no other: an
+// activity, a session's plan, or a work unit with its attempt (PR-DAG-REP-2).
+func (e Entry) validateScope() error {
+	switch {
+	case isActivityRecord(e):
+		if e.ActivityID == model.Empty || e.WorkUnitID != model.Empty || e.AttemptID != model.Empty {
+			return errors.New(texts.HistoryActivityScope)
+		}
+	case isSessionRecord(e):
+		if e.WorkUnitID != model.Empty || e.AttemptID != model.Empty || e.ActivityID != model.Empty {
+			return errors.New(texts.HistorySessionScope)
+		}
+	case e.WorkUnitID == model.Empty || e.AttemptID == model.Empty || e.ActivityID != model.Empty:
+		return errors.New(texts.HistoryWorkScope)
 	}
-	if !isActivity && e.NodeKind != "" && e.NodeKind != NodeKindDelegated {
-		return errors.New("history: work-unit entries require node kind delegated")
+	return nil
+}
+
+// validateProvenance checks the fields that say why and under whose order an
+// entry was recorded, for every kind alike: the attempt, the cause reference,
+// the authority and the rationale (PR-DAG-REP-3, PR-DAG-MUT-5).
+func (e Entry) validateProvenance() error {
+	if e.AttemptID != model.Empty {
+		if _, err := parseAttempt(e.AttemptID); err != nil {
+			return err
+		}
+	}
+	if (e.Cause == CauseReferenced) != (e.CauseRef != nil) {
+		return errors.New(texts.HistoryCauseRefMismatch)
+	}
+	if e.CauseRef != nil && (*e.CauseRef < 0 || *e.CauseRef >= e.Seq) {
+		return fmt.Errorf(texts.HistoryCauseRefNotEarlierFmt, *e.CauseRef)
+	}
+	if e.Authority != model.Empty && e.Authority != AuthorityUser {
+		return fmt.Errorf(texts.HistoryUnknownAuthorityFmt, e.Authority)
+	}
+	if e.Rationale != model.Empty && e.Kind != KindRevised && e.Kind != KindAdmitted && e.Kind != KindExecution {
+		return errors.New(texts.HistoryRationaleMisplaced)
+	}
+	if utf8.RuneCountInString(e.Rationale) > MaxRationale {
+		return fmt.Errorf(texts.HistoryRationaleTooLongFmt, MaxRationale)
 	}
 	return nil
 }
 
 func (e Entry) validateOutcomeShape() error {
 	terminal := e.Kind == KindTerminated || e.Kind == KindRecoveryClosed || isActivityFinished(e.Kind)
-	if terminal != (e.Outcome != "") {
-		return errors.New("history: only terminal and activity-finished entries carry an outcome")
+	if terminal != (e.Outcome != model.Empty) {
+		return errors.New(texts.HistoryOutcomeMisplaced)
 	}
 	if isActivityFinished(e.Kind) && e.Outcome != OutcomeCompleted && e.Outcome != OutcomeFailed && e.Outcome != OutcomeInterrupted {
-		return fmt.Errorf("history: activity finish has invalid outcome %q", e.Outcome)
+		return fmt.Errorf(texts.HistoryActivityOutcomeInvalidFmt, e.Outcome)
 	}
 	return nil
+}
+
+// kindValidators maps each kind with fields of its own to the check of them; every other kind has
+// none beyond the common ones.
+var kindValidators = map[Kind]func(Entry) error{
+	KindResult:            Entry.validateResult,
+	KindQARound:           Entry.validateQARound,
+	KindRecoveryDeclared:  Entry.validateRecovery,
+	KindRecoveryClosed:    Entry.validateRecovery,
+	KindActions:           Entry.validateRecovery,
+	KindActionsUncertain:  Entry.validateRecovery,
+	KindActionsReconciled: Entry.validateRecovery,
+	KindRestored:          Entry.validateRecovery,
+	KindException:         Entry.validateException,
+	KindRevised:           Entry.validateRevised,
+	KindInvalidRevision:   Entry.validateInvalidRevision,
+	KindSeatRestored:      Entry.validateSeatRestored,
+
+	KindInterlocutorSwitched: Entry.validateHolder,
+	KindInterlocutorHandoff:  Entry.validateHolder,
+	KindInterlocutorAborted:  Entry.validateHolder,
 }
 
 // validateKindFields checks the fields specific to each entry kind.
@@ -627,62 +737,81 @@ func (e Entry) validateKindFields() error {
 	if err := e.validateFieldExclusivity(); err != nil {
 		return err
 	}
-	switch e.Kind {
-	case KindResult:
-		return e.validateResult()
-	case KindQARound:
-		return e.validateQARound()
-	case KindRecoveryDeclared, KindRecoveryClosed, KindActions, KindActionsUncertain, KindRestored:
-		if e.Objective == "" {
-			return errors.New("history: recovery requires an objective identity")
-		}
-	case KindException:
-		// An exception enables further work: an unknown bound or an open-ended
-		// allowance would enable more than the user granted.
-		if !bounds[e.Bound] || e.Allowance <= 0 {
-			return fmt.Errorf("history: a user exception names a known bound (%s) and a finite allowance above zero", strings.Join(slices.Sorted(maps.Keys(bounds)), ", "))
-		}
-	case KindRevised:
-		return e.validateRevised()
-	case KindInvalidRevision:
-		if e.Reason == "" {
-			return errors.New("history: an invalid revision records its reason")
-		}
-	case KindSeatRestored:
-		return e.validateSeatRestored()
+	if validate, ok := kindValidators[e.Kind]; ok {
+		return validate(e)
+	}
+	return nil
+}
+
+// validateHolder checks that an interlocutor record names the session holding
+// the interface.
+func (e Entry) validateHolder() error {
+	if e.HolderSession == model.Empty {
+		return errors.New(texts.HistoryHolderRequired)
+	}
+	return nil
+}
+
+func (e Entry) validateInvalidRevision() error {
+	if e.Reason == model.Empty {
+		return errors.New(texts.HistoryInvalidRevisionReason)
+	}
+	return nil
+}
+
+// validateRecovery checks what a record of a recovery names: its objective, and for
+// a closure that abandons the scope the budget it spent.
+func (e Entry) validateRecovery() error {
+	if e.Objective == model.Empty {
+		return errors.New(texts.HistoryRecoveryObjective)
+	}
+	if e.Kind == KindRecoveryClosed && e.Outcome == OutcomeBacktracked && e.Bound != BoundRecoveryActions && e.Bound != BoundRecoveryAttempts {
+		return errors.New(texts.HistoryAbandonBoundRequired)
+	}
+	return nil
+}
+
+// validateException checks that an exception enables further work: an unknown
+// bound or an open-ended allowance would enable more than the user granted.
+func (e Entry) validateException() error {
+	if !bounds[e.Bound] || e.Allowance <= 0 {
+		return fmt.Errorf(texts.HistoryExceptionInvalidFmt, strings.Join(slices.Sorted(maps.Keys(bounds)), model.ListSeparator))
 	}
 	return nil
 }
 
 func (e Entry) validateFieldExclusivity() error {
-	if e.QARound != nil && e.Kind != KindQARound {
-		return errors.New("history: qa_round belongs only to a round declaration")
+	if e.HolderSession != model.Empty && !isInterlocutorRecord(e) {
+		return errors.New(texts.HistoryHolderMisplaced)
 	}
-	if (e.Status != "" || e.Revision != nil) && e.Kind != KindResult {
-		return errors.New("history: status and revision belong only to a result")
+	if e.QARound != nil && e.Kind != KindQARound {
+		return errors.New(texts.HistoryQARoundMisplaced)
+	}
+	if (e.Status != model.Empty || e.Revision != nil) && e.Kind != KindResult {
+		return errors.New(texts.HistoryResultFieldsMisplaced)
 	}
 	return nil
 }
 
 func (e Entry) validateResult() error {
 	if !resultStatuses[e.Status] {
-		return errors.New("history: a result names a known status: verified, failed, blocked, impossible or unverified")
+		return errors.New(texts.HistoryResultStatusUnknown)
 	}
 	evaluated := e.Status == ResultVerified || e.Status == ResultFailed
-	if evaluated && (e.Revision == nil || strings.TrimSpace(e.Evidence) == "") {
-		return errors.New("history: an evaluated result names its revision and evidence reference")
+	if evaluated && (e.Revision == nil || strings.TrimSpace(e.Evidence) == model.Empty) {
+		return errors.New(texts.HistoryResultEvidenceRequired)
 	}
 	return nil
 }
 
 func (e Entry) validateQARound() error {
-	if e.PlanVersion == "" || e.QARound == nil || strings.TrimSpace(e.QARound.Objective) == "" || len(e.QARound.Units) == 0 {
-		return errors.New("history: a QA round names its plan version, acceptance objective and authoring units")
+	if e.PlanVersion == model.Empty || e.QARound == nil || strings.TrimSpace(e.QARound.Objective) == model.Empty || len(e.QARound.Units) == 0 {
+		return errors.New(texts.HistoryQARoundIncomplete)
 	}
 	seen := map[string]bool{}
 	for _, unit := range e.QARound.Units {
-		if strings.TrimSpace(unit) == "" || seen[unit] {
-			return errors.New("history: QA round units must be distinct and nonempty")
+		if strings.TrimSpace(unit) == model.Empty || seen[unit] {
+			return errors.New(texts.HistoryQARoundUnitsInvalid)
 		}
 		seen[unit] = true
 	}
@@ -690,34 +819,42 @@ func (e Entry) validateQARound() error {
 }
 
 func (e Entry) validateRevised() error {
-	if e.BaseVersion == "" || e.PlanVersion == "" {
-		return errors.New("history: a revision names its expected base version and its resulting version")
+	if e.BaseVersion == model.Empty || e.PlanVersion == model.Empty {
+		return errors.New(texts.HistoryRevisionVersions)
 	}
 	if e.Classification != ClassificationTactical && e.Classification != ClassificationStrategic {
-		return fmt.Errorf("history: unknown revision classification %q", e.Classification)
+		return fmt.Errorf(texts.HistoryUnknownClassificationFmt, e.Classification)
 	}
 	return nil
 }
 
 func (e Entry) validateSeatRestored() error {
-	if e.Agent == "" || e.Model == "" || e.Reason == "" {
-		return errors.New("history: a seat restoration names the instance, the model it runs and the reason")
+	if e.Agent == model.Empty || e.Model == model.Empty || e.Reason == model.Empty {
+		return errors.New(texts.HistorySeatRestorationIncomplete)
 	}
 	return nil
 }
 
-// activityKindOf names the source classification encoded by an activity event.
-// A lost-capture record is an orchestrator activity's only when it names an
-// activity: the same kind marks a work unit otherwise.
-func activityKindOf(e Entry) (NodeKind, bool) {
-	switch e.Kind {
-	case KindActivityStarted, KindActivityFinished:
-		return NodeKindOrchestrator, true
-	case KindUnmonitored:
-		return NodeKindOrchestrator, e.ActivityID != "" && e.NodeKind == NodeKindOrchestrator
-	default:
-		return "", false
-	}
+// isActivityRecord reports whether an entry is an orchestrator activity's.
+// A lost-capture record is one only when it names an activity: the same kind
+// marks a work unit otherwise.
+func isActivityRecord(e Entry) bool {
+	return isActivityStarted(e.Kind) || isActivityFinished(e.Kind) || (e.Kind == KindUnmonitored && e.ActivityID != model.Empty)
+}
+
+// isSessionRecord reports whether an entry belongs to a session as a whole, so
+// it names no work unit or attempt (PR-DAG-REP-2): a plan declaration or
+// revision, the user exception that raises one of the session's bounds, or an
+// interlocutor record.
+func isSessionRecord(e Entry) bool {
+	return e.Kind == KindRevised || e.Kind == KindInvalidRevision || e.Kind == KindQARound || e.Kind == KindException || isInterlocutorRecord(e)
+}
+
+// isInterlocutorRecord reports whether an entry records the interface's holder
+// changing hands or a request to change it refused.
+func isInterlocutorRecord(e Entry) bool {
+	return e.Kind == KindInterlocutorSwitched || e.Kind == KindInterlocutorHandoff || e.Kind == KindInterlocutorAborted ||
+		(e.Kind == KindDenied && strings.HasPrefix(e.Cause, causeInterlocutorPrefix))
 }
 
 func isActivityStarted(k Kind) bool {

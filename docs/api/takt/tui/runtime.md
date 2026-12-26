@@ -15,6 +15,8 @@ Package runtime provides Bubble Tea lifecycle action boundaries.
 - [func CancelledBody\(result ActionResult\) string](<#CancelledBody>)
 - [func LateCancelNote\(result ActionResult\) string](<#LateCancelNote>)
 - [func NextID\(\) uint64](<#NextID>)
+- [func OpenCodeModels\(ctx context.Context\) \(\[\]opencodeapi.Model, error\)](<#OpenCodeModels>)
+- [func OpenCodeProviderNames\(ctx context.Context\) \(map\[string\]string, error\)](<#OpenCodeProviderNames>)
 - [func SameInstalledVersion\(rootDir string\) bool](<#SameInstalledVersion>)
 - [type Action](<#Action>)
 - [type ActionProgressMsg](<#ActionProgressMsg>)
@@ -27,32 +29,21 @@ Package runtime provides Bubble Tea lifecycle action boundaries.
   - [func NewAdapter\(\) Adapter](<#NewAdapter>)
   - [func NewAdapterFor\(runtime lifecycle.Runtime\) Adapter](<#NewAdapterFor>)
   - [func \(adapter Adapter\) Command\(ctx context.Context, request ActionRequest, observers ...func\(setup.DeploymentProgress\)\) tea.Cmd](<#Adapter.Command>)
-  - [func \(adapter Adapter\) Execute\(request ActionRequest\) \(ActionResult, error\)](<#Adapter.Execute>)
-  - [func \(adapter Adapter\) ExecuteContext\(ctx context.Context, request ActionRequest\) \(ActionResult, error\)](<#Adapter.ExecuteContext>)
   - [func \(adapter Adapter\) ExecuteContextProgress\(ctx context.Context, request ActionRequest, progress func\(setup.DeploymentProgress\)\) \(ActionResult, error\)](<#Adapter.ExecuteContextProgress>)
-  - [func \(adapter Adapter\) OpenCodeModels\(\) \(\[\]opencodeapi.Model, error\)](<#Adapter.OpenCodeModels>)
-  - [func \(adapter Adapter\) OpenCodeProviderNames\(\) \(map\[string\]string, error\)](<#Adapter.OpenCodeProviderNames>)
-  - [func \(adapter Adapter\) PreviewPlan\(request PreviewRequest\) \(InstallPlan, error\)](<#Adapter.PreviewPlan>)
-  - [func \(adapter Adapter\) PreviewUninstall\(rootDir string\) \(setup.UninstallResult, error\)](<#Adapter.PreviewUninstall>)
-  - [func \(adapter Adapter\) ScanDrift\(rootDir string\) \(\[\]setup.ConflictEntry, error\)](<#Adapter.ScanDrift>)
-- [type AgentModel](<#AgentModel>)
 - [type CancelRequest](<#CancelRequest>)
-- [type ConfigChange](<#ConfigChange>)
 - [type InstallPlan](<#InstallPlan>)
-- [type InstallSummary](<#InstallSummary>)
-  - [func Summarize\(rootDir string, request setup.PlanRequest, preview lifecycle.InstallPreview\) \(InstallSummary, error\)](<#Summarize>)
+  - [func PreviewPlan\(ctx context.Context, request PreviewRequest\) \(InstallPlan, error\)](<#PreviewPlan>)
 - [type PreviewRequest](<#PreviewRequest>)
 - [type Run](<#Run>)
   - [func NewRun\(\) Run](<#NewRun>)
-  - [func \(r Run\) AcceptProgress\(msg ActionProgressMsg\) \(Run, bool\)](<#Run.AcceptProgress>)
   - [func \(r Run\) Busy\(\) bool](<#Run.Busy>)
-  - [func \(r Run\) Cancel\(msg CancelRequest\) Run](<#Run.Cancel>)
+  - [func \(r Run\) BusyView\(operation string\) \(body, footer string\)](<#Run.BusyView>)
   - [func \(r Run\) End\(\) Run](<#Run.End>)
+  - [func \(r Run\) Handle\(msg tea.Msg\) \(Run, tea.Cmd, bool\)](<#Run.Handle>)
   - [func \(r Run\) ProgressView\(\) ui.Progress](<#Run.ProgressView>)
   - [func \(r Run\) Result\(msg ActionResultMsg\) \(ActionResultMsg, bool\)](<#Run.Result>)
   - [func \(r Run\) SpinView\(\) string](<#Run.SpinView>)
   - [func \(r Run\) Start\(request ActionRequest\) Run](<#Run.Start>)
-  - [func \(r Run\) Tick\(msg tea.Msg\) \(Run, tea.Cmd\)](<#Run.Tick>)
 - [type Runner](<#Runner>)
 
 
@@ -65,7 +56,7 @@ var ErrVersionMismatch = errors.New(texts.DriftVersionUnavailable)
 ```
 
 <a name="BackedUpNote"></a>
-## func BackedUpNote
+## func [BackedUpNote](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/cancel.go#L42>)
 
 ```go
 func BackedUpNote(result ActionResult) string
@@ -74,7 +65,7 @@ func BackedUpNote(result ActionResult) string
 BackedUpNote names every replaced file with the copy of its earlier content, so no replacement is silent whatever the outcome \(PR\-INS\-18\). It is empty when nothing was backed up.
 
 <a name="CancelledBody"></a>
-## func CancelledBody
+## func [CancelledBody](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/cancel.go#L15>)
 
 ```go
 func CancelledBody(result ActionResult) string
@@ -83,7 +74,7 @@ func CancelledBody(result ActionResult) string
 CancelledBody explains a cancelled result so users know what stayed applied.
 
 <a name="LateCancelNote"></a>
-## func LateCancelNote
+## func [LateCancelNote](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/cancel.go#L55>)
 
 ```go
 func LateCancelNote(result ActionResult) string
@@ -92,7 +83,7 @@ func LateCancelNote(result ActionResult) string
 LateCancelNote explains a result that finished before cancellation took effect.
 
 <a name="NextID"></a>
-## func NextID
+## func [NextID](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L80>)
 
 ```go
 func NextID() uint64
@@ -100,8 +91,26 @@ func NextID() uint64
 
 NextID allocates a process\-unique request ID.
 
+<a name="OpenCodeModels"></a>
+## func [OpenCodeModels](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L414>)
+
+```go
+func OpenCodeModels(ctx context.Context) ([]opencodeapi.Model, error)
+```
+
+OpenCodeModels reports the models the local OpenCode installation offers; asking the binary is execution, so it stays at the runtime boundary.
+
+<a name="OpenCodeProviderNames"></a>
+## func [OpenCodeProviderNames](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L419>)
+
+```go
+func OpenCodeProviderNames(ctx context.Context) (map[string]string, error)
+```
+
+OpenCodeProviderNames reports the display name of each OpenCode provider.
+
 <a name="SameInstalledVersion"></a>
-## func SameInstalledVersion
+## func [SameInstalledVersion](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L275>)
 
 ```go
 func SameInstalledVersion(rootDir string) bool
@@ -110,7 +119,7 @@ func SameInstalledVersion(rootDir string) bool
 SameInstalledVersion checks whether the installed version matches this build.
 
 <a name="Action"></a>
-## type Action
+## type [Action](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L23>)
 
 Action names a lifecycle operation.
 
@@ -123,11 +132,11 @@ type Action string
 ```go
 const (
     // ActionInstall deploys managed artifacts so a fresh root becomes usable.
-    ActionInstall Action = "install"
+    ActionInstall Action = lifecycle.ActionInstall
     // ActionSync redeploys changed artifacts while preserving local edits.
-    ActionSync Action = "sync"
+    ActionSync Action = lifecycle.ActionSync
     // ActionUninstall removes managed configuration so a root returns to user content.
-    ActionUninstall Action = "uninstall"
+    ActionUninstall Action = lifecycle.ActionUninstall
     // ActionCorrectDrift restores selected paths so drift correction stays scoped.
     ActionCorrectDrift Action = "correct-drift"
     // ActionReassignModels updates one target's overrides so unchanged agents stay untouched.
@@ -136,7 +145,7 @@ const (
 ```
 
 <a name="ActionProgressMsg"></a>
-## type ActionProgressMsg
+## type [ActionProgressMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L93-L96>)
 
 ActionProgressMsg carries one matching action's progress to its screen.
 
@@ -148,7 +157,7 @@ type ActionProgressMsg struct {
 ```
 
 <a name="ActionRequest"></a>
-## type ActionRequest
+## type [ActionRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L40-L60>)
 
 ActionRequest carries a screen's operation to the runtime.
 
@@ -177,43 +186,24 @@ type ActionRequest struct {
 ```
 
 <a name="ActionResult"></a>
-## type ActionResult
+## type [ActionResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L63-L71>)
 
 ActionResult reports affected paths from a lifecycle operation.
 
 ```go
 type ActionResult struct {
-    Action    Action
-    Changed   []string
-    Unchanged []string
-    Removed   []string
-    Preserved []string
-    Actions   []string
+    lifecycle.LifecycleResult
+    Action Action
     // Unresolved lists drift paths missing from the installed plan so review can explain them.
     Unresolved []string
-    // Restored lists files put back to pre-install content so users see what returned.
-    Restored []string
-    // Retained, RetainedDir and Incomplete describe the uninstall handoff so kept files stay findable.
-    Retained    []string
-    RetainedDir string
-    // BackedUp lists replaced files with the copy an install or sync wrote of their earlier content.
-    BackedUp []setup.Backup
-    // RetainedMemory is the memory backup inside RetainedDir, empty when none was written.
-    RetainedMemory string
-    Incomplete     []string
-    Verify         *verify.Report
-    // Outcome, NotApplied, BackupDir and CancelRequested describe cancellation so screens report honestly.
-    Outcome         lifecycle.Outcome
-    NotApplied      []string
-    BackupDir       string
+    Verify     *verify.Report
+    // CancelRequested describes cancellation so screens report honestly.
     CancelRequested bool
-    ReloadAttempted bool
-    ReloadError     error
 }
 ```
 
 <a name="ActionResult.Cancelled"></a>
-### func \(ActionResult\) Cancelled
+### func \(ActionResult\) [Cancelled](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/outcome.go#L8>)
 
 ```go
 func (result ActionResult) Cancelled() bool
@@ -222,7 +212,7 @@ func (result ActionResult) Cancelled() bool
 Cancelled reports a cancellation that stopped the action before completion.
 
 <a name="ActionResult.Partial"></a>
-### func \(ActionResult\) Partial
+### func \(ActionResult\) [Partial](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/outcome.go#L13>)
 
 ```go
 func (result ActionResult) Partial() bool
@@ -231,7 +221,7 @@ func (result ActionResult) Partial() bool
 Partial reports a cancellation that left changes applied so callers warn honestly.
 
 <a name="ActionResultMsg"></a>
-## type ActionResultMsg
+## type [ActionResultMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L86-L90>)
 
 ActionResultMsg delivers an action result to the event loop.
 
@@ -244,7 +234,7 @@ type ActionResultMsg struct {
 ```
 
 <a name="Adapter"></a>
-## type Adapter
+## type [Adapter](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L99-L101>)
 
 Adapter invokes setup's lifecycle APIs.
 
@@ -255,7 +245,7 @@ type Adapter struct {
 ```
 
 <a name="NewAdapter"></a>
-### func NewAdapter
+### func [NewAdapter](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L106>)
 
 ```go
 func NewAdapter() Adapter
@@ -264,7 +254,7 @@ func NewAdapter() Adapter
 NewAdapter wires the production lifecycle, including OpenCode V2 preflight and reload. Tests may use Adapter\{\}, or NewAdapterFor with their own lifecycle, to avoid external processes and the network.
 
 <a name="NewAdapterFor"></a>
-### func NewAdapterFor
+### func [NewAdapterFor](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L111>)
 
 ```go
 func NewAdapterFor(runtime lifecycle.Runtime) Adapter
@@ -273,7 +263,7 @@ func NewAdapterFor(runtime lifecycle.Runtime) Adapter
 NewAdapterFor runs requests through the given lifecycle runtime.
 
 <a name="Adapter.Command"></a>
-### func \(Adapter\) Command
+### func \(Adapter\) [Command](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L116>)
 
 ```go
 func (adapter Adapter) Command(ctx context.Context, request ActionRequest, observers ...func(setup.DeploymentProgress)) tea.Cmd
@@ -281,26 +271,8 @@ func (adapter Adapter) Command(ctx context.Context, request ActionRequest, obser
 
 Command defers a request to a Bubble Tea command.
 
-<a name="Adapter.Execute"></a>
-### func \(Adapter\) Execute
-
-```go
-func (adapter Adapter) Execute(request ActionRequest) (ActionResult, error)
-```
-
-Execute runs a lifecycle operation to completion.
-
-<a name="Adapter.ExecuteContext"></a>
-### func \(Adapter\) ExecuteContext
-
-```go
-func (adapter Adapter) ExecuteContext(ctx context.Context, request ActionRequest) (ActionResult, error)
-```
-
-ExecuteContext runs a request with cancellation.
-
 <a name="Adapter.ExecuteContextProgress"></a>
-### func \(Adapter\) ExecuteContextProgress
+### func \(Adapter\) [ExecuteContextProgress](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L129>)
 
 ```go
 func (adapter Adapter) ExecuteContextProgress(ctx context.Context, request ActionRequest, progress func(setup.DeploymentProgress)) (ActionResult, error)
@@ -308,66 +280,8 @@ func (adapter Adapter) ExecuteContextProgress(ctx context.Context, request Actio
 
 ExecuteContextProgress executes a request while reporting lifecycle progress.
 
-<a name="Adapter.OpenCodeModels"></a>
-### func \(Adapter\) OpenCodeModels
-
-```go
-func (adapter Adapter) OpenCodeModels() ([]opencodeapi.Model, error)
-```
-
-OpenCodeModels reports the models the local OpenCode installation offers; asking the binary is execution, so it stays at the runtime boundary.
-
-<a name="Adapter.OpenCodeProviderNames"></a>
-### func \(Adapter\) OpenCodeProviderNames
-
-```go
-func (adapter Adapter) OpenCodeProviderNames() (map[string]string, error)
-```
-
-OpenCodeProviderNames reports the display name of each OpenCode provider.
-
-<a name="Adapter.PreviewPlan"></a>
-### func \(Adapter\) PreviewPlan
-
-```go
-func (adapter Adapter) PreviewPlan(request PreviewRequest) (InstallPlan, error)
-```
-
-PreviewPlan resolves request's plan and classifies every planned file against disk, without writing anything: previewing stays read\-only.
-
-<a name="Adapter.PreviewUninstall"></a>
-### func \(Adapter\) PreviewUninstall
-
-```go
-func (adapter Adapter) PreviewUninstall(rootDir string) (setup.UninstallResult, error)
-```
-
-PreviewUninstall computes what uninstalling would remove or preserve without touching disk.
-
-<a name="Adapter.ScanDrift"></a>
-### func \(Adapter\) ScanDrift
-
-```go
-func (adapter Adapter) ScanDrift(rootDir string) ([]setup.ConflictEntry, error)
-```
-
-ScanDrift reports drift without writing.
-
-<a name="AgentModel"></a>
-## type AgentModel
-
-AgentModel is one agent instance and the model it runs on; an empty Model means it inherits OpenCode's default.
-
-```go
-type AgentModel struct {
-    Name  string
-    Role  model.RoleClass
-    Model string
-}
-```
-
 <a name="CancelRequest"></a>
-## type CancelRequest
+## type [CancelRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L83>)
 
 CancelRequest asks a running action to stop.
 
@@ -375,20 +289,8 @@ CancelRequest asks a running action to stop.
 type CancelRequest struct{ ID uint64 }
 ```
 
-<a name="ConfigChange"></a>
-## type ConfigChange
-
-ConfigChange is a configuration file the install changes. Merged means the file is the user's own and Takt merges into it, keeping their keys.
-
-```go
-type ConfigChange struct {
-    Path   string
-    Merged bool
-}
-```
-
 <a name="InstallPlan"></a>
-## type InstallPlan
+## type [InstallPlan](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L363-L373>)
 
 InstallPlan is the resolved install/sync plan a review screen shows before commitment: the lifecycle preview plus how each planned file relates to what is on disk now.
 
@@ -402,41 +304,21 @@ type InstallPlan struct {
     // their conflicting fields, as the rest of Takt's fields apply.
     KeptModify []string
     // Summary states what the plan sets up in the user's terms.
-    Summary InstallSummary
+    Summary lifecycle.InstallSummary
 }
 ```
 
-<a name="InstallSummary"></a>
-## type InstallSummary
-
-InstallSummary is what an install sets up, in the user's terms rather than file paths, so review can state agents, skills and integrations directly.
+<a name="PreviewPlan"></a>
+### func [PreviewPlan](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L379>)
 
 ```go
-type InstallSummary struct {
-    // Agents is every deployed agent instance with its effective model.
-    Agents []AgentModel
-    // Skills counts the distinct Takt skills, not their files.
-    Skills int
-    // MCPServers names the MCP servers the install configures.
-    MCPServers []string
-    // Integrations names the OpenCode plugins the install deploys.
-    Integrations []string
-    // Configs lists the user's configuration files the install changes.
-    Configs []ConfigChange
-}
+func PreviewPlan(ctx context.Context, request PreviewRequest) (InstallPlan, error)
 ```
 
-<a name="Summarize"></a>
-### func Summarize
-
-```go
-func Summarize(rootDir string, request setup.PlanRequest, preview lifecycle.InstallPreview) (InstallSummary, error)
-```
-
-Summarize states what an install plan sets up in the user's terms, for any surface that reviews a plan \(the TUI review, the CLI's \-\-plan\-only\).
+PreviewPlan resolves request's plan and classifies every planned file against disk, without writing anything: previewing stays read\-only. A cancelled ctx stops it between stages; the lifecycle preview itself runs to its end.
 
 <a name="PreviewRequest"></a>
-## type PreviewRequest
+## type [PreviewRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/runtime.go#L353-L358>)
 
 PreviewRequest asks what install/sync would face so review shows real conflicts.
 
@@ -450,7 +332,7 @@ type PreviewRequest struct {
 ```
 
 <a name="Run"></a>
-## type Run
+## type [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L13-L22>)
 
 Run is one screen's action state: the pending request, its spinner, and the cancel flag.
 
@@ -466,7 +348,7 @@ type Run struct {
 ```
 
 <a name="NewRun"></a>
-### func NewRun
+### func [NewRun](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L25>)
 
 ```go
 func NewRun() Run
@@ -474,17 +356,8 @@ func NewRun() Run
 
 NewRun returns a Run ready to start an action.
 
-<a name="Run.AcceptProgress"></a>
-### func \(Run\) AcceptProgress
-
-```go
-func (r Run) AcceptProgress(msg ActionProgressMsg) (Run, bool)
-```
-
-AcceptProgress applies one progress event only when it belongs to this run.
-
 <a name="Run.Busy"></a>
-### func \(Run\) Busy
+### func \(Run\) [Busy](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L94>)
 
 ```go
 func (r Run) Busy() bool
@@ -492,17 +365,17 @@ func (r Run) Busy() bool
 
 Busy reports that an action is running.
 
-<a name="Run.Cancel"></a>
-### func \(Run\) Cancel
+<a name="Run.BusyView"></a>
+### func \(Run\) [BusyView](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L103>)
 
 ```go
-func (r Run) Cancel(msg CancelRequest) Run
+func (r Run) BusyView(operation string) (body, footer string)
 ```
 
-Cancel records a cancellation for the running request; repeated presses add nothing.
+BusyView is the body and footer a flow shows while its action runs.
 
 <a name="Run.End"></a>
-### func \(Run\) End
+### func \(Run\) [End](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L87>)
 
 ```go
 func (r Run) End() Run
@@ -510,8 +383,17 @@ func (r Run) End() Run
 
 End clears the running flags once the result was consumed.
 
+<a name="Run.Handle"></a>
+### func \(Run\) [Handle](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L44>)
+
+```go
+func (r Run) Handle(msg tea.Msg) (Run, tea.Cmd, bool)
+```
+
+Handle absorbs the messages this run owns: a cancellation, a spinner tick, and progress for its own request. handled is false for anything else.
+
 <a name="Run.ProgressView"></a>
-### func \(Run\) ProgressView
+### func \(Run\) [ProgressView](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L100>)
 
 ```go
 func (r Run) ProgressView() ui.Progress
@@ -520,7 +402,7 @@ func (r Run) ProgressView() ui.Progress
 ProgressView returns the current progress snapshot for a busy screen.
 
 <a name="Run.Result"></a>
-### func \(Run\) Result
+### func \(Run\) [Result](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L79>)
 
 ```go
 func (r Run) Result(msg ActionResultMsg) (ActionResultMsg, bool)
@@ -529,7 +411,7 @@ func (r Run) Result(msg ActionResultMsg) (ActionResultMsg, bool)
 Result reports msg when it answers the running request.
 
 <a name="Run.SpinView"></a>
-### func \(Run\) SpinView
+### func \(Run\) [SpinView](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L97>)
 
 ```go
 func (r Run) SpinView() string
@@ -538,7 +420,7 @@ func (r Run) SpinView() string
 SpinView renders the current spinner frame.
 
 <a name="Run.Start"></a>
-### func \(Run\) Start
+### func \(Run\) [Start](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L34>)
 
 ```go
 func (r Run) Start(request ActionRequest) Run
@@ -546,17 +428,8 @@ func (r Run) Start(request ActionRequest) Run
 
 Start marks request as running until its result arrives.
 
-<a name="Run.Tick"></a>
-### func \(Run\) Tick
-
-```go
-func (r Run) Tick(msg tea.Msg) (Run, tea.Cmd)
-```
-
-Tick advances the spinner while an action runs; otherwise it is a no\-op.
-
 <a name="Runner"></a>
-## type Runner
+## type [Runner](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/runtime/run.go#L28-L31>)
 
 Runner is a flow with an in\-flight action.
 

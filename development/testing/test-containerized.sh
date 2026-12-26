@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Container-isolated test runner.
 #
-# Runs `go test` inside a disposable Go + Node Docker container. The repo source
-# is COPIED into the container via a tar pipe on stdin -- no bind mounts at
-# all, not even read-only ones. The built binary and every file a test writes
+# Runs `go test` inside a disposable Go + Node + bun Docker container. The repo
+# source is COPIED into the container via a tar pipe on stdin -- no bind mounts at
+# all, not even read-only ones. The plugin tests' node_modules come from the image,
+# never from the host. The built binary and every file a test writes
 # stay inside the container; nothing can touch the host filesystem.
 #
 # No host or Docker-volume mounts are used. Module and build caches are
-# disposable container state and are recreated on each run.
+# disposable container state and are recreated on each run. The test image's
+# layers are cached only when TAKT_TEST_IMAGE_CACHE names a directory (CI keeps
+# it between runs; it needs a buildx builder that exports local caches).
 #
 # Usage:
 #   development/testing/test-containerized.sh [go test flags and packages...]
@@ -61,30 +64,25 @@ compute_go_args() {
     fi
 }
 
-# Self-check mode: prove both `-run TestX` and `-run=TestX` resolve to the
-# same package list, without invoking Docker.
-if [[ "${1:-}" = "--self-check" ]]; then
-    compute_go_args -run TestX
-    form_space="${RESOLVED_ARGS[*]:0:${#CONTAINER_TEST_PKGS[@]}}"
-    compute_go_args -run=TestX
-    form_eq="${RESOLVED_ARGS[*]:0:${#CONTAINER_TEST_PKGS[@]}}"
-    if [[ "$form_space" = "$form_eq" ]]; then
-        echo "SELF-CHECK PASS: '-run TestX' and '-run=TestX' produce identical package list"
-        echo "  -> $form_space"
-        exit 0
-    fi
-    echo "SELF-CHECK FAIL:" >&2
-    echo "  '-run TestX'   -> $form_space" >&2
-    echo "  '-run=TestX'   -> $form_eq" >&2
-    exit 1
-fi
-
 # Default to the FS-touching set when no packages are named; flags-only
 # invocations must keep the defaults (a bare `go test` in /src finds no Go files).
 compute_go_args "$@"
 set -- "${RESOLVED_ARGS[@]}"
 
-docker build -f "$REPO_ROOT/development/testing/Dockerfile" -t "$IMAGE" "$REPO_ROOT"
+CODEGRAPH_VERSION="$(sed -n 's/^const CodegraphVersion = "\(.*\)"$/\1/p' "$REPO_ROOT/takt/codegraph/acquire.go")"
+PLUGIN_PACKAGE="$REPO_ROOT/takt/agents/opencode/assets/package.json"
+BUN_VERSION="$(sed -n 's/^ *"@types\/bun": "\(.*\)",\{0,1\}$/\1/p' "$PLUGIN_PACKAGE")"
+PNPM_VERSION="$(sed -n 's/^ *"packageManager": "pnpm@\(.*\)",\{0,1\}$/\1/p' "$PLUGIN_PACKAGE")"
+image_cache=()
+if [[ -n "${TAKT_TEST_IMAGE_CACHE:-}" ]]; then
+    image_cache=(--cache-from "type=local,src=$TAKT_TEST_IMAGE_CACHE" --cache-to "type=local,dest=$TAKT_TEST_IMAGE_CACHE,mode=max")
+fi
+# --load: a docker-container builder keeps the image out of the daemon otherwise.
+# ${arr[@]+...}: bash 3.2 (macOS) rejects an empty array under set -u.
+docker buildx build --load ${image_cache[@]+"${image_cache[@]}"} -f "$REPO_ROOT/development/testing/Dockerfile" --build-arg CODEGRAPH_VERSION="$CODEGRAPH_VERSION" \
+  --build-arg BUN_VERSION="${BUN_VERSION:?}" --build-arg PNPM_VERSION="${PNPM_VERSION:?}" \
+  --build-arg GO_VERSION="$(awk '$1=="go"{print $2}' "$REPO_ROOT/go.mod")" \
+  --build-arg NODE_VERSION="$(cat "$REPO_ROOT/.node-version")" -t "$IMAGE" "$REPO_ROOT"
 
 echo "==> containerized test run (source copied in via tar pipe, zero host mounts)"
 echo "==> packages/flags: $*"
@@ -113,14 +111,18 @@ done
 CONTAINER_NAME="takt-test-containerized-$$"
 
 set +e
+# Only regular files and symlinks are copied (tar fails on sockets such as
+# deploy/.coder/pprof), without VCS state, tool output and host dependencies.
 # COPYFILE_DISABLE=1: skip macOS ._ resource forks; --no-xattrs: skip Apple xattrs
-# that GNU tar in the container would warn about.
+# that GNU tar in the container would warn about; node_modules: the host's
+# dependencies are built for the host, the image's are the ones the container uses.
 #
 # When a coverage file was requested, keep the container around (drop --rm)
 # so `docker cp` can pull the file out below; otherwise remove it immediately.
 DOCKER_KEEP_FLAGS=(--rm)
 [[ -n "$COVER_FILE" ]] && DOCKER_KEEP_FLAGS=(--name "$CONTAINER_NAME")
-COPYFILE_DISABLE=1 tar -C "$REPO_ROOT" --no-xattrs --exclude ./\.git --exclude ./\.codegraph -cf - . |
+(cd "$REPO_ROOT" && find . \( -path ./.git -o -path ./.codegraph -o -path ./.archify -o -path ./dist -o -name node_modules \) -prune -o \( -type f -o -type l \) -print0) |
+    COPYFILE_DISABLE=1 tar -C "$REPO_ROOT" --no-xattrs --null -T - -cf - |
     docker run "${DOCKER_KEEP_FLAGS[@]}" -i \
         -e HOME=/tmp/fake-home \
         "$IMAGE" /bin/sh -c '
@@ -135,12 +137,12 @@ go test "$@"
 PIPE_STATUS=("${PIPESTATUS[@]}")
 set -e
 
-TAR_STATUS=${PIPE_STATUS[0]}
-DOCKER_STATUS=${PIPE_STATUS[1]}
-STATUS=$DOCKER_STATUS
-if [[ "$TAR_STATUS" -ne 0 ]]; then
-    STATUS=$TAR_STATUS
-fi
+STATUS=${PIPE_STATUS[2]}
+for copy_status in "${PIPE_STATUS[0]}" "${PIPE_STATUS[1]}"; do
+    if [[ "$copy_status" -ne 0 ]]; then
+        STATUS=$copy_status
+    fi
+done
 
 if [[ -n "$COVER_FILE" ]]; then
     if [[ "$STATUS" -eq 0 ]]; then

@@ -6,10 +6,11 @@
 import "github.com/rou-cru/takt-ai/takt/tui/theme"
 ```
 
-Package theme is the single source of visual truth for the TUI: renderers ask for a role \(TextPrimary, SuccessFg, Caption\), never a hex or palette name. Dark is the only theme; without color every role degrades to plain text, and without Unicode the glyph map degrades to ASCII while words and layout keep the meaning, so no screen shows a replacement character \(PR\-UX\-6\).
+Package theme is the single source of visual truth for the TUI: renderers ask for a role \(TextPrimary, Caption\), never a hex or palette name. The dark palette is the only theme; without color every role degrades to plain text, and without Unicode the glyph map degrades to ASCII while words and layout keep the meaning, so no screen shows a replacement character \(PR\-UX\-6\).
 
 ## Index
 
+- [Constants](<#constants>)
 - [Variables](<#variables>)
 - [func Animation\(\) bool](<#Animation>)
 - [func Mono\(\) bool](<#Mono>)
@@ -18,8 +19,31 @@ Package theme is the single source of visual truth for the TUI: renderers ask fo
 - [type Mode](<#Mode>)
   - [func DetectMode\(\) Mode](<#DetectMode>)
   - [func ModeFor\(profile colorprofile.Profile\) Mode](<#ModeFor>)
-- [type Palette](<#Palette>)
 
+
+## Constants
+
+<a name="Paragraph"></a>Text layout tokens every TUI renderer composes screens with, beyond the shared separators in model.
+
+```go
+const (
+    // Paragraph separates two blocks with one blank row.
+    Paragraph = model.Newline + model.Newline
+    // Indent sets a detail under the line it belongs to.
+    Indent = "  "
+    // IndentedLine starts a new line indented under its item.
+    IndentedLine = model.Newline + Indent
+    // NestedLine starts a new line indented under an indented line.
+    NestedLine = IndentedLine + Indent
+    // BracketOpen and BracketClose enclose a reason label and, in
+    // monochrome, the focused button.
+    BracketOpen, BracketClose = "[", "]"
+    // SpinnerStill is the activity marker when animation is off.
+    SpinnerStill = "*"
+    // SearchCursorMono marks where typing lands when color is off.
+    SearchCursorMono = "_"
+)
+```
 
 ## Variables
 
@@ -27,10 +51,8 @@ Package theme is the single source of visual truth for the TUI: renderers ask fo
 
 ```go
 var (
-    Canvas, Surface, TextPrimary, TextSecondary, TextMuted, Signature,
-    FocusRing, InfoFg, BorderControl, BorderSubtle, SelectionFg, SelectionBg,
-    SuccessFg, WarningFg, DangerFg, DisabledBg, DisabledFg,
-    ActionDangerBg, ActionDangerFg color.Color
+    Canvas, Surface, TextPrimary,
+    FocusRing, BorderSubtle color.Color
 
     // SignatureText marks the "Takt AI" wordmark.
     SignatureText lipgloss.Style
@@ -44,6 +66,8 @@ var (
     Caption lipgloss.Style
     // Focus marks the focus gutter so the cursor has one color.
     Focus lipgloss.Style
+    // FocusStrong marks the active tab: the focus color with weight, plain in mono.
+    FocusStrong lipgloss.Style
     // Selected marks persistent selection so choice survives focus moves.
     Selected lipgloss.Style
     // Checked marks a checked checklist label; CheckMarker its [x]/[ ] marker.
@@ -70,44 +94,8 @@ var (
 )
 ```
 
-<a name="Dark"></a>Dark maps the brand's dark semantic tokens onto the terminal \(brand.md §5.2–5.3 dark column; canvas and signature per VDS\_TUI.md §3\).
-
-```go
-var Dark = Palette{
-
-    Canvas:  lipgloss.Color("#0D0D0D"),
-    Surface: lipgloss.Color("#18262C"),
-
-    TextPrimary: lipgloss.Color("#F5F7F7"), TextSecondary: lipgloss.Color("#D2DCDD"), TextMuted: lipgloss.Color("#ADBDC0"),
-
-    Signature: lipgloss.Color("#4BA3B0"),
-    FocusRing: lipgloss.Color("#80C3CB"), InfoFg: lipgloss.Color("#80C3CB"),
-    BorderControl: lipgloss.Color("#82979C"), BorderSubtle: lipgloss.Color("#35464D"),
-    SelectionFg: lipgloss.Color("#D9EEF0"), SelectionBg: lipgloss.Color("#1E3B46"),
-    SuccessFg: lipgloss.Color("#6EE7B7"), WarningFg: lipgloss.Color("#FCD34D"), DangerFg: lipgloss.Color("#FCA5A5"),
-    DisabledBg: lipgloss.Color("#25343A"), DisabledFg: lipgloss.Color("#ADBDC0"),
-    ActionDangerBg: lipgloss.Color("#FCA5A5"), ActionDangerFg: lipgloss.Color("#450A0A"),
-}
-```
-
-<a name="Dark256"></a>Dark256 is the declared xterm\-256 mapping of Dark: each token's nearest palette index, kept only because every contrast pair still holds on the mapped values \(theme\_test.go recomputes them\).
-
-```go
-var Dark256 = Palette{
-    Canvas: lipgloss.ANSIColor(232), Surface: lipgloss.ANSIColor(235),
-    TextPrimary: lipgloss.ANSIColor(255), TextSecondary: lipgloss.ANSIColor(253), TextMuted: lipgloss.ANSIColor(250),
-    Signature: lipgloss.ANSIColor(73),
-    FocusRing: lipgloss.ANSIColor(110), InfoFg: lipgloss.ANSIColor(110),
-    BorderControl: lipgloss.ANSIColor(246), BorderSubtle: lipgloss.ANSIColor(238),
-    SelectionFg: lipgloss.ANSIColor(254), SelectionBg: lipgloss.ANSIColor(236),
-    SuccessFg: lipgloss.ANSIColor(79), WarningFg: lipgloss.ANSIColor(221), DangerFg: lipgloss.ANSIColor(217),
-    DisabledBg: lipgloss.ANSIColor(236), DisabledFg: lipgloss.ANSIColor(250),
-    ActionDangerBg: lipgloss.ANSIColor(217), ActionDangerFg: lipgloss.ANSIColor(52),
-}
-```
-
 <a name="Animation"></a>
-## func Animation
+## func [Animation](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L109>)
 
 ```go
 func Animation() bool
@@ -116,7 +104,7 @@ func Animation() bool
 Animation reports whether animated indicators may run. Set TAKT\_NO\_ANIMATION to any non\-empty value for the documented animation\-free mode; the ASCII baseline renders either way.
 
 <a name="Mono"></a>
-## func Mono
+## func [Mono](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L104>)
 
 ```go
 func Mono() bool
@@ -125,7 +113,7 @@ func Mono() bool
 Mono reports whether the surface renders without color.
 
 <a name="SetMode"></a>
-## func SetMode
+## func [SetMode](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L74>)
 
 ```go
 func SetMode(m Mode)
@@ -134,7 +122,7 @@ func SetMode(m Mode)
 SetMode switches the capability and rebuilds every style.
 
 <a name="Glyphs"></a>
-## type Glyphs
+## type [Glyphs](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L301-L319>)
 
 Glyphs is the central glyph map: the one definition of every border, marker and bar character, so one state never renders as two marks and a capability change never edits a screen.
 
@@ -147,6 +135,12 @@ type Glyphs struct {
     // Chosen and Unchosen mark the selected and the unselected value of one
     // single choice; CheckboxOn and CheckboxOff mark multiple selection.
     Chosen, Unchosen, CheckboxOn, CheckboxOff string
+    // Separator joins inline summary tokens.
+    Separator string
+    // Ellipsis marks a cut or unfinished text; Arrow joins a source to its
+    // destination; Range joins the ends of a span; AtMost reads "up to";
+    // Backspace names the erase key.
+    Ellipsis, Arrow, Range, AtMost, Backspace string
     // BarFill and BarEmpty draw a progress bar's completed and open cells.
     BarFill, BarEmpty rune
     // Border draws a panel.
@@ -161,7 +155,7 @@ var Icon Glyphs
 ```
 
 <a name="Mode"></a>
-## type Mode
+## type [Mode](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L56>)
 
 Mode names the rendering capability the surface targets.
 
@@ -176,7 +170,7 @@ const (
     // ModeColor paints the single dark theme with true-color SGR sequences.
     ModeColor Mode = iota
     // ModeColor256 paints the dark theme through the declared xterm-256
-    // mapping (Dark256), whose contrast pairs are verified on the mapped values.
+    // mapping (dark256), whose contrast pairs are verified on the mapped values.
     ModeColor256
     // ModeMono renders plain text with no ANSI styling; markers and labels
     // carry every semantic role so focus, selection and state stay readable.
@@ -185,7 +179,7 @@ const (
 ```
 
 <a name="DetectMode"></a>
-### func DetectMode
+### func [DetectMode](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L80>)
 
 ```go
 func DetectMode() Mode
@@ -194,26 +188,12 @@ func DetectMode() Mode
 DetectMode reads the environment for the documented no\-color fallback. It seeds the first frame and stays authoritative afterwards: the program's reported color profile \(ModeFor\) picks the palette, but NO\_COLOR and TERM=dumb always win over it.
 
 <a name="ModeFor"></a>
-### func ModeFor
+### func [ModeFor](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L91>)
 
 ```go
 func ModeFor(profile colorprofile.Profile) Mode
 ```
 
 ModeFor maps the terminal's color profile onto a declared mode. Only true color and the verified 256\-color table are colored: an unverified nearest\-color downsample is not contrast evidence, so anything below 256 colors renders monochrome.
-
-<a name="Palette"></a>
-## type Palette
-
-Palette holds one theme's tokens so renderers ask for roles, never hex values.
-
-```go
-type Palette struct {
-    Canvas, Surface, TextPrimary, TextSecondary, TextMuted, Signature,
-    FocusRing, InfoFg, BorderControl, BorderSubtle, SelectionFg, SelectionBg,
-    SuccessFg, WarningFg, DangerFg, DisabledBg, DisabledFg,
-    ActionDangerBg, ActionDangerFg color.Color
-}
-```
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

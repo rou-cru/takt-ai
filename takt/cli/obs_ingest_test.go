@@ -68,11 +68,11 @@ func TestObsIngestPersistsAndKeepsOrderAcrossInvocations(t *testing.T) {
 	t.Setenv("TAKT_STATE_DIR", t.TempDir())
 	bin := buildTaktAI(t)
 	ws := t.TempDir()
-	first, err := obsIngest(t, bin, ws, `{"ipc_version":1,"session_id":"s1","work_unit_id":"u1","attempt_id":"a1","agent":"orch","source":"takt.orchestration","event_class":"dispatch","attributes":{"decision":"dispatch","specialist":"dev","parallelism":2}}`)
+	first, err := obsIngest(t, bin, ws, `{"session_id":"s1","work_unit_id":"u1","attempt_id":"a1","agent":"orch","source":"takt.orchestration","event_class":"dispatch","attributes":{"decision":"dispatch","specialist":"dev","parallelism":2}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := obsIngest(t, bin, ws, `{"ipc_version":1,"session_id":"s1","agent":"author","source":"takt.platform","event_class":"tool_activity","attributes":{"platform":"opencode","tool":"bash","phase":"end","duration_ms":12}}`)
+	second, err := obsIngest(t, bin, ws, `{"session_id":"s1","agent":"author","source":"takt.platform","event_class":"tool_activity","attributes":{"platform":"opencode","tool":"bash","phase":"end","duration_ms":12}}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestObsIngestRejectsInvalidWithoutWriting(t *testing.T) {
 	bin := buildTaktAI(t)
 	ws := t.TempDir()
 	base := func(class, source, attrs string) string {
-		return `{"ipc_version":1,"session_id":"s1","agent":"a","source":"` + source + `","event_class":"` + class + `","attributes":` + attrs + `}`
+		return `{"session_id":"s1","agent":"a","source":"` + source + `","event_class":"` + class + `","attributes":` + attrs + `}`
 	}
 	cases := map[string]string{
 		"vfs class":             base("vfs_delta", "takt.vfs", `{}`),
@@ -111,10 +111,9 @@ func TestObsIngestRejectsInvalidWithoutWriting(t *testing.T) {
 		"nested attribute":      base("dispatch", "takt.orchestration", `{"decision":{"a":1}}`),
 		"array attribute":       base("tool_activity", "takt.platform", `{"tool":["read"]}`),
 		"null attribute":        base("tool_activity", "takt.platform", `{"tool":null}`),
-		"unknown field":         `{"ipc_version":1,"session_id":"s1","agent":"a","source":"takt.orchestration","event_class":"dispatch","extra":1}`,
-		"missing session_id":    `{"ipc_version":1,"agent":"a","source":"takt.orchestration","event_class":"dispatch"}`,
-		"missing agent":         `{"ipc_version":1,"session_id":"s1","source":"takt.orchestration","event_class":"dispatch"}`,
-		"wrong ipc_version":     `{"ipc_version":2,"session_id":"s1","agent":"a","source":"takt.orchestration","event_class":"dispatch"}`,
+		"unknown field":         `{"session_id":"s1","agent":"a","source":"takt.orchestration","event_class":"dispatch","extra":1}`,
+		"missing session_id":    `{"agent":"a","source":"takt.orchestration","event_class":"dispatch"}`,
+		"missing agent":         `{"session_id":"s1","source":"takt.orchestration","event_class":"dispatch"}`,
 		"two values":            base("dispatch", "takt.orchestration", `{}`) + base("dispatch", "takt.orchestration", `{}`),
 	}
 	for name, payload := range cases {
@@ -133,7 +132,7 @@ func TestObsIngestAcceptsStreamLivenessOnlyWithAKnownState(t *testing.T) {
 	t.Setenv("TAKT_STATE_DIR", t.TempDir())
 	ws, bin := t.TempDir(), buildTaktAI(t)
 	payload := func(state string) string {
-		return `{"ipc_version":1,"session_id":"s-liveness","agent":"harness","source":"takt.platform","event_class":"stream_liveness","attributes":{"stream":"child-1","state":"` + state + `"}}`
+		return `{"session_id":"s-liveness","agent":"harness","source":"takt.platform","event_class":"stream_liveness","attributes":{"stream":"child-1","state":"` + state + `"}}`
 	}
 	if _, err := obsIngest(t, bin, ws, payload("disconnected")); err != nil {
 		t.Fatalf("known state rejected: %v", err)

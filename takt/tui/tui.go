@@ -2,7 +2,6 @@
 package tui
 
 import (
-	"charm.land/lipgloss/v2"
 	"context"
 	"fmt"
 	"io"
@@ -12,14 +11,18 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"charm.land/lipgloss/v2"
+
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/diagnostics"
 	"github.com/rou-cru/takt-ai/takt/tui/drift"
 	"github.com/rou-cru/takt-ai/takt/tui/install"
+	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/models"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/styles"
@@ -65,31 +68,50 @@ var menuItems = []menuItem{
 	{RouteDiagnostics, texts.MenuDiagnostics, texts.MenuDiagnosticsDesc},
 }
 
-// visibleMenu exposes only operations that can actually run.
-func (m Model) visibleMenu() []menuItem {
-	installed := setup.IsInstalled(m.root)
-	if !installed {
-		return menuItems[:1]
+// home is the main menu's state: the operations that can run and the notice
+// of an operation that ended abruptly. It is read from the installation in New
+// and in Update, so View only renders it.
+type home struct {
+	items  []menuItem
+	notice []string
+}
+
+// loadHome reads the installation under root: only operations that can
+// actually run are offered.
+func loadHome(root string) home {
+	record, incomplete := setup.IncompleteOperation(root)
+	var notice []string
+	if incomplete {
+		notice = record.Notice(root)
 	}
-	upgradable := setup.UpgradeAvailable(setup.InstalledVersion(m.root))
+	if !setup.IsInstalled(root) {
+		return home{items: menuItems[:1], notice: notice}
+	}
+	upgradable := setup.UpgradeAvailable(setup.InstalledVersion(root))
 	items := slices.DeleteFunc(slices.Clone(menuItems), func(item menuItem) bool {
 		return item.route == RouteUpgrade && !upgradable
 	})
 	items[0].label, items[0].description = texts.MenuConfigure, texts.MenuConfigureDesc
-	return items
+	return home{items: items, notice: notice}
+}
+
+// screen is one open flow and the route that opened it.
+type screen struct {
+	route Route
+	model tea.Model
 }
 
 // Model owns navigation and the action boundary shared by lifecycle flows.
 type Model struct {
 	root   string
+	home   home
 	cursor int
-	route  Route
-	stack  []tea.Model
-	routes []Route
-	// pendingID is the ID of the request whose execution this model started.
-	pendingID uint64
+	stack  []screen
 	// actionCancel stops the running action's context; nil when idle.
 	actionCancel context.CancelFunc
+	// terminating is set when the process was asked to end while an action
+	// ran: the program exits once that action stops.
+	terminating  bool
 	adapter      runtime.Adapter
 	width        int
 	height       int
@@ -113,11 +135,13 @@ const logoFrameDelay = 50 * time.Millisecond
 
 // guard is the controller-owned pending-change overlay: open
 // while asking Keep editing / Discard changes; quit records whether Discard
-// exits the app (ctrl+c) or pops the active flow (ctrl+b, back).
+// exits the app (ctrl+c) or pops the active flow (ctrl+b, back); title is the
+// interrupted flow's header, captured when the guard opens.
 type guard struct {
 	state  guardState
 	cursor int
 	quit   bool
+	header ui.Header
 }
 
 type guardState int
@@ -128,48 +152,69 @@ const (
 )
 
 const (
-	eventClose         = "close"
-	eventReplaceModels = "replace-models"
-	eventRepair        = "repair"
-	eventUpgrade       = "upgrade"
-	eventGuardBack     = "guard-back"
-	eventGuardQuit     = "guard-quit"
-	eventGuardKeep     = "guard-keep"
-	eventGuardDiscard  = "guard-discard"
+	eventClose         ui.Event = "close"
+	eventReplaceModels ui.Event = "replace-models"
+	eventRepair        ui.Event = "repair"
+	eventUpgrade       ui.Event = "upgrade"
+	eventGuardBack     ui.Event = "guard-back"
+	eventGuardQuit     ui.Event = "guard-quit"
+	eventGuardKeep     ui.Event = "guard-keep"
+	eventGuardDiscard  ui.Event = "guard-discard"
 )
 
-var guardOptions = []string{texts.GuardKeepEditing, texts.GuardDiscard}
+// guardAction is one option of the pending-change overlay; the guard decides
+// by the action, the label is only what it shows.
+type guardAction int
+
+const (
+	guardActionKeep guardAction = iota
+	guardActionDiscard
+)
+
+var guardActions = []guardAction{guardActionKeep, guardActionDiscard}
+
+var guardLabels = map[guardAction]string{
+	guardActionKeep:    texts.GuardKeepEditing,
+	guardActionDiscard: texts.GuardDiscard,
+}
 
 // active returns the top of the stack, or nil at the menu.
 func (m Model) active() tea.Model {
 	if len(m.stack) == 0 {
 		return nil
 	}
-	return m.stack[len(m.stack)-1]
+	return m.stack[len(m.stack)-1].model
 }
 
 // push opens a new independent screen above the current one.
-func (m *Model) push(route Route, screen tea.Model) {
-	screen, _ = screen.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
-	m.stack = append(m.stack, screen)
-	m.routes = append(m.routes, route)
+func (m *Model) push(route Route, model tea.Model) {
+	model, _ = model.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
+	m.stack = append(m.stack, screen{route, model})
 }
 
-// pop closes the active screen via the single uniform mechanism, restoring
-// the immediately lower model. At depth 1 that is the menu.
+// pop closes the active screen via the single uniform mechanism, stopping its
+// in-flight work and restoring the immediately lower model. At depth 1 that is
+// the menu.
 func (m *Model) pop() Route {
 	if len(m.stack) == 0 {
 		return RouteMenu
 	}
+	stop(m.active())
 	m.stack = m.stack[:len(m.stack)-1]
-	m.routes = m.routes[:len(m.routes)-1]
-	if len(m.routes) == 0 {
-		return RouteMenu
-	}
-	return m.routes[len(m.routes)-1]
+	return m.CurrentRoute()
 }
 
-func openEvent(route Route) string { return "open:" + string(route) }
+// stop ends the in-flight work of a flow the controller drops.
+func stop(flow tea.Model) {
+	if stopper, ok := flow.(ui.Stopper); ok {
+		stopper.Stop()
+	}
+}
+
+// openEventPrefix starts the event that opens a route's flow.
+const openEventPrefix = "open:"
+
+func openEvent(route Route) ui.Event { return ui.Event(openEventPrefix + string(route)) }
 
 // routeTransitions is the controller's declarative route table: every flow opened, closed or handed
 // off to another.
@@ -184,7 +229,10 @@ func routeTransitions() ui.Table[Route, Model] {
 	// replace hands off to another flow, which becomes the only one on the stack.
 	replace := func(route Route, screen func(string) tea.Model) func(*Model) (Route, tea.Cmd) {
 		return func(m *Model) (Route, tea.Cmd) {
-			m.stack, m.routes = nil, nil
+			for _, dropped := range m.stack {
+				stop(dropped.model)
+			}
+			m.stack = nil
 			return open(route, screen)(m)
 		}
 	}
@@ -208,9 +256,8 @@ func routeTransitions() ui.Table[Route, Model] {
 	}
 }
 
-func (m *Model) applyRoute(event string) tea.Cmd {
-	next, cmd, _ := routeTransitions().Apply(m, m.route, event)
-	m.route = next
+func (m *Model) applyRoute(event ui.Event) tea.Cmd {
+	_, cmd := routeTransitions().Apply(m, m.CurrentRoute(), event)
 	return cmd
 }
 
@@ -236,22 +283,22 @@ func guardTransitions() ui.Table[guardState, Model] {
 	}
 }
 
-func (m *Model) applyGuard(event string) tea.Cmd {
-	next, cmd, _ := guardTransitions().Apply(m, m.guard.state, event)
+func (m *Model) applyGuard(event ui.Event) tea.Cmd {
+	next, cmd := guardTransitions().Apply(m, m.guard.state, event)
 	m.guard.state = next
 	return cmd
 }
 
 // New creates the top-level TUI rooted at root.
 func New(root string) Model {
-	return Model{root: root, route: RouteMenu, adapter: runtime.NewAdapter(), width: ui.DefaultWidth, height: ui.DefaultHeight}
+	return Model{root: root, home: loadHome(root), adapter: runtime.NewAdapter(), width: ui.DefaultWidth, height: ui.DefaultHeight}
 }
 
 // Run starts the TUI with explicit streams.
 func Run(input io.Reader, output io.Writer) error {
 	root, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return fmt.Errorf(texts.ResolveHomeDirFmt, err)
 	}
 	measureLogoMode(input, output)
 	// AltScreen is declared on the view, not the program; see Model.View.
@@ -262,7 +309,7 @@ func Run(input io.Reader, output io.Writer) error {
 			program.Send(message)
 		}
 	}
-	program = tea.NewProgram(model, tea.WithInput(input), tea.WithOutput(output))
+	program = tea.NewProgram(model, tea.WithInput(input), tea.WithOutput(output), tea.WithFilter(RouteTermination))
 	_, err = program.Run()
 	return err
 }
@@ -289,7 +336,12 @@ func (Model) Init() tea.Cmd {
 }
 
 // CurrentRoute returns the active route.
-func (m Model) CurrentRoute() Route { return m.route }
+func (m Model) CurrentRoute() Route {
+	if len(m.stack) == 0 {
+		return RouteMenu
+	}
+	return m.stack[len(m.stack)-1].route
+}
 
 // flowRun reports the active flow's action state; zero when none is running.
 func (m Model) flowRun() runtime.Run {
@@ -303,12 +355,15 @@ func (m Model) flowRun() runtime.Run {
 // runtime, then keeps the logo image over the cells the home reserves.
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(message)
-	if !styles.ImageLogo() {
-		return next, cmd
-	}
 	model, ok := next.(Model)
 	if !ok {
 		return next, cmd
+	}
+	if model.onHome() {
+		model.home = loadHome(model.root)
+	}
+	if !styles.ImageLogo() {
+		return model, cmd
 	}
 	placed := model.logoAt
 	model.logoAt = logoRect{}
@@ -319,7 +374,7 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if keyPress && m.onHome() {
 			model.logoAt = placed
 		} else {
-			model.logoAt = findLogo(model.View().Content)
+			model.logoAt = findLogo(model.homeScreen())
 		}
 	}
 	_, refresh := message.(logoRefreshMsg)
@@ -349,7 +404,7 @@ func (m Model) onHome() bool { return m.active() == nil && m.guard.state != guar
 // the first LogoCell, as wide as its run and as tall as the lines holding
 // that run; zero when the screen reserves none.
 func findLogo(content string) logoRect {
-	lines := strings.Split(content, "\n")
+	lines := strings.Split(content, model.Newline)
 	cell := string(styles.LogoCell)
 	for y, line := range lines {
 		plain := ansi.Strip(line)
@@ -393,6 +448,8 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case runtime.ActionRequest, runtime.ActionProgressMsg, runtime.ActionResultMsg, runtime.CancelRequest:
 		return m.updateAction(message)
+	case terminateMsg:
+		return m.terminate()
 	case ui.BackMsg:
 		return m.leave(false)
 	case install.OpenModelsMsg:
@@ -423,7 +480,7 @@ func (m Model) dispatch(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateMenu(message)
 	}
 	next, command := m.active().Update(message)
-	m.stack[len(m.stack)-1] = next
+	m.stack[len(m.stack)-1].model = next
 	return m, command
 }
 
@@ -438,14 +495,14 @@ func (m Model) forward(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateMenu(message)
 	}
 	next, command := m.active().Update(message)
-	m.stack[len(m.stack)-1] = next
+	m.stack[len(m.stack)-1].model = next
 	return m, command
 }
 
 func (m Model) resize(message tea.WindowSizeMsg) (tea.Model, tea.Cmd) {
 	m.width, m.height = message.Width, message.Height
-	for i, screen := range m.stack {
-		m.stack[i], _ = screen.Update(message)
+	for i, open := range m.stack {
+		m.stack[i].model, _ = open.model.Update(message)
 	}
 	return m, nil
 }
@@ -459,24 +516,50 @@ func (m Model) globalKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	var next tea.Model
 	var cmd tea.Cmd
 	switch key.String() {
-	case "ctrl+c":
+	case keys.CtrlC:
 		if m.flowRun().Busy() {
 			next, cmd = m.cancel()
 		} else {
 			next, cmd = m.leave(true)
 		}
-	case "enter":
+	case keys.Enter:
 		// While an action runs, Cancel is the only (focused) action.
 		if !m.flowRun().Busy() {
 			return m, nil, false
 		}
 		next, cmd = m.cancel()
-	case "ctrl+b":
+	case keys.CtrlB:
 		next, cmd = m.leave(false)
 	default:
 		return m, nil, false
 	}
 	return next, cmd, true
+}
+
+// terminateMsg is the process asked to end (SIGTERM, SIGINT) while an action
+// ran, delivered through Update so the action is cancelled cooperatively.
+type terminateMsg struct{}
+
+// RouteTermination is the program's event filter. It turns an end request that arrives while an action runs into
+// terminateMsg, so the program never exits under a running action. Other end
+// requests, including the program's own exit, pass through.
+func RouteTermination(model tea.Model, message tea.Msg) tea.Msg {
+	switch message.(type) {
+	case tea.QuitMsg, tea.InterruptMsg:
+		if app, ok := model.(Model); ok && app.flowRun().Busy() {
+			return terminateMsg{}
+		}
+	}
+	return message
+}
+
+// terminate cancels the running action once and exits when it has stopped.
+func (m Model) terminate() (tea.Model, tea.Cmd) {
+	if !m.flowRun().Busy() {
+		return m, exitProgram()
+	}
+	m.terminating = true
+	return m.cancel()
 }
 
 // leave pops the active flow (or quits) unless it holds unapplied changes,
@@ -486,6 +569,7 @@ func (m Model) leave(quit bool) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if flow, ok := m.active().(ui.Dirtier); ok && flow.Dirty() {
+		m.guard.header = flow.Header()
 		event := eventGuardBack
 		if quit {
 			event = eventGuardQuit
@@ -510,7 +594,7 @@ func (m Model) cancel() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	next, cmd := m.active().Update(runtime.CancelRequest{ID: run.Request.ID})
-	m.stack[len(m.stack)-1] = next
+	m.stack[len(m.stack)-1].model = next
 	if m.actionCancel != nil {
 		m.actionCancel()
 		m.actionCancel = nil
@@ -520,14 +604,14 @@ func (m Model) cancel() (tea.Model, tea.Cmd) {
 
 func (m Model) updateGuard(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch key.String() {
-	case "up", "k", "left", "h":
-		m.guard.cursor = ui.MoveCursor(m.guard.cursor, len(guardOptions), -1)
-	case "down", "j", "right", "l":
-		m.guard.cursor = ui.MoveCursor(m.guard.cursor, len(guardOptions), 1)
-	case "esc":
+	case keys.Up, keys.VimUp, keys.Left, keys.VimLeft:
+		m.guard.cursor = ui.MoveCursor(m.guard.cursor, len(guardActions), -1)
+	case keys.Down, keys.VimDown, keys.Right, keys.VimRight:
+		m.guard.cursor = ui.MoveCursor(m.guard.cursor, len(guardActions), 1)
+	case keys.Esc:
 		return m, m.applyGuard(eventGuardKeep)
-	case "enter":
-		if m.guard.cursor == 1 {
+	case keys.Enter:
+		if guardActions[m.guard.cursor] == guardActionDiscard {
 			return m, m.applyGuard(eventGuardDiscard)
 		}
 		return m, m.applyGuard(eventGuardKeep)
@@ -538,19 +622,12 @@ func (m Model) updateGuard(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // guardView renders the pending-change overlay.
 func (m Model) guardView() string {
 	// Keeping is the safe default; discarding loses edits, so it reads as danger.
-	actions := []ui.FooterAction{{Label: guardOptions[0]}, {Label: guardOptions[1], Danger: true}}
-	footer := ui.FooterActions(actions, m.guard.cursor, true)
-	return ui.Shell(ui.Frame{Header: m.guardTitle(), Body: theme.Label.Render(texts.GuardDiscardBody), Footer: footer, Width: m.width, Height: m.height})
-}
-
-// guardTitle names the interrupted task.
-func (m Model) guardTitle() string {
-	titled, ok := m.active().(interface{ Title() string })
-	if !ok {
-		return texts.GuardUnappliedWord
+	actions := ui.ActionsOf(guardLabels, guardActions...)
+	for index, action := range guardActions {
+		actions[index].Danger = action == guardActionDiscard
 	}
-	task, _, _ := strings.Cut(titled.Title(), texts.ListSeparator)
-	return task + texts.ListSeparator + texts.GuardUnappliedWord
+	footer := ui.FooterActions(actions, m.guard.cursor, true)
+	return ui.Shell(ui.Frame{Header: ui.Header{Task: m.guard.header.Task, Step: m.guard.header.Task + theme.Icon.Separator + texts.GuardUnappliedWord}, Body: theme.Label.Render(texts.GuardDiscardBody), Footer: footer, Width: m.width, Height: m.height})
 }
 
 func (m Model) updateAction(message tea.Msg) (tea.Model, tea.Cmd) {
@@ -560,7 +637,7 @@ func (m Model) updateAction(message tea.Msg) (tea.Model, tea.Cmd) {
 		// The executor owns the running context; the active flow owns the
 		// busy state and receives the request it emitted.
 		ctx, cancel := context.WithCancel(context.Background())
-		m.pendingID, m.actionCancel = message.ID, cancel
+		m.actionCancel = cancel
 		progress := func(event setup.DeploymentProgress) {
 			if m.sendProgress != nil {
 				m.sendProgress(runtime.ActionProgressMsg{Request: message, Progress: event})
@@ -575,14 +652,10 @@ func (m Model) updateAction(message tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, func() tea.Msg { return spinner.TickMsg{} })
 		}
 		actionCommand = tea.Batch(cmds...)
-	case runtime.ActionProgressMsg:
-		if message.Request.ID != m.pendingID {
-			return m, nil
-		}
 	case runtime.ActionResultMsg:
 		// A result this model did not request never ends the running one:
 		// only the matching ID releases its context.
-		if message.Request.ID == m.pendingID && m.actionCancel != nil {
+		if message.Request.ID == m.flowRun().Request.ID && m.actionCancel != nil {
 			m.actionCancel() // release the finished action's context
 			m.actionCancel = nil
 		}
@@ -591,7 +664,10 @@ func (m Model) updateAction(message tea.Msg) (tea.Model, tea.Cmd) {
 		return m, actionCommand
 	}
 	nextFlow, flowCommand := m.active().Update(message)
-	m.stack[len(m.stack)-1] = nextFlow
+	m.stack[len(m.stack)-1].model = nextFlow
+	if m.terminating && !m.flowRun().Busy() {
+		return m, tea.Batch(actionCommand, flowCommand, exitProgram())
+	}
 	return m, tea.Batch(actionCommand, flowCommand)
 }
 
@@ -601,17 +677,17 @@ func (m Model) updateMenu(message tea.Msg) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	items := m.visibleMenu()
+	items := loadHome(m.root).items
 	count := len(items) + 1
 	m.cursor = min(m.cursor, count-1)
 	switch key.String() {
-	case "up", "k":
+	case keys.Up, keys.VimUp:
 		m.cursor = (m.cursor + count - 1) % count
-	case "down", "j":
+	case keys.Down, keys.VimDown:
 		m.cursor = (m.cursor + 1) % count
-	case "q", "ctrl+c":
+	case keys.Quit, keys.CtrlC:
 		return m, exitProgram()
-	case "enter":
+	case keys.Enter:
 		if m.cursor == len(items) {
 			return m, exitProgram()
 		}
@@ -634,7 +710,12 @@ func (m Model) View() tea.View {
 		m.paintCanvas(&v)
 		return v
 	}
-	return m.declare(ui.Shell(ui.Frame{Body: m.menuBody(), Width: m.width, Height: m.height, Home: true}))
+	return m.declare(m.homeScreen())
+}
+
+// homeScreen renders the main menu from the controller's home state.
+func (m Model) homeScreen() string {
+	return ui.Shell(ui.Frame{Body: m.menuBody(), Width: m.width, Height: m.height, Home: true})
 }
 
 // declare stamps the controller-owned terminal fields onto a content view.
@@ -668,7 +749,7 @@ const homeGapMin = 4
 // too small for any variant shows the menu alone.
 func (m Model) menuBody() string {
 	items := []ui.Item{}
-	for _, item := range m.visibleMenu() {
+	for _, item := range m.home.items {
 		items = append(items, ui.Item{Label: item.label, Description: item.description})
 	}
 	items = append(items, ui.Item{Label: texts.MenuQuit, Description: texts.MenuQuitDesc})
@@ -679,8 +760,9 @@ func (m Model) menuBody() string {
 	// The logo may use the rows the incomplete-operation notice leaves, up
 	// to homeLogoMaxRows.
 	notice, available := m.incompleteNotice(), rows
-	if notice != "" {
-		notice = solid(notice)
+	if notice != model.Empty {
+		// Wrapped to the panel, so a long recovery command is never cut.
+		notice = lipgloss.NewStyle().Width(min(lipgloss.Width(notice), inner)).Render(notice)
 		available -= lipgloss.Height(notice) + 1
 	}
 	// Side by side, the logo and its gap (a quarter of the logo's width)
@@ -691,30 +773,22 @@ func (m Model) menuBody() string {
 	side := styles.Logo(min((inner-menuWidth)*4/5, inner-menuWidth-homeGapMin), min(available, homeLogoMaxRows))
 	stacked := styles.Logo(inner, min(available-menuHeight-1, homeLogoMaxRows))
 	switch {
-	case side != "" && lipgloss.Height(side) >= lipgloss.Height(stacked):
-		gap := strings.Repeat(" ", max(homeGapMin, lipgloss.Width(side)/4))
+	case side != model.Empty && lipgloss.Height(side) >= lipgloss.Height(stacked):
+		gap := strings.Repeat(model.Space, max(homeGapMin, lipgloss.Width(side)/4))
 		block = lipgloss.JoinHorizontal(lipgloss.Center, side, gap, menu)
-	case stacked != "":
-		block = lipgloss.JoinVertical(lipgloss.Center, stacked, "", menu)
+	case stacked != model.Empty:
+		block = lipgloss.JoinVertical(lipgloss.Center, stacked, model.Empty, menu)
 	}
-	if notice != "" {
-		block = lipgloss.JoinVertical(lipgloss.Center, notice, "", block)
+	if notice != model.Empty {
+		block = lipgloss.JoinVertical(lipgloss.Center, notice, model.Empty, block)
 	}
 	return lipgloss.Place(inner, rows, lipgloss.Center, lipgloss.Center, block)
 }
 
-// solid pads every line to the block's width so joining centers the block as
-// a whole while its own lines stay left-aligned.
-func solid(block string) string {
-	return lipgloss.NewStyle().Width(lipgloss.Width(block)).Render(block)
-}
-
 // incompleteNotice warns that a mutating operation ended abruptly.
 func (m Model) incompleteNotice() string {
-	record, found := setup.IncompleteOperation(m.root)
-	if !found {
-		return ""
+	if m.home.notice == nil {
+		return model.Empty
 	}
-	lines := record.Notice(m.root)
-	return ui.Status(ui.StateWarning, lines[0]) + "\n" + theme.Label.Render(lines[1])
+	return ui.Status(ui.StateWarning, m.home.notice[0]) + model.Newline + theme.Label.Render(m.home.notice[1])
 }

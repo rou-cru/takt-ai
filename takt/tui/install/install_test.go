@@ -1,6 +1,7 @@
 package install_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -18,22 +19,69 @@ import (
 	"github.com/rou-cru/takt-ai/takt/tui/install"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
+	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
 
 // The flow opens on the prepared plan: review, with its commit focused.
 func TestFlowStartsOnReviewAndEscLeaves(t *testing.T) {
-	m := install.New(t.TempDir())
+	m := open(t, install.New(t.TempDir()))
 	if m.Step() != install.StepReview {
 		t.Fatalf("step = %v, want review", m.Step())
 	}
-	_, command := m.Update(key("esc"))
+	_, command := m.Update(testutil.Key("esc"))
 	if command == nil {
 		t.Fatal("esc on the first step must leave the flow")
 	}
 	if _, ok := command().(ui.BackMsg); !ok {
 		t.Fatal("esc on the first step must emit BackMsg")
+	}
+}
+
+// Until its plan arrives the flow says so, ignores every key but Back, and
+// Back leaves.
+func TestPreparingWaitsForThePlanAndBackLeaves(t *testing.T) {
+	m := install.New(t.TempDir())
+	if m.Init() == nil || !testutil.Shows(view(t, m), texts.InstallPreparing) {
+		t.Fatalf("a flow waiting for its plan must start the preview and say so:\n%s", view(t, m))
+	}
+	if got, cmd := m.Update(testutil.Key("enter")); cmd != nil || testutil.As[install.Model](t, got).Run().Busy() {
+		t.Fatal("a key other than Back acted before the plan arrived")
+	}
+	_, command := m.Update(testutil.Key("esc"))
+	if command == nil {
+		t.Fatal("esc while preparing must leave the flow")
+	}
+	if _, ok := command().(ui.BackMsg); !ok {
+		t.Fatal("esc while preparing must emit BackMsg")
+	}
+}
+
+// A plan that answers an earlier preview never replaces the one awaited, and
+// leaving stops the preview that still runs.
+func TestPlanOfAnEarlierPreviewIsIgnored(t *testing.T) {
+	m := press(t, open(t, install.New(t.TempDir())), "left", "enter")
+	next, earlier := press1(t, m, "enter")
+	stale := earlier()
+	m = press(t, settle(t, next, earlier), "left", "enter")
+	next, current := press1(t, m, "enter")
+	m = update(t, next, stale)
+	if !testutil.Shows(view(t, m), texts.InstallPreparing) {
+		t.Fatalf("the answer to an earlier preview ended the wait:\n%s", view(t, m))
+	}
+	if m = settle(t, m, current); m.Step() != install.StepReview || testutil.Shows(view(t, m), texts.InstallPreparing) {
+		t.Fatalf("step = %v, want the review once its own plan arrived", m.Step())
+	}
+}
+
+func TestLeavingCancelsThePreview(t *testing.T) {
+	m := install.New(t.TempDir())
+	preview := m.Init()
+	next, _ := m.Update(testutil.Key("esc"))
+	m = update(t, testutil.As[install.Model](t, next), preview())
+	if !testutil.Shows(view(t, m), context.Canceled.Error()) {
+		t.Fatalf("the preview kept running after the flow was left:\n%s", view(t, m))
 	}
 }
 
@@ -54,7 +102,7 @@ func TestResultStatesAndActions(t *testing.T) {
 		result runtime.ActionResult
 		err    error
 	}{
-		{name: "success", result: runtime.ActionResult{Changed: []string{"a"}, Verify: notReady}},
+		{name: "success", result: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"a"}}}, Verify: notReady}},
 		{name: "failure", err: errors.New("disk full")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -63,7 +111,7 @@ func TestResultStatesAndActions(t *testing.T) {
 			if m.Step() != install.StepResult {
 				t.Fatalf("step %v, want result", m.Step())
 			}
-			if _, command := m.Update(key("esc")); command == nil {
+			if _, command := m.Update(testutil.Key("esc")); command == nil {
 				t.Fatal("esc on result must go back")
 			} else if _, ok := command().(ui.BackMsg); !ok {
 				t.Fatal("esc on result must emit BackMsg")
@@ -95,7 +143,7 @@ func TestResultActionsEmitNavigation(t *testing.T) {
 		for range test.rights {
 			next = press(t, next, "right")
 		}
-		_, command := next.Update(key("enter"))
+		_, command := next.Update(testutil.Key("enter"))
 		if command == nil || reflect.TypeOf(command()) != reflect.TypeOf(test.want) {
 			t.Fatalf("action %d emitted wrong message", test.rights)
 		}
@@ -129,13 +177,13 @@ func TestStaleResultIgnoredAndCancelRequestShown(t *testing.T) {
 func TestInstallProgressShowsPhasesBarAndCurrentFile(t *testing.T) {
 	m, request := busyModel(t, t.TempDir())
 	for _, event := range []setup.DeploymentProgress{
-		{Stage: "preparing", Message: "Checking OpenCode connection"},
-		{Stage: "applied", Message: "Applying installation files", Path: "agents/alpha.md", Completed: 1, Total: 3},
-		{Stage: "applied", Message: "Applying installation files", Path: "agents/beta.md", Completed: 2, Total: 3},
+		{Message: "Checking OpenCode connection"},
+		{Message: "Applying installation files", Path: "agents/alpha.md", Completed: 1, Total: 3},
+		{Message: "Applying installation files", Path: "agents/beta.md", Completed: 2, Total: 3},
 	} {
 		m = update(t, m, runtime.ActionProgressMsg{Request: request, Progress: event})
 	}
-	shown := view(m)
+	shown := view(t, m)
 	for _, want := range []string{"✓ Checking OpenCode connection", "Applying installation files", "agents/beta.md", texts.ActionCancel} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("busy screen missing %q:\n%s", want, shown)
@@ -149,8 +197,8 @@ func TestInstallProgressShowsPhasesBarAndCurrentFile(t *testing.T) {
 	}
 	stale := request
 	stale.ID++
-	m = update(t, m, runtime.ActionProgressMsg{Request: stale, Progress: setup.DeploymentProgress{Stage: "applied", Path: "stale.md", Completed: 3, Total: 3}})
-	if strings.Contains(view(m), "stale.md") {
+	m = update(t, m, runtime.ActionProgressMsg{Request: stale, Progress: setup.DeploymentProgress{Path: "stale.md", Completed: 3, Total: 3}})
+	if strings.Contains(view(t, m), "stale.md") {
 		t.Fatal("progress for a different request appeared in the install screen")
 	}
 }
@@ -158,9 +206,9 @@ func TestInstallProgressShowsPhasesBarAndCurrentFile(t *testing.T) {
 func TestInstallResultSurfacesIncompleteOptionalWork(t *testing.T) {
 	m, request := busyModel(t, t.TempDir())
 	m = update(t, m, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{
-		Incomplete: []string{"memory model: download interrupted"},
+		LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Incomplete: []string{"memory model: download interrupted"}}},
 	}})
-	shown := view(m)
+	shown := view(t, m)
 	for _, text := range []string{texts.IncompleteWorkTitle, "download interrupted"} {
 		if !strings.Contains(shown, text) {
 			t.Errorf("install result omitted incomplete work %q:\n%s", text, shown)
@@ -169,16 +217,13 @@ func TestInstallResultSurfacesIncompleteOptionalWork(t *testing.T) {
 }
 
 func TestConfigurePersonalizesAndAppliesOnce(t *testing.T) {
-	root := t.TempDir()
-	if err := setup.SaveInstalledConfig(root, setup.PlanRequest{Components: []string{}}); err != nil {
-		t.Fatal(err)
-	}
-	m := install.New(root)
-	if m.Step() != install.StepReview || m.Title() != "Configure installation · Review" || m.Dirty() {
-		t.Fatalf("step %v title %q dirty %v", m.Step(), m.Title(), m.Dirty())
+	root := testutil.InstalledRoot(t, setup.PlanRequest{Components: []string{}})
+	m := open(t, install.New(root))
+	if m.Step() != install.StepReview || m.Header() != (ui.Header{Task: texts.MenuConfigure, Step: texts.StepReview}) || m.Dirty() {
+		t.Fatalf("step %v header %v dirty %v", m.Step(), m.Header(), m.Dirty())
 	}
 	m = press(t, m, "left", "enter") // Personalize
-	if v := view(m); m.Step() != install.StepComponents || !strings.Contains(v, "[ ] Context7") {
+	if v := view(t, m); m.Step() != install.StepComponents || !strings.Contains(v, theme.Icon.CheckboxOff+" Context7") {
 		t.Fatalf("installed selections not preloaded:\n%s", v)
 	}
 	if press(t, press(t, m, "space"), "space").Dirty() {
@@ -189,14 +234,14 @@ func TestConfigurePersonalizesAndAppliesOnce(t *testing.T) {
 		t.Fatal("edit not dirty")
 	}
 	m = press(t, m, "enter")
-	if m.Step() != install.StepReview || !strings.Contains(view(m), "Apply changes") {
-		t.Fatalf("configure review:\n%s", view(m))
+	if m.Step() != install.StepReview || !strings.Contains(view(t, m), texts.ActionApplyChanges) {
+		t.Fatalf("configure review:\n%s", view(t, m))
 	}
 	request := testutil.ActionRequest(t, commit(t, m))
 	if !slices.Equal(request.Components, []string{"context7"}) {
 		t.Fatalf("components = %v", request.Components)
 	}
-	_, command := install.New(root).Update(key("esc"))
+	_, command := open(t, install.New(root)).Update(testutil.Key("esc"))
 	if command == nil {
 		t.Fatal("configure esc must leave the flow")
 	}
@@ -211,13 +256,13 @@ func commit(t *testing.T, m install.Model) tea.Cmd {
 	if m.Step() != install.StepReview {
 		t.Fatalf("step = %v, want review", m.Step())
 	}
-	_, command := m.Update(key("enter"))
+	_, command := m.Update(testutil.Key("enter"))
 	return command
 }
 
 func reviewModel(t *testing.T, root string) install.Model {
 	t.Helper()
-	m := install.New(root)
+	m := open(t, install.New(root))
 	if m.Step() != install.StepReview {
 		t.Fatalf("step = %v, want review", m.Step())
 	}
@@ -226,40 +271,47 @@ func reviewModel(t *testing.T, root string) install.Model {
 
 func busyModel(t *testing.T, root string) (install.Model, runtime.ActionRequest) {
 	t.Helper()
-	next, command := reviewModel(t, root).Update(key("enter"))
-	return next.(install.Model), testutil.ActionRequest(t, command)
+	next, command := reviewModel(t, root).Update(testutil.Key("enter"))
+	return testutil.As[install.Model](t, next), testutil.ActionRequest(t, command)
 }
 
-func key(value string) tea.KeyPressMsg {
-	switch value {
-	case "enter":
-		return tea.KeyPressMsg{Code: tea.KeyEnter}
-	case "up":
-		return tea.KeyPressMsg{Code: tea.KeyUp}
-	case "down":
-		return tea.KeyPressMsg{Code: tea.KeyDown}
-	case "right":
-		return tea.KeyPressMsg{Code: tea.KeyRight}
-	case "esc":
-		return tea.KeyPressMsg{Code: tea.KeyEscape}
-	case "tab":
-		return tea.KeyPressMsg{Code: tea.KeyTab}
-	case "space":
-		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
-	default:
-		runes := []rune(value)
-		code := tea.KeyExtended
-		if len(runes) == 1 {
-			code = runes[0]
-		}
-		return tea.KeyPressMsg{Code: code, Text: value}
-	}
-}
-
-func press(t *testing.T, m install.Model, inputs ...string) install.Model {
+// open is a flow with the plan the shell has it prepare by running Init.
+func open(t *testing.T, m install.Model) install.Model {
 	t.Helper()
-	for _, input := range inputs {
-		m = update(t, m, key(input))
+	return settle(t, m, m.Init())
+}
+
+// settle runs cmd and hands the message it answers to m, until no command
+// is left: the shell's loop for the asynchronous plan.
+func settle(t *testing.T, m install.Model, cmd tea.Cmd) install.Model {
+	t.Helper()
+	for cmd != nil {
+		var next tea.Model
+		next, cmd = m.Update(cmd())
+		m = testutil.As[install.Model](t, next)
+	}
+	return m
+}
+
+// press1 presses the keys and returns the model with the command the last one
+// emitted, left unrun.
+func press1(t *testing.T, m install.Model, keys ...string) (install.Model, tea.Cmd) {
+	t.Helper()
+	var cmd tea.Cmd
+	for _, name := range keys {
+		var next tea.Model
+		next, cmd = m.Update(testutil.Key(name))
+		m = testutil.As[install.Model](t, next)
+	}
+	return m, cmd
+}
+
+// press presses the keys, settling the plan a key asks for.
+func press(t *testing.T, m install.Model, keys ...string) install.Model {
+	t.Helper()
+	for _, name := range keys {
+		next, cmd := press1(t, m, name)
+		m = settle(t, next, cmd)
 	}
 	return m
 }
@@ -267,13 +319,13 @@ func press(t *testing.T, m install.Model, inputs ...string) install.Model {
 func update(t *testing.T, m install.Model, message tea.Msg) install.Model {
 	t.Helper()
 	updated, _ := m.Update(message)
-	return updated.(install.Model)
+	return testutil.As[install.Model](t, updated)
 }
 
-func view(m install.Model) string {
+func view(t *testing.T, m install.Model) string {
 	m = func() install.Model {
 		next, _ := m.Update(tea.WindowSizeMsg{Width: 200, Height: 80})
-		return next.(install.Model)
+		return testutil.As[install.Model](t, next)
 	}()
 	return ansi.Strip(m.View().Content)
 }
@@ -283,51 +335,55 @@ func view(m install.Model) string {
 func TestCancelledResultsOfferNoRollback(t *testing.T) {
 	m, request := busyModel(t, t.TempDir())
 	partial := update(t, m, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{
-		Action: runtime.ActionInstall, Outcome: lifecycle.OutcomeCancelledPartial,
-		Changed: []string{"a.md"}, NotApplied: []string{"b.md", "c.md"}, BackupDir: "/root/.takt-backups",
+		LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"a.md"}, NotApplied: []string{"b.md", "c.md"}}, Outcome: lifecycle.OutcomeCancelledPartial, BackupDir: "/root/.takt-backups"},
+		Action:          runtime.ActionInstall,
 	}})
 	if next := press(t, partial, "enter"); next.Step() != install.StepReview {
 		t.Fatalf("Review again step = %v, want review", next.Step())
 	}
 }
 
+// recordedVersion is the build an upgrade test records before upgrading.
+const recordedVersion = "0.0.1"
+
 // An upgrade opens on the review of the recorded choices, offers only the
 // upgrade itself, installs those choices on confirm and reports the versions
 // it moved between.
 func TestUpgradeReviewsThenInstallsRecordedChoices(t *testing.T) {
 	root := t.TempDir()
-	if err := setup.SaveInstalledConfig(root, setup.PlanRequest{Components: []string{}}); err != nil {
+	build := setup.BuildVersion
+	setup.BuildVersion = recordedVersion
+	err := setup.RecordInstallation(root, setup.PlanRequest{Components: []string{}})
+	setup.BuildVersion = build
+	if err != nil {
 		t.Fatal(err)
 	}
-	m := install.NewUpgrade(root)
-	if m.Step() != install.StepReview || m.Init() != nil || m.Run().Busy() {
+	m := open(t, install.NewUpgrade(root))
+	if m.Step() != install.StepReview || m.Run().Busy() {
 		t.Fatalf("step = %v busy = %v, want the review before anything runs", m.Step(), m.Run().Busy())
 	}
-	if !strings.HasPrefix(m.Title(), texts.TitleUpgrade) || testutil.Shows(view(m), texts.ActionPersonalize) {
-		t.Fatalf("title = %q, want the upgrade review without Personalize:\n%s", m.Title(), view(m))
+	if m.Header().Task != texts.MenuUpgrade || testutil.Shows(view(t, m), texts.ActionPersonalize) {
+		t.Fatalf("header = %v, want the upgrade review without Personalize:\n%s", m.Header(), view(t, m))
 	}
-	next, command := m.Update(key("enter"))
+	next, command := m.Update(testutil.Key("enter"))
 	request := testutil.ActionRequest(t, command)
 	if request.Action != runtime.ActionInstall || len(request.Components) != 0 {
 		t.Fatalf("request = %+v, want the install of the recorded choices", request)
 	}
-	m = next.(install.Model)
+	m = testutil.As[install.Model](t, next)
 	if !m.Run().Busy() {
 		t.Fatal("confirming the review did not start the upgrade")
 	}
 	m = update(t, m, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{Action: runtime.ActionInstall}})
-	if want := fmt.Sprintf(texts.UpgradedFmt, texts.VersionUnrecorded, setup.BuildVersion); !testutil.Shows(view(m), want) {
-		t.Errorf("result missing %q:\n%s", want, view(m))
+	if want := fmt.Sprintf(texts.UpgradedFmt, recordedVersion, setup.BuildVersion); !testutil.Shows(view(t, m), want) {
+		t.Errorf("result missing %q:\n%s", want, view(t, m))
 	}
 }
 
 // A file needing a decision comes first; restoring Takt's version keeps it out
 // of the preserved paths of the upgrade the review then starts.
 func TestUpgradeAsksAboutConflictsThenReviews(t *testing.T) {
-	root := t.TempDir()
-	if err := setup.SaveInstalledConfig(root, setup.PlanRequest{Components: []string{}}); err != nil {
-		t.Fatal(err)
-	}
+	root := testutil.InstalledRoot(t, setup.PlanRequest{Components: []string{}})
 	conflict := nonJSONManagedPath(t)
 	full := filepath.Join(root, filepath.FromSlash(conflict))
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -336,8 +392,8 @@ func TestUpgradeAsksAboutConflictsThenReviews(t *testing.T) {
 	if err := os.WriteFile(full, []byte("user content"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m := install.NewUpgrade(root)
-	if m.Step() != install.StepConflicts || m.Init() != nil {
+	m := open(t, install.NewUpgrade(root))
+	if m.Step() != install.StepConflicts {
 		t.Fatalf("step = %v, want the file decision before anything runs", m.Step())
 	}
 	m = press(t, m, "down") // restore Takt's version
@@ -345,7 +401,7 @@ func TestUpgradeAsksAboutConflictsThenReviews(t *testing.T) {
 	if m.Step() != install.StepReview || m.Run().Busy() {
 		t.Fatalf("step = %v busy = %v, want the review after the decision", m.Step(), m.Run().Busy())
 	}
-	_, command := m.Update(key("enter"))
+	_, command := m.Update(testutil.Key("enter"))
 	request := testutil.ActionRequest(t, command)
 	if request.Action != runtime.ActionInstall || slices.Contains(request.PreservePaths, conflict) {
 		t.Fatalf("request = %+v, want an upgrade restoring %q", request, conflict)

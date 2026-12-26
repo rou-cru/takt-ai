@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 // Package session is the composition root of one crew execution session: it
-// owns the session clock, the control bus and the VFS, and wires the VFS's
+// owns the control bus and the VFS, and wires the VFS's
 // Takt-native signals onto the bus. Sensors feed the control plane, which
 // never reaches back for them: takt/obs imports no sensor and takt/vfs
 // imports no bus; this package imports both. A Session does not execute
@@ -28,20 +28,20 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
-// Session correlates one crew execution: the clock, bus and VFS whose journal
+// Session correlates one crew execution: the bus and the VFS whose journal
 // and collisions feed that bus, so operations are observable in order.
 type Session struct {
-	// Clock is the session clock owned by the control plane.
-	Clock *obs.Clock
 	// Bus is the single deterministic control point for this session.
 	Bus *obs.Bus
 	// FS is the transactional execution layer for agent file operations.
 	FS *vfs.FS
-	// Store persists the bus in the workspace's .takt-ai/events.db, so signals outlive this process.
+	// Store persists the bus in the workspace's private state root, so signals outlive this process.
 	Store *obs.Store
 }
 
@@ -57,14 +57,14 @@ func (s *Session) Close() error {
 // NewDurable composes the durable workspace VFS with the session bus and
 // store; a store failure degrades telemetry instead of failing the session.
 func NewDurable(rootDir, stateDir, sessionID string) (*Session, error) {
-	if sessionID == "" {
-		return nil, fmt.Errorf("session: sessionID is required")
+	if sessionID == model.Empty {
+		return nil, fmt.Errorf(texts.SessionIDRequired)
 	}
 	fs, err := vfs.Open(rootDir, stateDir)
 	if err != nil {
 		return nil, err
 	}
-	// The store lives in the workspace, not the private state dir, so every invocation for one workspace shares it.
+	// The store lives in the workspace's private state root, so every invocation for one workspace shares it.
 	store, err := obs.OpenStore(rootDir)
 	s := compose(fs, sessionID, store)
 	s.report(err)
@@ -72,34 +72,33 @@ func NewDurable(rootDir, stateDir, sessionID string) (*Session, error) {
 }
 
 func compose(fs *vfs.FS, sessionID string, store *obs.Store) *Session {
-	clock := obs.NewClock()
-	s := &Session{Clock: clock, Bus: obs.NewBus(sessionID, clock), FS: fs, Store: store}
+	s := &Session{Bus: obs.NewBus(sessionID), FS: fs, Store: store}
 	s.Bus.AttachStore(store)
 
 	// The envelope references the journal entry and carries no
 	// copy of it, and collisions reach the orchestrator as typed
 	// events. Both handlers run in VFS order, so the bus stream stays in order.
 	fs.OnJournal(func(entry vfs.JournalEntry) {
-		if entry.SessionID != "" && entry.SessionID != sessionID {
+		if entry.SessionID != model.Empty && entry.SessionID != sessionID {
 			return
 		}
-		s.report(obs.PublishVFSEvent(s.Bus, clock, string(entry.Agent), entry.Ref(), entry.WorkUnitID,
-			map[string]any{"operation": string(entry.Operation)}))
+		s.report(obs.PublishVFSEvent(s.Bus, string(entry.Agent), entry.Ref(), entry.WorkUnitID,
+			map[string]any{obs.AttrOperation: string(entry.Operation)}))
 		// PR-MNT-31: a write landing on a path a maintenance cycle already
 		// consolidated is a reversion, attributed back to that cycle before it
 		// looks like an unattributed edit. The FS computes this under its own
 		// lock at journal time (ReeditOf*); this handler only reads the
 		// result — it must never call back into fs, which is still locked
 		// for the duration of this callback.
-		if entry.ReeditOfCycleID != "" {
-			s.report(obs.PublishCycleReeditEvent(s.Bus, clock, string(entry.Agent), entry.ReeditOfCycleID, entry.ReeditOfMandateClass, hashPath(entry.Path), entry.WorkUnitID))
+		if entry.ReeditOfCycleID != model.Empty {
+			s.report(obs.PublishCycleReeditEvent(s.Bus, string(entry.Agent), entry.ReeditOfCycleID, entry.ReeditOfMandateClass, hashPath(entry.Path), entry.WorkUnitID))
 		}
 	})
 	fs.OnCollision(func(e vfs.CollisionEvent) {
-		if e.SessionID != "" && e.SessionID != sessionID {
+		if e.SessionID != model.Empty && e.SessionID != sessionID {
 			return
 		}
-		s.report(obs.PublishCollisionEvent(s.Bus, clock,
+		s.report(obs.PublishCollisionEvent(s.Bus,
 			string(e.AttemptingAgent), string(e.OwningAgent), e.Path, e.WorkUnitID))
 	})
 	return s
@@ -116,8 +115,10 @@ func hashPath(path string) string {
 // signal is itself observable, never silent.
 func (s *Session) report(err error) {
 	if err != nil {
-		reason := fmt.Sprintf("session: telemetry unavailable: %v; governed operations and the durable VFS journal remain active", err)
-		s.Bus.Degrade(reason)
+		reason := fmt.Sprintf(texts.SessionTelemetryUnavailableFmt, err)
+		if derr := s.Bus.Degrade(); derr != nil {
+			reason += fmt.Sprintf(texts.SessionLivenessNotRecordedFmt, derr)
+		}
 		fmt.Fprintln(os.Stderr, reason)
 	}
 }

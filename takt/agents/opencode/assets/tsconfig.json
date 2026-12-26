@@ -7,8 +7,9 @@
     "jsxImportSource": "@opentui/solid",
     "strict": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "include": ["*.ts", "*.tsx"]
+  "include": ["*.ts", "*.tsx", "takt-dag/*.tsx", "takt-lib/*.ts", "integration/*.ts"]
 }

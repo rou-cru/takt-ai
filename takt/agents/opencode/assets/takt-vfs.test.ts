@@ -1,29 +1,24 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
-import { z } from "zod"
+import { Schema } from "effect"
 import { resolve } from "node:path"
 import vfsPlugin from "./takt-vfs"
-import {historyFixture} from "../testdata/history-fixture.mjs"
-import { ContractsSchema, OpenCodeEventSchema, ToolResultSchema, patchGlobal, setupPlugin } from "./test-support"
+import { isRecord } from "./takt-lib/shared"
+import {historyFixture} from "./history-fixture"
+import { ContractsSchema, OpenCodeEventSchema, ToolResultSchema, patchGlobal, prompt, promptChunks, setupPlugin } from "./test-support"
 import {
   asString,
-  isBoolean,
   isHandoffEnvelope,
   isInterlocutorReturn,
-  isOptional,
-  isResponseObject,
-  isString,
-  isStringArray,
-  isToolInput,
-  orchestratorOnly,
-  parseClaim,
   parseCoordinationResponse,
-  parseVFSShell,
   responseObject,
   toolInput,
-  vfsResponse,
+  Refusal,
+  VFS_ANSWERS,
 } from "./takt-vfs"
 
+// HELD_REFUSAL is the refusal the scripted core answers an edit over a held path with; the plugin hands it to the model as is.
+const HELD_REFUSAL = "src/held.ts is held by work unit unit-a"
 const contracts = ContractsSchema.parse(JSON.parse(readFileSync(resolve(import.meta.dir, "../testdata/contracts.json"), "utf8")))
 
 describe("plugin setup", () => {
@@ -33,7 +28,6 @@ describe("plugin setup", () => {
     const toolHooks = new Map<string, unknown[]>()
     const permissionHooks = new Map<string, unknown[]>()
     const shellHooks = new Map<string, unknown[]>()
-    const storage = new Map<string, unknown>()
     const owner=historyFixture({executions:{"existing-dev":{dispatch:"existing-dev",root:"root",unit:"unit-a",attempt:"1",agent:"dev",caller:"root",child:"dispatch",inputs:[],admitted_at:0}}})
     const requests: Array<{ command: string; request: Record<string, unknown> }> = []
     const eventQueue: Array<ReturnType<typeof OpenCodeEventSchema.parse>> = []
@@ -68,16 +62,19 @@ describe("plugin setup", () => {
             const reply=owner.answer("dispatch",String(request.action),request)
             if(reply)return reply.out
           }
-          if (command === "claims") return JSON.stringify({ ok: true, claims: [{ key: "claim-1", root_session_id: "root", work_unit_id: "unit-a", agent_id: "dev", target_instance: "dev", active: true, scope: ["src/held.ts"] }] })
+          if (command === "claims") return JSON.stringify({ ok: true, claims: [{ key: "claim-1", root_session_id: "root", work_unit_id: "unit-a", agent_id: "dev", target_instance: "dev", active: true, pending: false, scope: ["src/held.ts"] }] })
           if (argv[1] === "dispatch" && request.action === "switch") return JSON.stringify({ ok: true })
           if (argv[1] === "dispatch") return JSON.stringify({ ok: true })
-          if (command === "shell-prepare" || command === "shell-continue") return JSON.stringify({ ok: true, shell: { decision: "ask", reason: "review each run", mode: "readonly", spec_path: "/private/tmp/spec.json", cwd: "/workspace", scratch: "/private/tmp", confirm: "/private/tmp/confirm", capture: false } })
+          if (command === "shell-prepare" || command === "shell-continue") return JSON.stringify({ ok: true, shell: { mode: "readonly", spec_path: "/private/tmp/spec.json", cwd: "/workspace", scratch: "/private/tmp", confirm: "/private/tmp/confirm", capture: false } })
           if (command === "path-guard") {
-            if (request.action === "edit") return JSON.stringify({ ok: false, error: "src/held.ts is held by work unit unit-a" })
+            if (request.action === "edit") return JSON.stringify({ ok: false, error: HELD_REFUSAL })
             return JSON.stringify({ ok: true })
           }
           if (command === "bind") return JSON.stringify({ ok: true, key: request.agent_id === "verify" ? "verifier-1" : "author-1", attempt_id: "attempt-1", invariants_version: "invariants-1", revision: 0, delta_hash: "delta-0" })
-          return JSON.stringify({ ok: true, key: "claim-1", revision: 2, delta_hash: "delta-2", content: "staged content" })
+          if (command === "op") return JSON.stringify({ ok: true, content: "staged content", revision: 2, delta_hash: "delta-2", outdated_paths: [] })
+          if (command === "consolidate") return JSON.stringify({ ok: true, seq: 1 })
+          if (command === "assign") return JSON.stringify({ ok: true, key: "claim-1" })
+          return JSON.stringify({ ok: true })
         },
         stderr: "",
         exited: Promise.resolve(0),
@@ -87,7 +84,6 @@ describe("plugin setup", () => {
     try {
       const cleanup = await setupPlugin(vfsPlugin.setup, {
         location: { directory: "/workspace" },
-        storage: { async get(key: string) { return storage.get(key) }, async set(key: string, value: unknown) { storage.set(key, value) }, async remove(key: string) { storage.delete(key) } },
         session: {
         context: async () => [],
           async get({ sessionID }: { sessionID: string }) {
@@ -135,10 +131,8 @@ describe("plugin setup", () => {
         if (typeof callback !== "function") throw new Error(`missing ${name} hook ${index}`)
         await Reflect.apply(callback, undefined, [event])
       }
-      await expect(execute("dispatch_commit", { version: "v1", plan: [] })).rejects.toThrow("dispatch_commit belongs to the root orchestrator")
-      await expect(execute("vfs_discard", { author_key: "claim-1" })).rejects.toThrow("vfs_discard belongs to the orchestrator")
-      await expect(execute("vfs_consolidate", { author_key: "claim-1", checkpoint: "checkpoint" })).rejects.toThrow("vfs_consolidate belongs to the orchestrator")
-      const orchestrator = { sessionID: "root", agent: "__TAKT_ORCHESTRATOR_ID__" }
+      await expect(execute("dispatch_commit", { version: "v1", plan: [] })).rejects.toThrow(prompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_commit" }))
+      const orchestrator = { sessionID: "root", agent: "takt" }
       expect((await execute("claim_list", {}, orchestrator)).content).toContain("claim-1")
       await execute("claim_release", { claim_key: "claim-1" }, orchestrator)
       await execute("dispatch_inputs", { work_unit_id: "unit-b", result_ids: [] }, orchestrator)
@@ -147,7 +141,7 @@ describe("plugin setup", () => {
       const qaRound = { objective: "acceptance/cart", units: ["unit-b"] }
       await execute("dispatch_commit", { version: "plan-2", base_version: "plan-1", qa_round: qaRound, plan: [{ unit: "unit-b", contract: "unit tests" }] }, orchestrator)
       expect(requests.some(({ request }) => request.version === "plan-2" && JSON.stringify(request.qa_round) === JSON.stringify(qaRound))).toBe(true)
-      await execute("dispatch_activity_start", { activity_id: "activity-1", node_kind: "orchestrator" }, orchestrator)
+      await execute("dispatch_activity_start", { activity_id: "activity-1" }, orchestrator)
       await execute("dispatch_close_recovery", { objective: "restore", evidence: "tests pass", demonstrated: true }, orchestrator)
       await execute("dispatch_switch", { target_agent: "dev", objective: "Implement feature", requirements: [7], client: "review" }, orchestrator)
       // No agent holds an abort (IR-24): the user's /takt-abort command does.
@@ -173,16 +167,15 @@ describe("plugin setup", () => {
 
       const unadmittedShell = { command: "echo outside dispatch" }
       await invokeHook(shellHooks, "create.before", 0, unadmittedShell)
-      expect(unadmittedShell.command).toContain("shell command was not admitted")
+      expect(unadmittedShell.command).toBe("echo outside dispatch")
       const directShell = { command: "echo direct" }
-      const directShellCall = { tool: "shell", input: { command: directShell.command }, sessionID: "dispatch", agent: "__TAKT_ORCHESTRATOR_ID__" }
+      const directShellCall = { tool: "shell", input: { command: directShell.command }, sessionID: "dispatch", agent: "takt" }
       await invokeHook(toolHooks, "execute.before", 1, directShellCall)
       directShell.command = String(directShellCall.input.command)
       await invokeHook(shellHooks, "create.before", 0, directShell)
       expect(directShell.command).toBe("echo direct")
-      // RESULT_AGENTS is untemplated here, so this placeholder self-matches via .includes().
       const resultAgentShell: { command: string; shell?: string } = { command: "echo result-agent" }
-      const resultAgentShellCall = { tool: "shell", input: { command: resultAgentShell.command }, sessionID: "dispatch", id: "ra-1", agent: "__TAKT_RESULT_AGENTS__" }
+      const resultAgentShellCall = { tool: "shell", input: { command: resultAgentShell.command }, sessionID: "dispatch", id: "ra-1", agent: "pm" }
       await invokeHook(toolHooks, "execute.before", 1, resultAgentShellCall)
       resultAgentShell.command = String(resultAgentShellCall.input.command)
       await invokeHook(shellHooks, "create.before", 0, resultAgentShell)
@@ -194,7 +187,7 @@ describe("plugin setup", () => {
       }
       await invokeHook(permissionHooks, "evaluate", 0, rejectedPermission)
       expect(rejectedPermission.effect).toBe("deny")
-      expect(rejectedPermission.message).toContain("it was not admitted")
+      expect(rejectedPermission.message).toContain(prompt("refusal.vfs.shell_not_admitted_permission"))
       const admittedShell: { command: string; shell?: string } = { command: "echo governed" }
       const admittedCall = { tool: "shell", input: { command: admittedShell.command }, sessionID: "dispatch", id: "g1", agent: "dev" }
       await invokeHook(toolHooks, "execute.before", 1, admittedCall)
@@ -204,10 +197,9 @@ describe("plugin setup", () => {
       if (admittedShell.shell) {
         const shellPermission = { action: "shell", effect: "allow", sessionID: "dispatch", agent: "dev", message: "", source: { type: "tool", messageID: "m1", id: "g1" } }
         await invokeHook(permissionHooks, "evaluate", 0, shellPermission)
-        expect(shellPermission.effect).toBe("ask")
-        expect(shellPermission.message).toBe("review each run")
+        expect(shellPermission.effect).toBe("allow")
       } else {
-        expect(admittedShell.command).toContain("shell plan unavailable")
+        expect(admittedShell.command).toContain(promptChunks("refusal.vfs.shell_plan_unavailable")[0])
       }
       await invokeHook(toolHooks, "execute.after", 2, { tool: "shell", sessionID: "dispatch", id: "shell-1" })
       await invokeHook(toolHooks, "execute.before", 1, { sessionID: "dispatch", id: "tool-1" })
@@ -220,7 +212,7 @@ describe("plugin setup", () => {
       await invokeHook(permissionHooks, "evaluate", 1, permission)
       expect(requests.map(({ command }) => command)).toContain("claims")
       expect(permission.effect).toBe("deny")
-      expect(permission.message).toContain("src/held.ts is held by work unit unit-a")
+      expect(permission.message).toContain(HELD_REFUSAL)
       await invokeHook(permissionHooks, "evaluate", 1, { ...permission, effect: "deny" })
       const readPermission: { action: string; effect: string; resources: string[]; sessionID: string; agent: string; message?: string } = {
         ...permission, action: "read", effect: "allow", message: undefined,
@@ -271,44 +263,83 @@ describe("plugin setup", () => {
       await execute("vfs_bind", { scope: ["src/a.go"] })
       await execute("vfs_consolidate", { author_key: "author-1", checkpoint: "unit-a-verified" }, orchestrator)
     } finally {
-      disposePlugin?.()
+      // The plugin observes its closure after disposal returns (PR-OBS-BUS-6):
+      // its read of what is in flight reaches the scripted core before the stub goes.
+      if (disposePlugin) {
+        const disposedAt = requests.length
+        disposePlugin()
+        while (!requests.slice(disposedAt).some(r => r.request.action === "executions")) await Bun.sleep(1)
+      }
+      restoreSpawn()
+    }
+  })
+})
+
+describe("lost host stream", () => {
+  // The core answers flights as history serializes them (history.flightWire), so an
+  // orphaned activity already recorded unmonitored is not recorded again.
+  test("an activity whose flight is unmonitored is read as unmonitored", async () => {
+    const orphaned = (id: string, flight: string) => ({ activity_id: id, session_id: "root", state: "in_flight", flight, owner: "crashed" })
+    const owner = historyFixture({ activities: { "lost-1": orphaned("lost-1", "unmonitored"), "open-1": orphaned("open-1", "observed_running") } })
+    const marked: string[] = []
+    // Every dispatch call is observed after it returns; the stub stays until each observation is ingested.
+    // Counting starts at this plugin's first spawn, so an observation an earlier test deferred is not counted.
+    let counting = false
+    let dispatched = 0
+    let ingested = 0
+    const restoreSpawn = patchGlobal(Bun, "spawn", (argv: string[]) => {
+      if (argv[1] === "codegraph") counting = true
+      if (counting && argv[1] === "dispatch") dispatched++
+      if (counting && argv[1] === "obs") ingested++
+      const request: Record<string, unknown> = argv[1] === "dispatch" ? JSON.parse(argv[argv.indexOf("--request") + 1]) : {}
+      if (request.action === "activity_unmonitored") marked.push(String(request.activity_id))
+      const out = argv[1] === "dispatch" ? owner.answer("dispatch", String(request.action), request)?.out ?? JSON.stringify({ ok: true }) : "{}"
+      return { stdin: { write() {}, end() {} }, stdout: argv[1] === "codegraph" ? "" : out, stderr: "", exited: Promise.resolve(0) }
+    })
+    const registered = { dispose() {} }
+    let dispose: (() => void) | undefined
+    try {
+      dispose = await setupPlugin(vfsPlugin.setup, {
+        location: { directory: "/workspace" },
+        session: { async hook() { return registered }, async get({ sessionID }: { sessionID: string }) { return { id: sessionID } } },
+        agent: { async get({ agentID }: { agentID: string }) { return { data: { id: agentID, permissions: [] } } } },
+        permission: { async hook() { return registered }, async assert() {} },
+        shell: { async hook() { return registered } },
+        tool: {
+          async hook() { return registered },
+          async transform(callback: (editor: { list(): never[]; get(): undefined; update(): void; add(): void }) => void) {
+            await callback({ list() { return [] }, get() { return undefined }, update() {}, add() {} })
+            return registered
+          },
+        },
+        // The host stream ends at once: its loss is reported for what is in flight.
+        event: { subscribe() { return { async *[Symbol.asyncIterator]() {} } } },
+      })
+      while (!marked.includes("open-1")) await Bun.sleep(1)
+      expect(marked).toEqual(["open-1"])
+    } finally {
+      dispose?.()
+      while (ingested < dispatched) await Bun.sleep(1)
       restoreSpawn()
     }
   })
 })
 
 describe("type guards", () => {
-  test("isToolInput / toolInput", () => {
-    expect(isToolInput({})).toBe(true)
-    expect(isToolInput({ a: 1 })).toBe(true)
-    expect(isToolInput([])).toBe(false)
-    expect(isToolInput(null)).toBe(false)
-    expect(isToolInput("x")).toBe(false)
+  test("isRecord / toolInput", () => {
+    expect(isRecord({})).toBe(true)
+    expect(isRecord({ a: 1 })).toBe(true)
+    expect(isRecord([])).toBe(false)
+    expect(isRecord(null)).toBe(false)
+    expect(isRecord("x")).toBe(false)
     expect(toolInput({ a: 1 })).toEqual({ a: 1 })
     expect(() => toolInput("x")).toThrow("tool input must be an object")
   })
 
-  test("isResponseObject / isStringArray / isOptional / isString / isBoolean", () => {
-    expect(isResponseObject({})).toBe(true)
-    expect(isResponseObject([])).toBe(false)
-    expect(isResponseObject(null)).toBe(false)
-    expect(isStringArray(["a", "b"])).toBe(true)
-    expect(isStringArray(["a", 1])).toBe(false)
-    expect(isStringArray("a")).toBe(false)
-    expect(isOptional(undefined, isString)).toBe(true)
-    expect(isOptional("x", isString)).toBe(true)
-    expect(isOptional(1, isString)).toBe(false)
-    expect(isString("x")).toBe(true)
-    expect(isString(1)).toBe(false)
-    expect(isBoolean(true)).toBe(true)
-    expect(isBoolean("true")).toBe(false)
-  })
-
-  test("orchestratorOnly", () => {
-    const ORCHESTRATOR_ID = "__TAKT_ORCHESTRATOR_ID__"
-    expect(() => orchestratorOnly({ agent: ORCHESTRATOR_ID }, "claim")).not.toThrow()
-    expect(() => orchestratorOnly({ agent: "someone-else" }, "claim")).toThrow("claim belongs to the orchestrator")
-    expect(() => orchestratorOnly({}, "claim")).toThrow("claim belongs to the orchestrator")
+  test("isRecord", () => {
+    expect(isRecord({})).toBe(true)
+    expect(isRecord([])).toBe(false)
+    expect(isRecord(null)).toBe(false)
   })
 
   test("asString", () => {
@@ -327,55 +358,40 @@ describe("responseObject", () => {
   })
 })
 
-describe("parseVFSShell", () => {
-  test("accepts a well-formed shell decision with every optional field", () => {
-    const raw = z.object({ decision: z.enum(["allow", "ask", "deny"]), reason: z.string(), mode: z.string(), spec_path: z.string(), cwd: z.string(), scratch: z.string(), confirm: z.string(), capture: z.boolean(), outbox: z.boolean() }).parse({ decision: "ask", reason: "confirm", mode: "staged", spec_path: "/tmp/s.json", cwd: "/work", scratch: "/tmp/x", confirm: "run it?", capture: true, outbox: true })
-    expect(parseVFSShell(raw)).toEqual(raw)
+describe("VFS answers", () => {
+  const decode = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown): S["Type"] => Schema.decodeUnknownSync(schema)(value)
+  const claim = { key: "k", root_session_id: "r", work_unit_id: "u", agent_id: "a", target_instance: "t", active: false, pending: true, scope: ["x"] }
+  const operation = { ok: true, content: "", revision: 0, delta_hash: "h", outdated_paths: [] }
+  test("match the wire contract the binary answers", () => {
+    expect<unknown>(decode(VFS_ANSWERS.bind, contracts.vfs_bind)).toEqual(contracts.vfs_bind)
+    expect(decode(VFS_ANSWERS.claims, contracts.vfs_claims)).toEqual({ ok: true, claims: [] })
+    expect<unknown>(decode(VFS_ANSWERS.op, contracts.vfs_op)).toEqual(contracts.vfs_op)
   })
-  test("accepts the minimal required shape", () => {
-    expect(parseVFSShell({ decision: "deny", reason: "no" })).toEqual({ decision: "deny", reason: "no" })
+  test("keep the optional fields a family answers on some calls", () => {
+    const optional = { ...claim, staged: true, author_key: "auth", reads: ["y"] }
+    expect(decode(VFS_ANSWERS.claims, { ok: true, claims: [optional] }).claims).toEqual([optional])
+    expect(decode(VFS_ANSWERS.bind, { ...contracts.vfs_bind, revision: 0, delta_hash: "h" })).toMatchObject({ revision: 0, delta_hash: "h" })
+    expect(decode(VFS_ANSWERS["shell-complete"], { ok: true, revision: 2, reverted: ["a"] })).toEqual({ ok: true, revision: 2, reverted: ["a"] })
+    const shell = { mode: "staged", spec_path: "/tmp/s.json", cwd: "/work", scratch: "/tmp/x", confirm: "/tmp/c", capture: true, outbox: true }
+    expect(decode(VFS_ANSWERS["shell-prepare"], { ok: true, shell }).shell).toEqual(shell)
   })
-  test("rejects an invalid decision, a missing reason, or a wrongly typed optional field", () => {
-    expect(parseVFSShell({ decision: "maybe", reason: "x" })).toBeUndefined()
-    expect(parseVFSShell({ decision: "allow" })).toBeUndefined()
-    expect(parseVFSShell({ decision: "allow", reason: "x", capture: "yes" })).toBeUndefined()
-    expect(parseVFSShell({ decision: "allow", reason: "x", outbox: "yes" })).toBeUndefined()
-    expect(parseVFSShell({ decision: "allow", reason: "x", scratch: 7 })).toBeUndefined()
-    expect(parseVFSShell({ decision: "allow", reason: "x", confirm: ["c"] })).toBeUndefined()
-    expect(parseVFSShell("not an object")).toBeUndefined()
+  test("reject the whole answer when a guaranteed field is missing or mistyped", () => {
+    expect(() => decode(VFS_ANSWERS.claims, { ok: true })).toThrow()
+    expect(() => decode(VFS_ANSWERS.claims, { ok: true, claims: ["garbage"] })).toThrow()
+    expect(() => decode(VFS_ANSWERS.claims, { ok: true, claims: [{ ...claim, scope: ["x", 1] }] })).toThrow()
+    expect(() => decode(VFS_ANSWERS.claims, { ok: true, claims: [{ ...claim, reads: "x" }] })).toThrow()
+    expect(() => decode(VFS_ANSWERS["adopt-gates"], { ok: true, gates: [{ key: "k" }] })).toThrow()
+    expect(() => decode(VFS_ANSWERS.op, { ...operation, outdated_paths: undefined })).toThrow()
+    expect(() => decode(VFS_ANSWERS.op, { ...operation, revision: "1" })).toThrow()
+    expect(() => decode(VFS_ANSWERS["native-inspections"], { ok: true })).toThrow()
+    expect(() => decode(VFS_ANSWERS["shell-prepare"], { ok: true, shell: { spec_path: "", capture: true } })).toThrow()
+    expect(() => decode(VFS_ANSWERS["shell-prepare"], { ok: true, shell: { spec_path: "/s", capture: "yes" } })).toThrow()
+    expect(() => decode(VFS_ANSWERS.verify, { ok: false })).toThrow()
   })
-})
-
-describe("parseClaim", () => {
-  test("keeps a well-formed claim with its optional fields", () => {
-    const raw = { key: "k", root_session_id: "r", work_unit_id: "u", agent_id: "a", target_instance: "t", pending: true, active: true, scope: ["x", 1], author_key: "auth" }
-    expect(parseClaim(raw)).toEqual([{ key: "k", root_session_id: "r", work_unit_id: "u", agent_id: "a", target_instance: "t", pending: true, active: true, scope: ["x"], author_key: "auth" }])
-  })
-  test("drops anything missing a required field or not an object", () => {
-    expect(parseClaim({ key: "k" })).toEqual([])
-    expect(parseClaim("not an object")).toEqual([])
-    expect(parseClaim(null)).toEqual([])
-  })
-})
-
-describe("vfsResponse", () => {
-  test("matches the real vfs_bind wire contract", () => {
-    const { ok, ...rest } = contracts.vfs_bind
-    expect(vfsResponse(rest, ok)).toEqual({ ok: true, key: "bind-opaque", attempt_id: "1", invariants_version: "inv1:abc" })
-  })
-  test("carries a shell decision and claims when present", () => {
-    const parsed = { revision: 3, delta_hash: "h", shell: { decision: "allow", reason: "ok" }, claims: [{ key: "k", root_session_id: "r", work_unit_id: "u", agent_id: "a", target_instance: "t" }, "garbage"] }
-    expect(vfsResponse(parsed, true)).toEqual({
-      ok: true, revision: 3, delta_hash: "h",
-      shell: { decision: "allow", reason: "ok" },
-      claims: [{ key: "k", root_session_id: "r", work_unit_id: "u", agent_id: "a", target_instance: "t" }],
-    })
-  })
-  test("omits every field the response does not set", () => {
-    expect(vfsResponse({}, false)).toEqual({ ok: false })
-  })
-  test("preserves structured error_code when present", () => {
-    expect(vfsResponse({ error: "refused", error_code: "base_changed" }, false)).toEqual({ ok: false, error: "refused", error_code: "base_changed" })
+  test("a refusal keeps its code and the repair it names", () => {
+    expect(decode(Refusal, { ok: false, error: "refused", error_code: "base_changed" })).toEqual({ ok: false, error: "refused", error_code: "base_changed" })
+    expect(() => decode(Refusal, { ok: false })).toThrow()
+    expect(() => decode(Refusal, { ok: false, error: "refused", repair: { kind: "manifest" } })).toThrow()
   })
 })
 
@@ -396,7 +412,7 @@ describe("isInterlocutorReturn", () => {
 
 describe("interlocutor return notice", () => {
   test("is the core's words, required beside the envelope", () => {
-    expect(contracts.handoff.notice).toContain("The interface is back from pm.")
+    expect(contracts.handoff.notice).toBe(prompt("interlocutor.return_notice", { from: "pm", envelope: JSON.stringify(contracts.handoff.envelope, null, 2) }))
     expect(isInterlocutorReturn({ ...contracts.handoff, notice: undefined })).toBe(false)
   })
 })

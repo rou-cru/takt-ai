@@ -3,6 +3,9 @@ package vfs
 import (
 	"fmt"
 	"slices"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // PendingOrdinaryDeltas counts unresolved ordinary deltas across the
@@ -21,8 +24,8 @@ func (f *FS) PendingOrdinaryDeltaIdentities() []string {
 	var out []string
 	for key, delta := range f.staged {
 		id := f.bindings[key]
-		if id.CycleID == "" && len(delta.files) > 0 {
-			out = append(out, fmt.Sprintf("session=%s unit=%s agent=%s", id.SessionID, id.WorkUnitID, key))
+		if id.CycleID == model.Empty && len(delta.files) > 0 {
+			out = append(out, fmt.Sprintf(texts.VFSPendingIdentityFmt, id.SessionID, id.WorkUnitID, key))
 		}
 	}
 	slices.Sort(out)
@@ -39,13 +42,13 @@ type StagedView struct {
 // InspectDelta returns a detached view of key's staged work, with nil
 // contents marking deletions, so a verifier judges the exact candidate
 // without a handle on the live delta.
-func (f *FS) InspectDelta(key AgentID) StagedView {
+func (f *FS) InspectDelta(key BindingKey) StagedView {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.viewLocked(key)
 }
 
-func (f *FS) viewLocked(key AgentID) StagedView {
+func (f *FS) viewLocked(key BindingKey) StagedView {
 	out := StagedView{Revision: f.revisionOf(key), Hash: f.deltaHashLocked(key), Files: map[string]*string{}}
 	if d := f.staged[key]; d != nil {
 		for p, b := range d.files {
@@ -62,16 +65,16 @@ func (f *FS) viewLocked(key AgentID) StagedView {
 
 // CycleKeys returns the collector's author key and the verifier's current
 // gate over it for cycle; the core bindings are their only record.
-func (f *FS) CycleKeys(cycle string) (author, verifier AgentID) {
+func (f *FS) CycleKeys(cycle string) (author, verifier BindingKey) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	for key, b := range f.bindings {
-		if b.CycleID == cycle && b.GateAuthorKey == "" {
+		if b.CycleID == cycle && b.GateAuthorKey == model.Empty {
 			author = key
 		}
 	}
 	for key, b := range f.bindings {
-		if author != "" && b.CycleID == cycle && b.GateAuthorKey == author && !b.Superseded {
+		if author != model.Empty && b.CycleID == cycle && b.GateAuthorKey == author && !b.Superseded {
 			verifier = key
 		}
 	}
@@ -87,7 +90,7 @@ func (f *FS) DropCycleStaging(cycle string) (err error) {
 		return err
 	}
 	defer f.finishLocked(&err)
-	var keys []AgentID
+	var keys []BindingKey
 	for k, id := range f.bindings {
 		if id.CycleID == cycle {
 			keys = append(keys, k)
@@ -104,7 +107,7 @@ func (f *FS) DropCycleStaging(cycle string) (err error) {
 
 // JudgeDelta delivers and records the exact candidate under the same core
 // mutex. GC verdicts cannot authorize a newer delta merely by inspecting it.
-func (f *FS) JudgeDelta(gate, author AgentID) (view StagedView, err error) {
+func (f *FS) JudgeDelta(gate, author BindingKey) (view StagedView, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b, ok := f.bindings[gate]
@@ -112,11 +115,11 @@ func (f *FS) JudgeDelta(gate, author AgentID) (view StagedView, err error) {
 		return view, errNoBinding(gate)
 	}
 	view = f.viewLocked(author)
-	f.recordJudgedLocked(gate, view.Revision, view.Hash, "")
+	f.recordJudgedLocked(gate, view.Revision, view.Hash, model.Empty)
 	f.finishLocked(&err)
 	return view, err
 }
-func (f *FS) VerifyJudgedDelta(gate, author AgentID, callID string, pass bool, evidence string) (err error) {
+func (f *FS) VerifyJudgedDelta(gate, author BindingKey, callID string, pass bool, evidence string) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b, ok := f.bindings[gate]

@@ -19,6 +19,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/rou-cru/takt-ai/takt/texts"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +74,16 @@ const (
 // workspace state (VFS, execution history, and event stores).
 const EnvStateDir = "TAKT_STATE_DIR"
 
+// Environment entries: the name/value separator and the variables Takt reads or forwards.
+const (
+	// EnvAssign separates a variable name from its value in an environment entry.
+	EnvAssign = "="
+	// EnvHome names the user's home directory variable.
+	EnvHome = "HOME"
+	// EnvPath names the executable search path variable.
+	EnvPath = "PATH"
+)
+
 // EnvXDGStateHome names the XDG base directory variable for user state files.
 const EnvXDGStateHome = "XDG_STATE_HOME"
 
@@ -90,8 +102,9 @@ const WorkspacesDirName = "workspaces"
 // workspaceStateHashLen is the hex length of a WorkspacePathHash key.
 const workspaceStateHashLen = 16
 
-// StateDirName names the workspace-local state directory every component
-// reads, so none invents a private location.
+// StateDirName names Takt's state directory every component reads, so none
+// invents a private location. A workspace's private state never lives in the
+// workspace: it lives under <state>/workspaces/<hash>/ (WorkspaceStateRoot).
 const StateDirName = ".takt-ai"
 
 // CodegraphDirName names the workspace-relative CodeGraph index directory.
@@ -106,23 +119,37 @@ const OutboxDirName = ".takt-outbox"
 // so writers and readers find it without a second path definition.
 const EventStoreFileName = "events.db"
 
+// StateStoreBusyPragma is the SQLite pragma every connection to Takt's private
+// state stores sets, so a writer or reader waits, bounded, for another
+// process's lock instead of failing with SQLITE_BUSY.
+const StateStoreBusyPragma = "busy_timeout(5000)"
+
+// readOnlyStoreQuery opens a store read-only under the same bounded wait.
+var readOnlyStoreQuery = url.Values{"mode": {"ro"}, "_pragma": {StateStoreBusyPragma}}.Encode()
+
+// ReadOnlyStoreDSN is the read-only data source of the SQLite store at path,
+// with the bounded busy wait, so a reader never fails a concurrent writer.
+func ReadOnlyStoreDSN(path string) string {
+	return (&url.URL{Scheme: SQLiteDSNScheme, OmitHost: true, Path: path, RawQuery: readOnlyStoreQuery}).String()
+}
+
 // StateRoot returns the base directory for Takt's private per-workspace state,
 // outside any workspace tree: EnvStateDir when set, else StateAppDirName under
 // EnvXDGStateHome, else StateAppDirName under DefaultStateHome in the home directory.
 func StateRoot() (string, error) {
-	if dir := strings.TrimSpace(os.Getenv(EnvStateDir)); dir != "" {
+	if dir := strings.TrimSpace(os.Getenv(EnvStateDir)); dir != Empty {
 		return filepath.Abs(dir)
 	}
-	if xdg := strings.TrimSpace(os.Getenv(EnvXDGStateHome)); xdg != "" {
+	if xdg := strings.TrimSpace(os.Getenv(EnvXDGStateHome)); xdg != Empty {
 		abs, err := filepath.Abs(xdg)
 		if err != nil {
-			return "", err
+			return Empty, err
 		}
 		return filepath.Join(abs, StateAppDirName), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return Empty, err
 	}
 	return filepath.Join(home, filepath.FromSlash(DefaultStateHome), StateAppDirName), nil
 }
@@ -135,13 +162,13 @@ func StateRoot() (string, error) {
 func WorkspaceStateRoot(workspace string) (string, error) {
 	root, err := StateRoot()
 	if err != nil {
-		return "", err
+		return Empty, err
 	}
 	stateDir := filepath.Join(root, WorkspacesDirName, WorkspacePathHash(workspace))
 	ws := canonicalWorkspacePath(workspace)
 	for _, candidate := range []string{root, stateDir} {
-		if rel, err := filepath.Rel(ws, canonicalWorkspacePath(candidate)); err == nil && (rel == "." || filepath.IsLocal(rel)) {
-			return "", fmt.Errorf("state directory %s must be outside workspace %s (set %s to an external path)", root, workspace, EnvStateDir)
+		if rel, err := filepath.Rel(ws, canonicalWorkspacePath(candidate)); err == nil && (rel == CurrentDir || filepath.IsLocal(rel)) {
+			return Empty, fmt.Errorf(texts.ModelStateDirInsideWorkspaceFmt, root, workspace, EnvStateDir)
 		}
 	}
 	return stateDir, nil
@@ -177,7 +204,7 @@ func canonicalWorkspacePath(workspace string) string {
 		return abs
 	}
 	rel, err := filepath.Rel(ancestor, abs)
-	if err != nil || rel == "." {
+	if err != nil || rel == CurrentDir {
 		return resolved
 	}
 	return filepath.Join(resolved, rel)

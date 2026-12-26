@@ -12,10 +12,10 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
 
 - [Constants](<#constants>)
 - [Variables](<#variables>)
+- [func AdoptedServers\(rootDir string\) \(\[\]string, error\)](<#AdoptedServers>)
 - [func AllComponents\(\) \(\[\]model.ComponentID, error\)](<#AllComponents>)
 - [func BackupsSince\(rootDir string, since time.Time\) string](<#BackupsSince>)
 - [func BeginOperation\(rootDir, action string\) \(func\(\), error\)](<#BeginOperation>)
-- [func DriftLabel\(reason string\) \(label, severity, explanation string\)](<#DriftLabel>)
 - [func ForgetInstallation\(rootDir string\) error](<#ForgetInstallation>)
 - [func InstalledVersion\(rootDir string\) string](<#InstalledVersion>)
 - [func IsCurrentVersion\(installed string\) bool](<#IsCurrentVersion>)
@@ -37,14 +37,17 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
   - [func DetectConflicts\(rootDir string, plans \[\]TargetPlan\) \(\[\]ConflictEntry, error\)](<#DetectConflicts>)
 - [type DeploymentProgress](<#DeploymentProgress>)
 - [type DeploymentResult](<#DeploymentResult>)
-  - [func ApplyContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, runtime ProviderRuntime, preserve ...string\) \(DeploymentResult, error\)](<#ApplyContext>)
-  - [func ApplyContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, runtime ProviderRuntime, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#ApplyContextProgress>)
-  - [func ApplyModelOverrideChanges\(ctx context.Context, rootDir string, changes map\[string\]model.ModelAssignment, runtime ProviderRuntime\) \(DeploymentResult, error\)](<#ApplyModelOverrideChanges>)
+  - [func ApplyContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, preserve ...string\) \(DeploymentResult, error\)](<#ApplyContext>)
+  - [func ApplyContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#ApplyContextProgress>)
+  - [func ApplyModelOverrideChanges\(ctx context.Context, rootDir string, changes map\[string\]model.ModelAssignment\) \(DeploymentResult, error\)](<#ApplyModelOverrideChanges>)
   - [func DeployContextProgress\(ctx context.Context, rootDir string, managedPaths \[\]string, artifacts \[\]Artifact, progress func\(DeploymentProgress\)\) \(DeploymentResult, error\)](<#DeployContextProgress>)
-  - [func SyncContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, runtime ProviderRuntime, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#SyncContextProgress>)
+  - [func SyncContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#SyncContextProgress>)
 - [type DriftCorrectionResult](<#DriftCorrectionResult>)
-  - [func CorrectDriftContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, selectedPaths \[\]string, runtime ProviderRuntime\) \(DriftCorrectionResult, error\)](<#CorrectDriftContext>)
+  - [func CorrectDriftContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, selectedPaths \[\]string\) \(DriftCorrectionResult, error\)](<#CorrectDriftContext>)
 - [type FileConflict](<#FileConflict>)
+- [type Impact](<#Impact>)
+- [type IncompleteItem](<#IncompleteItem>)
+  - [func \(item IncompleteItem\) String\(\) string](<#IncompleteItem.String>)
 - [type OpenCodePlanOptions](<#OpenCodePlanOptions>)
 - [type OperationRecord](<#OperationRecord>)
   - [func IncompleteOperation\(rootDir string\) \(OperationRecord, bool\)](<#IncompleteOperation>)
@@ -54,15 +57,14 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
 - [type OwnershipManifest](<#OwnershipManifest>)
   - [func LoadOwnershipManifest\(rootDir string\) \(\*OwnershipManifest, error\)](<#LoadOwnershipManifest>)
   - [func NewOwnershipManifest\(\) \*OwnershipManifest](<#NewOwnershipManifest>)
-  - [func \(m \*OwnershipManifest\) Add\(entries ...OwnershipEntry\) error](<#OwnershipManifest.Add>)
+  - [func \(m \*OwnershipManifest\) Add\(entries ...OwnershipEntry\)](<#OwnershipManifest.Add>)
   - [func \(m \*OwnershipManifest\) Save\(rootDir string\) error](<#OwnershipManifest.Save>)
 - [type OwnershipTarget](<#OwnershipTarget>)
-  - [func OwnershipTargetFor\(id string\) \(OwnershipTarget, error\)](<#OwnershipTargetFor>)
 - [type PlanRequest](<#PlanRequest>)
   - [func DefaultPlanRequest\(\) \(PlanRequest, error\)](<#DefaultPlanRequest>)
   - [func LoadInstalledConfig\(rootDir string\) \(PlanRequest, error\)](<#LoadInstalledConfig>)
-- [type ProviderAction](<#ProviderAction>)
-- [type ProviderRuntime](<#ProviderRuntime>)
+- [type Reason](<#Reason>)
+  - [func \(r Reason\) Label\(\) \(label, severity, explanation string\)](<#Reason.Label>)
 - [type RestoreResult](<#RestoreResult>)
   - [func Restore\(rootDir string, manifest \*OwnershipManifest\) \(RestoreResult, error\)](<#Restore>)
 - [type RetentionChoices](<#RetentionChoices>)
@@ -74,27 +76,14 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
   - [func \(entry SetAsideEntry\) Backup\(\) Backup](<#SetAsideEntry.Backup>)
   - [func \(entry SetAsideEntry\) Restore\(\) error](<#SetAsideEntry.Restore>)
 - [type TargetPlan](<#TargetPlan>)
-  - [func BuildTargetPlans\(request PlanRequest\) \(\[\]TargetPlan, \[\]catalog.Removal, error\)](<#BuildTargetPlans>)
+  - [func BuildTargetPlans\(request PlanRequest, components \[\]model.ComponentID\) \(\[\]TargetPlan, error\)](<#BuildTargetPlans>)
 - [type UninstallResult](<#UninstallResult>)
-  - [func PreviewUninstall\(rootDir string, targets ...OwnershipTarget\) \(UninstallResult, error\)](<#PreviewUninstall>)
+  - [func PreviewUninstall\(rootDir string\) \(UninstallResult, error\)](<#PreviewUninstall>)
   - [func ReleasePaths\(ctx context.Context, rootDir string, paths ...string\) \(UninstallResult, error\)](<#ReleasePaths>)
-  - [func UninstallContext\(ctx context.Context, rootDir string, targets ...OwnershipTarget\) \(UninstallResult, error\)](<#UninstallContext>)
+  - [func UninstallContext\(ctx context.Context, rootDir string\) \(UninstallResult, error\)](<#UninstallContext>)
 
 
 ## Constants
-
-<a name="ImpactUnrelated"></a>Impact values rank what keeping local content means for ConflictEntry.Impact.
-
-```go
-const (
-    // ImpactUnrelated means the operation does not need this file; the external change is kept without asking.
-    ImpactUnrelated = "unrelated"
-    // ImpactUncertain means keeping the user's version works, but Takt cannot guarantee the affected capability.
-    ImpactUncertain = "uncertain"
-    // ImpactIncompatible means keeping the user's version cannot work; only restoring Takt's version is viable.
-    ImpactIncompatible = "incompatible"
-)
-```
 
 <a name="ManagedFileMode"></a>Deployment modes keep deployed artifacts user\-readable and traversable, so the user can inspect and edit what Takt installed.
 
@@ -144,6 +133,12 @@ const BackupDir = ".takt-backups"
 const DeployWriter = "deploy"
 ```
 
+<a name="DevVersion"></a>DevVersion is the version a build without a release version records.
+
+```go
+const DevVersion = "dev"
+```
+
 <a name="InstalledConfigFilename"></a>InstalledConfigFilename records the PlanRequest last applied, so later operations reapply real custom choices.
 
 ```go
@@ -166,12 +161,6 @@ const OperationRecordFilename = ".takt-operation.json"
 
 ```go
 const OwnershipManifestFilename = ".takt-manifest.json"
-```
-
-<a name="OwnershipManifestVersion"></a>OwnershipManifestVersion is the schema this build writes; other versions are never misread.
-
-```go
-const OwnershipManifestVersion = 1
 ```
 
 <a name="RetainedDirName"></a>RetainedDirName is the directory under the deployment root that receives content kept during uninstall. It is not a harness configuration directory and Takt never records it as managed.
@@ -197,11 +186,32 @@ const RiskAcceptanceFilename = ".takt-accepted-risks.json"
 <a name="BuildVersion"></a>BuildVersion is the version this build records on installation, so upgrade and drift decisions compare against the build that actually ran.
 
 ```go
-var BuildVersion = "dev"
+var BuildVersion = DevVersion
 ```
 
+<a name="ErrOperationBusy"></a>ErrOperationBusy is returned when another operation held the root for the whole wait.
+
+```go
+var ErrOperationBusy = errors.New(texts.SetupOperationBusy)
+```
+
+<a name="InjectedServers"></a>InjectedServers are the MCP servers install registers in the OpenCode config after deploying it, by the names Takt owns there. No planned artifact names them.
+
+```go
+var InjectedServers = []string{model.MemoryServerKey, codegraph.ServerKey}
+```
+
+<a name="AdoptedServers"></a>
+## func [AdoptedServers](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/mcp_adoption.go#L41>)
+
+```go
+func AdoptedServers(rootDir string) ([]string, error)
+```
+
+AdoptedServers names the injected servers the OpenCode config under rootDir holds with no record that Takt wrote them: those an injection would adopt. Plan and apply share it, so keeping the adoption conflict keeps exactly the servers it showed.
+
 <a name="AllComponents"></a>
-## func AllComponents
+## func [AllComponents](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/components.go#L25>)
 
 ```go
 func AllComponents() ([]model.ComponentID, error)
@@ -210,7 +220,7 @@ func AllComponents() ([]model.ComponentID, error)
 AllComponents returns every selectable component in display and planning order from the capability manifest. It is the single source of truth for "install everything applicable"; skills are not selectable.
 
 <a name="BackupsSince"></a>
-## func BackupsSince
+## func [BackupsSince](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operation_record.go#L135>)
 
 ```go
 func BackupsSince(rootDir string, since time.Time) string
@@ -219,25 +229,16 @@ func BackupsSince(rootDir string, since time.Time) string
 BackupsSince returns rootDir's backup directory when it holds a copy written at or after since, or "" otherwise.
 
 <a name="BeginOperation"></a>
-## func BeginOperation
+## func [BeginOperation](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operation_record.go#L62>)
 
 ```go
 func BeginOperation(rootDir, action string) (func(), error)
 ```
 
-BeginOperation writes the record before the first change and returns the func that clears it, so a leftover record means the process ended mid\-operation and the caller knows to check files.
-
-<a name="DriftLabel"></a>
-## func DriftLabel
-
-```go
-func DriftLabel(reason string) (label, severity, explanation string)
-```
-
-DriftLabel maps a conflict reason to one display label, severity, and explanation. CLI and TUI render from here so drift reasons always read the same.
+BeginOperation takes the root's exclusive operation lock, writes the record before the first change and returns the func that clears the record and releases the lock, so a leftover record means the process ended mid\-operation and the caller knows to check files. Another operation on the root is waited for a bounded time, then refused with ErrOperationBusy: two operations never run on one root together.
 
 <a name="ForgetInstallation"></a>
-## func ForgetInstallation
+## func [ForgetInstallation](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L115>)
 
 ```go
 func ForgetInstallation(rootDir string) error
@@ -246,16 +247,16 @@ func ForgetInstallation(rootDir string) error
 ForgetInstallation drops the installed record and the risk acceptances recorded with it, so an uninstalled OpenCode leaves no claim that anything is installed.
 
 <a name="InstalledVersion"></a>
-## func InstalledVersion
+## func [InstalledVersion](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L91>)
 
 ```go
 func InstalledVersion(rootDir string) string
 ```
 
-InstalledVersion returns rootDir's recorded Takt version; empty means no recorded version, so upgrade logic reads it as predating tracking.
+InstalledVersion returns rootDir's recorded Takt version, empty when no installation is recorded.
 
 <a name="IsCurrentVersion"></a>
-## func IsCurrentVersion
+## func [IsCurrentVersion](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L98>)
 
 ```go
 func IsCurrentVersion(installed string) bool
@@ -264,7 +265,7 @@ func IsCurrentVersion(installed string) bool
 IsCurrentVersion reports whether installed matches this build, so drift correction never restores another version's definitions.
 
 <a name="IsInstalled"></a>
-## func IsInstalled
+## func [IsInstalled](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L127>)
 
 ```go
 func IsInstalled(rootDir string) bool
@@ -273,7 +274,7 @@ func IsInstalled(rootDir string) bool
 IsInstalled reports whether a prior installation is recorded; an unreadable record counts as nothing installed, so callers prompt an install instead of acting on unverifiable state.
 
 <a name="LoadDeployedModels"></a>
-## func LoadDeployedModels
+## func [LoadDeployedModels](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/deployed_models.go#L42>)
 
 ```go
 func LoadDeployedModels(rootDir string) (map[string]model.ModelAssignment, error)
@@ -282,7 +283,7 @@ func LoadDeployedModels(rootDir string) (map[string]model.ModelAssignment, error
 LoadDeployedModels reads the model each agent actually runs on from the OpenCode config on disk, the sole owner of that fact: the installed record misses every edit made outside Takt. Agents with no model of their own inherit the harness model and are absent from the result.
 
 <a name="PlannedChanges"></a>
-## func PlannedChanges
+## func [PlannedChanges](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/config_merge.go#L211>)
 
 ```go
 func PlannedChanges(rootDir string, plans []TargetPlan, syncing bool) (add, modify, keptModify []string, err error)
@@ -291,7 +292,7 @@ func PlannedChanges(rootDir string, plans []TargetPlan, syncing bool) (add, modi
 PlannedChanges classifies each planned artifact against disk without writing, under the policy the deployment applies \(a sync keeps the user's changes\): add lists absent paths, modify present ones the deployment would change. keptModify lists the JSON configs that still change when the user keeps their conflicting fields, because the rest of Takt's fields apply.
 
 <a name="RecordInstallation"></a>
-## func RecordInstallation
+## func [RecordInstallation](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L57>)
 
 ```go
 func RecordInstallation(rootDir string, request PlanRequest) error
@@ -300,7 +301,7 @@ func RecordInstallation(rootDir string, request PlanRequest) error
 RecordInstallation persists the request a full install or sync applied together with this build's version, so later operations can tell a complete reapply from a partial change.
 
 <a name="RecordRiskAcceptances"></a>
-## func RecordRiskAcceptances
+## func [RecordRiskAcceptances](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/risk_acceptance.go#L33>)
 
 ```go
 func RecordRiskAcceptances(rootDir string, accepted []RiskAcceptance) error
@@ -309,7 +310,7 @@ func RecordRiskAcceptances(rootDir string, accepted []RiskAcceptance) error
 RecordRiskAcceptances upserts each accepted file by path, keyed to the content hash and impact the user saw, so only an identical conflict is not asked again.
 
 <a name="RejectKeptIncompatible"></a>
-## func RejectKeptIncompatible
+## func [RejectKeptIncompatible](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L183>)
 
 ```go
 func RejectKeptIncompatible(rootDir string, plans []TargetPlan, syncing bool, preserve ...string) error
@@ -318,7 +319,7 @@ func RejectKeptIncompatible(rootDir string, plans []TargetPlan, syncing bool, pr
 RejectKeptIncompatible refuses an apply that would keep an incompatible file: one the caller preserved, or a user\-edited managed file during a sync. The error names the file and the way out, and nothing is written; restoring Takt's version is always applicable.
 
 <a name="ReserveRetentionDir"></a>
-## func ReserveRetentionDir
+## func [ReserveRetentionDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/uninstall_retention.go#L46>)
 
 ```go
 func ReserveRetentionDir(rootDir string, now time.Time) (string, error)
@@ -327,7 +328,7 @@ func ReserveRetentionDir(rootDir string, now time.Time) (string, error)
 ReserveRetentionDir reserves the timestamped retained directory for one uninstall, owner\-only, and returns its path.
 
 <a name="ResolveComponents"></a>
-## func ResolveComponents
+## func [ResolveComponents](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/components.go#L70>)
 
 ```go
 func ResolveComponents(names []string) ([]model.ComponentID, []catalog.Removal, error)
@@ -336,7 +337,7 @@ func ResolveComponents(names []string) ([]model.ComponentID, []catalog.Removal, 
 ResolveComponents validates custom\-setup names and drops components whose dependencies are unsatisfied. A dependency the user explicitly deselected is never re\-added.
 
 <a name="SafeJoin"></a>
-## func SafeJoin
+## func [SafeJoin](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L206>)
 
 ```go
 func SafeJoin(root, rel string) (string, error)
@@ -345,7 +346,7 @@ func SafeJoin(root, rel string) (string, error)
 SafeJoin joins root with a slash\-relative path, guaranteed to stay inside root. It rejects escapes and symlink\-ancestor exits, so crafted manifest keys can never address outside files.
 
 <a name="SaveInstalledConfig"></a>
-## func SaveInstalledConfig
+## func [SaveInstalledConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L50>)
 
 ```go
 func SaveInstalledConfig(rootDir string, request PlanRequest) error
@@ -354,16 +355,16 @@ func SaveInstalledConfig(rootDir string, request PlanRequest) error
 SaveInstalledConfig persists request as the installed snapshot, keeping the recorded version. Partial changes must not claim the whole installation matches this build, so the version stays.
 
 <a name="UpgradeAvailable"></a>
-## func UpgradeAvailable
+## func [UpgradeAvailable](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L105>)
 
 ```go
 func UpgradeAvailable(installed string) bool
 ```
 
-UpgradeAvailable reports whether this build is newer than installed, so an upgrade never downgrades. An unrecorded installed version predates version tracking, and one that is not semver \(a dev build\) cannot be ordered: both count as older. A non\-release build is never an upgrade.
+UpgradeAvailable reports whether this build is newer than installed, so an upgrade never downgrades. An installed version that cannot be ordered is never upgraded. A non\-release build is never an upgrade.
 
 <a name="ValidateComponents"></a>
-## func ValidateComponents
+## func [ValidateComponents](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/components.go#L40>)
 
 ```go
 func ValidateComponents(names []string) ([]model.ComponentID, error)
@@ -372,7 +373,7 @@ func ValidateComponents(names []string) ([]model.ComponentID, error)
 ValidateComponents validates custom\-setup component names: every name must be known, non\-empty, and unique. The returned list follows the canonical component order regardless of input order.
 
 <a name="Artifact"></a>
-## type Artifact
+## type [Artifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/deploy.go#L51-L56>)
 
 Artifact is renderer output ready for deployment.
 
@@ -386,7 +387,7 @@ type Artifact struct {
 ```
 
 <a name="Backup"></a>
-## type Backup
+## type [Backup](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/deploy.go#L85-L91>)
 
 Backup pairs a replaced path with the copy of its earlier content, so a replacement is never silent and the caller can name where that content went \(PR\-INS\-18\).
 
@@ -401,7 +402,7 @@ type Backup struct {
 ```
 
 <a name="ConflictEntry"></a>
-## type ConflictEntry
+## type [ConflictEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L121-L152>)
 
 ConflictEntry is a plan artifact whose on\-disk content differs from what Takt would deploy, in a case where the automatic resolution is not obviously right for every user; see DetectConflicts.
 
@@ -410,12 +411,12 @@ type ConflictEntry struct {
     // Path is the artifact's root-relative path, suitable for passing back
     // into the preserve list of ApplyContext/SyncContext.
     Path string
-    // Reason is "pre-existing" (unmanaged content Takt would overwrite, including
-    // unmanaged JSON that does not parse as an object), "user-edited", or "missing".
-    Reason string
+    // Reason is ReasonPreExisting (unmanaged content Takt would overwrite, including
+    // unmanaged JSON that does not parse as an object), ReasonUserEdited, or ReasonMissing.
+    Reason Reason
     // Impact is ImpactUnrelated, ImpactUncertain or ImpactIncompatible; see
     // classifyConflict for the rule set.
-    Impact string
+    Impact Impact
     // Affects names the capability the file defines, in user terms.
     Affects string
     // Consequence explains, in one sentence, what keeping the file means.
@@ -441,7 +442,7 @@ type ConflictEntry struct {
 ```
 
 <a name="DetectConflicts"></a>
-### func DetectConflicts
+### func [DetectConflicts](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L156>)
 
 ```go
 func DetectConflicts(rootDir string, plans []TargetPlan) ([]ConflictEntry, error)
@@ -450,13 +451,12 @@ func DetectConflicts(rootDir string, plans []TargetPlan) ([]ConflictEntry, error
 DetectConflicts previews where deploying would overwrite unowned content or discard a user edit, without writing or mutating state.
 
 <a name="DeploymentProgress"></a>
-## type DeploymentProgress
+## type [DeploymentProgress](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/deploy.go#L96-L101>)
 
 DeploymentProgress reports one temporary staging or committed artifact. Applied events are provisional until DeployContextProgress returns nil: a later commit failure can roll the transaction back.
 
 ```go
 type DeploymentProgress struct {
-    Stage     string
     Message   string
     Path      string
     Completed int
@@ -465,7 +465,7 @@ type DeploymentProgress struct {
 ```
 
 <a name="DeploymentResult"></a>
-## type DeploymentResult
+## type [DeploymentResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/deploy.go#L61-L80>)
 
 DeploymentResult reports what a deployment changed and what it could not, keeping committed, unapplied, incomplete and retained work apart so no caller reports partial work as full success.
 
@@ -475,8 +475,6 @@ type DeploymentResult struct {
     Changed []string `json:"changed"`
     // Unchanged lists managed paths already matching deployed content.
     Unchanged []string `json:"unchanged"`
-    // Actions lists provider actions that completed after deployment.
-    Actions []string `json:"actions,omitempty"`
     // NotApplied lists planned changes a cancellation left unapplied; empty when the deployment completed.
     NotApplied []string `json:"notApplied,omitempty"`
     // Incomplete lists committed work the deployment could not finish, such
@@ -495,34 +493,34 @@ type DeploymentResult struct {
 ```
 
 <a name="ApplyContext"></a>
-### func ApplyContext
+### func [ApplyContext](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L59>)
 
 ```go
-func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, preserve ...string) (DeploymentResult, error)
+func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, preserve ...string) (DeploymentResult, error)
 ```
 
-ApplyContext applies plans with cooperative cancellation; see DeployContextProgress. Provider actions run only after a complete deployment.
+ApplyContext applies plans with cooperative cancellation; see DeployContextProgress.
 
 <a name="ApplyContextProgress"></a>
-### func ApplyContextProgress
+### func [ApplyContextProgress](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L66>)
 
 ```go
-func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
+func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
 ```
 
 ApplyContextProgress applies plans and reports staging and commit progress; applied events are provisional until it returns nil, because a later commit failure rolls the transaction back.
 
 <a name="ApplyModelOverrideChanges"></a>
-### func ApplyModelOverrideChanges
+### func [ApplyModelOverrideChanges](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/model_overrides.go#L38>)
 
 ```go
-func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[string]model.ModelAssignment, runtime ProviderRuntime) (DeploymentResult, error)
+func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[string]model.ModelAssignment) (DeploymentResult, error)
 ```
 
 ApplyModelOverrideChanges reassigns every changed sub\-agent in one deployment, starting from the real installed configuration and redeploying only the artifacts the changes touch. An empty Model clears an override.
 
 <a name="DeployContextProgress"></a>
-### func DeployContextProgress
+### func [DeployContextProgress](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/deploy.go#L106>)
 
 ```go
 func DeployContextProgress(ctx context.Context, rootDir string, managedPaths []string, artifacts []Artifact, progress func(DeploymentProgress)) (DeploymentResult, error)
@@ -531,16 +529,16 @@ func DeployContextProgress(ctx context.Context, rootDir string, managedPaths []s
 DeployContextProgress deploys with cooperative cancellation and optional staging/commit events: it returns partial results and ctx.Err\(\) without rolling back what is already installed.
 
 <a name="SyncContextProgress"></a>
-### func SyncContextProgress
+### func [SyncContextProgress](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L73>)
 
 ```go
-func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
+func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
 ```
 
 SyncContextProgress syncs plans while preserving locally edited managed files, so a sync never overwrites a user change; it reports staging and commit progress.
 
 <a name="DriftCorrectionResult"></a>
-## type DriftCorrectionResult
+## type [DriftCorrectionResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/drift_correction.go#L27-L31>)
 
 DriftCorrectionResult reports what drift correction applied and which requested paths no plan renders, such as a sub\-agent the catalog no longer has, so the caller never reports them as corrected.
 
@@ -553,16 +551,16 @@ type DriftCorrectionResult struct {
 ```
 
 <a name="CorrectDriftContext"></a>
-### func CorrectDriftContext
+### func [CorrectDriftContext](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/drift_correction.go#L36>)
 
 ```go
-func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan, selectedPaths []string, runtime ProviderRuntime) (DriftCorrectionResult, error)
+func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan, selectedPaths []string) (DriftCorrectionResult, error)
 ```
 
 CorrectDriftContext reapplies only the selected paths and preserves every other managed path, so correcting drift never reverts work the user did not select. Cancellation returns the restored work with ctx.Err\(\).
 
 <a name="FileConflict"></a>
-## type FileConflict
+## type [FileConflict](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/restore.go#L42-L51>)
 
 FileConflict is one managed path restore left untouched because its destination state is not safe to overwrite.
 
@@ -579,23 +577,63 @@ type FileConflict struct {
 }
 ```
 
-<a name="OpenCodePlanOptions"></a>
-## type OpenCodePlanOptions
+<a name="Impact"></a>
+## type [Impact](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/conflict_impact.go#L17>)
 
-OpenCodePlanOptions contains explicit OpenCode global projection inputs, so a caller can project only models by leaving GlobalPrompt empty.
+Impact ranks what keeping local content means for ConflictEntry.Impact.
+
+```go
+type Impact string
+```
+
+<a name="ImpactUnrelated"></a>The closed set of impacts.
+
+```go
+const (
+    // ImpactUnrelated means the operation does not need this file; the external change is kept without asking.
+    ImpactUnrelated Impact = "unrelated"
+    // ImpactUncertain means keeping the user's version works, but Takt cannot guarantee the affected capability.
+    ImpactUncertain Impact = "uncertain"
+    // ImpactIncompatible means keeping the user's version cannot work; only restoring Takt's version is viable.
+    ImpactIncompatible Impact = "incompatible"
+)
+```
+
+<a name="IncompleteItem"></a>
+## type [IncompleteItem](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L949-L952>)
+
+IncompleteItem is one piece of cleanup that did not finish: Subject is the path or component that stayed, Cause why.
+
+```go
+type IncompleteItem struct {
+    Subject string `json:"subject"`
+    Cause   string `json:"cause"`
+}
+```
+
+<a name="IncompleteItem.String"></a>
+### func \(IncompleteItem\) [String](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L955>)
+
+```go
+func (item IncompleteItem) String() string
+```
+
+String reads as "subject: cause".
+
+<a name="OpenCodePlanOptions"></a>
+## type [OpenCodePlanOptions](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/plan.go#L30-L33>)
+
+OpenCodePlanOptions contains explicit OpenCode global projection inputs.
 
 ```go
 type OpenCodePlanOptions struct {
     // Model is the fallback model for sub-agents without an override.
     Model string `json:"model"`
-    // GlobalPrompt is the shared crew prompt every OpenCode agent reads. Empty
-    // skips the artifact so callers that only project models stay valid.
-    GlobalPrompt string `json:"global_prompt"`
 }
 ```
 
 <a name="OperationRecord"></a>
-## type OperationRecord
+## type [OperationRecord](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operation_record.go#L40-L47>)
 
 OperationRecord describes the mutating operation that was in progress, so a leftover record can tell the user what stopped and which build ran it.
 
@@ -611,16 +649,16 @@ type OperationRecord struct {
 ```
 
 <a name="IncompleteOperation"></a>
-### func IncompleteOperation
+### func [IncompleteOperation](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operation_record.go#L100>)
 
 ```go
 func IncompleteOperation(rootDir string) (OperationRecord, bool)
 ```
 
-IncompleteOperation returns the record an abruptly ended operation left under rootDir; an unreadable record still reports an unfinished operation, because a corrupt record is evidence of an interrupted write, not of no operation.
+IncompleteOperation returns the record an abruptly ended operation left under rootDir; an unreadable record still reports an unfinished operation, because a corrupt record is evidence of an interrupted write, not of no operation. A record is read only under the root's operation lock: while another process holds it, its record belongs to a live operation.
 
 <a name="OperationRecord.Notice"></a>
-### func \(OperationRecord\) Notice
+### func \(OperationRecord\) [Notice](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operation_record.go#L119>)
 
 ```go
 func (record OperationRecord) Notice(rootDir string) []string
@@ -629,7 +667,7 @@ func (record OperationRecord) Notice(rootDir string) []string
 Notice explains an unfinished operation: what stopped, that files are checked first, and how to recover replaced content.
 
 <a name="OwnershipEntry"></a>
-## type OwnershipEntry
+## type [OwnershipEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L57-L78>)
 
 OwnershipEntry records one managed file with the digest Takt wrote, what it overwrote, and who owns it, so sync and uninstall can tell an untouched file from an edited one and restore a takeover.
 
@@ -653,13 +691,13 @@ type OwnershipEntry struct {
     // name), the JSON fields Takt last wrote into this file. For a JSON config
     // Takt owns these fields, not the file: changes are decided per field
     // against them (filemerge.ApplyFields) and anything else is the user's.
-    // Empty for a file Takt owns whole, or one recorded before field ownership.
+    // Empty for a file Takt owns whole.
     Applied map[string]json.RawMessage `json:"applied,omitempty"`
 }
 ```
 
 <a name="NewOwnershipEntry"></a>
-### func NewOwnershipEntry
+### func [NewOwnershipEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L92>)
 
 ```go
 func NewOwnershipEntry(managedPath string, content []byte, mode os.FileMode, preExisting bool, priorSHA256, backupPath string, targets ...OwnershipTarget) (OwnershipEntry, error)
@@ -668,30 +706,28 @@ func NewOwnershipEntry(managedPath string, content []byte, mode os.FileMode, pre
 NewOwnershipEntry creates a validated ownership entry and digests its managed content. Targets must be supported and unique; pre\-existing files must carry their prior hash.
 
 <a name="OwnershipManifest"></a>
-## type OwnershipManifest
+## type [OwnershipManifest](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L85-L88>)
 
 OwnershipManifest is the single source of truth for which files Takt owns beneath a deployment root. Sync and uninstall consume it to decide what to preserve, restore, or remove.
 
 ```go
 type OwnershipManifest struct {
-    // Version is the schema version; only OwnershipManifestVersion loads.
-    Version int `json:"version"`
     // Entries maps slash-relative paths to their ownership records.
     Entries map[string]OwnershipEntry `json:"entries"`
 }
 ```
 
 <a name="LoadOwnershipManifest"></a>
-### func LoadOwnershipManifest
+### func [LoadOwnershipManifest](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L174>)
 
 ```go
 func LoadOwnershipManifest(rootDir string) (*OwnershipManifest, error)
 ```
 
-LoadOwnershipManifest reads and validates the manifest: a foreign version, malformed JSON, or an entry path that escapes the deployment root is an error, so later phases never act on paths outside root.
+LoadOwnershipManifest reads and validates the manifest: malformed JSON, or an entry path that escapes the deployment root is an error, so later phases never act on paths outside root.
 
 <a name="NewOwnershipManifest"></a>
-### func NewOwnershipManifest
+### func [NewOwnershipManifest](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L154>)
 
 ```go
 func NewOwnershipManifest() *OwnershipManifest
@@ -700,16 +736,16 @@ func NewOwnershipManifest() *OwnershipManifest
 NewOwnershipManifest returns an empty manifest ready for Add calls.
 
 <a name="OwnershipManifest.Add"></a>
-### func \(\*OwnershipManifest\) Add
+### func \(\*OwnershipManifest\) [Add](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L160>)
 
 ```go
-func (m *OwnershipManifest) Add(entries ...OwnershipEntry) error
+func (m *OwnershipManifest) Add(entries ...OwnershipEntry)
 ```
 
-Add inserts entries, replacing any entry already recorded for the same path. Entries must come from NewOwnershipEntry; only a mismatched manifest version is rejected.
+Add inserts entries, replacing any entry already recorded for the same path. Entries must come from NewOwnershipEntry.
 
 <a name="OwnershipManifest.Save"></a>
-### func \(\*OwnershipManifest\) Save
+### func \(\*OwnershipManifest\) [Save](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L167>)
 
 ```go
 func (m *OwnershipManifest) Save(rootDir string) error
@@ -718,7 +754,7 @@ func (m *OwnershipManifest) Save(rootDir string) error
 Save writes the manifest beneath rootDir with deterministic bytes, so identical state saves identically.
 
 <a name="OwnershipTarget"></a>
-## type OwnershipTarget
+## type [OwnershipTarget](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/ownership.go#L39>)
 
 OwnershipTarget names a deployment target that owns managed files.
 
@@ -737,17 +773,8 @@ const (
 )
 ```
 
-<a name="OwnershipTargetFor"></a>
-### func OwnershipTargetFor
-
-```go
-func OwnershipTargetFor(id string) (OwnershipTarget, error)
-```
-
-OwnershipTargetFor converts an agent or ownership target identifier to an ownership target. It returns an error for unsupported identifiers.
-
 <a name="PlanRequest"></a>
-## type PlanRequest
+## type [PlanRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/plan.go#L38-L45>)
 
 PlanRequest carries the user's explicit content and model choices; an empty selection means the defaults, so a caller states intent rather than a complete plan.
 
@@ -763,7 +790,7 @@ type PlanRequest struct {
 ```
 
 <a name="DefaultPlanRequest"></a>
-### func DefaultPlanRequest
+### func [DefaultPlanRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/default_request.go#L18>)
 
 ```go
 func DefaultPlanRequest() (PlanRequest, error)
@@ -772,7 +799,7 @@ func DefaultPlanRequest() (PlanRequest, error)
 DefaultPlanRequest selects every applicable component, so a fresh install starts complete; component choice is still resolved in BuildTargetPlans.
 
 <a name="LoadInstalledConfig"></a>
-### func LoadInstalledConfig
+### func [LoadInstalledConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/installed_config.go#L67>)
 
 ```go
 func LoadInstalledConfig(rootDir string) (PlanRequest, error)
@@ -780,40 +807,43 @@ func LoadInstalledConfig(rootDir string) (PlanRequest, error)
 
 LoadInstalledConfig reads the installed snapshot; a missing file wraps os.ErrNotExist for fallback logic.
 
-<a name="ProviderAction"></a>
-## type ProviderAction
+<a name="Reason"></a>
+## type [Reason](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/drift_labels.go#L21>)
 
-ProviderAction is a trusted external integration command executed without a shell.
-
-```go
-type ProviderAction struct {
-    // ID names the action in results and not-applied lists.
-    ID  string
-    // Program is the executable resolved without a shell.
-    Program string
-    // Args are the exact arguments passed to the program.
-    Args []string
-}
-```
-
-<a name="ProviderRuntime"></a>
-## type ProviderRuntime
-
-ProviderRuntime supplies the executable lookup and command execution seams, so a caller can run actions against a test double while a zero value still uses the real ones.
+Reason says why a managed or preserved file differs from what Takt deployed.
 
 ```go
-type ProviderRuntime struct {
-    // LookPath resolves the program; defaults to exec.LookPath.
-    LookPath func(string) (string, error)
-    // Run executes the program; defaults to a bounded-output runner.
-    Run func(context.Context, string, ...string) ([]byte, error)
-    // Timeout caps one action; non-positive means the default timeout.
-    Timeout time.Duration
-}
+type Reason string
 ```
+
+<a name="ReasonPreExisting"></a>The closed set of conflict and preservation reasons.
+
+```go
+const (
+    // ReasonPreExisting: unmanaged content Takt would overwrite, or a user file Takt never owned.
+    ReasonPreExisting Reason = "pre-existing"
+    // ReasonUserEdited: a managed file whose content changed after installation.
+    ReasonUserEdited Reason = "user-edited"
+    // ReasonMissing: a managed file deleted after installation.
+    ReasonMissing Reason = "missing"
+    // ReasonTaktAdditions: a user-edited file that still holds settings Takt added.
+    ReasonTaktAdditions Reason = "takt-additions"
+    // ReasonUserContent: a JSON config left with only the user's settings.
+    ReasonUserContent Reason = "user-content"
+)
+```
+
+<a name="Reason.Label"></a>
+### func \(Reason\) [Label](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/drift_labels.go#L39>)
+
+```go
+func (r Reason) Label() (label, severity, explanation string)
+```
+
+Label maps the reason to one display label, severity, and explanation. CLI and TUI render from here so drift reasons always read the same.
 
 <a name="RestoreResult"></a>
-## type RestoreResult
+## type [RestoreResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/restore.go#L56-L65>)
 
 RestoreResult reports each file's disposition — restored, preserved, conflicted, incomplete — so a caller can show what changed and what was deliberately left alone.
 
@@ -831,7 +861,7 @@ type RestoreResult struct {
 ```
 
 <a name="Restore"></a>
-### func Restore
+### func [Restore](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/restore.go#L105>)
 
 ```go
 func Restore(rootDir string, manifest *OwnershipManifest) (RestoreResult, error)
@@ -840,7 +870,7 @@ func Restore(rootDir string, manifest *OwnershipManifest) (RestoreResult, error)
 Restore restores each entry's backed\-up pre\-existing content, undoing Takt's takeover. Entries without backups are skipped; crafted paths can never write outside rootDir. A destination edited after the backup was taken is never overwritten: the edit survives and the file is reported in RestoreResult.Conflicts.
 
 <a name="RetentionChoices"></a>
-## type RetentionChoices
+## type [RetentionChoices](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/uninstall_retention.go#L29-L37>)
 
 RetentionChoices are the user's explicit decisions for externally modified managed files that Uninstall left in place. Paths not listed stay where Uninstall left them.
 
@@ -857,7 +887,7 @@ type RetentionChoices struct {
 ```
 
 <a name="RetentionResult"></a>
-## type RetentionResult
+## type [RetentionResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/uninstall_retention.go#L61-L73>)
 
 RetentionResult reports how RetentionChoices were carried out. Deliberate retention \(Retained\) is kept apart from cleanup that did not complete \(Incomplete\) so neither is relabeled as the other.
 
@@ -869,16 +899,16 @@ type RetentionResult struct {
     Retained []string
     // RetainedDir is the timestamped directory holding kept content.
     RetainedDir string
-    // Incomplete holds "path: reason" for every choice that could not be
-    // carried out; the file stays where it was.
-    Incomplete []string
+    // Incomplete names every choice that could not be carried out; the file
+    // stays where it was.
+    Incomplete []IncompleteItem
     // NotApplied holds the choices a cancellation left untouched in place.
     NotApplied []string
 }
 ```
 
 <a name="ApplyUninstallRetention"></a>
-### func ApplyUninstallRetention
+### func [ApplyUninstallRetention](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/uninstall_retention.go#L95>)
 
 ```go
 func ApplyUninstallRetention(ctx context.Context, rootDir string, choices RetentionChoices, now time.Time) (RetentionResult, error)
@@ -887,7 +917,7 @@ func ApplyUninstallRetention(ctx context.Context, rootDir string, choices Retent
 ApplyUninstallRetention carries out keep/remove choices after Uninstall, moving retained files into one timestamped directory.
 
 <a name="RiskAcceptance"></a>
-## type RiskAcceptance
+## type [RiskAcceptance](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/risk_acceptance.go#L21-L28>)
 
 RiskAcceptance is one kept file as reviewed: its path, the SHA\-256 of the content the user saw \("" for a missing file\) and the assessed impact.
 
@@ -898,12 +928,12 @@ type RiskAcceptance struct {
     // SHA256 is the digest of the reviewed content ("" when the file is missing).
     SHA256 string `json:"sha256"`
     // Impact is the assessed impact the user accepted.
-    Impact string `json:"impact"`
+    Impact Impact `json:"impact"`
 }
 ```
 
 <a name="SetAsideEntry"></a>
-## type SetAsideEntry
+## type [SetAsideEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/set_aside.go#L16-L22>)
 
 SetAsideEntry is managed content moved into BackupDir before Takt replaces it, so a replacement that does not go ahead can put it back.
 
@@ -914,7 +944,7 @@ type SetAsideEntry struct {
 ```
 
 <a name="SetAside"></a>
-### func SetAside
+### func [SetAside](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/set_aside.go#L27>)
 
 ```go
 func SetAside(root, rel string) (SetAsideEntry, error)
@@ -923,7 +953,7 @@ func SetAside(root, rel string) (SetAsideEntry, error)
 SetAside moves the file or directory at root/rel into BackupDir with a single rename. An existing backup at that path is never replaced: the copy gains a UTC timestamp suffix instead.
 
 <a name="SetAsideEntry.Backup"></a>
-### func \(SetAsideEntry\) Backup
+### func \(SetAsideEntry\) [Backup](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/set_aside.go#L75>)
 
 ```go
 func (entry SetAsideEntry) Backup() Backup
@@ -932,7 +962,7 @@ func (entry SetAsideEntry) Backup() Backup
 Backup reports the set\-aside path with the copy that holds its content, so a result never hides that a file was moved.
 
 <a name="SetAsideEntry.Restore"></a>
-### func \(SetAsideEntry\) Restore
+### func \(SetAsideEntry\) [Restore](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/set_aside.go#L62>)
 
 ```go
 func (entry SetAsideEntry) Restore() error
@@ -941,34 +971,32 @@ func (entry SetAsideEntry) Restore() error
 Restore removes whatever now occupies the path, such as a partial replacement, and renames the set\-aside copy back, so a failed install leaves the user's original content in place.
 
 <a name="TargetPlan"></a>
-## type TargetPlan
+## type [TargetPlan](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L48-L55>)
 
-TargetPlan is the plain setup input supplied by a native adapter. Target is opaque to setup; its manifest and artifacts define the target's ownership.
+TargetPlan is the plain setup input supplied by a native adapter; its manifest and artifacts define the target's ownership.
 
 ```go
 type TargetPlan struct {
-    // Target identifies the owning agent; setup treats it opaquely.
-    Target string
+    // Target identifies the owning target; flattenPlans refuses an unknown one.
+    Target OwnershipTarget
     // ManagedPaths are the normalized paths this target owns.
     ManagedPaths []string
     // Artifacts is the rendered content ready for deployment.
     Artifacts []Artifact
-    // Actions are provider commands that run after a complete deployment.
-    Actions []ProviderAction
 }
 ```
 
 <a name="BuildTargetPlans"></a>
-### func BuildTargetPlans
+### func [BuildTargetPlans](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/plan.go#L49>)
 
 ```go
-func BuildTargetPlans(request PlanRequest) ([]TargetPlan, []catalog.Removal, error)
+func BuildTargetPlans(request PlanRequest, components []model.ComponentID) ([]TargetPlan, error)
 ```
 
-BuildTargetPlans validates the request and resolves the component selection before building OpenCode's plan, so an invalid or unsatisfiable selection is refused before deployment; the returned removals are dependencies dropped from it.
+BuildTargetPlans builds OpenCode's plan for components already resolved by ResolveComponents.
 
 <a name="UninstallResult"></a>
-## type UninstallResult
+## type [UninstallResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L929-L945>)
 
 UninstallResult reports each file's disposition — removed, preserved, restored, not applied — so a caller can show what happened instead of a single count.
 
@@ -984,23 +1012,25 @@ type UninstallResult struct {
     Released []string `json:"released,omitempty"`
     // NotApplied lists manifest entries a cancellation left installed.
     NotApplied []string `json:"notApplied,omitempty"`
-    // PreservedReasons maps a Preserved path to why it stayed: "pre-existing", "takt-additions", "user-edited", or "user-content" (a JSON config left with only the user's settings).
+    // Incomplete lists cleanup that was committed but could not be finished, apart from what the user chose to keep.
+    Incomplete []IncompleteItem `json:"incomplete,omitempty"`
+    // PreservedReasons maps a Preserved path to why it stayed: ReasonPreExisting, ReasonTaktAdditions, ReasonUserEdited, or ReasonUserContent (a JSON config left with only the user's settings).
     // Only PreviewUninstall populates this; Uninstall leaves it nil.
-    PreservedReasons map[string]string `json:"preservedReasons,omitempty"`
+    PreservedReasons map[string]Reason `json:"preservedReasons,omitempty"`
 }
 ```
 
 <a name="PreviewUninstall"></a>
-### func PreviewUninstall
+### func [PreviewUninstall](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L441>)
 
 ```go
-func PreviewUninstall(rootDir string, targets ...OwnershipTarget) (UninstallResult, error)
+func PreviewUninstall(rootDir string) (UninstallResult, error)
 ```
 
 PreviewUninstall classifies what Uninstall would do without touching disk. Callers present this plan before requiring explicit authorization to apply it.
 
 <a name="ReleasePaths"></a>
-### func ReleasePaths
+### func [ReleasePaths](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L381>)
 
 ```go
 func ReleasePaths(ctx context.Context, rootDir string, paths ...string) (UninstallResult, error)
@@ -1009,12 +1039,12 @@ func ReleasePaths(ctx context.Context, rootDir string, paths ...string) (Uninsta
 ReleasePaths releases the managed files at paths for a component deselected while the rest of the installation stays, applying uninstall's per\-file rules: an unedited Takt\-created file is removed, an edited one preserved, a pre\-existing one restored while its backup still matches, and an absent one dropped from the manifest. Unrecorded paths are skipped.
 
 <a name="UninstallContext"></a>
-### func UninstallContext
+### func [UninstallContext](<https://github.com/rou-cru/takt-ai/blob/main/takt/setup/operations.go#L357>)
 
 ```go
-func UninstallContext(ctx context.Context, rootDir string, targets ...OwnershipTarget) (UninstallResult, error)
+func UninstallContext(ctx context.Context, rootDir string) (UninstallResult, error)
 ```
 
-UninstallContext uninstalls every selected target with cooperative cancellation: ctx is checked between entries, handled entries are finalized, and the rest stay in NotApplied with ctx.Err\(\).
+UninstallContext uninstalls every managed entry with cooperative cancellation: ctx is checked between entries, handled entries are finalized, and the rest stay in NotApplied with ctx.Err\(\).
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

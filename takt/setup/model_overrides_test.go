@@ -21,19 +21,16 @@ import (
 func TestApplyModelOverrideChangeSetsAndClearsOverride(t *testing.T) {
 	root := t.TempDir()
 	request := setuputil.TestPlanRequest()
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	plans := setuputil.TargetPlans(t, request)
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
-	if err := setup.SaveInstalledConfig(root, request); err != nil {
-		t.Fatalf("SaveInstalledConfig() error = %v", err)
+	if err := setup.RecordInstallation(root, request); err != nil {
+		t.Fatalf("RecordInstallation() error = %v", err)
 	}
 
 	assignment := model.ModelAssignment{Model: "custom/override-model"}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": assignment}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": assignment}); err != nil {
 		t.Fatalf("ApplyModelOverrideChanges() set error = %v", err)
 	}
 	loaded, err := setup.LoadInstalledConfig(root)
@@ -44,7 +41,7 @@ func TestApplyModelOverrideChangeSetsAndClearsOverride(t *testing.T) {
 		t.Fatalf("override after set = %+v, want %+v", got, assignment)
 	}
 
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": {}}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": {}}); err != nil {
 		t.Fatalf("ApplyModelOverrideChanges() clear error = %v", err)
 	}
 	loaded, err = setup.LoadInstalledConfig(root)
@@ -59,15 +56,12 @@ func TestApplyModelOverrideChangeSetsAndClearsOverride(t *testing.T) {
 func TestApplyModelOverrideChangeKeepsInjectedMCPServers(t *testing.T) {
 	root := t.TempDir()
 	request := setuputil.TestPlanRequest()
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	plans := setuputil.TargetPlans(t, request)
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
-	if err := setup.SaveInstalledConfig(root, request); err != nil {
-		t.Fatalf("SaveInstalledConfig() error = %v", err)
+	if err := setup.RecordInstallation(root, request); err != nil {
+		t.Fatalf("RecordInstallation() error = %v", err)
 	}
 	configPath := filepath.Join(root, filepath.FromSlash(opencode.ConfigPath()))
 	for name, command := range map[string][]string{memory.ServerKey: {"takt-ai", "memory", "mcp", "--crew"}, "codegraph": {"codegraph", "serve"}} {
@@ -76,7 +70,7 @@ func TestApplyModelOverrideChangeKeepsInjectedMCPServers(t *testing.T) {
 		}
 	}
 
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}); err != nil {
 		t.Fatalf("ApplyModelOverrideChanges() error = %v", err)
 	}
 
@@ -102,7 +96,7 @@ func TestApplyModelOverrideChangeKeepsInjectedMCPServers(t *testing.T) {
 func TestApplyModelOverrideChangeRequiresPriorInstall(t *testing.T) {
 	root := t.TempDir()
 	assignment := model.ModelAssignment{Model: "custom/override-model"}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": assignment}, setup.ProviderRuntime{}); err == nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": assignment}); err == nil {
 		t.Fatal("ApplyModelOverrideChanges() on an uninstalled root error = nil, want an error")
 	}
 }
@@ -113,15 +107,12 @@ func installEditedConfig(t *testing.T) (root, configPath string, request setup.P
 	t.Helper()
 	root = t.TempDir()
 	request = setuputil.TestPlanRequest()
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	plans := setuputil.TargetPlans(t, request)
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
-	if err := setup.SaveInstalledConfig(root, request); err != nil {
-		t.Fatalf("SaveInstalledConfig() error = %v", err)
+	if err := setup.RecordInstallation(root, request); err != nil {
+		t.Fatalf("RecordInstallation() error = %v", err)
 	}
 	configPath = filepath.Join(root, filepath.FromSlash(opencode.ConfigPath()))
 	var config map[string]any
@@ -133,7 +124,7 @@ func installEditedConfig(t *testing.T) (root, configPath string, request setup.P
 		t.Fatalf("parse config: %v", err)
 	}
 	config["provider"] = map[string]any{"mine": map[string]any{"npm": "@ai-sdk/openai", "options": map[string]any{"baseURL": "https://x.example/v1?a=1&b=2"}}}
-	config["agents"].(map[string]any)["architect"].(map[string]any)["description"] = "edited by the user"
+	setuputil.Object(t, config, "agents", "architect")["description"] = "edited by the user"
 	var edited bytes.Buffer
 	encoder := json.NewEncoder(&edited)
 	encoder.SetEscapeHTML(false)
@@ -167,7 +158,7 @@ func TestApplyModelOverrideChangeKeepsUserEditsInManagedConfig(t *testing.T) {
 	root, configPath, request := installEditedConfig(t)
 
 	assignment := model.ModelAssignment{Model: "custom/override-model", Effort: "high"}
-	result, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": assignment}, setup.ProviderRuntime{})
+	result, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": assignment})
 	if err != nil {
 		t.Fatalf("ApplyModelOverrideChanges() error = %v", err)
 	}
@@ -176,11 +167,11 @@ func TestApplyModelOverrideChangeKeepsUserEditsInManagedConfig(t *testing.T) {
 	if _, ok := config["provider"]; !ok {
 		t.Fatal("user-added provider dropped by a model reassignment")
 	}
-	agents := config["agents"].(map[string]any)
-	if got := agents["analyst"].(map[string]any)["model"]; got != "custom/override-model#high" {
+	agents := setuputil.Object(t, config, "agents")
+	if got := setuputil.Object(t, agents, "analyst")["model"]; got != "custom/override-model#high" {
 		t.Errorf("analyst model = %v, want custom/override-model#high", got)
 	}
-	if got := agents["architect"].(map[string]any)["description"]; got != "edited by the user" {
+	if got := setuputil.Object(t, agents, "architect")["description"]; got != "edited by the user" {
 		t.Errorf("user edit inside another agent lost: description = %v", got)
 	}
 	raw, _ := os.ReadFile(configPath)
@@ -199,10 +190,7 @@ func TestApplyModelOverrideChangeKeepsUserEditsInManagedConfig(t *testing.T) {
 	}
 
 	path := opencode.ConfigPath()
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
+	plans := setuputil.TargetPlans(t, request)
 	conflicts, err := setup.DetectConflicts(root, plans)
 	if err != nil {
 		t.Fatalf("DetectConflicts() error = %v", err)
@@ -221,17 +209,17 @@ func TestApplyModelOverrideChangeKeepsUserEditsInManagedConfig(t *testing.T) {
 func TestApplyModelOverrideChangeClearsOverrideInEditedConfig(t *testing.T) {
 	root, configPath, _ := installEditedConfig(t)
 	set := map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set); err != nil {
 		t.Fatalf("set override error = %v", err)
 	}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}); err != nil {
 		t.Fatalf("clear override error = %v", err)
 	}
 	config := readConfigMap(t, configPath)
 	if _, ok := config["provider"]; !ok {
 		t.Fatal("provider dropped when clearing an override")
 	}
-	if _, has := config["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; has {
+	if _, has := setuputil.Object(t, config, "agents", "analyst")["model"]; has {
 		t.Error("analyst still carries a model after clearing its override")
 	}
 }
@@ -242,7 +230,7 @@ func TestApplyModelOverrideChangeLeavesUnparseableConfigUntouched(t *testing.T) 
 	if err := os.WriteFile(configPath, broken, 0o600); err != nil {
 		t.Fatalf("write broken config: %v", err)
 	}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err == nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}); err == nil {
 		t.Fatal("ApplyModelOverrideChanges() on an unparseable edited config error = nil, want an error")
 	}
 	after, err := os.ReadFile(configPath)
@@ -271,7 +259,7 @@ func TestApplyModelOverrideChangeReadsAnEditedConfigWithComments(t *testing.T) {
 	if err := os.WriteFile(configPath, commented, 0o600); err != nil {
 		t.Fatalf("write commented config: %v", err)
 	}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}); err != nil {
 		t.Fatalf("ApplyModelOverrideChanges() on a commented config error = %v", err)
 	}
 	config := readConfigMap(t, configPath)
@@ -281,7 +269,7 @@ func TestApplyModelOverrideChangeReadsAnEditedConfigWithComments(t *testing.T) {
 	if after, _ := os.ReadFile(configPath); !bytes.HasPrefix(after, []byte("// my notes\n/* kept by hand */\n")) {
 		t.Errorf("config = %s, want the user's comments kept", after)
 	}
-	if got := config["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; got != "custom/override-model" {
+	if got := setuputil.Object(t, config, "agents", "analyst")["model"]; got != "custom/override-model" {
 		t.Errorf("analyst model = %v, want custom/override-model", got)
 	}
 }
@@ -299,7 +287,7 @@ func TestApplyModelOverrideChangeRefusesAnEditedConfigItCannotPatch(t *testing.T
 			if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
 				t.Fatalf("write config: %v", err)
 			}
-			if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err == nil {
+			if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}); err == nil {
 				t.Fatal("ApplyModelOverrideChanges() error = nil, want a refusal")
 			}
 			if after, _ := os.ReadFile(configPath); string(after) != body {
@@ -314,10 +302,10 @@ func TestApplyModelOverrideChangeRestoresAMissingConfig(t *testing.T) {
 	if err := os.Remove(configPath); err != nil {
 		t.Fatalf("remove config: %v", err)
 	}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}); err != nil {
 		t.Fatalf("ApplyModelOverrideChanges() with no config on disk error = %v", err)
 	}
-	if got := readConfigMap(t, configPath)["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; got != "custom/override-model" {
+	if got := setuputil.Object(t, readConfigMap(t, configPath), "agents", "analyst")["model"]; got != "custom/override-model" {
 		t.Errorf("analyst model = %v, want the redeployed override", got)
 	}
 }
@@ -325,11 +313,11 @@ func TestApplyModelOverrideChangeRestoresAMissingConfig(t *testing.T) {
 func TestApplyModelOverrideChangeClearsAModelTheUserChanged(t *testing.T) {
 	root, configPath, _ := installEditedConfig(t)
 	set := map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set); err != nil {
 		t.Fatalf("set override error = %v", err)
 	}
 	config := readConfigMap(t, configPath)
-	config["agents"].(map[string]any)["analyst"].(map[string]any)["model"] = "mine/edited"
+	setuputil.Object(t, config, "agents", "analyst")["model"] = "mine/edited"
 	raw, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
@@ -337,10 +325,10 @@ func TestApplyModelOverrideChangeClearsAModelTheUserChanged(t *testing.T) {
 	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}); err != nil {
 		t.Fatalf("clear override error = %v", err)
 	}
-	if got, has := readConfigMap(t, configPath)["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; has {
+	if got, has := setuputil.Object(t, readConfigMap(t, configPath), "agents", "analyst")["model"]; has {
 		t.Errorf("analyst model = %v after clearing its override, want none", got)
 	}
 }
@@ -348,11 +336,11 @@ func TestApplyModelOverrideChangeClearsAModelTheUserChanged(t *testing.T) {
 func TestApplyModelOverrideChangeSetsAModelTheUserDeleted(t *testing.T) {
 	root, configPath, _ := installEditedConfig(t)
 	set := map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, set); err != nil {
 		t.Fatalf("set override error = %v", err)
 	}
 	config := readConfigMap(t, configPath)
-	delete(config["agents"].(map[string]any)["analyst"].(map[string]any), "model")
+	delete(setuputil.Object(t, config, "agents", "analyst"), "model")
 	raw, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
@@ -361,10 +349,10 @@ func TestApplyModelOverrideChangeSetsAModelTheUserDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	reset := map[string]model.ModelAssignment{"analyst": {Model: "custom/other-model"}}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, reset, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, reset); err != nil {
 		t.Fatalf("reset override error = %v", err)
 	}
-	if got := readConfigMap(t, configPath)["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; got != "custom/other-model" {
+	if got := setuputil.Object(t, readConfigMap(t, configPath), "agents", "analyst")["model"]; got != "custom/other-model" {
 		t.Errorf("analyst model = %v, want the requested custom/other-model", got)
 	}
 }
@@ -372,7 +360,7 @@ func TestApplyModelOverrideChangeSetsAModelTheUserDeleted(t *testing.T) {
 func TestApplyModelOverrideChangeClearsAModelTheUserAddedByHand(t *testing.T) {
 	root, configPath, _ := installEditedConfig(t)
 	config := readConfigMap(t, configPath)
-	analyst := config["agents"].(map[string]any)["analyst"].(map[string]any)
+	analyst := setuputil.Object(t, config, "agents", "analyst")
 	if _, inherits := analyst["model"]; inherits {
 		t.Fatalf("analyst = %v, want it to inherit the default model", analyst)
 	}
@@ -384,39 +372,15 @@ func TestApplyModelOverrideChangeClearsAModelTheUserAddedByHand(t *testing.T) {
 	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {}}); err != nil {
 		t.Fatalf("clear override error = %v", err)
 	}
 	cleared := readConfigMap(t, configPath)
-	if got, has := cleared["agents"].(map[string]any)["analyst"].(map[string]any)["model"]; has {
+	if got, has := setuputil.Object(t, cleared, "agents", "analyst")["model"]; has {
 		t.Errorf("analyst model = %v after clearing it, want none", got)
 	}
-	if got := cleared["agents"].(map[string]any)["architect"].(map[string]any)["description"]; got != "edited by the user" {
+	if got := setuputil.Object(t, cleared, "agents", "architect")["description"]; got != "edited by the user" {
 		t.Errorf("architect description = %v, want the user's edit kept", got)
-	}
-}
-
-func TestApplyModelOverrideChangeInAConfigInstalledBeforeFieldOwnershipTouchesOnlyTheModel(t *testing.T) {
-	root, configPath, _ := installEditedConfig(t)
-	manifest, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry := manifest.Entries[opencode.ConfigPath()]
-	entry.Applied = nil
-	manifest.Entries[opencode.ConfigPath()] = entry
-	if err := manifest.Save(root); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err != nil {
-		t.Fatalf("ApplyModelOverrideChanges() error = %v", err)
-	}
-	agents := readConfigMap(t, configPath)["agents"].(map[string]any)
-	if got := agents["analyst"].(map[string]any)["model"]; got != "custom/override-model" {
-		t.Errorf("analyst model = %v, want custom/override-model", got)
-	}
-	if got := agents["architect"].(map[string]any)["description"]; got != "edited by the user" {
-		t.Errorf("an unrelated user edit was reset: description = %v", got)
 	}
 }
 
@@ -434,14 +398,11 @@ func TestApplyModelOverrideChangesRefusesUnmanagedConfigAfterRelease(t *testing.
 			}
 		}
 		request := setuputil.TestPlanRequest()
-		plans, _, err := setup.BuildTargetPlans(request)
-		if err != nil {
+		plans := setuputil.TargetPlans(t, request)
+		if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
-			t.Fatal(err)
-		}
-		if err := setup.SaveInstalledConfig(root, request); err != nil {
+		if err := setup.RecordInstallation(root, request); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := setup.ReleasePaths(context.Background(), root, opencode.ConfigPath()); err != nil {
@@ -457,7 +418,7 @@ func TestApplyModelOverrideChangesRefusesUnmanagedConfigAfterRelease(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": {Model: "custom/override-model"}}, setup.ProviderRuntime{})
+		_, err = setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"orchestrator": {Model: "custom/override-model"}})
 		if err == nil || !strings.Contains(err.Error(), opencode.ConfigPath()) {
 			t.Fatalf("ApplyModelOverrideChanges() error = %v, want refusal naming %s", err, opencode.ConfigPath())
 		}
@@ -482,7 +443,7 @@ func TestApplyModelOverrideChangesRefusesUnmanagedConfigAfterRelease(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{})
+		_, err = setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}})
 		if err == nil || !strings.Contains(err.Error(), opencode.ConfigPath()) {
 			t.Fatalf("ApplyModelOverrideChanges() error = %v, want refusal naming %s", err, opencode.ConfigPath())
 		}
@@ -508,7 +469,7 @@ func TestApplyModelOverrideChangesRefusesUnmanagedConfigAfterRelease(t *testing.
 		if err := os.Symlink(target, cfgPath); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}, setup.ProviderRuntime{}); err == nil {
+		if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"analyst": {Model: "custom/override-model"}}); err == nil {
 			t.Fatal("ApplyModelOverrideChanges() on symlinked config succeeded, want refusal")
 		}
 		if afterInstalled, _ := os.ReadFile(installedFile); !bytes.Equal(beforeInstalled, afterInstalled) {

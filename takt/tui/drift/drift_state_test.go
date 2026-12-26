@@ -12,7 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -196,9 +195,6 @@ func scanned(t *testing.T, root, version string) drift.Model {
 		t.Fatalf("Unmarshal(installed record) error = %v", err)
 	}
 	record["takt_version"] = version
-	if version == "" {
-		delete(record, "takt_version")
-	}
 	rewritten, err := json.Marshal(record)
 	if err != nil {
 		t.Fatalf("Marshal(installed record) error = %v", err)
@@ -233,7 +229,7 @@ func withBuild(t *testing.T, version string) {
 func send(t *testing.T, m drift.Model, msg tea.Msg) (drift.Model, tea.Cmd) {
 	t.Helper()
 	next, cmd := m.Update(msg)
-	return next.(drift.Model), cmd
+	return testutil.As[drift.Model](t, next), cmd
 }
 
 // text renders m without styling, for content assertions.
@@ -351,14 +347,6 @@ func TestVersionDriftWithEditsReportsBoth(t *testing.T) {
 	requireMsg[drift.OpenUpgradeMsg](t, m)
 }
 
-// TestUnrecordedVersionIsVersionDrift checks that an installation without a recorded version counts
-// as older.
-func TestUnrecordedVersionIsVersionDrift(t *testing.T) {
-	withBuild(t, newerVersion)
-	view := text(scanned(t, cleanRoot(t).root, ""))
-	requireContains(t, view, fmt.Sprintf(texts.DriftVersionFmt, texts.VersionUnrecorded, newerVersion), texts.ActionUpgrade)
-}
-
 // TestNewerInstallationCannotBeUpgradedOrCorrected checks that a newer installation is neither
 // upgraded nor corrected by this build.
 func TestNewerInstallationCannotBeUpgradedOrCorrected(t *testing.T) {
@@ -468,10 +456,6 @@ func TestRestoreStartsCorrectionForSelectedPaths(t *testing.T) {
 	if !m.Run().CancelRequested {
 		t.Error("CancelRequest was not recorded")
 	}
-	m, _ = send(t, m, spinner.TickMsg{})
-	if m.Run().ProgressView().Frame != 1 {
-		t.Errorf("progress frame = %d, want 1 after a tick", m.Run().ProgressView().Frame)
-	}
 
 	stale := request
 	stale.ID++
@@ -503,8 +487,8 @@ func TestResultBodies(t *testing.T) {
 	}{
 		{
 			name:       "restored files with a backup note",
-			correction: runtime.ActionResult{Changed: []string{edited}, CancelRequested: true},
-			want:       []string{texts.DriftRestoredOk, texts.DriftRestoredHead, edited, texts.DriftTakeEffect, texts.DriftBackupIntro + setup.BackupDir, texts.LateCancel},
+			correction: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{edited}}}, CancelRequested: true},
+			want:       []string{texts.DriftRestoredOk, texts.DriftRestoredHead, edited, fmt.Sprintf(texts.TakeEffectFmt, texts.OpenCodeLabel), texts.DriftBackupIntro + setup.BackupDir, texts.LateCancel},
 		},
 		{
 			name:       "nothing needed restoring",
@@ -518,17 +502,17 @@ func TestResultBodies(t *testing.T) {
 		},
 		{
 			name:       "restored and unplanned files",
-			correction: runtime.ActionResult{Changed: []string{"agents/missing.md"}, Unresolved: []string{"agents/gone.md"}},
+			correction: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"agents/missing.md"}}}, Unresolved: []string{"agents/gone.md"}},
 			want:       []string{"agents/missing.md", "agents/gone.md", texts.DriftLeftAsIs},
 		},
 		{
 			name:       "cancelled after some restores",
-			correction: runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledPartial, Changed: []string{"agents/missing.md"}, NotApplied: []string{"agents/edited.md"}},
+			correction: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"agents/missing.md"}, NotApplied: []string{"agents/edited.md"}}, Outcome: lifecycle.OutcomeCancelledPartial}},
 			want:       []string{"agents/missing.md", texts.DriftCheckAgain, texts.ActionKeepCurrent},
 		},
 		{
 			name:       "failure after some restores",
-			correction: runtime.ActionResult{Changed: []string{"agents/missing.md"}},
+			correction: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"agents/missing.md"}}}},
 			err:        errors.New("memory gone"),
 			want:       []string{"memory gone", texts.DriftRestoredHead, "agents/missing.md", texts.DriftSeeCurrent},
 		},
@@ -544,8 +528,8 @@ func TestResultBodies(t *testing.T) {
 			if m.State() != drift.StateResult || m.Run().Busy() {
 				t.Fatalf("state = %v busy = %v, want the idle result step", m.State(), m.Run().Busy())
 			}
-			if m.Title() != texts.DriftResultTitle || m.Dirty() {
-				t.Errorf("title = %q dirty = %v, want the result title and a clean flow", m.Title(), m.Dirty())
+			if m.Header() != driftHeader(texts.StepResult) || m.Dirty() {
+				t.Errorf("header = %v dirty = %v, want the result header and a clean flow", m.Header(), m.Dirty())
 			}
 			requireContains(t, text(m), tt.want...)
 		})
@@ -555,7 +539,7 @@ func TestResultBodies(t *testing.T) {
 // TestResultActionsRescanAndLeave checks that the result either scans again from scratch or leaves
 // the flow.
 func TestResultActionsRescanAndLeave(t *testing.T) {
-	restored := runtime.ActionResult{Changed: []string{"agents/missing.md"}}
+	restored := runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"agents/missing.md"}}}}
 	t.Run("rescan clears the scan and starts another", func(t *testing.T) {
 		m, cmd := send(t, result(t, restored, nil), keyEnter)
 		if m.State() != drift.StateReport || m.Dirty() || cmd == nil {
@@ -568,10 +552,12 @@ func TestResultActionsRescanAndLeave(t *testing.T) {
 		requireMsg[ui.BackMsg](t, m)
 	})
 	t.Run("keep current state leaves after a partial correction", func(t *testing.T) {
-		m, _ := send(t, result(t, runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledPartial, Changed: []string{"agents/missing.md"}}, nil), keyRight)
+		m, _ := send(t, result(t, runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"agents/missing.md"}}, Outcome: lifecycle.OutcomeCancelledPartial}}, nil), keyRight)
 		requireMsg[ui.BackMsg](t, m)
 	})
 }
+
+func driftHeader(step string) ui.Header { return ui.Header{Task: texts.MenuCheckDrift, Step: step} }
 
 // TestTitlesFollowTheStep checks that the header names each step of the flow.
 func TestTitlesFollowTheStep(t *testing.T) {
@@ -580,17 +566,17 @@ func TestTitlesFollowTheStep(t *testing.T) {
 	review, _ := reviewScreen(t)
 	steps := []struct {
 		m    drift.Model
-		want string
+		want ui.Header
 	}{
-		{drift.New(t.TempDir()), texts.DriftEmptyTitle},
-		{report, texts.DriftReportTitle},
-		{selecting, texts.DriftSelectTitle},
-		{review, texts.DriftReviewTitle},
-		{result(t, runtime.ActionResult{}, nil), texts.DriftResultTitle},
+		{drift.New(t.TempDir()), driftHeader(texts.StepNothingInstalled)},
+		{report, driftHeader(texts.StepReport)},
+		{selecting, driftHeader(texts.StepSelect)},
+		{review, driftHeader(texts.StepReview)},
+		{result(t, runtime.ActionResult{}, nil), driftHeader(texts.StepResult)},
 	}
 	for _, step := range steps {
-		if got := step.m.Title(); got != step.want {
-			t.Errorf("Title() = %q, want %q", got, step.want)
+		if got := step.m.Header(); got != step.want {
+			t.Errorf("Header() = %v, want %v", got, step.want)
 		}
 	}
 }

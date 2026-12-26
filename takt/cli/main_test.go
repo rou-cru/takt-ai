@@ -11,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/memory"
+	"github.com/rou-cru/takt-ai/takt/memory/embed"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
 	skillsutil "github.com/rou-cru/takt-ai/takt/skills/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
@@ -222,5 +224,50 @@ func TestUninstallWithASetAsideMemoryIsRefusedBeforeMutation(t *testing.T) {
 	}
 	if data, err := os.ReadFile(setAside); err != nil || string(data) != "kept" {
 		t.Fatalf("the set-aside memory was touched: %q, %v", data, err)
+	}
+}
+
+// TestUninstallReportsUnfinishedCleanupInsteadOfCompleting verifies an uninstall that could not finish
+// part of its cleanup names it, exits nonzero and never announces completion (PR-INS-10, PR-INS-34).
+func TestUninstallReportsUnfinishedCleanupInsteadOfCompleting(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a directory mode does not stop root from removing the memory model")
+	}
+	for _, asJSON := range []bool{false, true} {
+		t.Run(map[bool]string{false: "text", true: "json"}[asJSON], func(t *testing.T) {
+			s := newSession(t, buildTaktAI(t))
+			root := t.TempDir()
+			if res := s.runIn(installPayload(t), "setup", "install", "--root", root, "--yes"); res.code != 0 {
+				t.Fatalf("install exited %d: %s", res.code, res.stderr)
+			}
+			// The model's parent directory refuses the removal of the model, a cleanup step uninstall cannot finish.
+			parent := filepath.Dir(embed.ModelDir(root))
+			if err := os.Chmod(parent, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+			s.env = append(s.env, memory.EnvDir+"="+filepath.Join(t.TempDir(), "absent"))
+			args := []string{"setup", "uninstall", "--root", root, "--yes"}
+			if asJSON {
+				args = append(args, "--json")
+			}
+			res := s.runIn("{}", args...)
+			if res.code != 1 {
+				t.Fatalf("uninstall exited %d, want 1: %s%s", res.code, res.stdout, res.stderr)
+			}
+			if asJSON {
+				var uninstalled setup.UninstallResult
+				if err := json.Unmarshal([]byte(res.stdout), &uninstalled); err != nil {
+					t.Fatal(err)
+				}
+				if len(uninstalled.Incomplete) != 1 || uninstalled.Incomplete[0].Subject != texts.IncompleteMemoryModelSubject {
+					t.Fatalf("incomplete = %+v, want the memory model", uninstalled.Incomplete)
+				}
+				return
+			}
+			if strings.Contains(res.stdout, "Uninstall complete") || !strings.Contains(res.stdout, "Uninstall incomplete") || !strings.Contains(res.stdout, "[incomplete] "+texts.IncompleteMemoryModelSubject+": ") {
+				t.Fatalf("stdout = %q, want the unfinished cleanup named and no completion", res.stdout)
+			}
+		})
 	}
 }

@@ -6,7 +6,7 @@
 # (^C or `exit` after one); any other code is a real failure.
 dev:
 	@set +e; \
-	docker compose run --rm dev; \
+	GO_VERSION=$$(awk '$$1=="go"{print $$2}' go.mod) NODE_VERSION=$$(cat .node-version) docker compose run --rm dev; \
 	code=$$?; \
 	if [ "$$code" -eq 130 ]; then exit 0; fi; \
 	exit "$$code"
@@ -19,10 +19,11 @@ test-packages:
 test-host: test-packages
 	go test -race -coverprofile=coverage.out $$(./development/testing/test-packages.sh host)
 
-# Static analysis beyond `go vet`: default linter set (errcheck, staticcheck,
-# unused, gosimple, ineffassign). Mirrors the CI lint step.
+# Static analysis beyond `go vet`: the standard linter set plus gocyclo, which
+# holds production functions to a cyclomatic complexity of 15 (.golangci.yml).
+# The linter version is pinned once, in development/quality/go.mod; CI runs this target.
 lint:
-	golangci-lint run ./...
+	go tool -modfile=development/quality/go.mod golangci-lint run ./...
 
 # Filesystem-mutating / binary-executing tests: run inside a disposable
 # Docker container (zero host mounts, caches in named Docker volumes).

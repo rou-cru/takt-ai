@@ -15,7 +15,7 @@ import (
 )
 
 // installedRoot installs a real root with the fake opencode and codegraph
-// binaries TestMain puts on PATH, so Adapter methods that shell out to them run
+// binaries TestMain puts on PATH, so previews that shell out to them run
 // against a deterministic fake tool instead of a real one, and returns the
 // root plus the components installed.
 func installedRoot(t *testing.T) (string, []string) {
@@ -45,10 +45,7 @@ func nonJSONPlannedPath(t *testing.T, components []string) string {
 	t.Helper()
 	request := setuputil.TestPlanRequest()
 	request.Components = components
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
+	plans := setuputil.TargetPlans(t, request)
 	for _, plan := range plans {
 		for _, artifact := range plan.Artifacts {
 			if !strings.HasSuffix(artifact.Path, ".json") {
@@ -60,11 +57,10 @@ func nonJSONPlannedPath(t *testing.T, components []string) string {
 	return ""
 }
 
-func TestAdapterPreviewPlanOnFreshInstallHasNothingToChange(t *testing.T) {
+func TestPreviewPlanOnFreshInstallHasNothingToChange(t *testing.T) {
 	root, components := installedRoot(t)
-	adapter := runtime.Adapter{}
 
-	plan, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root, Components: components})
+	plan, err := runtime.PreviewPlan(t.Context(), runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root, Components: components})
 	if err != nil {
 		t.Fatalf("PreviewPlan() error = %v", err)
 	}
@@ -76,7 +72,7 @@ func TestAdapterPreviewPlanOnFreshInstallHasNothingToChange(t *testing.T) {
 	}
 }
 
-func TestAdapterPreviewPlanReportsModifiedFile(t *testing.T) {
+func TestPreviewPlanReportsModifiedFile(t *testing.T) {
 	root, components := installedRoot(t)
 	edited := nonJSONPlannedPath(t, components)
 	full := filepath.Join(root, filepath.FromSlash(edited))
@@ -88,7 +84,7 @@ func TestAdapterPreviewPlanReportsModifiedFile(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	plan, err := (runtime.Adapter{}).PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root, Components: components})
+	plan, err := runtime.PreviewPlan(t.Context(), runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root, Components: components})
 	if err != nil {
 		t.Fatalf("PreviewPlan() error = %v", err)
 	}
@@ -103,63 +99,12 @@ func TestAdapterPreviewPlanReportsModifiedFile(t *testing.T) {
 	}
 }
 
-func TestAdapterPreviewUninstall(t *testing.T) {
-	root, _ := installedRoot(t)
-	result, err := (runtime.Adapter{}).PreviewUninstall(root)
-	if err != nil {
-		t.Fatalf("PreviewUninstall() error = %v", err)
-	}
-	if len(result.Removed) == 0 {
-		t.Error("PreviewUninstall() reported nothing to remove for an installed root")
-	}
-}
-
-func TestAdapterScanDriftCleanInstall(t *testing.T) {
-	root, _ := installedRoot(t)
-	conflicts, err := (runtime.Adapter{}).ScanDrift(root)
-	if err != nil {
-		t.Fatalf("ScanDrift() error = %v", err)
-	}
-	if len(conflicts) != 0 {
-		t.Errorf("ScanDrift() on an unchanged install = %v, want no conflicts", conflicts)
-	}
-}
-
-func TestAdapterScanDriftReportsEditedFile(t *testing.T) {
-	root, components := installedRoot(t)
-	edited := nonJSONPlannedPath(t, components)
-	full := filepath.Join(root, filepath.FromSlash(edited))
-	content, err := os.ReadFile(full)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	if err := os.WriteFile(full, append(content, []byte("\n# tampered\n")...), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-
-	conflicts, err := (runtime.Adapter{}).ScanDrift(root)
-	if err != nil {
-		t.Fatalf("ScanDrift() error = %v", err)
-	}
-	found := false
-	for _, c := range conflicts {
-		if c.Path == edited {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("ScanDrift() = %+v, want it to report the tampered path %q", conflicts, edited)
-	}
-}
-
-func TestAdapterOpenCodeModels(t *testing.T) {
+func TestOpenCodeModels(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "opencode"), testutil.FakeOpenCodeScript(), 0o755); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	testutil.WriteFakeTool(t, dir, "opencode", string(testutil.FakeOpenCodeScript()))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	models, err := (runtime.Adapter{}).OpenCodeModels()
+	models, err := runtime.OpenCodeModels(context.Background())
 	if err != nil {
 		t.Fatalf("OpenCodeModels() error = %v", err)
 	}

@@ -16,7 +16,9 @@
 package setup
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -24,6 +26,8 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/internal/flock"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
@@ -42,9 +46,19 @@ type OperationRecord struct {
 	TaktVersion string `json:"takt_version"`
 }
 
-// BeginOperation writes the record before the first change and returns the
-// func that clears it, so a leftover record means the process ended
-// mid-operation and the caller knows to check files.
+// operationLockWait bounds how long BeginOperation waits for another
+// operation on the same root before refusing.
+const operationLockWait = 2 * time.Second
+
+// ErrOperationBusy is returned when another operation held the root for the whole wait.
+var ErrOperationBusy = errors.New(texts.SetupOperationBusy)
+
+// BeginOperation takes the root's exclusive operation lock, writes the record
+// before the first change and returns the func that clears the record and
+// releases the lock, so a leftover record means the process ended
+// mid-operation and the caller knows to check files. Another operation on the
+// root is waited for a bounded time, then refused with ErrOperationBusy: two
+// operations never run on one root together.
 func BeginOperation(rootDir, action string) (func(), error) {
 	data, err := json.Marshal(OperationRecord{Action: action, Started: time.Now(), TaktVersion: BuildVersion})
 	if err != nil {
@@ -54,19 +68,44 @@ func BeginOperation(rootDir, action string) (func(), error) {
 	if err := os.MkdirAll(rootDir, ManagedDirectoryMode); err != nil {
 		return nil, err
 	}
+	// The root directory itself carries the lock, so no lock file is left behind.
+	lock, err := os.Open(rootDir)
+	if err != nil {
+		return nil, err
+	}
+	if err := flock.Exclusive(context.Background(), lock, operationLockWait); err != nil {
+		_ = lock.Close()
+		if errors.Is(err, flock.ErrTimeout) {
+			return nil, fmt.Errorf(texts.SetupOperationBusyErrFmt, ErrOperationBusy, rootDir)
+		}
+		return nil, err
+	}
 	// The atomic write refuses a symlink planted at the record instead of
 	// writing through it outside the root.
 	if _, err := filemerge.WriteFileAtomic(file, data, ManagedFileMode); err != nil {
+		_ = lock.Close()
 		return nil, err
 	}
-	return func() { _ = os.Remove(file) }, nil
+	return func() {
+		_ = os.Remove(file)
+		_ = lock.Close()
+	}, nil
 }
 
 // IncompleteOperation returns the record an abruptly ended operation left
 // under rootDir; an unreadable record still reports an unfinished operation,
 // because a corrupt record is evidence of an interrupted write, not of no
-// operation.
+// operation. A record is read only under the root's operation lock: while
+// another process holds it, its record belongs to a live operation.
 func IncompleteOperation(rootDir string) (OperationRecord, bool) {
+	lock, err := os.Open(rootDir)
+	if err != nil {
+		return OperationRecord{}, false
+	}
+	defer func() { _ = lock.Close() }()
+	if err := flock.Exclusive(context.Background(), lock, flock.PollInterval); err != nil {
+		return OperationRecord{}, false
+	}
 	data, err := os.ReadFile(filepath.Join(rootDir, OperationRecordFilename))
 	if err != nil {
 		return OperationRecord{}, false
@@ -79,9 +118,9 @@ func IncompleteOperation(rootDir string) (OperationRecord, bool) {
 // Notice explains an unfinished operation: what stopped, that files are checked first, and how to recover replaced content.
 func (record OperationRecord) Notice(rootDir string) []string {
 	action := texts.OperationActionLabel(record.Action)
-	started := ""
+	started := model.Empty
 	if !record.Started.IsZero() {
-		started = fmt.Sprintf(texts.OperationStartedFmt, record.Started.Local().Format("2006-01-02 15:04"))
+		started = fmt.Sprintf(texts.OperationStartedFmt, record.Started.Local().Format(operationStartedLayout))
 	}
 	recovery := texts.OperationNoticeNoBackup
 	backups := filepath.Join(rootDir, BackupDir)
@@ -107,7 +146,7 @@ func BackupsSince(rootDir string, since time.Time) string {
 		return nil
 	})
 	if !found {
-		return ""
+		return model.Empty
 	}
 	return dir
 }

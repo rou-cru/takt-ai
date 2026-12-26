@@ -6,6 +6,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 const (
@@ -55,7 +56,7 @@ func TestValidateSeatRefusesInadmissibleRestorations(t *testing.T) {
 		want string
 	}{
 		{"unknown instance", dispatch.Seat{Agent: "nobody", Model: "m2", Previous: "m1", Reason: "down"}, "not a Takt crew member"},
-		{"declared no-op", dispatch.Seat{Agent: seatAgent, Model: "m1", Previous: "m1", Reason: "down", UserConfirmed: true}, "effective model is unchanged"},
+		{"declared no-op", dispatch.Seat{Agent: seatAgent, Model: "m1", Previous: "m1", Reason: "down", UserConfirmed: true}, prompts.Default().MustRender("refusal.dispatch.seat_unchanged_model", map[string]string{"agent": seatAgent})},
 		{"no reason", dispatch.Seat{Agent: seatAgent, Model: "m2", Previous: "m1", Reason: "  "}, "seat_reason"},
 		{"no model", dispatch.Seat{Agent: seatAgent, Reason: "down", Substitute: true}, "seat_reason"},
 		{"substitute first", dispatch.Seat{Agent: seatAgent, Model: "m2", Previous: "m1", Reason: "down", Substitute: true}, "reassign its model first"},

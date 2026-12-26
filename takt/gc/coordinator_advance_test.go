@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/gc"
 	"github.com/rou-cru/takt-ai/takt/history"
@@ -50,7 +51,7 @@ func sessionDelta() []vfs.JournalEntry {
 // admitUnit records an ordinary admission of unit in the advance session.
 func admitUnit(t *testing.T, h *history.History, unit, delegation string) {
 	t.Helper()
-	p, err := dispatch.LoadAdmissionPolicy()
+	p, err := catalog.LoadAdmissionPolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func admitUnit(t *testing.T, h *history.History, unit, delegation string) {
 
 func TestAdvanceIdleLeavesCountersAlone(t *testing.T) {
 	h, fs := advanceEnv(t)
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession}
+	c := &gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession}
 	admitUnit(t, h, "unit", "dispatch")
 	if err := dispatch.Finish(h, "", "unit", advanceSession); err != nil {
 		t.Fatal(err)
@@ -85,8 +86,8 @@ func TestAdvanceSkipAndAbortResetPace(t *testing.T) {
 		coordinator *gc.Coordinator
 		want        gc.Outcome
 	}{
-		"user request with no delta is skipped": {&gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession, Requested: true, Units: 5}, gc.OutcomeSkip},
-		"starved cycle is aborted":              {&gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Deferrals: p.Cadence.MaxDeferrals}, gc.OutcomeAbort},
+		"user request with no delta is skipped": {&gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession, Requested: true, Units: 5}, gc.OutcomeSkip},
+		"starved cycle is aborted":              {&gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Deferrals: p.Cadence.MaxDeferrals}, gc.OutcomeAbort},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -113,7 +114,7 @@ func TestAdvanceSkipAndAbortResetPace(t *testing.T) {
 func TestAdvanceLeavesARunningCycleAlone(t *testing.T) {
 	h, fs := advanceEnv(t)
 	running := &gc.Cycle{Phase: "collect"}
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Cycle: running}
+	c := &gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Cycle: running}
 	d, b, err := c.Advance(context.Background(), fs, h, sessionDelta(), advanceSession, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +129,7 @@ func TestAdvanceLeavesARunningCycleAlone(t *testing.T) {
 
 func TestAdvanceDefersWhileUnitsAreInFlight(t *testing.T) {
 	h, fs := advanceEnv(t)
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession}
+	c := &gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession}
 	admitUnit(t, h, "unit-2", "d2")
 	admitUnit(t, h, "unit-1", "d1")
 	c.Mutations = dueMutations
@@ -150,7 +151,7 @@ func TestAdvanceDefersWhileUnitsAreInFlight(t *testing.T) {
 
 func TestAdvanceStartsCycleWithDeclaredPlan(t *testing.T) {
 	h, fs := advanceEnv(t)
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Deferrals: 2, NextMandate: 2}
+	c := &gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Deferrals: 2, NextMandate: 2}
 	reach := func(_ context.Context, path string) ([]string, error) { return []string{"dep-of-" + path}, nil }
 
 	d, b, err := c.Advance(context.Background(), fs, h, sessionDelta(), advanceSession, reach)
@@ -180,7 +181,7 @@ func TestAdvanceStartsCycleWithDeclaredPlan(t *testing.T) {
 
 func TestAdvanceFallsBackToJournalOnlyWhenGraphFails(t *testing.T) {
 	h, fs := advanceEnv(t)
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations}
+	c := &gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations}
 	broken := func(context.Context, string) ([]string, error) { return nil, errors.New("index stale") }
 	if _, _, err := c.Advance(context.Background(), fs, h, sessionDelta(), advanceSession, broken); err != nil {
 		t.Fatal(err)
@@ -192,7 +193,7 @@ func TestAdvanceFallsBackToJournalOnlyWhenGraphFails(t *testing.T) {
 
 func TestAdvanceCountsDeclarationFailureTowardAbort(t *testing.T) {
 	h, fs := advanceEnv(t)
-	c := &gc.Coordinator{Version: 1, Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Deferrals: 1}
+	c := &gc.Coordinator{Cursor: -1, Since: -1, Session: advanceSession, Mutations: dueMutations, Deferrals: 1}
 	// An empty session id makes the declaration invalid.
 	_, _, err := c.Advance(context.Background(), fs, h, sessionDelta(), "", nil)
 	if err == nil {
@@ -204,7 +205,12 @@ func TestAdvanceCountsDeclarationFailureTowardAbort(t *testing.T) {
 }
 
 func TestLoadCoordinatorRejectsBadCoreState(t *testing.T) {
-	for name, content := range map[string]string{"not json": "{ nope", "future version": `{"version":2}`} {
+	for name, content := range map[string]string{
+		"not json":        "{ nope",
+		"mistyped field":  `{"cursor":"x"}`,
+		"unknown phase":   `{"cycle":{"phase":"warming"}}`,
+		"unknown outcome": `{"cycle":{"phase":"investigate","investigations":[{"outcome":"maybe"}]}}`,
+	} {
 		t.Run(name, func(t *testing.T) {
 			_, fs := advanceEnv(t)
 			if err := fs.SetMaintenance([]byte(content)); err != nil {

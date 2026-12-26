@@ -32,4 +32,4 @@ Takt splits at runtime: the installer runs as a CLI, and the harness runs inside
 
 - Plugins call into `takt-ai` subcommands for domain work. The VFS plugin itself holds the permission hooks and the orchestrator-only guards.
 - Multi-bend routes in the diagram are layout choices, not extra hops.
-- Policy files (`takt/dispatch/admission_policy.yaml`, `takt/gc/trigger_policy.yaml`) belong to the binary; [data and policy](../reference/data-and-policy.md) covers them.
+- Policy files (`takt/catalog/admission_policy.yaml`, `takt/gc/trigger_policy.yaml`) belong to the binary; [data and policy](../reference/data-and-policy.md) covers them.

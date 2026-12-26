@@ -23,8 +23,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/catalog"
 )
 
-const validPolicy = `version: 1
-concurrency:
+const validPolicy = `concurrency:
   specialists: 4
 budgets:
   unplanned_units: 4

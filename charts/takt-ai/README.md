@@ -1,6 +1,6 @@
 # takt-ai chart
 
-This chart deploys one disposable OpenCode v2 web workspace with Takt AI preinstalled. Each Helm release receives its own PVC; the optional repository checkout and OpenCode/Takt writable data live on that claim. Use a distinct release name for each workspace. The chart runs exactly one replica: `replicaCount` is fixed at `1`, because the claim is ReadWriteOnce and one workspace serves one pod.
+This chart deploys one disposable OpenCode v2 web workspace with Takt AI preinstalled. Each Helm release receives its own PVC; the optional repository checkout and OpenCode/Takt writable data live on that claim. Use a distinct release name for each workspace. The chart runs exactly one replica, because the claim is ReadWriteOnce and one workspace serves one pod.
 
 OpenCode is served over HTTP with its built-in Basic Auth, always as the fixed user `opencode`. The chart implements no OIDC; placing an identity-aware gateway in front is an operator's own choice outside this chart.
 
@@ -8,9 +8,10 @@ OpenCode is served over HTTP with its built-in Basic Auth, always as the fixed u
 
 Every release publishes the chart, versioned in lockstep with the image it deploys (`appVersion` = `docker.io/roucru/takt-ai` tag):
 
+Create the namespace first. `deploy/workspace/namespace.yaml` is the sole owner of the `takt-workspaces` namespace and its restricted Pod Security labels, and the chart renders no Namespace object; do not use `--create-namespace`, which would create it without those labels. To use another namespace, create it yourself with the same labels.
+
 ```sh
-# Create the namespace first (from your checkout)
-kubectl apply -f deploy/workspace/namespace.yaml
+kubectl apply -f https://raw.githubusercontent.com/rou-cru/takt-ai/main/deploy/workspace/namespace.yaml
 
 # OCI (signed with cosign)
 helm install demo oci://ghcr.io/rou-cru/charts/takt-ai --namespace takt-workspaces
@@ -25,7 +26,8 @@ With no image values set, the chart runs `docker.io/roucru/takt-ai:<appVersion>`
 ## Prerequisites
 
 - Kubernetes nodes on `linux/amd64` or `linux/arm64`; the image is multi-arch. Use `nodeSelector` (for example `kubernetes.io/arch: arm64`) to pin a node pool.
-- A namespace for the release. `deploy/workspace/namespace.yaml` is the sole owner of the `takt-workspaces` namespace and its restricted Pod Security labels; create it first with `kubectl apply -f deploy/workspace/namespace.yaml` from your checkout, or use your own namespace. The chart renders no Namespace object.
+- A namespace for the release, created as described in [Get the chart](#get-the-chart).
+- Nodes whose Linux kernel is 6.2 or newer with the Landlock LSM enabled (ABI 3 or newer). Specialist shell confinement uses Landlock and has no fallback; on a node without it the shells are refused. The Pod needs no root or user namespaces for it.
 - A default StorageClass or `persistence.storageClassName` that provisions `persistence.size`; choose a reclaim policy appropriate for disposable work.
 - Gateway API `HTTPRoute` CRD and controller, only when `httpRoute.enabled=true`.
 - External Secrets Operator CRDs/controller and a SecretStore or ClusterSecretStore, only when `externalSecret.enabled=true`.
@@ -39,6 +41,8 @@ Releases publish `docker.io/roucru/takt-ai` (mirrored at `ghcr.io/rou-cru/takt-a
 To build your own instead:
 
 ```sh
+export GO_VERSION="$(awk '$1=="go"{print $2}' go.mod)" NODE_VERSION="$(cat .node-version)"
+
 # local image for the host platform
 docker buildx bake workspace --set '*.platform=' --load
 
@@ -76,7 +80,7 @@ The chart serves plain HTTP on its Service. TLS terminates at the operator's Gat
 ## Install, upgrade, and remove
 
 ```sh
-kubectl apply -f deploy/workspace/namespace.yaml
+kubectl apply -f https://raw.githubusercontent.com/rou-cru/takt-ai/main/deploy/workspace/namespace.yaml
 helm install demo oci://ghcr.io/rou-cru/charts/takt-ai \
   --namespace takt-workspaces \
   --set server.passwordSecret.name=<your-opencode-auth-secret>
@@ -266,7 +270,7 @@ The chart renders extra init containers as given; the `securityContext` above is
 
 `httpRoute` is disabled by default and renders only Gateway API HTTPRoute (never Ingress). Set `parentRefs`, `hostnames`, `rules`, labels, and annotations as needed by the Gateway controller. The default route rule matches `/` and forwards to the workspace Service. OpenCode v2 serves its browser UI and API from the root path; path-prefix hosting is not guaranteed by this PoC.
 
-`vpa` is disabled by default. If enabled, configure `vpa.updatePolicy` and `vpa.resourcePolicy` for the installed VPA version. `vpa.updatePolicy.updateMode` defaults to `Off` to avoid replacing an active interactive workspace automatically; `Off`, `Initial`, `Recreate` and `Auto` are accepted. `priorityClassName` optionally assigns a cluster PriorityClass to the workspace Pod, and `runtimeClassName` optionally assigns a RuntimeClass such as gVisor or Kata. CPU/memory requests and limits, pod/container security contexts, probes, ServiceAccount behavior, image, command/args, env, and node placement are configurable.
+`vpa` is disabled by default. If enabled, configure `vpa.updatePolicy` and `vpa.resourcePolicy` for the installed VPA version. `vpa.updatePolicy.updateMode` defaults to `Off` to avoid replacing an active interactive workspace automatically; `Off`, `Initial`, `Recreate` and `Auto` are accepted. `priorityClassName` optionally assigns a cluster PriorityClass to the workspace Pod, and `runtimeClassName` optionally assigns a RuntimeClass; the runtime it selects must meet the Landlock kernel requirement under Prerequisites. CPU/memory requests and limits, pod/container security contexts, probes, ServiceAccount behavior, image, command/args, env, and node placement are configurable.
 
 Defaults target a restricted Pod Security baseline: non-root UID/GID 10001, `RuntimeDefault` seccomp, dropped Linux capabilities (specialist shells run with VFS projection and strict environment scrubbing; process and network isolation is the pod's, so no user namespaces or relaxed `seccomp` are required), `sa-<release>` ServiceAccount names (the chart name is appended when the release name does not contain it), Gateway API v1 HTTPRoute, and External Secrets Operator v1 with a namespaced SecretStore. Override Gateway parent references, store kind/name, labels, annotations, sync metadata, and VPA policy through values. Liveness/readiness/startup probes use TCP by default so HTTP Basic Auth does not make an HTTP probe fail; setting a probe's `path` switches that probe to HTTP GET.
 

@@ -19,27 +19,17 @@ import (
 
 var rightKey = tea.KeyPressMsg{Code: tea.KeyRight}
 
-// installedRoot returns a temp root recorded as installed.
-func installedRoot(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	if err := setup.SaveInstalledConfig(root, setuputil.TestPlanRequest()); err != nil {
-		t.Fatalf("SaveInstalledConfig() error = %v", err)
-	}
-	return root
-}
-
 // busyReview confirms the default answers and the Uninstall action, returning the running model and
 // the request it dispatched.
 func busyReview(t *testing.T) (uninstall.Model, runtime.ActionRequest) {
 	t.Helper()
-	return uninstallRequest(t, press(t, uninstall.New(installedRoot(t)), enterKey))
+	return uninstallRequest(t, press(t, uninstall.New(testutil.InstalledRoot(t, setuputil.TestPlanRequest())), enterKey))
 }
 
 func TestNotInstalledShowsGuardAndBackNavigation(t *testing.T) {
 	screen := uninstall.New(t.TempDir())
-	if screen.State() != uninstall.StateNotInstalled || !strings.Contains(viewText(screen), setup.NotInstalledMessage) {
-		t.Fatalf("state = %v, view = %s", screen.State(), viewText(screen))
+	if screen.State() != uninstall.StateNotInstalled || !strings.Contains(testutil.ViewText(screen), setup.NotInstalledMessage) {
+		t.Fatalf("state = %v, view = %s", screen.State(), testutil.ViewText(screen))
 	}
 	_, command := screen.Update(escKey)
 	if command == nil {
@@ -52,7 +42,7 @@ func TestNotInstalledShowsGuardAndBackNavigation(t *testing.T) {
 
 // The flow opens on the memory question with nothing to apply yet; Esc leaves it.
 func TestFlowStartsOnTheMemoryQuestion(t *testing.T) {
-	screen := uninstall.New(installedRoot(t))
+	screen := uninstall.New(testutil.InstalledRoot(t, setuputil.TestPlanRequest()))
 	if screen.State() != uninstall.StateMemory || screen.Dirty() {
 		t.Fatalf("state = %v dirty = %v", screen.State(), screen.Dirty())
 	}
@@ -68,12 +58,12 @@ func TestFlowStartsOnTheMemoryQuestion(t *testing.T) {
 // TestRetainIsTheDefaultMemoryAnswer verifies that confirming the preselected answer retains the
 // memory, and the review names where the copy will go.
 func TestRetainIsTheDefaultMemoryAnswer(t *testing.T) {
-	root := installedRoot(t)
+	root := testutil.InstalledRoot(t, setuputil.TestPlanRequest())
 	screen := press(t, uninstall.New(root), enterKey)
 	if screen.State() != uninstall.StateReview || screen.Dirty() {
 		t.Fatalf("state = %v dirty = %v, want review and a flow with nothing to apply", screen.State(), screen.Dirty())
 	}
-	if v := viewText(screen); !testutil.Shows(v, texts.UninstallMemoryRetains) || !testutil.Shows(v, filepath.Join(root, setup.RetainedDirName)) {
+	if v := testutil.ViewText(screen); !testutil.Shows(v, texts.UninstallMemoryRetains) || !testutil.Shows(v, filepath.Join(root, setup.RetainedDirName)) {
 		t.Fatalf("review must say the memory is retained and where: %s", v)
 	}
 	if _, request := uninstallRequest(t, screen); !request.RetainMemory {
@@ -84,11 +74,11 @@ func TestRetainIsTheDefaultMemoryAnswer(t *testing.T) {
 // TestDiscardMemoryChoiceCarriedIntoRequest verifies that choosing Discard makes the flow dirty and
 // reaches the runtime request.
 func TestDiscardMemoryChoiceCarriedIntoRequest(t *testing.T) {
-	screen := press(t, uninstall.New(installedRoot(t)), downKey, enterKey)
+	screen := press(t, uninstall.New(testutil.InstalledRoot(t, setuputil.TestPlanRequest())), downKey, enterKey)
 	if screen.State() != uninstall.StateReview || !screen.Dirty() {
 		t.Fatalf("state = %v dirty = %v, want review and a dirty flow", screen.State(), screen.Dirty())
 	}
-	if v := viewText(screen); !testutil.Shows(v, texts.UninstallMemoryGoes) {
+	if v := testutil.ViewText(screen); !testutil.Shows(v, texts.UninstallMemoryGoes) {
 		t.Fatalf("review must say the memory is deleted: %s", v)
 	}
 	if _, request := uninstallRequest(t, screen); request.RetainMemory {
@@ -102,9 +92,9 @@ func TestResultReportsRetainedMemoryLocation(t *testing.T) {
 	screen, request := busyReview(t)
 	location := "/home/u/takt-retained/20260912T103000Z/memory/memory.db"
 	screen = press(t, screen, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{
-		Removed: []string{"c.md"}, RetainedDir: "/home/u/takt-retained/20260912T103000Z", RetainedMemory: location,
+		LifecycleResult: lifecycle.LifecycleResult{Uninstall: setup.UninstallResult{Removed: []string{"c.md"}}, RetainedDir: "/home/u/takt-retained/20260912T103000Z", RetainedMemory: location},
 	}})
-	v := viewText(screen)
+	v := testutil.ViewText(screen)
 	if !strings.Contains(v, texts.UninstallMemoryKept+location) || strings.Contains(v, texts.UninstallIncomplete) {
 		t.Fatalf("result must name the delivered memory and report no incomplete work: %s", v)
 	}
@@ -116,10 +106,9 @@ func TestResultSeparatesKeptFromIncomplete(t *testing.T) {
 	screen, request := uninstallRequest(t, screen)
 	kept, failed := edited[0], edited[1]
 	screen = press(t, screen, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{
-		Removed: []string{"c.md"}, Restored: []string{"original.md"}, Preserved: []string{kept, failed, "c.md"},
-		Retained: []string{kept}, RetainedDir: "/home/u/takt-retained/x", Incomplete: []string{failed + ": permission denied"},
+		LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Retained: []string{kept}}, Uninstall: setup.UninstallResult{Removed: []string{"c.md"}, Restored: []string{"original.md"}, Preserved: []string{kept, failed, "c.md"}, Incomplete: []setup.IncompleteItem{{Subject: failed, Cause: "permission denied"}}}, RetainedDir: "/home/u/takt-retained/x"},
 	}})
-	v := viewText(screen)
+	v := testutil.ViewText(screen)
 	for _, text := range []string{
 		texts.UninstallRestoreTitle, "original.md", texts.UninstallKeptChoice,
 		texts.UninstallRetainedIn + "/home/u/takt-retained/x",
@@ -149,8 +138,8 @@ func TestStaleResultIDIgnored(t *testing.T) {
 // hidden behind a total failure.
 func TestResultPartialWhenFailureFollowsRemoval(t *testing.T) {
 	screen, request := busyReview(t)
-	screen = press(t, screen, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{Removed: []string{"c.md"}}, Err: errors.New("remove memory: boom")})
-	v := viewText(screen)
+	screen = press(t, screen, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{Uninstall: setup.UninstallResult{Removed: []string{"c.md"}}}}, Err: errors.New("remove memory: boom")})
+	v := testutil.ViewText(screen)
 	if !strings.Contains(v, "c.md") || !strings.Contains(v, "remove memory: boom") {
 		t.Fatalf("result must report what was removed and the failure: %s", v)
 	}
@@ -187,7 +176,7 @@ func TestFailedResultAndActions(t *testing.T) {
 func TestCancelledPartialResultKeepsCurrentState(t *testing.T) {
 	screen, request := busyReview(t)
 	screen = press(t, screen, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{
-		Outcome: lifecycle.OutcomeCancelledPartial, Removed: []string{"c.md"}, NotApplied: []string{"d.md"},
+		LifecycleResult: lifecycle.LifecycleResult{Uninstall: setup.UninstallResult{Removed: []string{"c.md"}, NotApplied: []string{"d.md"}}, Outcome: lifecycle.OutcomeCancelledPartial},
 	}})
 	if screen.State() != uninstall.StateResult {
 		t.Fatalf("state = %v, want result", screen.State())

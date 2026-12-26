@@ -14,11 +14,11 @@ import (
 // Collect's managedMCPChecks branch for a missing OpenCode config file is
 // deterministic (no network, no external process): a manifest that names
 // OpenCode as a target but has no opencode.json on disk makes
-// installedServer's os.ReadFile fail, and every managed MCP check reports
+// serverInstalled's os.ReadFile fail, and every managed MCP check reports
 // NotVerifiable for that reason alone.
 func TestCollectManagedMCPMissingConfigFile(t *testing.T) {
 	root := t.TempDir()
-	writeManifest(t, root, `{"version": 1, "entries": {
+	writeManifest(t, root, `{"entries": {
 		"a.txt": {"path": "a.txt", "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "mode": 420, "targets": ["opencode"]}
 	}}`)
 

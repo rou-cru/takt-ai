@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
+# check=skip=InvalidDefaultArgInFrom
 # Shared multi-stage build for takt-ai's Docker images:
 #   - `workspace`: disposable OpenCode+takt-ai runtime for Kubernetes (and
 #     plain `docker run`), onboarding baked in, published as roucru/takt-ai.
 #   - `dev`: same toolchain, interactive shell instead of a server, meant to
 #     `docker run -it -v $PWD:/workspace ...` and just start working;
-#     published as roucru/takt-ai:dev.
+#     built locally (compose.yml, `docker buildx bake dev`), not published.
 # Both share the `toolchain` stage below, so a bake invocation that builds
 # both targets together (`docker buildx bake workspace dev`) only pays for
 # the OS/language toolchain once.
@@ -13,10 +14,10 @@
 # copied into later stages, so it must match the target architecture.
 # Release CI builds each architecture on a native runner.
 
-ARG GO_VERSION=1.27.5
+ARG GO_VERSION
 FROM golang:${GO_VERSION}-trixie AS builder
-# Keep GO_VERSION in sync with the `go` directive in go.mod (CI builds with
-# go-version-file: go.mod). Dev tool pins live in development/quality/go.mod.
+# GO_VERSION and NODE_VERSION come from go.mod and .node-version; every build
+# passes them. Dev tool pins live in development/quality/go.mod.
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -35,7 +36,7 @@ FROM ubuntu:26.04 AS toolchain
 # vitest + eslint + prettier + typedoc + playwright). No OpenCode and no final
 # user or entrypoint here — those are stage-specific, added by `workspace`/`dev`.
 ARG PYTHON_VERSION=3.14.11
-ARG NODE_VERSION=26.15.0
+ARG NODE_VERSION
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     COLORTERM=truecolor \
@@ -149,16 +150,14 @@ WORKDIR /home/takt
 # installer/download is required when a workspace Pod starts), then bake the
 # managed OpenCode config, plugins, skills, and MCP dependencies into the
 # image directly (image mode uses the normal installer without requiring a
-# running OpenCode server during the build). Takt keeps its managed skills
-# grouped below `takt/skills` to avoid mixing ownership with user config;
-# OpenCode scans the config-level `skills/` directory, so mirror those
-# packages into its discovery location.
+# running OpenCode server during the build). OpenCode scans the config-level
+# `skills/` directory, so mirror the managed skills into it.
 RUN set -eux; \
     install-opencode; \
     takt-ai version; \
     takt-ai setup default-request | takt-ai setup image --root /home/takt --yes --json; \
     install -d -o takt -g takt /home/takt/.config/opencode/skills; \
-    cp -a /home/takt/.config/opencode/takt/skills/. /home/takt/.config/opencode/skills/
+    cp -a /home/takt/.opencode/skills/. /home/takt/.config/opencode/skills/
 
 WORKDIR /workspace
 EXPOSE 4096
@@ -166,12 +165,12 @@ ENTRYPOINT ["workspace-entrypoint"]
 
 # ---------------------------------------------------------------------------
 # dev: general-purpose interactive image. Same onboarding as `workspace`, but
-# an interactive shell instead of a server — `docker run -it
-# -v $PWD:/workspace roucru/takt-ai:dev`, log in or set a provider key, and
-# work. Published builds leave DEV_UID/DEV_GID at their default (1000); a
+# an interactive shell instead of a server — built locally with
+# `docker buildx bake dev` and run with `make dev`; log in or set a provider
+# key, and work. Builds leave DEV_UID/DEV_GID at their default (1000); a
 # local `docker buildx bake dev` (e.g. via compose, for takt-ai contributors)
 # can still override them at build time to match the host uid exactly. A
-# pulled image can instead match a host uid at run time with `docker run --user $(id -u):$(id -g)`.
+# built image can instead match a host uid at run time with `docker run --user $(id -u):$(id -g)`.
 # ---------------------------------------------------------------------------
 FROM toolchain AS dev
 LABEL org.opencontainers.image.source="https://github.com/rou-cru/takt-ai" \
@@ -204,7 +203,7 @@ RUN set -eux; \
     takt-ai version; \
     takt-ai setup default-request | takt-ai setup image --root /home/dev --yes --json; \
     install -d -o dev -g dev /home/dev/.config/opencode/skills; \
-    cp -a /home/dev/.config/opencode/takt/skills/. /home/dev/.config/opencode/skills/
+    cp -a /home/dev/.opencode/skills/. /home/dev/.config/opencode/skills/
 
 WORKDIR /workspace
 ENTRYPOINT ["bash"]

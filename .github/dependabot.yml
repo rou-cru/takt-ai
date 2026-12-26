@@ -61,8 +61,8 @@ updates:
     target-branch: trunk
     schedule:
       interval: weekly
-    # Node's major is pinned by CONTRIBUTING.md and the Node 26 plugin tests;
-    # moving it is a deliberate change across CI, tests and docs.
+    # Node's major is pinned by CONTRIBUTING.md; moving it
+    # is a deliberate change across CI, tests and docs.
     ignore:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
@@ -76,8 +76,8 @@ updates:
     target-branch: trunk
     schedule:
       interval: weekly
-    # Node's major is pinned by CONTRIBUTING.md and the Node 26 plugin tests;
-    # moving it is a deliberate change across CI, tests and docs.
+    # Node's major is pinned by CONTRIBUTING.md; moving it
+    # is a deliberate change across CI, tests and docs.
     ignore:
       - dependency-name: node
         update-types: ["version-update:semver-major"]

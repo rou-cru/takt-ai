@@ -32,7 +32,7 @@ Evaluated at each session close. While another session of the workspace is activ
 | Deadband | The law re-evaluates only when `E` or `Ê` has moved at least `δ` since the last decision, or an alarm or the engaged state changed. `Ê` is recomputed at every sample, so a change of `r` or `W` alone re-evaluates the launch condition |
 | Lockout | A region a cycle consolidated, with its closure, is not selected again until its post-cycle entropy has been measured: cycle effect `η = (E_R,before − E_R,after) / E_R,before` |
 | Uncertainty | No autonomous launch while the estimate uncertainty `U` exceeds `U_max` (`PR-MNT-35`), nor while `U_R` of the selected region does |
-| Record | The estimate and uncertainty read, policy version, region, mandate class, and mode (`PR-MNT-34`) |
+| Record | The estimate and uncertainty read, policy reference, region, mandate class, and mode (`PR-MNT-34`) |
 
 A capability alarm only launches a cycle when entropy is already above `E_lo`: below it, entropy is not the likely cause, and the alarm is the business of the session control plane.
 

@@ -33,10 +33,10 @@ func faultRoot(t *testing.T) (*vfs.FS, string) {
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("f"), newFileMode); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "full", "child"), vfs.RecoveryDirectoryMode); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "full", "child"), directoryMode); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(root, "real"), vfs.RecoveryDirectoryMode); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "real"), directoryMode); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "link")); err != nil {
@@ -82,7 +82,7 @@ func TestConsolidateLockedRefusals(t *testing.T) {
 	if err := f.ConsolidateLocked("nobody"); err != nil {
 		t.Fatalf("consolidateLocked(no delta) = %v; want the idempotent no-op", err)
 	}
-	const agent = vfs.AgentID("author")
+	const agent = vfs.BindingKey("author")
 	f.StageFile(agent, "a.go", []byte("x"))
 	f.SetOwner("a.go", "someone-else")
 	if err := f.ConsolidateLocked(agent); !errors.Is(err, vfs.ErrScopeDenied) {
@@ -110,7 +110,7 @@ func TestClaimRefusesUnreadableScopePath(t *testing.T) {
 
 func TestFlushPlanningRefusals(t *testing.T) {
 	f, _ := faultRoot(t)
-	const agent = vfs.AgentID("author")
+	const agent = vfs.BindingKey("author")
 	t.Run("unsafe path", func(t *testing.T) {
 		d := vfs.NewDelta(map[string][]byte{"link": []byte("x")}, map[string]vfs.BaseFile{})
 		if _, err := f.PlanFlush(agent, d); !errors.Is(err, vfs.ErrFlushPartial) {
@@ -226,10 +226,10 @@ func TestRemoveLeftoversStopsOnUndeletableEntries(t *testing.T) {
 	if err := f.RemoveLeftovers(&vfs.RecoveryManifest{Dirs: []string{"full"}}); err == nil {
 		t.Error("removeLeftovers ignored an undeletable directory")
 	}
-	if err := os.Mkdir(filepath.Join(root, "a"), vfs.RecoveryDirectoryMode); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "a"), directoryMode); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(root, "a", "b"), vfs.RecoveryDirectoryMode); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "a", "b"), directoryMode); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.RemoveLeftovers(&vfs.RecoveryManifest{Dirs: []string{"a", "a/b"}}); err != nil {
@@ -261,32 +261,26 @@ func TestSiblingAndEntryChecksRefuseNonDirectoryParents(t *testing.T) {
 
 func TestStoreWritesFailWithoutPublishing(t *testing.T) {
 	t.Run("journal insert rejected", func(t *testing.T) {
-		f, _, _ := newStore(t)
-		if err := f.ExecState(`CREATE TRIGGER fail_journal BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'disk full'); END;`); err != nil {
-			t.Fatal(err)
-		}
+		f, _, state := newStore(t)
+		execState(t, state, `CREATE TRIGGER fail_journal BEFORE INSERT ON journal BEGIN SELECT RAISE(ABORT,'disk full'); END;`)
 		f.AppendJournalLocked(vfs.JournalEntry{Operation: vfs.OpRead})
 		if err := f.PersistLocked(); err == nil || !strings.Contains(err.Error(), "disk full") {
 			t.Fatalf("persistLocked() = %v; want the insert failure", err)
 		}
-		if rows, err := f.QueryInt("SELECT COUNT(*) FROM journal"); err != nil || rows != 0 {
-			t.Fatalf("journal rows = %d, %v; want the failed transaction rolled back", rows, err)
+		if rows := countRows(t, state, "journal"); rows != 0 {
+			t.Fatalf("journal rows = %d; want the failed transaction rolled back", rows)
 		}
 	})
 	t.Run("state table missing on load", func(t *testing.T) {
-		f, _, _ := newStore(t)
-		if err := f.ExecState("DROP TABLE state"); err != nil {
-			t.Fatal(err)
-		}
+		f, _, state := newStore(t)
+		execState(t, state, "DROP TABLE state")
 		if err := f.LoadState(); err == nil || !strings.Contains(err.Error(), "no such table") {
 			t.Fatalf("loadState() = %v", err)
 		}
 	})
 	t.Run("journal table missing on replay", func(t *testing.T) {
-		f, _, _ := newStore(t)
-		if err := f.ExecState("DROP TABLE journal"); err != nil {
-			t.Fatal(err)
-		}
+		f, _, state := newStore(t)
+		execState(t, state, "DROP TABLE journal")
 		if err := f.ReplayJournal(0); err == nil || !strings.Contains(err.Error(), "no such table") {
 			t.Fatalf("replayJournal() = %v", err)
 		}

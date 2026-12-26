@@ -11,21 +11,23 @@ Package modelpicker edits one harness's specialist model drafts.
 ## Index
 
 - [type Change](<#Change>)
+- [type Discovery](<#Discovery>)
 - [type Model](<#Model>)
-  - [func New\(\) Model](<#New>)
+  - [func New\(installed map\[string\]model.ModelAssignment\) \(Model, error\)](<#New>)
   - [func \(p Model\) Changes\(\) int](<#Model.Changes>)
   - [func \(p Model\) Detail\(\) string](<#Model.Detail>)
   - [func \(p Model\) Frame\(\) ui.Frame](<#Model.Frame>)
   - [func \(p \*Model\) Paste\(text string\)](<#Model.Paste>)
   - [func \(p Model\) Pending\(\) \[\]Change](<#Model.Pending>)
-  - [func \(p \*Model\) Preload\(overrides map\[string\]model.ModelAssignment\)](<#Model.Preload>)
+  - [func \(p \*Model\) Resize\(width, height int\)](<#Model.Resize>)
   - [func \(p Model\) Searching\(\) bool](<#Model.Searching>)
+  - [func \(p \*Model\) SetDiscovery\(discovery Discovery\)](<#Model.SetDiscovery>)
   - [func \(p Model\) SparseOverrides\(\) map\[string\]model.ModelAssignment](<#Model.SparseOverrides>)
   - [func \(p \*Model\) Update\(key tea.KeyPressMsg\) \(done, back bool\)](<#Model.Update>)
 
 
 <a name="Change"></a>
-## type Change
+## type [Change](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L398-L400>)
 
 Change is one agent whose draft model differs from the installed one.
 
@@ -35,45 +37,43 @@ type Change struct {
 }
 ```
 
+<a name="Discovery"></a>
+## type [Discovery](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L99-L105>)
+
+Discovery is what asking OpenCode for its models and provider names returned.
+
+```go
+type Discovery struct {
+    Models    []opencodeapi.Model
+    Providers map[string]string
+    // ModelsErr reports models that could not be listed; ProvidersErr, names
+    // that could not be read.
+    ModelsErr, ProvidersErr error
+}
+```
+
 <a name="Model"></a>
-## type Model
+## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L64-L96>)
 
 Model is the specialist model/effort draft.
 
 ```go
 type Model struct {
-
-    // Available holds the discovered model references (provider/id); the
-    // caller runs discovery itself and fills these in, with Names mapping a
-    // reference to the display name OpenCode reports, Info to the metadata it
-    // states, and Providers a provider id to its display name.
-    Available []string
-    Names     map[string]string
-    Info      map[string]opencodeapi.Model
-    Providers map[string]string
-    // LoadErr reports a failed model discovery.
-    LoadErr error
-    // Loading marks model discovery still running.
-    Loading bool
-    // Height is the terminal height; the list window derives from it through
-    // the shell's own layout so the two never disagree. Width decides whether
-    // the detail pane fits beside the list.
-    Height, Width int
     // contains filtered or unexported fields
 }
 ```
 
 <a name="New"></a>
-### func New
+### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L143>)
 
 ```go
-func New() Model
+func New(installed map[string]model.ModelAssignment) (Model, error)
 ```
 
-New creates a picker starting from no overrides.
+New creates a picker whose draft starts from the installed overrides and shows the models as loading until SetDiscovery answers. It fails when the agent catalog cannot be loaded.
 
 <a name="Model.Changes"></a>
-### func \(Model\) Changes
+### func \(Model\) [Changes](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L416>)
 
 ```go
 func (p Model) Changes() int
@@ -82,7 +82,7 @@ func (p Model) Changes() int
 Changes counts specialists whose draft assignment differs from the installed baseline.
 
 <a name="Model.Detail"></a>
-### func \(Model\) Detail
+### func \(Model\) [Detail](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L501>)
 
 ```go
 func (p Model) Detail() string
@@ -91,7 +91,7 @@ func (p Model) Detail() string
 Detail names the specialist being edited, or "" on the assignment list.
 
 <a name="Model.Frame"></a>
-### func \(Model\) Frame
+### func \(Model\) [Frame](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L517>)
 
 ```go
 func (p Model) Frame() ui.Frame
@@ -100,7 +100,7 @@ func (p Model) Frame() ui.Frame
 Frame returns the active phase's body and footer; the caller adds header and size.
 
 <a name="Model.Paste"></a>
-### func \(\*Model\) Paste
+### func \(\*Model\) [Paste](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L359>)
 
 ```go
 func (p *Model) Paste(text string)
@@ -109,7 +109,7 @@ func (p *Model) Paste(text string)
 Paste enters pasted text into the search filter.
 
 <a name="Model.Pending"></a>
-### func \(Model\) Pending
+### func \(Model\) [Pending](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L404>)
 
 ```go
 func (p Model) Pending() []Change
@@ -117,17 +117,17 @@ func (p Model) Pending() []Change
 
 Pending lists the agents whose draft model differs from the installed baseline, in roster order, as their user\-facing labels.
 
-<a name="Model.Preload"></a>
-### func \(\*Model\) Preload
+<a name="Model.Resize"></a>
+### func \(\*Model\) [Resize](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L177>)
 
 ```go
-func (p *Model) Preload(overrides map[string]model.ModelAssignment)
+func (p *Model) Resize(width, height int)
 ```
 
-Preload starts the draft from the installed overrides.
+Resize records the terminal size.
 
 <a name="Model.Searching"></a>
-### func \(Model\) Searching
+### func \(Model\) [Searching](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L512>)
 
 ```go
 func (p Model) Searching() bool
@@ -135,8 +135,17 @@ func (p Model) Searching() bool
 
 Searching reports that the search field owns printable keys.
 
+<a name="Model.SetDiscovery"></a>
+### func \(\*Model\) [SetDiscovery](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L163>)
+
+```go
+func (p *Model) SetDiscovery(discovery Discovery)
+```
+
+SetDiscovery records OpenCode's answer: the models sorted by provider and id, their metadata and the provider names, or the reasons they are missing.
+
 <a name="Model.SparseOverrides"></a>
-### func \(Model\) SparseOverrides
+### func \(Model\) [SparseOverrides](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L845>)
 
 ```go
 func (p Model) SparseOverrides() map[string]model.ModelAssignment
@@ -145,7 +154,7 @@ func (p Model) SparseOverrides() map[string]model.ModelAssignment
 SparseOverrides returns the draft overrides, or nil when there are none.
 
 <a name="Model.Update"></a>
-### func \(\*Model\) Update
+### func \(\*Model\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/modelpicker/model_picker.go#L180>)
 
 ```go
 func (p *Model) Update(key tea.KeyPressMsg) (done, back bool)

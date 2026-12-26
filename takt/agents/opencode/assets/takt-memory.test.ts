@@ -4,11 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Error as ToolError } from "@opencode/plugin/promise/tool"
 import { z } from "zod"
-import { patchGlobal, setupPlugin } from "./test-support"
+import { CONFIRM, TAKT_AI, patchGlobal, prompt, promptChunks, setupPlugin } from "./test-support"
 
-// CONFIRM is the unrendered prefix of every consent the plugin asserts.
-const CONFIRM = "__TAKT_CONFIRMATION_PREFIX__"
-// The plugin is rendered the way the deployment renders it (test-render.ts), so the hook runs against a
+// The plugin is rendered the way the deployment renders it (the Go renderer), so the hook runs against a
 // fake /admin on a real Unix socket of this test's own.
 const WORKSPACE = "/workspace"
 const KEY = "ws-key"
@@ -19,13 +17,18 @@ let memoryPlugin: { setup: (ctx: never) => unknown }
 beforeAll(async () => { memoryPlugin = (await import("./takt-memory")).default })
 afterAll(() => { rmSync(dir, { recursive: true, force: true }) })
 
-type Described = { id: number; exists: boolean; title?: string; outgoing?: Array<{ entry: number; kind: string }> }
 type AdminCall = { tool: string; args: Record<string, unknown> }
 type HookEvent = { tool: string; sessionID: string; agent: string; messageID: string; id: string; input: unknown }
 type AfterEvent = HookEvent & ({ status: "completed"; result: unknown } | { status: "error"; error: ToolError })
 
+// BindAnswer is what the fake service answers a bind: its structured result, or the refusal it returns.
+type BindAnswer = { result: Record<string, unknown> } | { refusal: string }
+// serviceBind answers as the service does: a record to check carries its own title, which the matrix keeps.
+const serviceBind = (args: Record<string, unknown>): BindAnswer =>
+  ({ result: args.record && typeof args.record === "object" && "title" in args.record ? { title: args.record.title } : {} })
+
 // fakeAdmin answers /admin as the service does: it requires the headers the Streamable HTTP transport requires.
-function fakeAdmin(entries: Described[]) {
+function fakeAdmin(answer: (args: Record<string, unknown>) => BindAnswer = serviceBind) {
   const calls: AdminCall[] = []
   const server = Bun.serve({
     unix: SOCKET,
@@ -34,34 +37,35 @@ function fakeAdmin(entries: Described[]) {
       if (req.headers.get("content-type") !== "application/json" || !accept.includes("application/json") || !accept.includes("text/event-stream")) return new Response("bad headers", { status: 400 })
       const body = z.object({ id: z.string(), params: z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()) }) }).parse(await req.json())
       calls.push({ tool: body.params.name, args: body.params.arguments })
-      const structured = body.params.name === "describe"
-        ? { entries: z.array(z.number()).parse(body.params.arguments.ids).map(id => entries.find(e => e.id === id) ?? { id, exists: false }) }
-        : {}
-      return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: "{}" }], structuredContent: structured } })
+      const answered = answer(body.params.arguments)
+      if ("refusal" in answered) return Response.json({ jsonrpc: "2.0", id: body.id, result: { isError: true, content: [{ type: "text", text: answered.refusal }] } })
+      return Response.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify(answered.result) }], structuredContent: answered.result } })
     },
   })
   return { calls, stop: () => server.stop(true) }
 }
 
 type Options = {
-  entries?: Described[]
   sessions?: Record<string, { parentID?: string }>
   effects?: Array<"allow" | "deny">
   // Whether the service is already running when the plugin starts; otherwise `start` brings it up on the nth run.
   running?: boolean
   startsService?: boolean
+  bind?: (args: Record<string, unknown>) => BindAnswer
 }
 
 async function startMemory(options: Options = {}) {
   const spawns: string[][] = []
   const cwds: Array<string | undefined> = []
-  let admin = options.running === false ? undefined : fakeAdmin(options.entries ?? [])
+  let admin = options.running === false ? undefined : fakeAdmin(options.bind)
   const created: Array<{ action: string; resources: string[]; metadata: Record<string, unknown> }> = []
   const effects = [...(options.effects ?? [])]
   const restoreSpawn = patchGlobal(Bun, "spawn", (argv: string[], spawnOptions: { cwd?: string }) => {
+    // Refusal telemetry is not a service start.
+    if (argv[1] === "obs") return { stdin: { write() {}, end() {} }, stdout: "", stderr: "", exited: Promise.resolve(0) }
     spawns.push(argv)
     cwds.push(spawnOptions.cwd)
-    if (options.startsService && spawns.length > 1) admin = fakeAdmin(options.entries ?? [])
+    if (options.startsService && spawns.length > 1) admin = fakeAdmin(options.bind)
     return { stdout: `${JSON.stringify({ workspace: KEY, socket: SOCKET })}\n`, stderr: "", exited: Promise.resolve(0) }
   })
   let hook: (event: HookEvent) => Promise<void> = async () => {}
@@ -95,7 +99,6 @@ async function startMemory(options: Options = {}) {
 
 const record = (extra: Record<string, unknown> = {}) => ({ nature: "observation", scope: "workspace", title: "t", content: "c", evidence: "e", ...extra })
 const globalRecord = record({ scope: "global", nature: "decision", title: "prefers tabs", content: "always tabs" })
-const MATRIX = "Traceability Matrix: ship it"
 
 describe("binding", () => {
   test("every memory call binds its caller first and no process runs per call", async () => {
@@ -110,7 +113,7 @@ describe("binding", () => {
         { tool: "bind", args: { host_session: "child", agent: "dev", claimed_root: "top", workspace: KEY } },
         { tool: "bind", args: { host_session: "top", agent: "takt", claimed_root: "top", workspace: KEY } },
       ])
-      expect(memory.spawns).toEqual([["takt-ai", "memory", "start"]])
+      expect(memory.spawns).toEqual([[TAKT_AI, "memory", "start"]])
       expect(memory.cwds).toEqual([WORKSPACE])
     } finally { memory.stop() }
   })
@@ -128,7 +131,7 @@ describe("binding", () => {
   test("an author outside the crew roster is refused and nothing is bound", async () => {
     const memory = await startMemory()
     try {
-      await expect(memory.run("record", record(), "intruder")).rejects.toThrow('"intruder" is not a Takt crew member')
+      await expect(memory.run("record", record(), "intruder")).rejects.toThrow(prompt("refusal.memory.non_crew_agent", { agent: "intruder" }))
       expect(memory.calls()).toEqual([])
     } finally { memory.stop() }
   })
@@ -147,7 +150,7 @@ describe("recovery through start", () => {
   test("a service that still does not answer refuses the call as unavailable after one start", async () => {
     const memory = await startMemory({ running: false })
     try {
-      await expect(memory.run("search", { query: "x", scope: "workspace" })).rejects.toThrow("The Takt memory service is unavailable")
+      await expect(memory.run("search", { query: "x", scope: "workspace" })).rejects.toThrow(promptChunks("refusal.memory.service_unavailable")[0])
       expect(memory.spawns).toHaveLength(2)
     } finally { memory.stop() }
   })
@@ -158,19 +161,41 @@ describe("global tier", () => {
     const memory = await startMemory()
     try {
       for (const field of [{ content: "see\n```go\nx\n```" }, { title: `in ${WORKSPACE}/src` }, { evidence: `${WORKSPACE}/a.go` }]) {
-        await expect(memory.run("record", { ...globalRecord, ...field })).rejects.toThrow("scope workspace")
+        await expect(memory.run("record", { ...globalRecord, ...field })).rejects.toThrow(prompt("refusal.memory.global_tier_workspace_content"))
       }
       expect(memory.created).toEqual([])
       expect(memory.calls()).toEqual([])
     } finally { memory.stop() }
   })
 
-  test("a global record asks the user, then binds the approved arguments as its grant", async () => {
+  test("a global record is checked, asks the user, then binds the approved arguments as its grant", async () => {
     const memory = await startMemory()
     try {
       await memory.run("record", globalRecord)
       expect(memory.created).toMatchObject([{ action: `${CONFIRM}memory_global`, resources: ["prefers tabs"], metadata: { title: "prefers tabs", content: "always tabs" } }])
-      expect(memory.calls()).toEqual([{ tool: "bind", args: expect.objectContaining({ grants: [globalRecord] }) }])
+      expect(memory.calls()).toEqual([
+        { tool: "bind", args: expect.objectContaining({ record: globalRecord }) },
+        { tool: "bind", args: expect.objectContaining({ grants: [globalRecord] }) },
+      ])
+    } finally { memory.stop() }
+  })
+
+  test("the user approves the title the service says the record will carry", async () => {
+    const resolved = "Traceability Matrix: ship it: Owning node"
+    const memory = await startMemory({ bind: (args) => ({ result: args.record ? { title: resolved } : {} }) })
+    try {
+      await memory.run("record", record({ title: "Owning node", user_order: true }), "tpm")
+      expect(memory.created).toMatchObject([{ resources: [resolved], metadata: { title: resolved } }])
+    } finally { memory.stop() }
+  })
+
+  test("a record the service refuses never asks the user and leaves no grant", async () => {
+    const refusal = "only qa creates the matrix root"
+    const memory = await startMemory({ bind: (args) => (args.record ? { refusal } : serviceBind(args)) })
+    try {
+      await expect(memory.run("record", { ...globalRecord, user_order: true }, "tpm")).rejects.toThrow(refusal)
+      expect(memory.created).toEqual([])
+      expect(memory.calls().some(call => "grants" in call.args)).toBe(false)
     } finally { memory.stop() }
   })
 
@@ -184,11 +209,11 @@ describe("global tier", () => {
     } finally { memory.stop() }
   })
 
-  test("a denial throws and nothing is bound", async () => {
+  test("a denial throws and no grant is bound", async () => {
     const memory = await startMemory({ effects: ["deny"] })
     try {
       await expect(memory.run("record", globalRecord)).rejects.toThrow(`Permission denied: ${CONFIRM}memory_global`)
-      expect(memory.calls()).toEqual([])
+      expect(memory.calls().some(call => "grants" in call.args)).toBe(false)
     } finally { memory.stop() }
   })
 
@@ -199,67 +224,6 @@ describe("global tier", () => {
       expect(memory.created).toEqual([])
       expect(memory.calls()[0].args).not.toHaveProperty("grants")
     } finally { memory.stop() }
-  })
-})
-
-describe("traceability matrix", () => {
-  const entries: Described[] = [
-    { id: 1, exists: true, title: MATRIX },
-    { id: 2, exists: true, title: `${MATRIX}: Owning node`, outgoing: [{ entry: 1, kind: "supplements" }] },
-    // An external revision of the column keeps the chain; it is the head the next version supersedes.
-    { id: 3, exists: true, title: "revised by hand", outgoing: [{ entry: 2, kind: "supersedes" }] },
-    { id: 4, exists: true, title: `${MATRIX}: Evidence`, outgoing: [{ entry: 1, kind: "supplements" }] },
-    { id: 9, exists: true, title: "an unrelated fact" },
-  ]
-  const column = (title: string, relates_to?: unknown) => record({ title, relates_to })
-  const refused = async (agent: string, input: unknown, message: string) => {
-    const memory = await startMemory({ entries })
-    try {
-      await expect(memory.run("record", input, agent)).rejects.toThrow(message)
-      expect(memory.calls().filter(c => c.tool === "bind")).toEqual([])
-    } finally { memory.stop() }
-  }
-  const accepted = async (agent: string, input: unknown) => {
-    const memory = await startMemory({ entries })
-    try {
-      await memory.run("record", input, agent)
-      expect(memory.calls().at(-1)?.tool).toBe("bind")
-    } finally { memory.stop() }
-  }
-
-  test("only qa creates the root, titled with its objective", async () => {
-    await accepted("qa", column(MATRIX))
-    await refused("tpm", column(MATRIX), "Only qa creates the traceability matrix root")
-    await refused("qa", column("Traceability Matrix"), `\`${"Traceability Matrix: "}<objective>\``)
-    await refused("dev", column(MATRIX), "Only qa, tpm and verify write the traceability matrix")
-  })
-
-  test("a column's first version supplements the root under its exact title", async () => {
-    await accepted("tpm", column(`${MATRIX}: Owning node`, { id: 1, relation: "supplements" }))
-    await accepted("verify", column(`${MATRIX}: Evidence`, { id: 1, relation: "supplements" }))
-    await refused("tpm", column("Owning node", { id: 1, relation: "supplements" }), `Title this entry exactly \`${MATRIX}: Owning node\``)
-    await refused("verify", column(`${MATRIX}: Owning node`, { id: 1, relation: "supplements" }), `\`${MATRIX}: Evidence\``)
-    await refused("tpm", column(`${MATRIX}: Owning node`), "supplements")
-    await refused("tpm", column(`${MATRIX}: Owning node`, { id: 1, relation: "exception-to" }), "supplements for its first version or supersedes")
-  })
-
-  test("a later version supersedes the head of its own chain, whoever wrote that head", async () => {
-    await accepted("tpm", column(`${MATRIX}: Owning node`, { id: 3, relation: "supersedes" }))
-    await refused("tpm", column(`${MATRIX}: Owning node`, { id: 4, relation: "supersedes" }), "which is not yours")
-    await refused("tpm", column(`${MATRIX}: Owning node`, { id: 9, relation: "supersedes" }), "not a matrix column chain")
-  })
-
-  test("a record the matrix refuses never asks the user", async () => {
-    const memory = await startMemory({ entries })
-    try {
-      await expect(memory.run("record", { ...column(MATRIX), scope: "global" }, "tpm")).rejects.toThrow("Only qa creates the traceability matrix root")
-      expect(memory.created).toEqual([])
-    } finally { memory.stop() }
-  })
-
-  test("a dispute and an unrelated record stay open to any author", async () => {
-    await accepted("dev", record({ title: "the matrix is wrong", relates_to: { id: 2, relation: "disputes" } }))
-    await accepted("dev", record({ relates_to: { id: 9, relation: "supplements" } }))
   })
 })
 

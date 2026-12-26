@@ -14,10 +14,11 @@ Package install provides the focused install selection flow.
   - [func New\(rootDir string\) Model](<#New>)
   - [func NewUpgrade\(rootDir string\) Model](<#NewUpgrade>)
   - [func \(m Model\) Dirty\(\) bool](<#Model.Dirty>)
-  - [func \(Model\) Init\(\) tea.Cmd](<#Model.Init>)
+  - [func \(m Model\) Header\(\) ui.Header](<#Model.Header>)
+  - [func \(m Model\) Init\(\) tea.Cmd](<#Model.Init>)
   - [func \(m Model\) Run\(\) runtime.Run](<#Model.Run>)
   - [func \(m Model\) Step\(\) Step](<#Model.Step>)
-  - [func \(m Model\) Title\(\) string](<#Model.Title>)
+  - [func \(m Model\) Stop\(\)](<#Model.Stop>)
   - [func \(m Model\) Update\(message tea.Msg\) \(tea.Model, tea.Cmd\)](<#Model.Update>)
   - [func \(m Model\) View\(\) tea.View](<#Model.View>)
 - [type OpenModelsMsg](<#OpenModelsMsg>)
@@ -25,7 +26,7 @@ Package install provides the focused install selection flow.
 
 
 <a name="Model"></a>
-## type Model
+## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L119-L147>)
 
 Model is a standalone Bubble Tea install flow.
 
@@ -36,7 +37,7 @@ type Model struct {
 ```
 
 <a name="New"></a>
-### func New
+### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L155>)
 
 ```go
 func New(rootDir string) Model
@@ -45,7 +46,7 @@ func New(rootDir string) Model
 New creates an install flow for rootDir.
 
 <a name="NewUpgrade"></a>
-### func NewUpgrade
+### func [NewUpgrade](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L206>)
 
 ```go
 func NewUpgrade(rootDir string) Model
@@ -54,7 +55,7 @@ func NewUpgrade(rootDir string) Model
 NewUpgrade creates the upgrade flow: the configuration flow over the recorded choices, reviewed and committed as one upgrade.
 
 <a name="Model.Dirty"></a>
-### func \(Model\) Dirty
+### func \(Model\) [Dirty](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L224>)
 
 ```go
 func (m Model) Dirty() bool
@@ -62,17 +63,26 @@ func (m Model) Dirty() bool
 
 Dirty reports unapplied selections that differ from the flow's baseline.
 
-<a name="Model.Init"></a>
-### func \(Model\) Init
+<a name="Model.Header"></a>
+### func \(Model\) [Header](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L678>)
 
 ```go
-func (Model) Init() tea.Cmd
+func (m Model) Header() ui.Header
 ```
 
-Init has no startup work.
+Header identifies the task and current step for the stable header region.
+
+<a name="Model.Init"></a>
+### func \(Model\) [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L215>)
+
+```go
+func (m Model) Init() tea.Cmd
+```
+
+Init previews the plan the flow opens on; an unreadable installed record has none to preview.
 
 <a name="Model.Run"></a>
-### func \(Model\) Run
+### func \(Model\) [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L218>)
 
 ```go
 func (m Model) Run() runtime.Run
@@ -81,7 +91,7 @@ func (m Model) Run() runtime.Run
 Run exposes the flow's action state so the shell gates quit and cancel.
 
 <a name="Model.Step"></a>
-### func \(Model\) Step
+### func \(Model\) [Step](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L221>)
 
 ```go
 func (m Model) Step() Step
@@ -89,17 +99,17 @@ func (m Model) Step() Step
 
 Step returns the visible screen.
 
-<a name="Model.Title"></a>
-### func \(Model\) Title
+<a name="Model.Stop"></a>
+### func \(Model\) [Stop](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L583>)
 
 ```go
-func (m Model) Title() string
+func (m Model) Stop()
 ```
 
-Title identifies the task and current step for the stable header region.
+Stop cancels the preview still preparing the plan.
 
 <a name="Model.Update"></a>
-### func \(Model\) Update
+### func \(Model\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L245>)
 
 ```go
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd)
@@ -108,7 +118,7 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd)
 Update advances the flow or emits an install action from the review.
 
 <a name="Model.View"></a>
-### func \(Model\) View
+### func \(Model\) [View](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L694>)
 
 ```go
 func (m Model) View() tea.View
@@ -117,7 +127,7 @@ func (m Model) View() tea.View
 View renders the current screen with a visible step and keyboard guidance.
 
 <a name="OpenModelsMsg"></a>
-## type OpenModelsMsg
+## type [OpenModelsMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L61>)
 
 OpenModelsMsg signals the user chose "Assign models" from the post\-install result screen and wants the standalone model\-assignment flow.
 
@@ -126,7 +136,7 @@ type OpenModelsMsg struct{}
 ```
 
 <a name="Step"></a>
-## type Step
+## type [Step](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L28>)
 
 Step identifies the currently visible install screen.
 

@@ -13,6 +13,5 @@ overrides:
   "cross-spawn@7.0.6": 7.1.2
   "tar@7.5.24": 8.1.0
   "ws@8.22.1": 8.23.1
-  # These consumers require their own peer versions, not the workspace tools.
-  "@opencode/client@2.6.5>effect": npm:effect@4.1.0
+  "parse5@7.3.0": 8.1.1
   "bun-ffi-structs@0.3.1>typescript": npm:typescript@5.9.3

@@ -30,6 +30,8 @@ import (
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/memory"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // continuityWait bounds the question to the memory service about which sessions the
@@ -37,32 +39,35 @@ import (
 // for this poll, never a wait that stacks up.
 const continuityWait = 5 * time.Second
 
-// usageDag lists valid dag commands so callers can recover after a mistake.
-const usageDag = "usage: takt-ai dag status --workspace <dir> [--state <private-dir>] [--session <root-session>] --format json"
+// The `takt-ai dag status` flag set and the key of its unavailable answer.
+const (
+	dagStatusFlagSet = model.IPCCommandDag + model.Space + model.IPCDagStatus
+	dagKeyCapture    = "capture"
+)
 
 // runDag serves the read-only DAG snapshot; it never selects, admits or
 // mutates work (PRD_DAG_TUI.md §2).
 func runDag(args []string, stdout, stderr io.Writer) error {
-	if len(args) == 0 || args[0] != "status" {
-		return errors.New(usageDag)
+	if len(args) == 0 || args[0] != model.IPCDagStatus {
+		return errors.New(texts.DagUsage)
 	}
-	flags := flag.NewFlagSet("dag status", flag.ContinueOnError)
+	flags := flag.NewFlagSet(dagStatusFlagSet, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	workspace := flags.String("workspace", "", "workspace governed by the execution history")
-	state := flags.String("state", "", stateFlagUsage)
+	workspace := flags.String(model.FlagWorkspace, model.Empty, texts.DagFlagWorkspaceUsage)
+	state := flags.String(model.IPCFlagState, model.Empty, stateFlagUsage)
 	// The state directory is per workspace, so its history spans every session
 	// that ever worked there; --session narrows the projection to the one
 	// root session the caller is showing.
-	session := flags.String("session", "", "root session whose plan to project, with the sessions it continued (default: every session in the history)")
-	format := flags.String("format", "json", "output format; only json is supported")
+	session := flags.String(model.IPCFlagSession, model.Empty, texts.DagFlagSessionUsage)
+	format := flags.String(model.IPCFlagFormat, model.IPCFormatJSON, texts.DagFlagFormatUsage)
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *workspace == "" {
-		return errors.New("dag: --workspace is required; no positional arguments")
+	if flags.NArg() != 0 || *workspace == model.Empty {
+		return errors.New(texts.DagWorkspaceRequired)
 	}
-	if *format != "json" {
-		return fmt.Errorf("dag: unsupported --format %q (only json)", *format)
+	if *format != model.IPCFormatJSON {
+		return fmt.Errorf(texts.DagUnsupportedFormatFmt, *format)
 	}
 	snap, err := readSnapshot(*workspace, *state, *session)
 	if err != nil {
@@ -74,7 +79,7 @@ func runDag(args []string, stdout, stderr io.Writer) error {
 		// CLI uses for a caller's usage mistake. A missing --workspace
 		// flag above is still a hard usage error: that is a caller mistake,
 		// not a control-plane read failure.
-		return json.NewEncoder(stdout).Encode(map[string]string{"capture": history.CaptureUnavailable})
+		return json.NewEncoder(stdout).Encode(map[string]string{dagKeyCapture: history.CaptureUnavailable})
 	}
 	return json.NewEncoder(stdout).Encode(snap)
 }
@@ -84,20 +89,20 @@ func runDag(args []string, stdout, stderr io.Writer) error {
 // store for writing. An absent history is a read failure, not an empty plan.
 func readSnapshot(workspace, state, session string) (snap history.Snapshot, err error) {
 	if info, statErr := os.Stat(workspace); statErr != nil || !info.IsDir() {
-		return history.Snapshot{}, fmt.Errorf("dag: workspace %q is not an existing directory", workspace)
+		return history.Snapshot{}, fmt.Errorf(texts.DagWorkspaceNotDirFmt, workspace)
 	}
 	if state, err = resolveStateDir(workspace, state); err != nil {
 		return history.Snapshot{}, err
 	}
-	if _, statErr := os.Stat(filepath.Join(state, "history.sqlite")); statErr != nil {
-		return history.Snapshot{}, fmt.Errorf("dag: existing execution history required: %w", statErr)
+	if _, statErr := os.Stat(filepath.Join(state, history.File)); statErr != nil {
+		return history.Snapshot{}, fmt.Errorf(texts.DagHistoryRequiredFmt, statErr)
 	}
 	entries, err := history.ReadEntries(state)
 	if err != nil {
 		return history.Snapshot{}, err
 	}
 	var scope []string
-	if session != "" {
+	if session != model.Empty {
 		earlier, err := continuedSessions(session)
 		if err != nil {
 			return history.Snapshot{}, err

@@ -22,6 +22,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
 // interlocutorAgent is a real catalog agent whose role resolves to
@@ -184,7 +185,7 @@ func TestAbortSucceedsFromHarnessOrigin(t *testing.T) {
 func TestAbortWithoutHolderIsRefusedAndRecorded(t *testing.T) {
 	h := newHistory(t)
 	e := dispatch.Abort(h, "", "root-1", "child-1", "drift", "harness")
-	if e == nil || !strings.Contains(e.Error(), "no interlocutor switch is active") {
+	if e == nil || !strings.Contains(e.Error(), prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_none_active", nil)) {
 		t.Fatalf("expected a no-holder refusal, got %v", e)
 	}
 	entries := h.Entries()
@@ -200,7 +201,7 @@ func TestAbortOfNonHolderChildIsRefused(t *testing.T) {
 		t.Fatalf("expected switch to succeed, got %v", e)
 	}
 	e := dispatch.Abort(h, "", "root-1", "other", "drift", "harness")
-	if e == nil || !strings.Contains(e.Error(), "not the current interlocutor holder") {
+	if e == nil || !strings.Contains(e.Error(), prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_wrong_holder", map[string]string{"session": "other"})) {
 		t.Fatalf("expected a mismatch refusal, got %v", e)
 	}
 	if holder := h.Project().Budgets("root-1").InterlocutorHolder; holder != "child-1" {
@@ -224,7 +225,7 @@ func TestAbortWithEmptyChildAbortsTheCurrentHolder(t *testing.T) {
 func TestAbortWithEmptyChildAndNoHolderIsRefused(t *testing.T) {
 	h := newHistory(t)
 	e := dispatch.Abort(h, "", "root-1", "", "drift", "harness")
-	if e == nil || !strings.Contains(e.Error(), "no interlocutor switch is active") {
+	if e == nil || !strings.Contains(e.Error(), prompts.Default().MustRender("refusal.dispatch.interlocutor_abort_none_active", nil)) {
 		t.Fatalf("expected a no-holder refusal, got %v", e)
 	}
 }

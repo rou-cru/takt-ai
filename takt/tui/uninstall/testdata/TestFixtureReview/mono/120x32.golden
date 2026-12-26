@@ -1,0 +1,32 @@
+   Takt AI                                                                                                     Review   
+                                                                                                                        
+            ┌──────────────────────────────────────────────────────────────────────────────────────────────┐            
+            │ Scope: OpenCode · user-global installation                                                   │            
+            │                                                                                              │            
+            │ Remove: 123 files installed by Takt AI                                                       │            
+            │   .config/opencode/cli.json                                                                  │            
+            │   .config/opencode/opencode.json                                                             │            
+            │   .config/opencode/plugins/takt-dag/tui.tsx                                                  │            
+            │   .config/opencode/plugins/takt-lib/shared.ts                                                │            
+            │   .config/opencode/plugins/takt-memory.ts                                                    │            
+            │   .config/opencode/plugins/takt-vfs.ts                                                       │            
+            │   .config/opencode/takt/README.md                                                            │            
+            │   .config/opencode/takt/agents/takt-analyst/OPERATIONS.md                                    │            
+            │   .config/opencode/takt/agents/takt-analyst/agent.yaml                                       │            
+            │   .config/opencode/takt/agents/takt-architect/OPERATIONS.md                                  │            
+            │   .config/opencode/takt/agents/takt-architect/PERSONA.md                                     │            
+            │   .config/opencode/takt/agents/takt-architect/SOUL.md                                        │            
+            │   .config/opencode/takt/agents/takt-architect/agent.yaml                                     │            
+            │   .config/opencode/takt/agents/takt-dev/OPERATIONS.md                                        │            
+            │   .config/opencode/takt/agents/takt-dev/agent.yaml                                           │            
+            │   .config/opencode/takt/agents/takt-explorer/OPERATIONS.md                                   │            
+            │   .config/opencode/takt/agents/takt-explorer/agent.yaml                                      │            
+            │   .config/opencode/takt/agents/takt-fix/OPERATIONS.md                                        │            
+            │   .config/opencode/takt/agents/takt-fix/agent.yaml                                           │            
+            │   .config/opencode/takt/agents/takt-judge/OPERATIONS.md                                      │            
+            │   .config/opencode/takt/agents/takt-judge/agent.yaml                                         │            
+            │   .config/opencode/takt/agents/takt-mutation/OPERATIONS.md                                   │            
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘            
+                                                                                                  1–25 / 132            
+                                                  Uninstall    [ Back ]                                                 
+                                                                                                                        

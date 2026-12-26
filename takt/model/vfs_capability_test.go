@@ -44,3 +44,21 @@ func TestVFSCapabilityValuesAreExplicitAndClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestVFSCapabilityClaimBound(t *testing.T) {
+	for _, capability := range []model.VFSCapability{
+		model.VFSCapabilityBind, model.VFSCapabilityWrite, model.VFSCapabilityRead, model.VFSCapabilityDelete,
+		model.VFSCapabilityDiscard, model.VFSCapabilityVerify, model.VFSCapabilityConsolidate,
+	} {
+		if !capability.ClaimBound() {
+			t.Errorf("%q should be claim-bound", capability)
+		}
+	}
+	for _, capability := range []model.VFSCapability{
+		model.VFSCapabilityClaimList, model.VFSCapabilityClaimAssign, model.VFSCapabilityClaimRelease, model.VFSCapabilityInspect,
+	} {
+		if capability.ClaimBound() {
+			t.Errorf("%q should not be claim-bound", capability)
+		}
+	}
+}

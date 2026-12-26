@@ -30,10 +30,6 @@ import (
 const (
 	// worldReadableFileMode is a file mode the private store must refuse.
 	worldReadableFileMode os.FileMode = 0o644
-	// unsupportedStoreVersion is a stored-state version this build cannot read.
-	unsupportedStoreVersion = 2
-	// currentStoreVersion is the stored-state version this build writes.
-	currentStoreVersion = 1
 	// foreignWorkspace is a workspace path that is not the one under test.
 	foreignWorkspace = "/elsewhere"
 	// undecodableJSON is a record no JSON decoder accepts.
@@ -69,6 +65,24 @@ func mustExec(t *testing.T, db *sql.DB, query string, args ...any) {
 	}
 }
 
+// execState runs statement against the store's database over a second
+// connection, as an operator's tooling would.
+func execState(t *testing.T, state, statement string) {
+	t.Helper()
+	withRawStore(t, state, func(db *sql.DB) { mustExec(t, db, statement) })
+}
+
+// countRows counts table's rows over a second connection to the store's database.
+func countRows(t *testing.T, state, table string) (n int) {
+	t.Helper()
+	withRawStore(t, state, func(db *sql.DB) {
+		if err := db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	})
+	return n
+}
+
 // assertOpenSucceeds proves a failed Open left the workspace lock released.
 func assertOpenSucceeds(t *testing.T, root string) {
 	t.Helper()
@@ -88,7 +102,7 @@ func TestOpenRejectsUnusableWorkspaceRoot(t *testing.T) {
 		t.Fatalf("Open(missing root) = %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(file, nil, vfs.StateFileMode); err != nil {
+	if err := os.WriteFile(file, nil, stateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := vfs.Open(file, state); err == nil {
@@ -104,17 +118,17 @@ func TestOpenRejectsUnusableStateLocation(t *testing.T) {
 	}{
 		"a regular file": {
 			prepare: func(t *testing.T, state string) {
-				if err := os.WriteFile(state, nil, vfs.StateFileMode); err != nil {
+				if err := os.WriteFile(state, nil, stateFileMode); err != nil {
 					t.Fatal(err)
 				}
 			},
 		},
 		"directory readable by others": {
 			prepare: func(t *testing.T, state string) {
-				if err := os.Mkdir(state, vfs.StateDirectoryMode); err != nil {
+				if err := os.Mkdir(state, stateDirectoryMode); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Chmod(state, vfs.RecoveryDirectoryMode); err != nil {
+				if err := os.Chmod(state, directoryMode); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -136,7 +150,7 @@ func TestOpenRejectsUnusableStateLocation(t *testing.T) {
 		"database is a directory": {
 			prepare: func(t *testing.T, state string) {
 				mustMkdirPrivate(t, state)
-				if err := os.Mkdir(filepath.Join(state, "vfs.sqlite"), vfs.StateDirectoryMode); err != nil {
+				if err := os.Mkdir(filepath.Join(state, "vfs.sqlite"), stateDirectoryMode); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -155,7 +169,7 @@ func TestOpenRejectsUnusableStateLocation(t *testing.T) {
 			prepare: func(t *testing.T, state string) {
 				mustMkdirPrivate(t, state)
 				body := strings.Repeat(foreignFileBody, foreignFileReps)
-				if err := os.WriteFile(filepath.Join(state, "vfs.sqlite"), []byte(body), vfs.StateFileMode); err != nil {
+				if err := os.WriteFile(filepath.Join(state, "vfs.sqlite"), []byte(body), stateFileMode); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -183,7 +197,7 @@ func TestOpenRejectsUnusableStateLocation(t *testing.T) {
 
 func mustMkdirPrivate(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, vfs.StateDirectoryMode); err != nil {
+	if err := os.MkdirAll(dir, stateDirectoryMode); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -199,34 +213,28 @@ func TestOpenRefusesCorruptStore(t *testing.T) {
 			},
 			want: "invalid character",
 		},
-		"unsupported version": {
-			edit: func(t *testing.T, db *sql.DB, workspace string) {
-				setState(t, db, vfs.StoredState{Version: unsupportedStoreVersion, Workspace: workspace})
-			},
-			want: "incompatible store or workspace",
-		},
 		"another workspace": {
 			edit: func(t *testing.T, db *sql.DB, _ string) {
-				setState(t, db, vfs.StoredState{Version: currentStoreVersion, Workspace: foreignWorkspace})
+				setState(t, db, vfs.StoredState{Workspace: foreignWorkspace})
 			},
-			want: "incompatible store or workspace",
+			want: "store of another workspace",
 		},
 		"journal shorter than recorded": {
 			edit: func(t *testing.T, db *sql.DB, workspace string) {
-				setState(t, db, vfs.StoredState{Version: currentStoreVersion, Workspace: workspace, JournalCount: recordedJournalCount})
+				setState(t, db, vfs.StoredState{Workspace: workspace, JournalCount: recordedJournalCount})
 			},
 			want: "journal incomplete",
 		},
 		"journal sequence gap": {
 			edit: func(t *testing.T, db *sql.DB, workspace string) {
-				setState(t, db, vfs.StoredState{Version: currentStoreVersion, Workspace: workspace, JournalCount: 1})
+				setState(t, db, vfs.StoredState{Workspace: workspace, JournalCount: 1})
 				mustExec(t, db, "INSERT INTO journal(seq,data) VALUES(0,?)", []byte(gappedJournalEntry))
 			},
 			want: "journal sequence corrupt",
 		},
 		"undecodable journal entry": {
 			edit: func(t *testing.T, db *sql.DB, workspace string) {
-				setState(t, db, vfs.StoredState{Version: currentStoreVersion, Workspace: workspace, JournalCount: 1})
+				setState(t, db, vfs.StoredState{Workspace: workspace, JournalCount: 1})
 				mustExec(t, db, "INSERT INTO journal(seq,data) VALUES(0,?)", []byte(undecodableJSON))
 			},
 			want: "invalid character",
@@ -234,7 +242,11 @@ func TestOpenRefusesCorruptStore(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, root, state := newStore(t)
-			workspace := f.RootDir()
+			// The store records the workspace with its symlinks resolved.
+			workspace, err := filepath.EvalSymlinks(root)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := f.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -319,21 +331,12 @@ func TestJournalPageIsBoundedAndFiltered(t *testing.T) {
 	}
 }
 
-func TestReopenDiscardsSavedCollisions(t *testing.T) {
+func TestReopenDoesNotReplayCollisions(t *testing.T) {
 	f, root, state := newStore(t)
 	bind(t, f, "owner", "u1", "dev", "a.go")
 	intruder := bind(t, f, "intruder", "u2", "dev", "b.go")
 	if _, err := f.Apply(vfs.Operation{Key: intruder, CallID: "before", Action: vfs.OpRead, Path: "a.go"}); !errors.Is(err, vfs.ErrCollision) {
 		t.Fatalf("foreign read = %v; want ErrCollision", err)
-	}
-	// finishLocked persists before notifying, so this also covers stores
-	// written by versions that retained collision history.
-	saved, err := f.SavedState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(saved.Collisions) != 1 {
-		t.Fatalf("saved collisions = %+v; want one historical event", saved.Collisions)
 	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
@@ -343,8 +346,8 @@ func TestReopenDiscardsSavedCollisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	if reopened.UnresolvedCollisions() != 0 || reopened.NotifiedCollisions() != 0 {
-		t.Fatalf("reopen retained collision notifications: %d, %d", reopened.UnresolvedCollisions(), reopened.NotifiedCollisions())
+	if reopened.UnresolvedCollisions() != 0 {
+		t.Fatalf("reopen retained %d collisions", reopened.UnresolvedCollisions())
 	}
 	var seen []vfs.CollisionEvent
 	reopened.OnCollision(func(e vfs.CollisionEvent) { seen = append(seen, e) })
@@ -390,11 +393,11 @@ func TestReadJournalOfAbsentStoreCreatesNothing(t *testing.T) {
 
 func TestReadJournalFailsOnAnUnreadableStore(t *testing.T) {
 	foreign := t.TempDir()
-	if err := os.WriteFile(filepath.Join(foreign, "vfs.sqlite"), []byte(strings.Repeat(foreignFileBody, foreignFileReps)), vfs.StateFileMode); err != nil {
+	if err := os.WriteFile(filepath.Join(foreign, "vfs.sqlite"), []byte(strings.Repeat(foreignFileBody, foreignFileReps)), stateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	notDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(notDir, "file"), []byte("x"), vfs.StateFileMode); err != nil {
+	if err := os.WriteFile(filepath.Join(notDir, "file"), []byte("x"), stateFileMode); err != nil {
 		t.Fatal(err)
 	}
 	for name, state := range map[string]string{

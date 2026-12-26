@@ -57,3 +57,15 @@ func (c VFSCapability) Valid() bool {
 		return false
 	}
 }
+
+// ClaimBound reports whether c names an operation that requires a claim.
+func (c VFSCapability) ClaimBound() bool {
+	switch c {
+	case VFSCapabilityBind, VFSCapabilityWrite, VFSCapabilityRead, VFSCapabilityDelete,
+		VFSCapabilityDiscard, VFSCapabilityVerify, VFSCapabilityConsolidate:
+		return true
+	case VFSCapabilityClaimList, VFSCapabilityClaimAssign, VFSCapabilityClaimRelease, VFSCapabilityInspect:
+		// Claim management and inspection act on claims or history, not on one claim's files.
+	}
+	return false
+}

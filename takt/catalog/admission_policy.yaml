@@ -1,4 +1,3 @@
-version: 1
 concurrency:
   # PR-HAR-16: first-release concurrent-specialist ceiling, counting admitted
   # work pending launch, running work, and work pending termination that can

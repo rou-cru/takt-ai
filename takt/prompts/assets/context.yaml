@@ -10,7 +10,7 @@ entries:
     text: |
       ## Memory
 
-      The memory entries an assignment consumes are its inputs: consult them as your decisions need them; they prevail over any restatement in the brief. Before recording or searching memory, read `~/{{contract_skill}}`; before recording, also `~/{{memory_skill}}`. They are the only memory rules that apply to you.
+      The memory entries an assignment consumes are its inputs: consult them as your decisions need them; they prevail over any restatement in the brief. Before recording or searching memory, load the `{{contract_skill}}` skill; before recording, also `{{memory_skill}}`. They are the only memory rules that apply to you.
 
   - id: context.archify_clause
     surface: system_clause
@@ -22,7 +22,7 @@ entries:
     text: |
       ## Archify
 
-      Archify maps this repository's structure: coupling, cycles, hotspots, layer boundaries, and drift from an authored diagram. Run it as `node ~/{{launcher}} <command>` after reading `~/{{skill}}`.{{authoring}}
+      Archify maps this repository's structure: coupling, cycles, hotspots, layer boundaries, and drift from an authored diagram. Run it as `node ~/{{launcher}} <command>` after loading the `{{skill}}` skill.{{authoring}}
 
   - id: context.archify_authoring
     surface: system_clause
@@ -40,7 +40,7 @@ entries:
       - agents/takt/OPERATIONS.md
       - skills/takt-vfs-coordination/SKILL.md
     vars: [claims]
-    text: "Previous-session VFS claims (keys, files and staged status): {{claims}}. Before delegating: claim_assign without author_key refuses any overlap and discards nothing; to continue staged work, pass its author_key with the exact retained scope."
+    text: "Previous-session VFS claims (keys, files and staged status): {{claims}}. Before delegating, claim_assign without author_key takes no path these claims hold: continue that work with its author_key and the exact retained scope, or release or discard it first."
 
   - id: context.invariants_consumed
     surface: context_injection
@@ -193,4 +193,4 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
     vars: [error]
-    text: " The harness could not bind you ({{error}}); bind with vfs_bind using exactly this scope."
+    text: " You are not bound to your scope ({{error}}); bind with vfs_bind using exactly this scope."

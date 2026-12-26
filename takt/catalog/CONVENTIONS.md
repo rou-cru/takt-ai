@@ -28,5 +28,4 @@ chosen by what the exception actually does:
 
 No `"Trigger:"` label prefix, no self-referential audience notes, no taxonomy jargon
 ("exception handling only"). Open directly with the real-world situation that lands
-someone on this skill, under ~120 words. This is the convention for every skill written
-from this point forward; it is not retrofitted onto older skills as part of unrelated work.
+someone on this skill, under ~120 words.

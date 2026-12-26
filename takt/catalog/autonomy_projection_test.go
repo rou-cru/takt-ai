@@ -14,8 +14,9 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/catalog"
-	"github.com/rou-cru/takt-ai/takt/dispatch"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/skills"
 )
 
 // Projection preserves the applicable guidance and resolves existing policy
@@ -25,10 +26,19 @@ func TestAutonomyGuidanceSurvivesDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plans, _, err := setup.BuildTargetPlans(request)
+	components, _, err := setup.ResolveComponents(request.Components)
 	if err != nil {
 		t.Fatal(err)
 	}
+	plans, err := setup.BuildTargetPlans(request, components)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillPlan, err := skills.BuildSkillPlan(components...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plans = append(plans, skillPlan)
 	paths := []string{
 		catalog.GuidelinesPath,
 		"agents/takt/OPERATIONS.md", "agents/takt/PERSONA.md",
@@ -49,11 +59,14 @@ func TestAutonomyGuidanceSurvivesDeployment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err := dispatch.ResolvePolicyPlaceholders(source)
+		want, err := catalog.ResolvePolicyPlaceholders(source)
 		if err != nil {
 			t.Fatal(err)
 		}
 		destination := opencode.DeployPath(path)
+		if skill, ok := strings.CutPrefix(path, "skills/"); ok {
+			destination = model.OpenCodeSkillsDir + "/" + skill
+		}
 		artifact, ok := artifacts[destination]
 		if !ok {
 			t.Fatalf("missing projection: %s", destination)

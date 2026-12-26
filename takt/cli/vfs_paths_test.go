@@ -95,7 +95,7 @@ func TestVFSRecoverRestoreCompletes(t *testing.T) {
 // TestVFSOperationRequestValidation verifies flag and request errors are reported before any store is opened.
 func TestVFSOperationRequestValidation(t *testing.T) {
 	s := newSession(t, buildTaktAI(t))
-	caller := `"ipc_version":` + strconv.Itoa(vfsIPCVersion) + `,"session_id":"s1","caller_session":"s1","caller_agent":"takt"`
+	caller := `"session_id":"s1","caller_session":"s1","caller_agent":"takt"`
 	valid := "{" + caller + "}"
 	cases := map[string]struct {
 		args    []string
@@ -106,7 +106,7 @@ func TestVFSOperationRequestValidation(t *testing.T) {
 		"positional":        {[]string{"op", "--workspace", s.root, "--state", s.state, "x"}, valid, "no positional arguments"},
 		"unknown flag":      {[]string{"op", "--nope"}, valid, "flag provided but not defined"},
 		"malformed json":    {[]string{"op", "--workspace", s.root, "--state", s.state}, "{", "invalid request"},
-		"no caller block":   {[]string{"op", "--workspace", s.root, "--state", s.state}, `{"ipc_version":` + strconv.Itoa(vfsIPCVersion) + `,"session_id":"s1"}`, "caller_session and caller_agent are required"},
+		"no caller block":   {[]string{"op", "--workspace", s.root, "--state", s.state}, `{"session_id":"s1"}`, "caller_session and caller_agent are required"},
 		"claim with cycle":  {[]string{"claims", "--workspace", s.root, "--state", s.state}, "{" + caller + `,"cycle_id":"c"}`, "cannot declare a GC cycle"},
 	}
 	for name, tc := range cases {
@@ -155,7 +155,7 @@ func TestVFSOfflineServesTheExecutionHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, session := range []string{"root-a", "root-b"} {
-		if err := h.Append(history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindInterlocutorSwitched, SessionID: session, WorkUnitID: "child", AttemptID: history.FirstAttempt, Cause: history.CauseNone, Agent: "architect"}); err != nil {
+		if err := h.Append(history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindInterlocutorSwitched, SessionID: session, HolderSession: "child", Cause: history.CauseNone, Agent: "architect"}); err != nil {
 			t.Fatal(err)
 		}
 	}

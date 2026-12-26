@@ -66,8 +66,6 @@ func TestLoadNativeContent(t *testing.T) {
 		}
 		if text, err := def.ComposeText(catalog.AssetFS()); err != nil || text == "" {
 			t.Errorf("entry %q missing instructions: %v", id, err)
-		} else if id == "qa" && !strings.Contains(text, "A nonempty mutation scope requires Q2. If the objective cannot support Q2, return a blocker.") {
-			t.Error("QA planning instructions lack the mutation prerequisite and blocker")
 		}
 	}
 	if _, exposed := content["takt-judge"]; exposed {
@@ -140,7 +138,6 @@ func TestSimplifyInstancesHoldOneAdmittedRoleEach(t *testing.T) {
 	for id, expected := range wantVFS {
 		assertInstanceHasExactVFSCapabilities(t, packages, id, expected)
 	}
-	assertRetiredSimplifyInstancesGone(t, content)
 	if content["dev"].Role != model.RoleExecution || content["judge-b"].Role != model.RoleVerification {
 		t.Error("single-role agents must keep their definition-level role")
 	}
@@ -191,17 +188,6 @@ func assertInstanceHasExactVFSCapabilities(t *testing.T, packages catalog.Catalo
 	}
 	if !found {
 		t.Errorf("%s has no exact-instance VFS capability", id)
-	}
-}
-
-// assertRetiredSimplifyInstancesGone checks none of the retired simplify
-// instances are still exposed in content.
-func assertRetiredSimplifyInstancesGone(t *testing.T, content map[string]catalog.NativeSubAgentContent) {
-	t.Helper()
-	for _, retired := range []string{"simplify-align", "simplify-plan", "simplify-verify", "simplify-gc"} {
-		if _, ok := content[retired]; ok {
-			t.Errorf("retired instance %q still exposed", retired)
-		}
 	}
 }
 

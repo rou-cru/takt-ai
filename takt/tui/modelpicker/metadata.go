@@ -12,24 +12,23 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
 const (
-	// detailMinWidth is the narrowest detail pane worth drawing: the width of
-	// the full price table. Below it the list keeps the whole width.
-	detailMinWidth = 54
-	// listMinWidth is the narrowest list column beside the detail pane.
-	listMinWidth = 20
-	// paneGap separates the list from the detail pane; paneDivider is the line
-	// between them.
-	paneGap     = 2
-	paneDivider = "│"
-	// tabGap separates the provider tabs; tabMore marks tabs scrolled out of view.
-	tabGap  = "   "
-	tabMore = "…"
+	// sideBySideMinWidth is the terminal width from which the detail sits
+	// beside the list: a list of at least 32 columns and a detail of at least
+	// 48, plus margins (PR-UX-2). Narrower terminals open it as a nested view.
+	sideBySideMinWidth = 100
+	// detailMinWidth is the narrowest detail pane beside the list.
+	detailMinWidth = 48
+	// paneGap separates the list from the detail pane.
+	paneGap = 2
+	// tabGap separates the provider tabs.
+	tabGap = "   "
 	// detailLabelWidth aligns the detail values in one column.
 	detailLabelWidth = 11
 	// priceGap separates the price table's columns.
@@ -44,18 +43,26 @@ const (
 	// providerAccountSep splits the account OpenCode prefixes to a provider
 	// name ("Default / OpenCode") from the provider itself.
 	providerAccountSep = " / "
+	// valueGap separates the values of one detail line.
+	valueGap = "  "
+	// labelColumnFmt pads a label to the detail column; amountColumnFmt
+	// right-aligns an amount in its price column.
+	labelColumnFmt, amountColumnFmt = "%-*s", "%*s"
+	// decimalPoint splits an amount's decimals; wholeDecimal is the fraction
+	// a whole million drops, so 1.0M reads 1M.
+	decimalPoint, wholeDecimal = ".", ".0"
 )
 
 // providerOf returns the provider id of a provider/model reference.
 func providerOf(ref string) string {
-	id, _, _ := strings.Cut(ref, "/")
+	id, _, _ := strings.Cut(ref, model.Slash)
 	return id
 }
 
 // providerIDs lists the providers that have models, in list order.
 func (p Model) providerIDs() []string {
 	var ids []string
-	for _, ref := range p.Available {
+	for _, ref := range p.available {
 		if id := providerOf(ref); !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
@@ -78,8 +85,8 @@ func (p Model) activeTab() string {
 // keeps its account prefix so the tabs stay distinguishable.
 func (p Model) providerLabel(id string) string {
 	short := func(id string) string {
-		name := p.Providers[id]
-		if name == "" {
+		name := p.providers[id]
+		if name == model.Empty {
 			return id
 		}
 		if index := strings.LastIndex(name, providerAccountSep); index >= 0 {
@@ -89,8 +96,8 @@ func (p Model) providerLabel(id string) string {
 	}
 	label := short(id)
 	for _, other := range p.providerIDs() {
-		if other != id && short(other) == label && p.Providers[id] != "" {
-			return p.Providers[id]
+		if other != id && short(other) == label && p.providers[id] != model.Empty {
+			return p.providers[id]
 		}
 	}
 	return label
@@ -112,7 +119,7 @@ func (p *Model) moveTab(delta int) {
 func (p Model) tabsView(width int) string {
 	tabs := p.providerIDs()
 	if len(tabs) < 2 {
-		return ""
+		return model.Empty
 	}
 	labels := make([]string, len(tabs))
 	for index, id := range tabs {
@@ -121,17 +128,17 @@ func (p Model) tabsView(width int) string {
 	active := max(0, slices.Index(tabs, p.activeTab()))
 	// Drop leading tabs until the active one fits.
 	start := 0
-	for start < active && lipgloss.Width(strings.Join(labels[start:active+1], tabGap)) > width-lipgloss.Width(tabMore+tabGap) {
+	for start < active && lipgloss.Width(strings.Join(labels[start:active+1], tabGap)) > width-lipgloss.Width(theme.Icon.Ellipsis+tabGap) {
 		start++
 	}
 	var out strings.Builder
 	if start > 0 {
-		out.WriteString(theme.Caption.Render(tabMore + tabGap))
+		out.WriteString(theme.Caption.Render(theme.Icon.Ellipsis + tabGap))
 	}
 	for index := start; index < len(labels); index++ {
 		style := theme.Secondary
 		if index == active {
-			style = theme.Focus.Bold(true)
+			style = theme.FocusStrong
 		}
 		out.WriteString(style.Render(labels[index]))
 		if index < len(labels)-1 {
@@ -144,14 +151,14 @@ func (p Model) tabsView(width int) string {
 // formatTokens writes a token count as 128k or 1M.
 func formatTokens(tokens int) string {
 	if tokens >= tokensPerM {
-		return strings.TrimSuffix(strconv.FormatFloat(float64(tokens)/tokensPerM, 'f', 1, 64), ".0") + "M"
+		return strings.TrimSuffix(strconv.FormatFloat(float64(tokens)/tokensPerM, 'f', 1, 64), wholeDecimal) + texts.PickerMillionSuffix
 	}
-	return strconv.Itoa((tokens+tokensPerK/2)/tokensPerK) + "k"
+	return strconv.Itoa((tokens+tokensPerK/2)/tokensPerK) + texts.PickerThousandSuffix
 }
 
 // moneyDecimals is the precision one amount needs, within the money bounds.
 func moneyDecimals(amount float64) int {
-	_, decimals, _ := strings.Cut(strconv.FormatFloat(amount, 'f', -1, 64), ".")
+	_, decimals, _ := strings.Cut(strconv.FormatFloat(amount, 'f', -1, 64), decimalPoint)
 	return min(max(len(decimals), minMoneyDecimals), maxMoneyDecimals)
 }
 
@@ -189,19 +196,19 @@ func priceTable(tiers []opencodeapi.CostTier) []string {
 	}
 	for row, tier := range tiers {
 		for index, c := range columns {
-			cell := "$" + strconv.FormatFloat(c.amount(tier), 'f', decimals, 64)
+			cell := texts.PickerCurrency + strconv.FormatFloat(c.amount(tier), 'f', decimals, 64)
 			cells[row] = append(cells[row], cell)
 			widths[index] = max(widths[index], len(cell))
 		}
 	}
 	line := func(label string, values []string, style lipgloss.Style) string {
 		var b strings.Builder
-		b.WriteString(theme.Secondary.Render(fmt.Sprintf("%-*s", detailLabelWidth, label)))
+		b.WriteString(theme.Secondary.Render(fmt.Sprintf(labelColumnFmt, detailLabelWidth, label)))
 		for index, value := range values {
 			if index > 0 {
-				b.WriteString(strings.Repeat(" ", priceGap))
+				b.WriteString(strings.Repeat(model.Space, priceGap))
 			}
-			b.WriteString(style.Render(fmt.Sprintf("%*s", widths[index], value)))
+			b.WriteString(style.Render(fmt.Sprintf(amountColumnFmt, widths[index], value)))
 		}
 		return b.String()
 	}
@@ -209,7 +216,7 @@ func priceTable(tiers []opencodeapi.CostTier) []string {
 	for index, c := range columns {
 		headers[index] = c.header
 	}
-	lines := []string{theme.Secondary.Render(texts.PickerPriceTitle), line("", headers, theme.Caption)}
+	lines := []string{theme.Secondary.Render(texts.PickerPriceTitle), line(model.Empty, headers, theme.Caption)}
 	for row, tier := range tiers {
 		lines = append(lines, line(tierLabel(tiers, row, tier), cells[row], theme.Label))
 	}
@@ -221,13 +228,13 @@ func priceTable(tiers []opencodeapi.CostTier) []string {
 func tierLabel(tiers []opencodeapi.CostTier, row int, tier opencodeapi.CostTier) string {
 	switch {
 	case len(tiers) < 2:
-		return ""
+		return model.Empty
 	case tier.AboveContext > 0:
 		return fmt.Sprintf(texts.PickerTierAboveFmt, formatTokens(tier.AboveContext))
 	case row+1 < len(tiers) && tiers[row+1].AboveContext > 0:
-		return fmt.Sprintf(texts.PickerTierUpToFmt, formatTokens(tiers[row+1].AboveContext))
+		return fmt.Sprintf(texts.PickerTierUpToFmt, theme.Icon.AtMost, formatTokens(tiers[row+1].AboveContext))
 	}
-	return ""
+	return model.Empty
 }
 
 // promotionNote says what a running promotion charges against the price
@@ -235,7 +242,7 @@ func tierLabel(tiers []opencodeapi.CostTier, row int, tier opencodeapi.CostTier)
 // table keeps the regular price, else that the table is the promotional one.
 func promotionNote(promotion *opencodeapi.Promotion) string {
 	if promotion == nil {
-		return ""
+		return model.Empty
 	}
 	from := promotion.Until.Format(time.DateOnly)
 	switch {
@@ -250,28 +257,28 @@ func promotionNote(promotion *opencodeapi.Promotion) string {
 // detailView describes one model with the facts OpenCode states; a fact the
 // API leaves out gets no line.
 func (p Model) detailView(ref string, width int) string {
-	info, ok := p.Info[ref]
+	info, ok := p.info[ref]
 	name := p.label(ref)
-	if ok && info.Name != "" {
+	if ok && info.Name != model.Empty {
 		name = info.Name
 	}
 	var b strings.Builder
-	b.WriteString(theme.Title.Render(name) + "\n" + theme.Caption.Render(ref) + "\n")
+	b.WriteString(theme.Title.Render(name) + model.Newline + theme.Caption.Render(ref) + model.Newline)
 	if !ok {
-		return strings.TrimRight(b.String(), "\n")
+		return strings.TrimRight(b.String(), model.Newline)
 	}
-	b.WriteString("\n")
+	b.WriteString(model.Newline)
 	if len(info.Cost) > 0 {
-		b.WriteString(strings.Join(priceTable(info.Cost), "\n") + "\n")
-		if promotion := promotionNote(info.Promotion); promotion != "" {
-			b.WriteString(theme.Caption.Render(promotion) + "\n")
+		b.WriteString(strings.Join(priceTable(info.Cost), model.Newline) + model.Newline)
+		if promotion := promotionNote(info.Promotion); promotion != model.Empty {
+			b.WriteString(theme.Caption.Render(promotion) + model.Newline)
 		}
-		b.WriteString("\n")
+		b.WriteString(model.Newline)
 	}
 	line := func(label, value string) {
 		// Long values wrap under their own column, not under the label.
 		wrapped := lipgloss.NewStyle().Width(max(1, width-detailLabelWidth)).Render(theme.Label.Render(value))
-		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, theme.Secondary.Render(fmt.Sprintf("%-*s", detailLabelWidth, label)), wrapped) + "\n")
+		b.WriteString(lipgloss.JoinHorizontal(lipgloss.Top, theme.Secondary.Render(fmt.Sprintf(labelColumnFmt, detailLabelWidth, label)), wrapped) + model.Newline)
 	}
 	var limits []string
 	if info.ContextLimit > 0 {
@@ -284,16 +291,16 @@ func (p Model) detailView(ref string, width int) string {
 		limits = append(limits, fmt.Sprintf(texts.PickerInputLimitFmt, formatTokens(info.InputLimit)))
 	}
 	if len(limits) > 0 {
-		line(texts.PickerLimitsLabel, strings.Join(limits, texts.ListSeparator))
+		line(texts.PickerLimitsLabel, strings.Join(limits, theme.Icon.Separator))
 	}
 	if len(info.Input) > 0 {
-		line(texts.PickerInputLabel, strings.Join(info.Input, "  "))
+		line(texts.PickerInputLabel, strings.Join(info.Input, valueGap))
 	}
 	if len(info.Variants) > 0 {
-		line(texts.PickerVariantLabel, strings.Join(info.Variants, "  "))
+		line(texts.PickerVariantLabel, strings.Join(info.Variants, valueGap))
 	}
 	if !info.Released.IsZero() {
-		line(texts.PickerReleaseLabel, info.Released.Format("2006-01-02"))
+		line(texts.PickerReleaseLabel, info.Released.Format(time.DateOnly))
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return strings.TrimRight(b.String(), model.Newline)
 }

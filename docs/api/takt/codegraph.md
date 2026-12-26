@@ -15,9 +15,7 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 - [func EnsureIndexed\(ctx context.Context, binary, workspace string\) error](<#EnsureIndexed>)
 - [func Inject\(homeDir, command string, last \[\]byte\) \(model.InjectionResult, error\)](<#Inject>)
 - [func ManagedBinaryPath\(root string\) string](<#ManagedBinaryPath>)
-- [func ManagedMarkerKey\(\) string](<#ManagedMarkerKey>)
 - [func ManagedPrefix\(root string\) string](<#ManagedPrefix>)
-- [func ManagedPrefixKey\(\) string](<#ManagedPrefixKey>)
 - [func Resolve\(root string\) \(string, bool\)](<#Resolve>)
 - [func Restore\(homeDir, command string, last \[\]byte\) \(model.InjectionResult, error\)](<#Restore>)
 - [func VerifyVersion\(binary string\) \(string, error\)](<#VerifyVersion>)
@@ -25,10 +23,50 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 
 ## Constants
 
+<a name="CommandInit"></a>CodeGraph CLI subcommands and flags, the single home of its CLI tokens.
+
+```go
+const (
+    CommandInit     = "init"
+    CommandIndex    = "index"
+    CommandSync     = "sync"
+    CommandStatus   = "status"
+    CommandNode     = "node"
+    CommandImpact   = "impact"
+    CommandQuery    = "query"
+    CommandServe    = "serve"
+    FlagProject     = "-p"
+    FlagFile        = "-f"
+    FlagSymbolsOnly = "--symbols-only"
+    FlagJSON        = "-j"
+    FlagDepth       = "-d"
+    FlagLimit       = "-l"
+    QueryLimit      = "100"
+)
+```
+
+<a name="BinaryName"></a>BinaryName is the CodeGraph executable looked up on PATH and linked by npm.
+
+```go
+const BinaryName = "codegraph"
+```
+
 <a name="CodegraphVersion"></a>CodegraphVersion pins the oldest release Takt accepts and installs, so resolution and installation cannot drift apart.
 
 ```go
 const CodegraphVersion = "1.6.7"
+```
+
+<a name="ManagedMarkerKey"></a>ManagedMarkerKey is a regular file inside the managed install; the ownership manifest tracks it because it holds files, not directories, and the rest of the tree is removed with it.
+
+```go
+const ManagedMarkerKey = ManagedPrefixKey + "/node_modules/@colbymchenry/codegraph/npm-shim.js"
+```
+
+<a name="ManagedPrefixKey"></a>ManagedPrefixKey keeps the manifest marker, resolution and uninstall agreeing on where the managed tree lives.
+
+```go
+const ManagedPrefixKey = model.CodegraphManagedPrefixKey
 ```
 
 <a name="ServerKey"></a>ServerKey is the MCP server key injection writes, so codegraph is addressed by one name across configuration and checks.
@@ -38,7 +76,7 @@ const ServerKey = "codegraph"
 ```
 
 <a name="Acquire"></a>
-## func Acquire
+## func [Acquire](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L178>)
 
 ```go
 func Acquire(ctx context.Context, root string) (string, error)
@@ -47,7 +85,7 @@ func Acquire(ctx context.Context, root string) (string, error)
 Acquire returns Resolve's path when found; otherwise installs the pinned npm package into ManagedPrefix\(root\) so the MCP entry can point at an absolute path instead of relying on PATH.
 
 <a name="EnsureIndexed"></a>
-## func EnsureIndexed
+## func [EnsureIndexed](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L222>)
 
 ```go
 func EnsureIndexed(ctx context.Context, binary, workspace string) error
@@ -56,7 +94,7 @@ func EnsureIndexed(ctx context.Context, binary, workspace string) error
 EnsureIndexed initializes CodeGraph once for a workspace before its MCP server is started. Existing indexes are validated and left to CodeGraph's serve\-time reconciliation; a broken existing index is reported, not reset.
 
 <a name="Inject"></a>
-## func Inject
+## func [Inject](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/inject.go#L30>)
 
 ```go
 func Inject(homeDir, command string, last []byte) (model.InjectionResult, error)
@@ -65,7 +103,7 @@ func Inject(homeDir, command string, last []byte) (model.InjectionResult, error)
 Inject registers codegraph as a local stdio server at the resolved absolute binary, so the MCP entry does not depend on the agent's PATH; last holds the fields Takt recorded for the entry, nil when none.
 
 <a name="ManagedBinaryPath"></a>
-## func ManagedBinaryPath
+## func [ManagedBinaryPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L140>)
 
 ```go
 func ManagedBinaryPath(root string) string
@@ -73,17 +111,8 @@ func ManagedBinaryPath(root string) string
 
 ManagedBinaryPath names the launcher npm links, the absolute command injection writes into the MCP entry.
 
-<a name="ManagedMarkerKey"></a>
-## func ManagedMarkerKey
-
-```go
-func ManagedMarkerKey() string
-```
-
-ManagedMarkerKey returns the ownership\-manifest key for the managed install, so tests assert the same slash\-path lifecycle records.
-
 <a name="ManagedPrefix"></a>
-## func ManagedPrefix
+## func [ManagedPrefix](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L134>)
 
 ```go
 func ManagedPrefix(root string) string
@@ -91,17 +120,8 @@ func ManagedPrefix(root string) string
 
 ManagedPrefix is where Takt installs its own copy: \<root\>/.takt\-ai/codegraph
 
-<a name="ManagedPrefixKey"></a>
-## func ManagedPrefixKey
-
-```go
-func ManagedPrefixKey() string
-```
-
-ManagedPrefixKey exposes the managed location to callers that must record or assert the same slash path.
-
 <a name="Resolve"></a>
-## func Resolve
+## func [Resolve](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L146>)
 
 ```go
 func Resolve(root string) (string, bool)
@@ -110,7 +130,7 @@ func Resolve(root string) (string, bool)
 Resolve is read\-only. Order: \(1\) \`codegraph\` on PATH whose \`\-\-version\` \>= CodegraphVersion, \(2\) ManagedBinaryPath\(root\) if it exists and reports \>= CodegraphVersion. Returns absolute path.
 
 <a name="Restore"></a>
-## func Restore
+## func [Restore](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/inject.go#L37>)
 
 ```go
 func Restore(homeDir, command string, last []byte) (model.InjectionResult, error)
@@ -119,7 +139,7 @@ func Restore(homeDir, command string, last []byte) (model.InjectionResult, error
 Restore writes Takt's codegraph MCP server fields even where the user changed them, preserving any extra keys the user added to the entry; last holds the fields Takt recorded for the entry, nil when none.
 
 <a name="VerifyVersion"></a>
-## func VerifyVersion
+## func [VerifyVersion](<https://github.com/rou-cru/takt-ai/blob/main/takt/codegraph/acquire.go#L273>)
 
 ```go
 func VerifyVersion(binary string) (string, error)

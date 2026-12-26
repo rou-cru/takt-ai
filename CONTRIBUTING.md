@@ -4,7 +4,7 @@ Thanks for your interest in Takt AI.
 
 ## Development setup
 
-- Go 1.27.4 (see `go.mod`) and Node 26.13.1.
+- Go as pinned in `go.mod` and Node as pinned in `.node-version`.
 - Docker, for `make dev` and `make test-containerized`.
 - `golangci-lint`, for `make lint`.
 - `goreleaser`, only for `make release-check` and `make release-snapshot`.
@@ -60,6 +60,12 @@ not prescribe a universal planning or delivery workflow.
   output contracts. Change their source or generator deliberately and verify
   the resulting installed, injected, or rendered output. Never update a golden
   fixture merely to silence a failure.
+- **Regenerating TUI goldens**: `testutil.RequireFixtures` compares each screen
+  with `testdata/<Test>/<mode>/<W>x<H>.golden`. After an intended rendering
+  change, run `go test <package> -run <FixtureTest> -update` and check that
+  `git diff` shows only that change. `test-containerized.sh` discards what its
+  container writes, so for a package it covers, run that command in a container
+  and copy the package's `testdata` back out.
 - **Minimal change**: make atomic edits for the requested behavior only. Do not
   disturb unrelated worktree changes, perform bulk rewrites, or add cleanup,
   normalization, fallback logic, configuration switches, or abstractions that

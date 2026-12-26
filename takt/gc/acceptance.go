@@ -19,7 +19,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // AcceptancePolicyRef names the rule closing a cycle, so every closure record
@@ -53,7 +55,7 @@ func ParseAcceptanceResult(value string) (AcceptanceResult, error) {
 			return r, nil
 		}
 	}
-	return "", fmt.Errorf("gc: unknown acceptance result %q (valid: %s)", value, joinResults())
+	return model.Empty, fmt.Errorf(texts.GCUnknownAcceptanceResultFmt, value, joinResults())
 }
 
 // joinResults renders the closed set for an error message.
@@ -62,7 +64,7 @@ func joinResults() string {
 	for _, r := range acceptanceResults {
 		names = append(names, string(r))
 	}
-	return strings.Join(names, ", ")
+	return strings.Join(names, model.ListSeparator)
 }
 
 // Closure is how a cycle ended once acceptance ran; Restored is populated
@@ -83,16 +85,16 @@ func (c Closure) Discarded() bool { return c.Result == AcceptanceRegress }
 
 // ControlRecord renders the end of a cycle for the control bus.
 func (c Closure) ControlRecord(agent string) obs.ControlRecord {
-	class, outcome := obs.ActionObserve, "completed"
+	class, outcome := obs.ActionObserve, closureCompleted
 	if c.Discarded() {
-		class, outcome = obs.ActionEscalate, "discarded"
+		class, outcome = obs.ActionEscalate, closureDiscarded
 	}
-	cond := fmt.Sprintf("gc cycle %s (cycle=%s mandate=%s acceptance=%s)", outcome, c.CycleID, c.Mandate, c.Result)
-	if c.Reason != "" {
-		cond += " reason=" + c.Reason
+	cond := fmt.Sprintf(texts.GCClosureRecordFmt, outcome, c.CycleID, c.Mandate, c.Result)
+	if c.Reason != model.Empty {
+		cond += texts.GCRecordReasonPrefix + c.Reason
 	}
 	if n := len(c.Restored); n > 0 {
-		cond += fmt.Sprintf(" restored=%d", n)
+		cond += fmt.Sprintf(texts.GCRecordRestoredFmt, n)
 	}
 	return obs.ControlRecord{ActionClass: class, TriggeringCondition: cond, PolicyRef: AcceptancePolicyRef, ActingAgent: agent}
 }
