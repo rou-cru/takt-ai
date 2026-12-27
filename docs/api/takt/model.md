@@ -16,6 +16,9 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func CodegraphManagedPrefix\(root string\) string](<#CodegraphManagedPrefix>)
 - [func HomeSecretPaths\(\) \[\]string](<#HomeSecretPaths>)
 - [func IPCVocabulary\(\) map\[string\]string](<#IPCVocabulary>)
+- [func IsAutonomousApprovals\(\) bool](<#IsAutonomousApprovals>)
+- [func IsSandboxBoundary\(\) bool](<#IsSandboxBoundary>)
+- [func MatchesCredentialStore\(p string, isDir bool\) bool](<#MatchesCredentialStore>)
 - [func MatchesSensitiveEntry\(p string, isDir bool\) bool](<#MatchesSensitiveEntry>)
 - [func MatchesSensitivePath\(p string\) bool](<#MatchesSensitivePath>)
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
@@ -27,6 +30,7 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [func VFSErrorCodes\(\) map\[string\]string](<#VFSErrorCodes>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
 - [func WorkspacePathHash\(workspace string\) string](<#WorkspacePathHash>)
+- [func WorkspaceSensitiveFileGlobs\(\) \[\]string](<#WorkspaceSensitiveFileGlobs>)
 - [func WorkspaceStateRoot\(workspace string\) \(string, error\)](<#WorkspaceStateRoot>)
 - [type ComponentID](<#ComponentID>)
 - [type GitPermissionRule](<#GitPermissionRule>)
@@ -200,6 +204,7 @@ const (
     IPCActionResolve             = "resolve"
     IPCActionExecution           = "execution"
     IPCActionExecutions          = "executions"
+    IPCActionPlanStatus          = "plan_status"
     IPCActionInterlocutor        = "interlocutor"
     IPCActionValidateHandoff     = "validate_handoff"
     IPCActionValidateSwitch      = "validate_switch"
@@ -280,6 +285,26 @@ const (
 const (
     MemoryAdminBind     = "bind"
     MemoryAdminDescribe = "describe"
+)
+```
+
+<a name="EnvApprovals"></a>Execution mode environment variables and their recognized values.
+
+```go
+const (
+    // EnvApprovals selects whether approvals require an interactive user or run autonomously.
+    EnvApprovals = "TAKT_APPROVALS"
+    // ApprovalsGuided keeps interactive approval gates active.
+    ApprovalsGuided = "guided"
+    // ApprovalsAutonomous runs without an interactive user in the loop.
+    ApprovalsAutonomous = "autonomous"
+
+    // EnvBoundary selects whether execution runs on the host or inside a sandbox.
+    EnvBoundary = "TAKT_BOUNDARY"
+    // BoundaryHost runs directly on the host environment.
+    BoundaryHost = "host"
+    // BoundarySandbox runs inside an isolated sandbox boundary.
+    BoundarySandbox = "sandbox"
 )
 ```
 
@@ -603,7 +628,7 @@ func HomeSecretPaths() []string
 HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths: every credential store plus the home\-only secret files.
 
 <a name="IPCVocabulary"></a>
-## func [IPCVocabulary](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/ipc.go#L258>)
+## func [IPCVocabulary](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/ipc.go#L260>)
 
 ```go
 func IPCVocabulary() map[string]string
@@ -611,8 +636,35 @@ func IPCVocabulary() map[string]string
 
 IPCVocabulary returns the takt\-ai IPC vocabulary injected into the plugins at deploy time: commands, subcommands, flags, request actions and the outcomes and results a request carries.
 
+<a name="IsAutonomousApprovals"></a>
+## func [IsAutonomousApprovals](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/mode.go#L38>)
+
+```go
+func IsAutonomousApprovals() bool
+```
+
+IsAutonomousApprovals reports whether TAKT\_APPROVALS is set to autonomous.
+
+<a name="IsSandboxBoundary"></a>
+## func [IsSandboxBoundary](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/mode.go#L43>)
+
+```go
+func IsSandboxBoundary() bool
+```
+
+IsSandboxBoundary reports whether TAKT\_BOUNDARY is set to sandbox.
+
+<a name="MatchesCredentialStore"></a>
+## func [MatchesCredentialStore](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L128>)
+
+```go
+func MatchesCredentialStore(p string, isDir bool) bool
+```
+
+MatchesCredentialStore classifies slash path p against credential\-store rules only, using the same matching semantics as MatchesSensitiveEntry.
+
 <a name="MatchesSensitiveEntry"></a>
-## func [MatchesSensitiveEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L114>)
+## func [MatchesSensitiveEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L122>)
 
 ```go
 func MatchesSensitiveEntry(p string, isDir bool) bool
@@ -621,7 +673,7 @@ func MatchesSensitiveEntry(p string, isDir bool) bool
 MatchesSensitiveEntry classifies slash path p as a directory or file: credential\-store trees \("/\*\*"\) classify both the store directory and every entry inside it, while filename rules classify files alone so an ordinary directory such as "docs/settings.env.d" stays traversable.
 
 <a name="MatchesSensitivePath"></a>
-## func [MatchesSensitivePath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L106>)
+## func [MatchesSensitivePath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L114>)
 
 ```go
 func MatchesSensitivePath(p string) bool
@@ -709,6 +761,15 @@ func WorkspacePathHash(workspace string) string
 ```
 
 WorkspacePathHash keys a workspace's private state by its canonical path, so the same workspace resolves to one directory however its path was written.
+
+<a name="WorkspaceSensitiveFileGlobs"></a>
+## func [WorkspaceSensitiveFileGlobs](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L76>)
+
+```go
+func WorkspaceSensitiveFileGlobs() []string
+```
+
+WorkspaceSensitiveFileGlobs returns credential\-bearing file name globs protected inside and outside the workspace.
 
 <a name="WorkspaceStateRoot"></a>
 ## func [WorkspaceStateRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L162>)
@@ -856,19 +917,20 @@ func (r RoleClass) Valid() bool
 Valid guards dispatch by rejecting unknown classes early instead of failing mid\-run.
 
 <a name="SensitivePathRule"></a>
-## type [SensitivePathRule](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L76-L79>)
+## type [SensitivePathRule](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L83-L87>)
 
-SensitivePathRule is one sensitive\-path permission pattern, relative to any directory: Exempt marks a template that stays readable.
+SensitivePathRule is one sensitive\-path permission pattern, relative to any directory: Exempt marks a template that stays readable, and Store marks a credential store rule.
 
 ```go
 type SensitivePathRule struct {
     Glob   string
     Exempt bool
+    Store  bool
 }
 ```
 
 <a name="SensitivePathRules"></a>
-### func [SensitivePathRules](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L85>)
+### func [SensitivePathRules](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/sensitive_paths.go#L93>)
 
 ```go
 func SensitivePathRules() []SensitivePathRule

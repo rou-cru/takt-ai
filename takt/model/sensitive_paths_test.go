@@ -146,3 +146,76 @@ func TestMatchesSensitivePath(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceSensitiveFileGlobs(t *testing.T) {
+	got := model.WorkspaceSensitiveFileGlobs()
+	want := []string{"*.env.*", "*.env", "*.key"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("WorkspaceSensitiveFileGlobs() = %v, want %v", got, want)
+	}
+	got[0] = "mutated"
+	if model.WorkspaceSensitiveFileGlobs()[0] == "mutated" {
+		t.Fatal("WorkspaceSensitiveFileGlobs() returned shared backing slice")
+	}
+}
+
+func TestMatchesCredentialStore(t *testing.T) {
+	for _, tc := range []struct {
+		path  string
+		isDir bool
+		want  bool
+	}{
+		{".ssh/id_rsa", false, true},
+		{".aws/credentials", false, true},
+		{".kube/config", false, true},
+		{".git-credentials", false, true},
+		{".docker/config.json", false, true},
+		{".ssh", true, true},
+		{".kube", true, true},
+		{".env", false, false},
+		{".env.local", false, false},
+		{"foo.key", false, false},
+		{".env.example", false, false},
+		{"docs/settings.env.d/readme.md", false, false},
+	} {
+		if got := model.MatchesCredentialStore(tc.path, tc.isDir); got != tc.want {
+			t.Errorf("MatchesCredentialStore(%q, isDir=%v) = %v, want %v", tc.path, tc.isDir, got, tc.want)
+		}
+	}
+}
+
+func TestExecutionMode(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{model.ApprovalsGuided, false},
+		{model.ApprovalsAutonomous, true},
+		{"unknown", false},
+	} {
+		t.Run("approvals/"+tc.value, func(t *testing.T) {
+			t.Setenv(model.EnvApprovals, tc.value)
+			if got := model.IsAutonomousApprovals(); got != tc.want {
+				t.Errorf("IsAutonomousApprovals() with %q = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{model.BoundaryHost, false},
+		{model.BoundarySandbox, true},
+		{"unknown", false},
+	} {
+		t.Run("boundary/"+tc.value, func(t *testing.T) {
+			t.Setenv(model.EnvBoundary, tc.value)
+			if got := model.IsSandboxBoundary(); got != tc.want {
+				t.Errorf("IsSandboxBoundary() with %q = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
+}

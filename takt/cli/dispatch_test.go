@@ -1803,3 +1803,60 @@ func saveCoordinator(t *testing.T, root, state string, c *gc.Coordinator) error 
 	}()
 	return gc.SaveCoordinator(fs, c)
 }
+
+func TestDispatchPlanStatusAndEnrichedCommit(t *testing.T) {
+	s := newSession(t, buildTaktAI(t))
+	policy, err := catalog.LoadAdmissionPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var empty protocol.PlanStatus
+	s.must(request{Action: model.IPCActionPlanStatus, Session: rootSession}).decode(t, &empty)
+	if empty.Remaining != 0 || empty.Ready == nil || len(empty.Ready) != 0 || empty.Slots.Ceiling != policy.Concurrency.Specialists {
+		t.Fatalf("unexpected empty plan_status: %+v", empty)
+	}
+
+	var committed struct {
+		OK bool `json:"ok"`
+		protocol.PlanStatus
+	}
+	plan := []protocol.PlanUnit{
+		{Unit: "root a", Contract: "start chain"},
+		{Unit: "mid b", Contract: "middle", Prerequisites: []string{"root a"}},
+		{Unit: "leaf c", Contract: "end", Prerequisites: []string{"mid b"}},
+		{Unit: "solo d", Contract: "standalone"},
+	}
+	s.must(request{Action: model.IPCActionCommit, Session: rootSession, Version: "v1", Plan: plan}).decode(t, &committed)
+	if !committed.OK || committed.PlanVersion != "v1" || committed.Remaining != 4 || committed.Counts.Planned != 4 {
+		t.Fatalf("unexpected enriched commit response: %+v", committed)
+	}
+	if len(committed.Ready) != 2 || committed.Ready[0].Unit != "root a" || committed.Ready[0].DownstreamDepth != 2 || committed.Ready[1].Unit != "solo d" || committed.Ready[1].DownstreamDepth != 0 {
+		t.Fatalf("ready not sorted by downstream_depth: %+v", committed.Ready)
+	}
+	if len(committed.Blocked) != 2 {
+		t.Fatalf("expected 2 blocked units, got %+v", committed.Blocked)
+	}
+
+	// Admit and launch "root a", confirm plan_status reflects in_flight and decremented available slots.
+	s.must(s.admit("root a"))
+	var live protocol.PlanStatus
+	s.must(request{Action: model.IPCActionPlanStatus, Session: rootSession}).decode(t, &live)
+	if live.Slots.InFlight != 1 || live.Slots.Available != policy.Concurrency.Specialists-1 || len(live.InFlight) != 1 || live.InFlight[0].Unit != "root a" {
+		t.Fatalf("unexpected in-flight plan_status: %+v", live)
+	}
+
+	// Cycle rejection names the exact offending cycle.
+	cyc := s.dispatch(request{
+		Action:  model.IPCActionCommit,
+		Session: "cycle-root",
+		Version: "v-cyc",
+		Plan: []protocol.PlanUnit{
+			{Unit: "alpha", Contract: "a", Prerequisites: []string{"beta"}},
+			{Unit: "beta", Contract: "b", Prerequisites: []string{"alpha"}},
+		},
+	})
+	if cyc.code == 0 || !strings.Contains(cyc.stderr, "committed prerequisites form a cycle: alpha -> beta -> alpha") {
+		t.Fatalf("expected exact cycle diagnostic, got code=%d stderr=%q", cyc.code, cyc.stderr)
+	}
+}

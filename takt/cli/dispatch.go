@@ -506,6 +506,12 @@ type lifecycleResponse struct {
 	ToState   history.State `json:"to_state"`
 }
 
+// commitResponse acknowledges a plan commitment with the resulting DAG status.
+type commitResponse struct {
+	OK bool `json:"ok"`
+	protocol.PlanStatus
+}
+
 // dispatchErrorCode maps typed dispatch refusals to IPC error codes.
 func dispatchErrorCode(err error) string {
 	switch {
@@ -519,7 +525,7 @@ func dispatchErrorCode(err error) string {
 }
 
 // queryActions only read the history, so no pending repair stands before them.
-var queryActions = map[action]bool{model.IPCActionResolve: true, model.IPCActionExecution: true, model.IPCActionExecutions: true, model.IPCActionInterlocutor: true, model.IPCActionValidateHandoff: true, model.IPCActionValidateSwitch: true, model.IPCActionValidateException: true}
+var queryActions = map[action]bool{model.IPCActionResolve: true, model.IPCActionExecution: true, model.IPCActionExecutions: true, model.IPCActionPlanStatus: true, model.IPCActionInterlocutor: true, model.IPCActionValidateHandoff: true, model.IPCActionValidateSwitch: true, model.IPCActionValidateException: true}
 
 // Execution queries observe history only, and answer about ordinary
 // executions alone: a maintenance lane is never the crew's.
@@ -549,6 +555,16 @@ func executionQuery(ctx context.Context, h *history.History, name action, raw []
 		return statusOf(p, d), true, nil
 	case model.IPCActionExecutions:
 		return listExecutions(h, time.Now()), true, nil
+	case model.IPCActionPlanStatus:
+		r, err := decodeRequest[interlocutorRequest](raw)
+		if err != nil {
+			return nil, true, err
+		}
+		p, err := catalog.LoadAdmissionPolicy()
+		if err != nil {
+			return nil, true, err
+		}
+		return protocol.Status(h.Project(), len(h.Entries()), p, r.Session), true, nil
 	case model.IPCActionInterlocutor:
 		r, err := decodeRequest[interlocutorRequest](raw)
 		if err != nil {
@@ -704,7 +720,14 @@ var dispatchHandlers = map[action]func(dispatchCall) (any, error){
 		return controlExecution(c.ctx, c.fs, c.h, c.entries, c.workspace, model.IPCActionAbandon, r)
 	}),
 	model.IPCActionCommit: handle(func(c dispatchCall, r commitRequest) (any, error) {
-		return acknowledged, protocol.Declare(c.h, c.ref, r.Session, r.Version, r.BaseVersion, r.Plan, r.Withdrawals, r.Rationale, r.Origin, r.QARound)
+		if err := protocol.Declare(c.h, c.ref, r.Session, r.Version, r.BaseVersion, r.Plan, r.Withdrawals, r.Rationale, r.Origin, r.QARound); err != nil {
+			return nil, err
+		}
+		p, err := catalog.LoadAdmissionPolicy()
+		if err != nil {
+			return nil, err
+		}
+		return commitResponse{OK: true, PlanStatus: protocol.Status(c.h.Project(), len(c.h.Entries()), p, r.Session)}, nil
 	}),
 	model.IPCActionSwitch: handle(func(c dispatchCall, r switchRequest) (any, error) {
 		return nil, switchInterface(c.ctx, c.h, c.ref, c.workspace, r)

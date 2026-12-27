@@ -45,15 +45,22 @@ Package dispatch is the generic admission and lifecycle protocol for any unit of
 - [func ValidateSeat\(h \*history.History, root string, s Seat\) error](<#ValidateSeat>)
 - [func ValidateSwitch\(h \*history.History, root, targetAgent string\) error](<#ValidateSwitch>)
 - [type AdmissionRequest](<#AdmissionRequest>)
+- [type AttentionUnit](<#AttentionUnit>)
+- [type BlockedUnit](<#BlockedUnit>)
 - [type Envelope](<#Envelope>)
   - [func BuildAbortEnvelope\(h \*history.History, journalRef, root, childSession, reason, origin string\) \(Envelope, string, error\)](<#BuildAbortEnvelope>)
   - [func BuildHandoffEnvelope\(ctx context.Context, h \*history.History, journalRef string, check MemoryCheck, root, callerSession string, outcome HandoffOutcome\) \(Envelope, error\)](<#BuildHandoffEnvelope>)
 - [type HandoffOutcome](<#HandoffOutcome>)
+- [type InFlightUnit](<#InFlightUnit>)
 - [type MemoryCheck](<#MemoryCheck>)
+- [type PlanStatus](<#PlanStatus>)
+  - [func Status\(p history.Projection, revision int, policy catalog.AdmissionPolicy, session string\) PlanStatus](<#Status>)
 - [type PlanUnit](<#PlanUnit>)
+- [type ReadyUnit](<#ReadyUnit>)
 - [type RecoveryDeclaration](<#RecoveryDeclaration>)
 - [type Seat](<#Seat>)
   - [func \(s Seat\) Restores\(\) bool](<#Seat.Restores>)
+- [type SlotBudget](<#SlotBudget>)
 
 
 ## Constants
@@ -295,7 +302,7 @@ func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective stri
 Restore confirms restoration of an abandoned recovery scope's virtual state: it releases every author claim, rolling back staged work, and records the restoration only once all operations succeed, leaving unrelated progress untouched \(PR\-VFS\-STG\-6, PR\-HAR\-18\). A failed rollback leaves the scope unresolved and a repeat call retries what remains.
 
 <a name="Revise"></a>
-## func [Revise](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/plan.go#L217>)
+## func [Revise](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/plan.go#L252>)
 
 ```go
 func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, rationale, origin string, qaRound ...*history.QARound) error
@@ -411,6 +418,30 @@ type AdmissionRequest struct {
 }
 ```
 
+<a name="AttentionUnit"></a>
+## type [AttentionUnit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/status.go#L55-L58>)
+
+AttentionUnit describes a settled unit whose outcome was not completed.
+
+```go
+type AttentionUnit struct {
+    Unit    string          `json:"unit"`
+    Outcome history.Outcome `json:"outcome"`
+}
+```
+
+<a name="BlockedUnit"></a>
+## type [BlockedUnit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/status.go#L42-L45>)
+
+BlockedUnit describes a planned unit waiting on one or more prerequisites.
+
+```go
+type BlockedUnit struct {
+    Unit      string   `json:"unit"`
+    WaitingOn []string `json:"waiting_on"`
+}
+```
+
 <a name="Envelope"></a>
 ## type [Envelope](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L210-L215>)
 
@@ -457,6 +488,19 @@ type HandoffOutcome struct {
 }
 ```
 
+<a name="InFlightUnit"></a>
+## type [InFlightUnit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/status.go#L48-L52>)
+
+InFlightUnit describes a unit currently holding an execution slot.
+
+```go
+type InFlightUnit struct {
+    Unit   string         `json:"unit"`
+    Agent  string         `json:"agent,omitempty"`
+    Flight history.Flight `json:"flight,omitempty"`
+}
+```
+
 <a name="MemoryCheck"></a>
 ## type [MemoryCheck](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/interlocutor.go#L220>)
 
@@ -465,6 +509,34 @@ MemoryCheck validates entry IDs against a rule through the memory service's one 
 ```go
 type MemoryCheck func(ctx context.Context, ids []int64, rule memory.Rule) (memory.DescribeResult, error)
 ```
+
+<a name="PlanStatus"></a>
+## type [PlanStatus](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/status.go#L63-L73>)
+
+PlanStatus is the dispatch\-facing view of a session's standing plan, slot budget, ready queue, blocked work, in\-flight units, and non\-completed settlements.
+
+```go
+type PlanStatus struct {
+    PlanVersion string          `json:"plan_version,omitempty"`
+    Revision    int             `json:"revision"`
+    Slots       SlotBudget      `json:"slots"`
+    Counts      history.Counts  `json:"counts"`
+    Remaining   int             `json:"remaining"`
+    Ready       []ReadyUnit     `json:"ready"`
+    Blocked     []BlockedUnit   `json:"blocked,omitempty"`
+    InFlight    []InFlightUnit  `json:"in_flight,omitempty"`
+    Attention   []AttentionUnit `json:"attention,omitempty"`
+}
+```
+
+<a name="Status"></a>
+### func [Status](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/status.go#L77>)
+
+```go
+func Status(p history.Projection, revision int, policy catalog.AdmissionPolicy, session string) PlanStatus
+```
+
+Status computes a deterministic PlanStatus snapshot for session from the current history projection and admission policy.
 
 <a name="PlanUnit"></a>
 ## type [PlanUnit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/plan.go#L33-L37>)
@@ -476,6 +548,19 @@ type PlanUnit struct {
     Unit          string   `json:"unit"`
     Contract      string   `json:"contract"`
     Prerequisites []string `json:"prerequisites"`
+}
+```
+
+<a name="ReadyUnit"></a>
+## type [ReadyUnit](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/status.go#L35-L39>)
+
+ReadyUnit describes a planned unit whose prerequisites have all completed.
+
+```go
+type ReadyUnit struct {
+    Unit            string `json:"unit"`
+    Contract        string `json:"contract"`
+    DownstreamDepth int    `json:"downstream_depth"`
 }
 ```
 
@@ -519,5 +604,18 @@ func (s Seat) Restores() bool
 ```
 
 Restores reports whether the delegation restores the seat: another model than the effective one before the override, or a substitute.
+
+<a name="SlotBudget"></a>
+## type [SlotBudget](<https://github.com/rou-cru/takt-ai/blob/main/takt/dispatch/status.go#L28-L32>)
+
+SlotBudget reports specialist concurrency usage against the session ceiling.
+
+```go
+type SlotBudget struct {
+    InFlight  int `json:"in_flight"`
+    Ceiling   int `json:"ceiling"`
+    Available int `json:"available"`
+}
+```
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

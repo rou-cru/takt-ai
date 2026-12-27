@@ -346,7 +346,7 @@ func ValidateReads(selectors []string) error
 ValidateReads rejects a selector that names nothing it can match.
 
 <a name="AdoptedGate"></a>
-## type [AdoptedGate](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L264-L269>)
+## type [AdoptedGate](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L268-L273>)
 
 AdoptedGate is one gate a judge holds or was offered: its key, the author it judges, the author's scope, and why adoption failed when it did, so the caller can act on each gate separately.
 
@@ -369,7 +369,7 @@ type AgentID string
 ```
 
 <a name="BindResult"></a>
-## type [BindResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L203-L210>)
+## type [BindResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L206-L213>)
 
 BindResult is what a bind issued: the key, the attempt and invariant\-set version it belongs to, and the staged state it continues when it holds any.
 
@@ -415,7 +415,7 @@ type Caller struct {
 ```
 
 <a name="CallerOperation"></a>
-## type [CallerOperation](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L329-L335>)
+## type [CallerOperation](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L333-L339>)
 
 CallerOperation is one read, write or deletion; AuthorKey optionally names the binding or, for a judge, the author it reads.
 
@@ -507,7 +507,7 @@ func Open(rootDir, stateDir string) (_ *FS, err error)
 Open opens durable staging under an advisory lock on the workspace directory, waiting a bounded time for another process holding it.
 
 <a name="FS.AdoptGates"></a>
-### func \(\*FS\) [AdoptGates](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L275>)
+### func \(\*FS\) [AdoptGates](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L279>)
 
 ```go
 func (f *FS) AdoptGates(c Caller) (gates []AdoptedGate, err error)
@@ -552,7 +552,7 @@ func (f *FS) Bind(identity Identity, scope []string) (key BindingKey, err error)
 Bind registers a dispatch identity and acquires its explicit file scope. Role metadata comes from canonical content; VFS access comes only from the instance's explicit catalog capabilities.
 
 <a name="FS.BindAs"></a>
-### func \(\*FS\) [BindAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L216>)
+### func \(\*FS\) [BindAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L219>)
 
 ```go
 func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result BindResult, err error)
@@ -561,7 +561,7 @@ func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result B
 BindAs binds c's delegated unit by adopting its prelaunch claim for c's host session, answering the binding c already holds, taking over an unheld binding of the admitted attempt, or claiming scope afresh. A unit without an in\-flight admission is refused.
 
 <a name="FS.BindingIdentity"></a>
-### func \(\*FS\) [BindingIdentity](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/bindings.go#L503>)
+### func \(\*FS\) [BindingIdentity](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/bindings.go#L514>)
 
 ```go
 func (f *FS) BindingIdentity(key BindingKey) (Identity, bool)
@@ -606,7 +606,7 @@ func (f *FS) CompleteShell(c Caller, callID string) (result OperationResult, err
 CompleteShell settles a host shell execution prepared under callID. A confirmed run imports its staged scope deltas or publishes its outbox artifacts as one journaled VFS transaction; a read\-only or never\-launched call is released; an unconfirmed run is retained, unread.
 
 <a name="FS.ConsolidateAs"></a>
-### func \(\*FS\) [ConsolidateAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L499>)
+### func \(\*FS\) [ConsolidateAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L503>)
 
 ```go
 func (f *FS) ConsolidateAs(c Caller, author BindingKey, checkpoint string, accepted *StagedState) (seq int, err error)
@@ -660,7 +660,7 @@ func (f *FS) CycleRepair(cycle, state string) (*Repair, error)
 CycleRepair describes only the divergent cycle encountered by normal abort.
 
 <a name="FS.DiscardAs"></a>
-### func \(\*FS\) [DiscardAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L524>)
+### func \(\*FS\) [DiscardAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L528>)
 
 ```go
 func (f *FS) DiscardAs(c Caller, author BindingKey) (err error)
@@ -705,7 +705,7 @@ func (f *FS) EndNativeInspection(c Caller, callID string) (err error)
 EndNativeInspection releases a completed native call, idempotently. It uses the recorded identity even if the execution has since ended.
 
 <a name="FS.GuardNativeEdit"></a>
-### func \(\*FS\) [GuardNativeEdit](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L308>)
+### func \(\*FS\) [GuardNativeEdit](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L312>)
 
 ```go
 func (f *FS) GuardNativeEdit(session string, resources []string) error
@@ -714,7 +714,7 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error
 GuardNativeEdit decides against current ownership, including prior roots. The plugin transports this decision; it never reconstructs it from claims.
 
 <a name="FS.GuardNativeEditFor"></a>
-### func \(\*FS\) [GuardNativeEditFor](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L344>)
+### func \(\*FS\) [GuardNativeEditFor](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L348>)
 
 ```go
 func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error
@@ -723,7 +723,7 @@ func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error
 GuardNativeEditFor decides whether caller may edit resources natively.
 
 <a name="FS.GuardPath"></a>
-### func \(\*FS\) [GuardPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L321>)
+### func \(\*FS\) [GuardPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L325>)
 
 ```go
 func (f *FS) GuardPath(caller Caller, action string, resources []string) error
@@ -768,7 +768,7 @@ func (f *FS) Maintenance() json.RawMessage
 Maintenance is stored with bindings, shell calls and retained rollback state, not in a second coordinator file. The GC algorithm owns no durable copy.
 
 <a name="FS.NativeInspections"></a>
-### func \(\*FS\) [NativeInspections](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L430>)
+### func \(\*FS\) [NativeInspections](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L441>)
 
 ```go
 func (f *FS) NativeInspections() []NativeInspectionCall
@@ -795,7 +795,7 @@ func (f *FS) OnJournal(fn func(JournalEntry))
 OnJournal registers a handler called for every journal entry appended, in order and under the same lock and re\-entrancy rules as OnCollision.
 
 <a name="FS.Operate"></a>
-### func \(\*FS\) [Operate](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L341>)
+### func \(\*FS\) [Operate](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L345>)
 
 ```go
 func (f *FS) Operate(c Caller, op CallerOperation) (result OperationResult, err error)
@@ -804,7 +804,7 @@ func (f *FS) Operate(c Caller, op CallerOperation) (result OperationResult, err 
 Operate performs one operation through the binding the caller holds at the current revision, resolving the binding and authorizing the action under the same lock so no caller\-supplied identity can act. A gate read also records the author state it judged.
 
 <a name="FS.OwnershipClaims"></a>
-### func \(\*FS\) [OwnershipClaims](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/claims.go#L144>)
+### func \(\*FS\) [OwnershipClaims](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/claims.go#L142>)
 
 ```go
 func (f *FS) OwnershipClaims(currentSessionID string) []OwnershipClaim
@@ -867,7 +867,7 @@ func (f *FS) PreserveInterruptedCycle(cycle, state string, a RepairApproval) (er
 PreserveInterruptedCycle records the approved closure before releasing any ownership. If closure is interrupted, the archive makes it resumable.
 
 <a name="FS.ReassignScope"></a>
-### func \(\*FS\) [ReassignScope](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/claims.go#L218>)
+### func \(\*FS\) [ReassignScope](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/claims.go#L216>)
 
 ```go
 func (f *FS) ReassignScope(identity Identity, key BindingKey, scope []string) (next BindingKey, err error)
@@ -894,7 +894,7 @@ func (f *FS) RecoveryRepair() (*Repair, error)
 RecoveryRepair can diagnose an incomplete manifest while ordinary mutations remain blocked by readyLocked. It never clears that barrier.
 
 <a name="FS.ReleaseClaim"></a>
-### func \(\*FS\) [ReleaseClaim](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L546>)
+### func \(\*FS\) [ReleaseClaim](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L550>)
 
 ```go
 func (f *FS) ReleaseClaim(session string, key BindingKey, inFlight func(Identity) (dispatch string, running bool)) (err error)
@@ -921,7 +921,7 @@ func (f *FS) RepairRecovery(a RepairApproval) (err error)
 RepairRecovery revalidates the exact consent under the existing workspace lock. Safe restoration reuses Recover; divergent closure retains evidence.
 
 <a name="FS.RevokeOwnership"></a>
-### func \(\*FS\) [RevokeOwnership](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/claims.go#L186>)
+### func \(\*FS\) [RevokeOwnership](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/claims.go#L184>)
 
 ```go
 func (f *FS) RevokeOwnership(key BindingKey) (err error)
@@ -966,7 +966,7 @@ func (f *FS) Verify(verifier, author BindingKey, callID string, expected uint64,
 Verify attaches a verification gate to an exact revision and delta hash.
 
 <a name="FS.VerifyAs"></a>
-### func \(\*FS\) [VerifyAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L393>)
+### func \(\*FS\) [VerifyAs](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L397>)
 
 ```go
 func (f *FS) VerifyAs(c Caller, callID string, author BindingKey, pass bool, finding string) (err error)
@@ -984,7 +984,7 @@ func (f *FS) VerifyJudgedDelta(gate, author BindingKey, callID string, pass bool
 
 
 <a name="FailingVerdictError"></a>
-## type [FailingVerdictError](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L487-L490>)
+## type [FailingVerdictError](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L491-L494>)
 
 FailingVerdictError refuses a consolidation over a current failing verdict, naming the staged state it refused so the user's acceptance can cover exactly that state.
 
@@ -996,7 +996,7 @@ type FailingVerdictError struct {
 ```
 
 <a name="FailingVerdictError.Error"></a>
-### func \(\*FailingVerdictError\) [Error](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L492>)
+### func \(\*FailingVerdictError\) [Error](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L496>)
 
 ```go
 func (e *FailingVerdictError) Error() string
@@ -1005,7 +1005,7 @@ func (e *FailingVerdictError) Error() string
 
 
 <a name="FailingVerdictError.Unwrap"></a>
-### func \(\*FailingVerdictError\) [Unwrap](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L493>)
+### func \(\*FailingVerdictError\) [Unwrap](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L497>)
 
 ```go
 func (e *FailingVerdictError) Unwrap() error
@@ -1143,7 +1143,7 @@ func (e JournalEntry) Ref() string
 Ref returns the entry's stable reference for telemetry.
 
 <a name="NativeInspectionCall"></a>
-## type [NativeInspectionCall](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L420-L426>)
+## type [NativeInspectionCall](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/native.go#L431-L437>)
 
 NativeInspectionCall identifies a durable native call for host reconciliation.
 
@@ -1304,7 +1304,7 @@ type SandboxHealth struct {
 ```
 
 <a name="CheckSandbox"></a>
-### func [CheckSandbox](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/sandbox.go#L396>)
+### func [CheckSandbox](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/sandbox.go#L405>)
 
 ```go
 func CheckSandbox(workspace string) SandboxHealth
@@ -1366,7 +1366,7 @@ type ShellPlan struct {
 ```
 
 <a name="StagedState"></a>
-## type [StagedState](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L479-L482>)
+## type [StagedState](<https://github.com/rou-cru/takt-ai/blob/main/takt/vfs/caller.go#L483-L486>)
 
 StagedState names one exact staged state of an author key, so the user's acceptance of a failing verdict covers the revision and delta it was given for and nothing later.
 

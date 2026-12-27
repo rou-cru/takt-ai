@@ -87,9 +87,17 @@ func buildOpenCodePlan(options OpenCodePlanOptions, overrides map[string]model.M
 	if err != nil {
 		return TargetPlan{}, err
 	}
+	sandbox, err := opencode.RenderSandboxConfig(specs)
+	if err != nil {
+		return TargetPlan{}, err
+	}
+	autonomousSandbox, err := opencode.RenderAutonomousSandboxConfig(specs)
+	if err != nil {
+		return TargetPlan{}, err
+	}
 
-	artifacts := make([]Artifact, 0, len(pack.Files)+len(componentArtifacts)+3)
-	generatedPaths := make([]string, 0, len(pack.Files)+len(componentArtifacts))
+	artifacts := make([]Artifact, 0, len(pack.Files)+len(componentArtifacts)+5)
+	generatedPaths := make([]string, 0, len(pack.Files)+len(componentArtifacts)+4)
 	for _, f := range pack.Files {
 		// Skills are deployed by the skills target, where OpenCode discovers them.
 		if strings.HasPrefix(f.Path, catalogSkillsPath) {
@@ -102,7 +110,12 @@ func buildOpenCodePlan(options OpenCodePlanOptions, overrides map[string]model.M
 		artifacts = append(artifacts, Artifact{Path: opencode.DeployPath(f.Path), Content: content})
 	}
 	artifacts = append(artifacts, componentArtifacts...)
-	artifacts = append(artifacts, Artifact{Path: cliConfig.Path, Content: cliConfig.Content}, Artifact{Path: autonomous.Path, Content: autonomous.Content})
+	artifacts = append(artifacts,
+		Artifact{Path: cliConfig.Path, Content: cliConfig.Content},
+		Artifact{Path: autonomous.Path, Content: autonomous.Content},
+		Artifact{Path: sandbox.Path, Content: sandbox.Content},
+		Artifact{Path: autonomousSandbox.Path, Content: autonomousSandbox.Content},
+	)
 	for _, artifact := range artifacts {
 		generatedPaths = append(generatedPaths, artifact.Path)
 	}

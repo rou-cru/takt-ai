@@ -114,7 +114,7 @@ const (
 ```go
 const (
     CatalogPolicyYAMLFmt           = "admission policy YAML: %w"
-    CatalogPolicyLimitFmt          = "admission policy: %s is %d, a limit must be positive; set a positive value for %s in admission_policy.yaml"
+    CatalogPolicyLimitFmt          = "admission policy: %s is %d, a limit must be positive (build/install defect: %s)"
     CatalogPolicyUnresolvedNearFmt = "unresolved policy placeholder near %q"
 )
 ```
@@ -162,7 +162,7 @@ const (
     CatalogInstanceEmptyNameFmt    = "agent instance %q: empty display name"
     CatalogInstanceMissingNameFmt  = "agent instance %q: missing display name"
     CatalogAgentUndeclaredVFSFmt   = "agent %q VFS capabilities declare undeclared instance %q"
-    CatalogInstanceVFSNotListFmt   = "agent instance %q: VFS capabilities must be an explicit list (use [] for no VFS access)"
+    CatalogInstanceVFSNotListFmt   = "agent instance %q: VFS capabilities must be an explicit list"
     CatalogInstanceVFSMissingFmt   = "agent instance %q: missing explicit VFS capability"
     CatalogInstanceVFSRoleFmt      = "agent instance %q: role class %s may not hold VFS capability %q; it may hold only %v"
     CatalogInstanceVFSUnknownFmt   = "agent instance %q: unknown VFS capability %q"
@@ -355,7 +355,7 @@ const (
 ```go
 const (
     DispatchCommitIncomplete          = "dispatch: a commitment records an identified baseline version and its work"
-    DispatchPrerequisiteCycle         = "dispatch: committed prerequisites form a cycle"
+    DispatchPrerequisiteCycleFmt      = "dispatch: committed prerequisites form a cycle: %s"
     DispatchUnitIncomplete            = "dispatch: every committed unit needs an identity and a contract"
     DispatchDuplicateIdentityFmt      = "dispatch: duplicate identity in commitment: %s"
     DispatchUnknownPrerequisiteFmt    = "dispatch: unknown prerequisite identity: %s"
@@ -375,7 +375,7 @@ const (
 ```go
 const (
     DispatchFlagsRequired            = "dispatch: --workspace --request required"
-    DispatchNotDispatchActionFmt     = "dispatch: %q is not a dispatch action; a GC cycle action goes through `takt-ai gc coordinate`"
+    DispatchNotDispatchActionFmt     = "dispatch: %q is not a dispatch action"
     DispatchUnknownActionFmt         = "dispatch: unknown action %q"
     DispatchAwaitChildQuiescent      = "dispatch: await native child idle or deletion"
     DispatchStopRequiresCancellation = "dispatch: interrupt and abandonment require pending cancellation"
@@ -937,9 +937,9 @@ const (
 
 ```go
 const (
-    MemoryNoStore           = "the Takt memory store does not exist; create it with init"
+    MemoryNoStore           = "the Takt memory store does not exist"
     MemoryStoreExists       = "memory store already exists; open it instead of running init"
-    MemoryCorrupt           = "the Takt memory store is corrupt; restore it from a backup"
+    MemoryCorrupt           = "the Takt memory store is corrupt"
     MemoryBusy              = "the Takt memory store is busy; retry the call"
     MemoryNoEntriesTableFmt = "%w: no entries table"
     MemoryMissingEntries    = "refused Takt memory entries"
@@ -964,7 +964,7 @@ const (
     MemoryEnsureDirUnavailableFmt = "Takt memory directory is not available: %v" + MemoryCreateHint
     MemoryDirUnavailableFmt       = "memory directory is not available: %w" + MemoryCreateHint
     MemoryNotDirectoryFmt         = "memory directory %s is not a directory"
-    MemorySocketPathTooLongFmt    = "socket path %s is %d bytes; it must be shorter than %d: use a shorter memory directory (%s)"
+    MemorySocketPathTooLongFmt    = "socket path %s is %d bytes; it must be shorter than %d (%s)"
     MemoryUnknownPID              = "unknown"
     MemoryOwnerHeldFmt            = "another memory service owns %s (pid %s): %w"
     MemoryOpenLockFmt             = "open %s: %v"
@@ -1105,12 +1105,12 @@ const (
 
 ```go
 const (
-    OpenCodeMarshalConfigFmt           = "marshal " + OpenCodeLabel + " config: %w"
-    OpenCodeMarshalAutonomousConfigFmt = "marshal " + OpenCodeLabel + " autonomous config: %w"
-    OpenCodeMarshalCLIConfigFmt        = "marshal " + OpenCodeLabel + " CLI config: %w"
-    OpenCodeAgentIncompleteFmt         = OpenCodeLabel + " agent %q is incomplete"
-    OpenCodeAgentNoVFSCapabilitiesFmt  = OpenCodeLabel + " agent %q has no explicit VFS capabilities"
-    OpenCodeAgentDuplicateFmt          = "duplicate " + OpenCodeLabel + " agent %q"
+    OpenCodeMarshalConfigFmt          = "marshal " + OpenCodeLabel + " config: %w"
+    OpenCodeMarshalModeConfigFmt      = "marshal " + OpenCodeLabel + " mode config %s: %w"
+    OpenCodeMarshalCLIConfigFmt       = "marshal " + OpenCodeLabel + " CLI config: %w"
+    OpenCodeAgentIncompleteFmt        = OpenCodeLabel + " agent %q is incomplete"
+    OpenCodeAgentNoVFSCapabilitiesFmt = OpenCodeLabel + " agent %q has no explicit VFS capabilities"
+    OpenCodeAgentDuplicateFmt         = "duplicate " + OpenCodeLabel + " agent %q"
 )
 ```
 
@@ -2008,8 +2008,8 @@ const (
 const (
     VFSGCMaintenanceMalformed   = "gc: malformed maintenance state refused; retry the same coordination call"
     VFSGCCycleInactive          = "gc: cycle no longer active"
-    VFSGCCloseThroughCoordinate = `gc: GC cycle changes close through gc coordinate --request with action "verdict", "acceptance" or "no-change", not ordinary VFS closure`
-    VFSGCMutationOutsideCollect = `gc: mutation refused outside collector phase; call gc coordinate --request with action "authorize" before vfs_write or vfs_delete`
+    VFSGCCloseThroughCoordinate = "gc: GC cycle changes cannot use ordinary VFS closure"
+    VFSGCMutationOutsideCollect = "gc: mutation refused outside authorized collector phase"
     VFSGCPathOutsideScope       = "gc: path outside authorized scope; mutate only files the authorization returned"
     VFSGCLaneNoAttemptFmt       = "%w: a GC lane has no attempt in the execution history; attach both lanes, then authorize again"
     VFSPendingIdentityFmt       = "session=%s unit=%s agent=%s"
@@ -2077,8 +2077,8 @@ const (
 ```go
 const (
     VFSRepairInspectFailedFmt        = "repair cannot inspect %s: %w; retain the evidence and restore access to that file before requesting repair"
-    VFSRepairIncompleteConsolidation = "incomplete consolidation; approve restoring its pre-flush snapshot, then evaluate the original operation again"
-    VFSRepairConsolidationDiverged   = "incomplete consolidation diverged; approve keeping the current physical files and closing this effect as interrupted; manifest and staged evidence are retained"
+    VFSRepairIncompleteConsolidation = "incomplete consolidation; pre-flush snapshot exists"
+    VFSRepairConsolidationDiverged   = "incomplete consolidation diverged; manifest and staged evidence are retained"
     VFSRepairManifestStale           = "manifest repair approval is stale; no files changed; request approval for the current manifest and physical state"
     VFSRepairCycleDiverged           = "GC cycle rollback diverged; approve keeping current files and closing this exact cycle as interrupted, retaining snapshots and deltas without acceptance"
     VFSRepairCycleStale              = "cycle repair approval is stale; request approval for the current cycle and physical state"
@@ -2176,7 +2176,7 @@ const (
     VFSStoreRequiredFmt      = "vfs: existing store required: %w"
     VFSUnknownCommandFmt     = "unknown vfs command %q; %s"
     VFSInvalidRequestFmt     = "vfs: invalid request: %w"
-    VFSHeaderIncomplete      = "vfs: session_id, caller_session and caller_agent are required; run takt-ai setup sync to re-deploy the plugin"
+    VFSHeaderIncomplete      = "vfs: session_id, caller_session and caller_agent are required"
     VFSUnsupportedCommandFmt = "vfs: unsupported command %q"
     VFSUnsupportedActionFmt  = "vfs: unsupported action %q"
 )
@@ -2194,7 +2194,7 @@ const (
 
 ```go
 const (
-    ModelStateDirInsideWorkspaceFmt = "state directory %s must be outside workspace %s (set %s to an external path)"
+    ModelStateDirInsideWorkspaceFmt = "state directory %s must be outside workspace %s (%s)"
 )
 ```
 

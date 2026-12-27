@@ -112,6 +112,7 @@ const (
 	IPCActionResolve             = "resolve"
 	IPCActionExecution           = "execution"
 	IPCActionExecutions          = "executions"
+	IPCActionPlanStatus          = "plan_status"
 	IPCActionInterlocutor        = "interlocutor"
 	IPCActionValidateHandoff     = "validate_handoff"
 	IPCActionValidateSwitch      = "validate_switch"
@@ -229,6 +230,7 @@ var ipcVocabulary = map[string]string{
 	"action_resolve":              IPCActionResolve,
 	"action_execution":            IPCActionExecution,
 	"action_executions":           IPCActionExecutions,
+	"action_plan_status":          IPCActionPlanStatus,
 	"action_interlocutor":         IPCActionInterlocutor,
 	"action_validate_handoff":     IPCActionValidateHandoff,
 	"action_validate_switch":      IPCActionValidateSwitch,

@@ -64,6 +64,7 @@ describe("plugin setup", () => {
           }
           if (command === "claims") return JSON.stringify({ ok: true, claims: [{ key: "claim-1", root_session_id: "root", work_unit_id: "unit-a", agent_id: "dev", target_instance: "dev", active: true, pending: false, scope: ["src/held.ts"] }] })
           if (argv[1] === "dispatch" && request.action === "switch") return JSON.stringify({ ok: true })
+          if (argv[1] === "dispatch" && request.action === "plan_status") return JSON.stringify({ plan_version: "plan-2", remaining: 1, ready: ["unit-b"] })
           if (argv[1] === "dispatch") return JSON.stringify({ ok: true })
           if (command === "shell-prepare" || command === "shell-continue") return JSON.stringify({ ok: true, shell: { mode: "readonly", spec_path: "/private/tmp/spec.json", cwd: "/workspace", scratch: "/private/tmp", confirm: "/private/tmp/confirm", capture: false } })
           if (command === "path-guard") {
@@ -118,6 +119,7 @@ describe("plugin setup", () => {
       expect(tools.has("vfs_bind")).toBe(true)
       expect(tools.has("vfs_write")).toBe(true)
       expect(tools.has("dispatch_commit")).toBe(true)
+      expect(tools.has("dispatch_status")).toBe(true)
       expect(tools.has("dispatch_switch")).toBe(true)
       expect(hooks.has("context")).toBe(true)
 
@@ -132,6 +134,7 @@ describe("plugin setup", () => {
         await Reflect.apply(callback, undefined, [event])
       }
       await expect(execute("dispatch_commit", { version: "v1", plan: [] })).rejects.toThrow(prompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_commit" }))
+      await expect(execute("dispatch_status", {})).rejects.toThrow(prompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_status" }))
       const orchestrator = { sessionID: "root", agent: "takt" }
       expect((await execute("claim_list", {}, orchestrator)).content).toContain("claim-1")
       await execute("claim_release", { claim_key: "claim-1" }, orchestrator)
@@ -141,6 +144,8 @@ describe("plugin setup", () => {
       const qaRound = { objective: "acceptance/cart", units: ["unit-b"] }
       await execute("dispatch_commit", { version: "plan-2", base_version: "plan-1", qa_round: qaRound, plan: [{ unit: "unit-b", contract: "unit tests" }] }, orchestrator)
       expect(requests.some(({ request }) => request.version === "plan-2" && JSON.stringify(request.qa_round) === JSON.stringify(qaRound))).toBe(true)
+      expect(JSON.parse((await execute("dispatch_status", {}, orchestrator)).content)).toEqual({ plan_version: "plan-2", remaining: 1, ready: ["unit-b"] })
+      expect(requests.some(({ request }) => request.action === "plan_status" && request.session === "root")).toBe(true)
       await execute("dispatch_activity_start", { activity_id: "activity-1" }, orchestrator)
       await execute("dispatch_close_recovery", { objective: "restore", evidence: "tests pass", demonstrated: true }, orchestrator)
       await execute("dispatch_switch", { target_agent: "dev", objective: "Implement feature", requirements: [7], client: "review" }, orchestrator)
@@ -430,6 +435,12 @@ describe("parseCoordinationResponse", () => {
   })
   test("accepts the acknowledgement for a dispatch action with nothing to report", () => {
     expect(parseCoordinationResponse(contracts.dispatch_ack, ["dispatch"], "commit")).toEqual(contracts.dispatch_ack)
+  })
+  test("passes enriched dispatch_commit and plan_status payloads through", () => {
+    const commitPayload = { ok: true, plan_version: "v1", remaining: 1, ready: ["u1"] }
+    expect(parseCoordinationResponse(commitPayload, ["dispatch"], "commit")).toEqual(commitPayload)
+    const statusPayload = { plan_version: "v1", remaining: 1, ready: ["u1"], blocked: [], in_flight: [] }
+    expect(parseCoordinationResponse(statusPayload, ["dispatch"], "plan_status")).toEqual(statusPayload)
   })
   test("rejects a response matching no known shape", () => {
     expect(() => parseCoordinationResponse({ garbage: true }, ["dispatch"], "handoff")).toThrow("dispatch handoff returned an unexpected response shape")

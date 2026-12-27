@@ -256,10 +256,8 @@ No reason outside this list justifies an edge.
 
 ### Dispatch Logic
 
-1. Collect all READY nodes.
-2. Dispatch all READY nodes that fit the available slots under the {{policy.concurrent_specialists}}-specialist ceiling; queue the rest.
-3. When `ready_count > available_slots`, prioritize by **critical path** — longest
-   remaining downstream chain first.
+1. Read `ready` and `slots` from `dispatch_commit`'s `plan_status` or `dispatch_status` (`ready` is already ordered by remaining downstream chain, longest first).
+2. Dispatch ready units that fit `slots.available` under the {{policy.concurrent_specialists}}-specialist ceiling; queue the rest.
 
 ---
 

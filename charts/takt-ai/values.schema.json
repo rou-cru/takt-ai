@@ -232,6 +232,13 @@
         "guided"
       ]
     },
+    "boundary": {
+      "type": "string",
+      "enum": [
+        "sandbox",
+        "host"
+      ]
+    },
     "runtime": {
       "type": "object",
       "additionalProperties": false,

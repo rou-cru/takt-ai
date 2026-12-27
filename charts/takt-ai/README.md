@@ -100,6 +100,8 @@ Uninstall deletes the PVC unless `persistence.retain=true`; the backing volume t
 
 `approvals` sets how the crew takes the consents its plugins ask for, such as a global memory write or a consolidation over a failed verification. `autonomous`, the default, grants them up front: the workspace loads the config layer Takt renders at `~/.config/opencode/takt/autonomous.json` as `OPENCODE_CONFIG`, so the crew runs without asking. `guided` asks the user for each one in OpenCode's permission prompt. Either way an approval the user saves in OpenCode still applies.
 
+`boundary` sets the sensitive-path boundary. `sandbox`, the default, delegates workspace `*.env` and `*.key` rules to the pod while credential stores stay protected; `host` enforces Takt's workspace sensitive-path rules. Together with `approvals`, the entrypoint selects the corresponding overlay under `~/.config/opencode/takt/` as `OPENCODE_CONFIG` (`autonomous-sandbox.json`, `autonomous.json`, or `sandbox.json`).
+
 ## Repository checkout
 
 When `workspace.repository.url` is omitted, the clone init container is omitted and OpenCode starts against the PVC. At startup, the image registers that directory as a project and creates one visible `Workspace` session if no unarchived session exists there; Pod restarts reuse the existing session. To clone a repository, configure URL and optional branch, tag, or commit revision:

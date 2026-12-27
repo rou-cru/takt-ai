@@ -71,11 +71,19 @@ func HomeSecretPaths() []string {
 	return slices.Compact(out)
 }
 
+// WorkspaceSensitiveFileGlobs returns credential-bearing file name globs
+// protected inside and outside the workspace.
+func WorkspaceSensitiveFileGlobs() []string {
+	return slices.Clone(secretFileNames)
+}
+
 // SensitivePathRule is one sensitive-path permission pattern, relative to
-// any directory: Exempt marks a template that stays readable.
+// any directory: Exempt marks a template that stays readable, and Store marks
+// a credential store rule.
 type SensitivePathRule struct {
 	Glob   string
 	Exempt bool
+	Store  bool
 }
 
 // SensitivePathRules returns the sensitive-path patterns ordered for a host
@@ -95,7 +103,7 @@ var sensitivePathRules = func() []SensitivePathRule {
 		rules = append(rules, SensitivePathRule{Glob: glob, Exempt: true})
 	}
 	for _, glob := range credentialStores {
-		rules = append(rules, SensitivePathRule{Glob: glob})
+		rules = append(rules, SensitivePathRule{Glob: glob, Store: true})
 	}
 	return rules
 }()
@@ -112,11 +120,24 @@ func MatchesSensitivePath(p string) bool {
 // entry inside it, while filename rules classify files alone so an ordinary
 // directory such as "docs/settings.env.d" stays traversable.
 func MatchesSensitiveEntry(p string, isDir bool) bool {
+	return matchesSensitiveRules(p, isDir, false)
+}
+
+// MatchesCredentialStore classifies slash path p against credential-store rules
+// only, using the same matching semantics as MatchesSensitiveEntry.
+func MatchesCredentialStore(p string, isDir bool) bool {
+	return matchesSensitiveRules(p, isDir, true)
+}
+
+func matchesSensitiveRules(p string, isDir, storesOnly bool) bool {
 	// Stores are literal paths. Match at component boundaries without
 	// splitting and rejoining every ancestor for each file in a read grant.
 	clean := Slash + strings.Trim(path.Clean(p), Slash)
 	base := path.Base(clean)
 	for _, rule := range slices.Backward(sensitivePathRules) {
+		if storesOnly && !rule.Store {
+			continue
+		}
 		name, tree := strings.CutSuffix(rule.Glob, GlobDescendants)
 		if tree {
 			if strings.HasSuffix(clean, Slash+name) || strings.Contains(clean, Slash+name+Slash) {

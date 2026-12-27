@@ -146,7 +146,7 @@ func TestTaktVFSPluginArtifact(t *testing.T) {
 	}
 	for _, toolName := range []string{
 		"vfs_bind", "vfs_write", "vfs_read", "vfs_verify", "vfs_consolidate",
-		"dispatch_commit", "dispatch_declare_recovery", "dispatch_close_recovery",
+		"dispatch_commit", "dispatch_status", "dispatch_declare_recovery", "dispatch_close_recovery",
 		"dispatch_restore", "dispatch_exception", "dispatch_contest",
 	} {
 		if !strings.Contains(content, toolName) {

@@ -88,12 +88,14 @@ const (
 
 // Config documents and references.
 const (
-	cliSchemaURL         = "https://opencode.ai/v2/cli.json"
-	autonomousConfigFile = "autonomous.json"
-	mcpTypeRemote        = "remote"
-	fileRefOpen          = "{file:./"
-	fileRefClose         = "}"
-	promptPartSeparator  = model.Newline + model.Newline
+	cliSchemaURL                = "https://opencode.ai/v2/cli.json"
+	autonomousConfigFile        = "autonomous.json"
+	sandboxConfigFile           = "sandbox.json"
+	autonomousSandboxConfigFile = "autonomous-sandbox.json"
+	mcpTypeRemote               = "remote"
+	fileRefOpen                 = "{file:./"
+	fileRefClose                = "}"
+	promptPartSeparator         = model.Newline + model.Newline
 )
 
 // Deployed plugin files, relative to the plugins directory.
@@ -140,15 +142,18 @@ const (
 	placeholderObs             = "__TAKT_OBS__"
 	placeholderMemoryScopes    = "__TAKT_MEMORY_SCOPES__"
 	placeholderMemoryRPC       = "__TAKT_MEMORY_RPC__"
+	placeholderExecutionMode   = "__TAKT_EXECUTION_MODE__"
 )
 
 // Keys of the memory wire, memory command and memory tool maps the plugins read.
 const (
-	wireKeyToolPrefix = "tool_prefix"
-	wireKeyRecord     = "record"
-	wireKeyBind       = "bind"
-	wireKeyAdminPath  = "admin_path"
-	wireKeyRead       = "read"
-	wireKeyCommand    = "command"
-	wireKeyStart      = "start"
+	wireKeyToolPrefix          = "tool_prefix"
+	wireKeyRecord              = "record"
+	wireKeyBind                = "bind"
+	wireKeyAdminPath           = "admin_path"
+	wireKeyRead                = "read"
+	wireKeyCommand             = "command"
+	wireKeyStart               = "start"
+	wireKeyEnvApprovals        = "env_approvals"
+	wireKeyApprovalsAutonomous = "approvals_autonomous"
 )

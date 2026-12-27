@@ -45,6 +45,15 @@ func ConfigPath() string { return model.OpenCodeConfigRelativePath }
 // crew's consents, relative to the install root.
 func AutonomousConfigPath() string { return DeployPath(autonomousConfigFile) }
 
+// SandboxConfigPath returns the path of the config layer that allows
+// workspace secret file names inside a sandbox, relative to the install root.
+func SandboxConfigPath() string { return DeployPath(sandboxConfigFile) }
+
+// AutonomousSandboxConfigPath returns the path of the config layer that
+// combines autonomous approvals with sandbox workspace secret file rules,
+// relative to the install root.
+func AutonomousSandboxConfigPath() string { return DeployPath(autonomousSandboxConfigFile) }
+
 // CLIConfigPath returns the terminal client configuration's home-relative path.
 func CLIConfigPath() string { return model.OpenCodeCLIConfigRelativePath }
 

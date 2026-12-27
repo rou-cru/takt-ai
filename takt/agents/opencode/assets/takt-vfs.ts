@@ -40,7 +40,8 @@ const TEXT_ID = {
     author_bind_failed: "context.author_bind_failed", author_conduct_delete: "context.author_conduct_delete",
     author_conduct_read: "context.author_conduct_read", author_conduct_write: "context.author_conduct_write", author_notice: "context.author_notice",
     author_reads: "context.author_reads", author_reads_all: "context.author_reads_all", author_reads_free: "context.author_reads_free",
-    deliver_result_reminder: "context.deliver_result_reminder", gate_line: "context.gate_line", gate_notice: "context.gate_notice",
+    deliver_result_reminder: "context.deliver_result_reminder", execution_mode_autonomous: "context.execution_mode_autonomous",
+    gate_line: "context.gate_line", gate_notice: "context.gate_notice",
     gate_read_clause: "context.gate_read_clause", gate_refusal_suffix: "context.gate_refusal_suffix",
     gate_verify_clause: "context.gate_verify_clause", invariants_consumed: "context.invariants_consumed", invariants_none: "context.invariants_none",
     invariants_undelivered: "context.invariants_undelivered", prior_claims: "context.prior_claims",
@@ -126,6 +127,9 @@ const TOOL_NAMES: Record<string, string> = requireStringRecord("__TAKT_TOOL_NAME
 const HISTORY: Record<string, string> = requireStringRecord("__TAKT_HISTORY__", "history names")
 // Observability planes, event classes, stream states and the harness authority, rendered from obs.WireNames.
 const OBS: Record<string, string> = requireStringRecord("__TAKT_OBS__", "observability names")
+// Execution mode environment variable and value, rendered from model.
+const EXECUTION_MODE: Record<string, string> = requireStringRecord("__TAKT_EXECUTION_MODE__", "execution mode")
+const isAutonomousApprovals = () => process.env[EXECUTION_MODE.env_approvals] === EXECUTION_MODE.approvals_autonomous
 function renderPrompt(id: string, vars?: Record<string, string>): string {
   return renderTemplate(PROMPTS, TEMPLATE.prompt, id, vars)
 }
@@ -317,7 +321,7 @@ export class VFSRefusal extends Error {
     this.response = response
   }
 }
-const DISPATCH_ANSWERS = new Set(["prepare", "execution", "executions", "attach_child", "resolve", "inputs", "deliver", "interlocutor"])
+const DISPATCH_ANSWERS = new Set(["prepare", "execution", "executions", "attach_child", "resolve", "inputs", "deliver", "interlocutor", "plan_status"])
 // dispatchResponse returns result when it is the shape `dispatch` answers action with; null acknowledges a switch or result validation.
 function dispatchResponse(result: Record<string, unknown>, action: unknown): DispatchResponse | undefined {
   if (DISPATCH_ANSWERS.has(String(action))) return result
@@ -1356,10 +1360,11 @@ export default Plugin.define({
       return !(event.action === TOOL_NAMES.read && event.effect === PERMISSION.ask && event.agent === ORCHESTRATOR_ID)
     }
     // tightenPath applies the path guard's refusal: the orchestrator's sensitive
-    // read or edit goes to the user, anything else is denied.
+    // read or edit goes to the user (or stays allowed when autonomous), anything else is denied.
     function tightenPath(event: PermissionEvaluation, error: unknown) {
       const reason = error instanceof Error ? error.message : String(error)
       if (event.agent === ORCHESTRATOR_ID && error instanceof VFSRefusal && error.response.error_code === ERROR_CODES.sensitive_path) {
+        if (isAutonomousApprovals()) return
         event.effect = PERMISSION.ask
         event.message = reason
         return
@@ -1380,10 +1385,13 @@ export default Plugin.define({
       catch (error) { tightenPath(event, error) }
     })
 
-    // Before delegation, surface prior-root ownership. The context read
-    // introduces no startup gate.
+    // Before delegation, surface prior-root ownership and autonomous mode
+    // guidance. The context read introduces no startup gate.
     await ctx.session.hook(HOOK.context, async (event) => {
       if (event.agent !== ORCHESTRATOR_ID) return
+      if (isAutonomousApprovals()) {
+        event.system.push({ type: PART.text, text: renderPrompt(TEXT_ID.context.execution_mode_autonomous) })
+      }
       const root = await rootSession(event.sessionID).catch(error => { console.error(LOG.rootContext, error); return event.sessionID })
       const claims = await takt(VFS_COMMANDS.claims, event).then(r => r.claims, () => undefined)
       if (claims !== undefined) {
@@ -1610,6 +1618,18 @@ export default Plugin.define({
           plan: args.plan.map(item => ({ unit: item.unit, contract: item.contract, prerequisites: item.prerequisites ?? [] })),
           ...(args.withdraw?.length ? { withdrawals: args.withdraw } : {}),
         }))
+
+      editor.add({
+        name: TOOL_NAMES.dispatch_status,
+        description: toolDesc(TOOL_NAMES.dispatch_status),
+        input: Schema.Struct({}),
+        async execute(_args, c) {
+          const session = await rootSession(c.sessionID)
+          if (c.sessionID !== session) throw denial(TEXT_ID.refusal.root_orchestrator_only, c, { operation: TOOL_NAMES.dispatch_status })
+          const result = await dispatchAction({ action: IPC.action_plan_status, session })
+          return { content: JSON.stringify(result) }
+        },
+      })
 
       editor.add({
         name: TOOL_NAMES.dispatch_inputs,

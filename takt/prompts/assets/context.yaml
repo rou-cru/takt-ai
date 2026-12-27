@@ -249,3 +249,12 @@ entries:
       - skills/takt-vfs-mutation/SKILL.md
     vars: [error]
     text: " You are not bound to your scope ({{error}}); bind with vfs_bind using exactly this scope."
+
+  - id: context.execution_mode_autonomous
+    surface: context_injection
+    owner: plugin/takt-vfs
+    audience: [orchestrator]
+    correlates_with:
+      - agents/takt/OPERATIONS.md
+      - skills/takt-sdd-workflow/SKILL.md
+    text: "Execution mode: autonomous (no interactive user in loop; apply the autonomous branches of your operations and workflows)."

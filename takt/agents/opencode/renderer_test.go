@@ -131,10 +131,11 @@ func TestCatalogProjectionEnforcesResponsibilityBoundaries(t *testing.T) {
 	for _, spec := range specs {
 		t.Run(spec.ID, func(t *testing.T) {
 			rules := config.Agents[spec.ID].Permissions
-			// Loaded after opencode.json, the autonomous layer's rule is the
-			// last match for every consent.
-			if want := []rule{{Action: confirmation + "*", Resource: "*", Effect: "allow"}}; !slices.Equal(granted.Agents[spec.ID].Permissions, want) {
-				t.Errorf("autonomous rules = %+v, want %+v", granted.Agents[spec.ID].Permissions, want)
+			// Loaded after opencode.json, the autonomous layer's last rule
+			// grants every consent.
+			autoRules := granted.Agents[spec.ID].Permissions
+			if want := (rule{Action: confirmation + "*", Resource: "*", Effect: "allow"}); len(autoRules) == 0 || autoRules[len(autoRules)-1] != want {
+				t.Errorf("autonomous last rule = %+v, want %+v", autoRules, want)
 			}
 			if spec.Role != model.RoleOrchestrator && effectOf(rules, "subagent", "*") != "deny" {
 				t.Error("specialist may delegate")
@@ -985,4 +986,242 @@ func TestRenderConfigGatesUnsandboxedShellsOnApproval(t *testing.T) {
 	if effect := effectOf(agents["verify"].Permissions, "shell", "*"); effect != "" {
 		t.Errorf("verify shell * = %q; want the global allow", effect)
 	}
+}
+
+// composeRules appends overlay rules after opencode.json's global and per-agent
+// rules to mirror OpenCode's last-match-wins layer evaluation.
+func composeRules(baseGlobal, baseAgent, overlay []rule) []rule {
+	composed := make([]rule, 0, len(baseGlobal)+len(baseAgent)+len(overlay))
+	composed = append(composed, baseGlobal...)
+	composed = append(composed, baseAgent...)
+	return append(composed, overlay...)
+}
+
+func TestExecutionModeOverlaysComposeLastMatchWins(t *testing.T) {
+	r := renderCatalog(t)
+	confirmation := pluginConfirmationPrefix(t)
+	autoArtifact, err := opencode.RenderAutonomousConfig(r.specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxArtifact, err := opencode.RenderSandboxConfig(r.specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	autoSandboxArtifact, err := opencode.RenderAutonomousSandboxConfig(r.specs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if autoArtifact.Path != opencode.AutonomousConfigPath() ||
+		sandboxArtifact.Path != opencode.SandboxConfigPath() ||
+		autoSandboxArtifact.Path != opencode.AutonomousSandboxConfigPath() {
+		t.Fatalf("unexpected overlay paths: %q %q %q", autoArtifact.Path, sandboxArtifact.Path, autoSandboxArtifact.Path)
+	}
+	autoCfg := decodeConfig(t, autoArtifact.Content)
+	sandboxCfg := decodeConfig(t, sandboxArtifact.Content)
+	autoSandboxCfg := decodeConfig(t, autoSandboxArtifact.Content)
+
+	workspaceSecrets := []string{"/workspace/.env", "/workspace/app.env.local", "/workspace/tls.key"}
+	credentialPaths := []string{"/home/u/.aws/credentials", "/home/u/.ssh/id_ed25519", "/home/u/.ssh/id.key", "/home/u/.aws/local.env"}
+
+	t.Run("guided_host", func(t *testing.T) {
+		takt := composeRules(r.config.Permissions, r.config.Agents["takt"].Permissions, nil)
+		if got := shellEffect(takt, "git push origin main"); got != "ask" {
+			t.Errorf("takt git push = %q, want ask", got)
+		}
+		if got := shellEffect(takt, "takt-ai dispatch status"); got != "ask" {
+			t.Errorf("takt dispatch shell = %q, want ask", got)
+		}
+		if got := shellEffect(takt, "takt-ai gc run"); got != "deny" {
+			t.Errorf("takt gc shell = %q, want deny", got)
+		}
+		if got := effectOf(takt, confirmation+"*", "*"); got != "ask" {
+			t.Errorf("takt consent = %q, want ask", got)
+		}
+		for _, p := range workspaceSecrets {
+			if got := pathEffect(takt, "read", p); got != "ask" {
+				t.Errorf("takt read %s = %q, want ask", p, got)
+			}
+			if got := pathEffect(takt, "edit", p); got != "ask" {
+				t.Errorf("takt edit %s = %q, want ask", p, got)
+			}
+		}
+		for _, id := range []string{"pm", "analyst"} {
+			rules := composeRules(r.config.Permissions, r.config.Agents[id].Permissions, nil)
+			if got := shellEffect(rules, "ls -la"); got != "ask" {
+				t.Errorf("%s shell ls = %q, want ask", id, got)
+			}
+		}
+	})
+
+	t.Run("autonomous_host", func(t *testing.T) {
+		takt := composeRules(r.config.Permissions, r.config.Agents["takt"].Permissions, autoCfg.Agents["takt"].Permissions)
+		if got := effectOf(takt, confirmation+"*", "*"); got != "allow" {
+			t.Errorf("takt consent = %q, want allow", got)
+		}
+		for _, cmd := range []string{"git push origin main", "git rebase main", "git clean -fd", "git restore .", "git commit --amend", "git reset --hard HEAD"} {
+			if got := shellEffect(takt, cmd); got != "allow" {
+				t.Errorf("takt %q = %q, want allow", cmd, got)
+			}
+		}
+		if got := shellEffect(takt, "takt-ai dispatch status"); got != "deny" {
+			t.Errorf("takt dispatch shell = %q, want deny", got)
+		}
+		if got := shellEffect(takt, "takt-ai gc run"); got != "deny" {
+			t.Errorf("takt gc shell = %q, want deny", got)
+		}
+		for _, p := range append(slices.Clone(workspaceSecrets), credentialPaths...) {
+			if got := pathEffect(takt, "read", p); got != "allow" {
+				t.Errorf("takt read %s = %q, want allow", p, got)
+			}
+			if got := pathEffect(takt, "edit", p); got != "allow" {
+				t.Errorf("takt edit %s = %q, want allow", p, got)
+			}
+		}
+		for _, spec := range r.specs {
+			rules := composeRules(r.config.Permissions, r.config.Agents[spec.ID].Permissions, autoCfg.Agents[spec.ID].Permissions)
+			if got := effectOf(rules, confirmation+"*", "*"); got != "allow" {
+				t.Errorf("%s consent = %q, want allow", spec.ID, got)
+			}
+			switch spec.Role {
+			case model.RolePlanningAuthor, model.RoleDirectInterlocutor:
+				if got := shellEffect(rules, "ls -la"); got != "allow" {
+					t.Errorf("%s shell ls = %q, want allow", spec.ID, got)
+				}
+				if got := shellEffect(rules, "git push origin main"); got != "deny" {
+					t.Errorf("%s git push = %q, want deny", spec.ID, got)
+				}
+				if got := shellEffect(rules, "takt-ai dispatch status"); got != "deny" {
+					t.Errorf("%s takt-ai dispatch = %q, want deny", spec.ID, got)
+				}
+				if got := shellEffect(rules, "takt-ai vfs read"); got != "deny" {
+					t.Errorf("%s takt-ai vfs = %q, want deny", spec.ID, got)
+				}
+			case model.RoleOrchestrator:
+			case model.RoleExecution, model.RoleVerification, model.RoleQualityAssurance, model.RoleMaintenance:
+				for _, p := range append(slices.Clone(workspaceSecrets), credentialPaths...) {
+					if got := pathEffect(rules, "read", p); got != "deny" {
+						t.Errorf("%s read %s = %q, want deny", spec.ID, p, got)
+					}
+				}
+				if got := shellEffect(rules, "git push origin main"); got != "deny" {
+					t.Errorf("%s git push = %q, want deny", spec.ID, got)
+				}
+			}
+		}
+	})
+
+	t.Run("guided_sandbox", func(t *testing.T) {
+		for _, spec := range r.specs {
+			rules := composeRules(r.config.Permissions, r.config.Agents[spec.ID].Permissions, sandboxCfg.Agents[spec.ID].Permissions)
+			if got := effectOf(rules, confirmation+"*", "*"); got != "ask" {
+				t.Errorf("%s consent = %q, want ask", spec.ID, got)
+			}
+			for _, p := range workspaceSecrets {
+				if got := pathEffect(rules, "read", p); got != "allow" {
+					t.Errorf("%s read %s = %q, want allow", spec.ID, p, got)
+				}
+			}
+			wantStore := "deny"
+			if spec.Role == model.RoleOrchestrator {
+				wantStore = "ask"
+			}
+			for _, p := range credentialPaths {
+				if got := pathEffect(rules, "read", p); got != wantStore {
+					t.Errorf("%s read %s = %q, want %s", spec.ID, p, got, wantStore)
+				}
+			}
+			hasNativeEdit := spec.Role == model.RoleOrchestrator || spec.Role == model.RoleDirectInterlocutor || spec.Role == model.RolePlanningAuthor
+			for _, p := range workspaceSecrets {
+				wantEdit := "deny"
+				if hasNativeEdit {
+					wantEdit = "allow"
+				}
+				if got := pathEffect(rules, "edit", p); got != wantEdit {
+					t.Errorf("%s edit %s = %q, want %s", spec.ID, p, got, wantEdit)
+				}
+			}
+			if spec.Role == model.RoleOrchestrator {
+				if got := shellEffect(rules, "git push origin main"); got != "ask" {
+					t.Errorf("takt git push = %q, want ask", got)
+				}
+			}
+			if spec.Role == model.RolePlanningAuthor || spec.Role == model.RoleDirectInterlocutor {
+				if got := shellEffect(rules, "ls -la"); got != "ask" {
+					t.Errorf("%s shell ls = %q, want ask", spec.ID, got)
+				}
+			}
+		}
+	})
+
+	t.Run("autonomous_sandbox", func(t *testing.T) {
+		for _, spec := range r.specs {
+			rules := composeRules(r.config.Permissions, r.config.Agents[spec.ID].Permissions, autoSandboxCfg.Agents[spec.ID].Permissions)
+			if got := effectOf(rules, confirmation+"*", "*"); got != "allow" {
+				t.Errorf("%s consent = %q, want allow", spec.ID, got)
+			}
+			for _, p := range workspaceSecrets {
+				if got := pathEffect(rules, "read", p); got != "allow" {
+					t.Errorf("%s read %s = %q, want allow", spec.ID, p, got)
+				}
+			}
+			switch spec.Role {
+			case model.RoleOrchestrator:
+				if got := shellEffect(rules, "git push origin main"); got != "allow" {
+					t.Errorf("takt git push = %q, want allow", got)
+				}
+				if got := shellEffect(rules, "takt-ai dispatch status"); got != "deny" {
+					t.Errorf("takt dispatch shell = %q, want deny", got)
+				}
+				if got := shellEffect(rules, "takt-ai gc run"); got != "deny" {
+					t.Errorf("takt gc shell = %q, want deny", got)
+				}
+				for _, p := range credentialPaths {
+					if got := pathEffect(rules, "read", p); got != "allow" {
+						t.Errorf("takt read %s = %q, want allow", p, got)
+					}
+					if got := pathEffect(rules, "edit", p); got != "allow" {
+						t.Errorf("takt edit %s = %q, want allow", p, got)
+					}
+				}
+			case model.RolePlanningAuthor, model.RoleDirectInterlocutor:
+				if got := shellEffect(rules, "ls -la"); got != "allow" {
+					t.Errorf("%s shell ls = %q, want allow", spec.ID, got)
+				}
+				if got := shellEffect(rules, "git push origin main"); got != "deny" {
+					t.Errorf("%s git push = %q, want deny", spec.ID, got)
+				}
+				if got := shellEffect(rules, "takt-ai vfs read"); got != "deny" {
+					t.Errorf("%s takt-ai vfs = %q, want deny", spec.ID, got)
+				}
+				for _, p := range workspaceSecrets {
+					if got := pathEffect(rules, "edit", p); got != "allow" {
+						t.Errorf("%s edit %s = %q, want allow", spec.ID, p, got)
+					}
+				}
+				for _, p := range credentialPaths {
+					if got := pathEffect(rules, "read", p); got != "deny" {
+						t.Errorf("%s read %s = %q, want deny", spec.ID, p, got)
+					}
+					if got := pathEffect(rules, "edit", p); got != "deny" {
+						t.Errorf("%s edit %s = %q, want deny", spec.ID, p, got)
+					}
+				}
+			case model.RoleExecution, model.RoleVerification, model.RoleQualityAssurance, model.RoleMaintenance:
+				for _, p := range credentialPaths {
+					if got := pathEffect(rules, "read", p); got != "deny" {
+						t.Errorf("%s read %s = %q, want deny", spec.ID, p, got)
+					}
+				}
+				for _, p := range workspaceSecrets {
+					if got := pathEffect(rules, "edit", p); got != "deny" {
+						t.Errorf("%s edit %s = %q, want deny", spec.ID, p, got)
+					}
+				}
+				if got := shellEffect(rules, "git push origin main"); got != "deny" {
+					t.Errorf("%s git push = %q, want deny", spec.ID, got)
+				}
+			}
+		}
+	})
 }

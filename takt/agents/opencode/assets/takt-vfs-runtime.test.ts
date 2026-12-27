@@ -1928,6 +1928,57 @@ describe("path ownership", () => {
       }
     } finally { await vfs.stop() }
   })
+
+  test("autonomous approvals bypass sensitive_path ask for orchestrator only while keeping claimed_path and specialist denies", async () => {
+    const previous = process.env.TAKT_APPROVALS
+    const vfs = await startVfs({
+      sessions: unitSessions,
+      claims: [claim({ key: "live", work_unit_id: "unit-b", active: true, scope: ["src/held.ts"] })],
+      respond: (call) => {
+        if (call.command !== "path-guard") return undefined
+        const resources = z.array(z.string()).parse(call.request.resources)
+        if (resources.some((p) => p.endsWith("/.npmrc"))) {
+          return json({ ok: false, error: 'scope denied: "~/.npmrc" is a sensitive path', error_code: "sensitive_path" })
+        }
+        return undefined
+      },
+    })
+    try {
+      for (const mode of [undefined, "guided"]) {
+        if (mode === undefined) delete process.env.TAKT_APPROVALS
+        else process.env.TAKT_APPROVALS = mode
+        const orchRead: HookEvent = { ...read(["~/.npmrc"]), agent: ORCHESTRATOR, sessionID: "root" }
+        await vfs.fire(vfs.permission, "evaluate", orchRead)
+        expect(orchRead.effect).toBe("ask")
+        const orchEdit: HookEvent = { ...edit(["~/.npmrc"]), agent: ORCHESTRATOR, sessionID: "root" }
+        await vfs.fire(vfs.permission, "evaluate", orchEdit)
+        expect(orchEdit.effect).toBe("ask")
+      }
+
+      process.env.TAKT_APPROVALS = "autonomous"
+      const orchReadAuto: HookEvent = { ...read(["~/.npmrc"]), agent: ORCHESTRATOR, sessionID: "root" }
+      await vfs.fire(vfs.permission, "evaluate", orchReadAuto)
+      expect(orchReadAuto.effect).toBe("allow")
+
+      const orchEditAuto: HookEvent = { ...edit(["~/.npmrc"]), agent: ORCHESTRATOR, sessionID: "root" }
+      await vfs.fire(vfs.permission, "evaluate", orchEditAuto)
+      expect(orchEditAuto.effect).toBe("allow")
+
+      const orchClaimed: HookEvent = { ...edit(["./src/held.ts"]), agent: ORCHESTRATOR, sessionID: "root" }
+      await vfs.fire(vfs.permission, "evaluate", orchClaimed)
+      expect(orchClaimed.effect).toBe("deny")
+
+      for (const agent of ["pm", "qa", "dev"]) {
+        const specialistRead: HookEvent = { ...read(["~/.npmrc"]), agent }
+        await vfs.fire(vfs.permission, "evaluate", specialistRead)
+        expect(specialistRead.effect).toBe("deny")
+      }
+    } finally {
+      if (previous === undefined) delete process.env.TAKT_APPROVALS
+      else process.env.TAKT_APPROVALS = previous
+      await vfs.stop()
+    }
+  })
 })
 
 describe("claims and consolidation", () => {
@@ -2048,6 +2099,34 @@ describe("claims and consolidation", () => {
       for (const passage of promptChunks("context.prior_claims")) expect(text).toContain(passage)
       expect(discardPromises(text)).toEqual([])
     } finally { await vfs.stop() }
+  })
+
+  test("context.execution_mode_autonomous is injected for orchestrator only when TAKT_APPROVALS=autonomous", async () => {
+    const previous = process.env.TAKT_APPROVALS
+    const vfs = await startVfs()
+    const expected = prompt("context.execution_mode_autonomous")
+    try {
+      for (const mode of [undefined, "guided"]) {
+        if (mode === undefined) delete process.env.TAKT_APPROVALS
+        else process.env.TAKT_APPROVALS = mode
+        const orchEvent = { tools: {}, sessionID: "root", agent: ORCHESTRATOR, system: systemEntries() }
+        await vfs.fire(vfs.session, "context", orchEvent)
+        expect(orchEvent.system.map((part) => part.text)).not.toContain(expected)
+      }
+
+      process.env.TAKT_APPROVALS = "autonomous"
+      const orchEvent = { tools: {}, sessionID: "root", agent: ORCHESTRATOR, system: systemEntries() }
+      await vfs.fire(vfs.session, "context", orchEvent)
+      expect(orchEvent.system.map((part) => part.text)).toContain(expected)
+
+      const specialistEvent = { tools: {}, sessionID: "child", agent: "pm", system: systemEntries() }
+      await vfs.fire(vfs.session, "context", specialistEvent)
+      expect(specialistEvent.system.map((part) => part.text)).not.toContain(expected)
+    } finally {
+      if (previous === undefined) delete process.env.TAKT_APPROVALS
+      else process.env.TAKT_APPROVALS = previous
+      await vfs.stop()
+    }
   })
 
   test("a claim carries no invariants, so it is assigned before or after its unit's inputs", async () => {
@@ -3058,6 +3137,28 @@ describe("dispatch tools", () => {
         { action: "commit", session: "root", version: "v2", base_version: "v1", plan: [{ unit: "u4", contract: "c4", prerequisites: [] }], withdrawals: ["u1"] },
         { action: "commit", session: "root", version: "v3", base_version: "v2", plan: [], rationale: "scope grew" },
       ])
+    } finally { await vfs.stop() }
+  })
+
+  test("dispatch_status and enriched dispatch_commit return the core payload to the root orchestrator alone", async () => {
+    const commitReply = { ok: true, plan_version: "v1", remaining: 1, ready: ["u1"], blocked: [], in_flight: [] }
+    const statusReply = { plan_version: "v1", slot_capacity: 2, remaining: 1, ready: ["u1"], blocked: [], in_flight: [], settled: [] }
+    const vfs = await startVfs({
+      sessions: { child: { parentID: "root" } },
+      respond: (call) => {
+        if (call.kind === "dispatch" && call.command === "commit") return json(commitReply)
+        if (call.kind === "dispatch" && call.command === "plan_status") return json(statusReply)
+        return undefined
+      },
+    })
+    try {
+      await expect(vfs.run("dispatch_status", {}, { sessionID: "child", agent: "dev" })).rejects.toThrow(prompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_status" }))
+      expect(vfs.requests("dispatch", "plan_status")).toEqual([])
+      const committed = await vfs.run("dispatch_commit", { version: "v1", plan: [{ unit: "u1", contract: "c1" }] }, orchestrator)
+      expect(JSON.parse(committed.content)).toEqual(commitReply)
+      const status = await vfs.run("dispatch_status", {}, orchestrator)
+      expect(JSON.parse(status.content)).toEqual(statusReply)
+      expect(vfs.requests("dispatch", "plan_status")).toEqual([{ action: "plan_status", session: "root" }])
     } finally { await vfs.stop() }
   })
 

@@ -169,6 +169,10 @@ func TaktVFSPluginArtifact(taktAIBinary string) Artifact {
 		placeholderToolNames:     jsonValue(pluginToolNames()),
 		placeholderHistory:       jsonValue(history.WireNames()),
 		placeholderObs:           jsonValue(obs.WireNames()),
+		placeholderExecutionMode: jsonValue(map[string]string{
+			wireKeyEnvApprovals:        model.EnvApprovals,
+			wireKeyApprovalsAutonomous: model.ApprovalsAutonomous,
+		}),
 	})
 }
 

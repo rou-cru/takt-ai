@@ -95,4 +95,5 @@ const (
 	restoredEvidencePrefix    = "restored/"
 	restoredEvidenceSeparator = ","
 	restoredRevisionFmt       = "%s@%d"
+	cycleArrow                = " -> "
 )

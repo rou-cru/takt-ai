@@ -16,6 +16,7 @@ Package opencode renders native OpenCode configuration from catalog references.
 - [func AgentMode\(role model.RoleClass\) string](<#AgentMode>)
 - [func ArchifyClause\(role model.RoleClass\) string](<#ArchifyClause>)
 - [func AutonomousConfigPath\(\) string](<#AutonomousConfigPath>)
+- [func AutonomousSandboxConfigPath\(\) string](<#AutonomousSandboxConfigPath>)
 - [func AvailableModels\(ctx context.Context\) \(\[\]opencodeapi.Model, error\)](<#AvailableModels>)
 - [func CLIConfigPath\(\) string](<#CLIConfigPath>)
 - [func ComposePrompt\(def catalog.AgentDefinition, instanceID string, components ...model.ComponentID\) string](<#ComposePrompt>)
@@ -28,13 +29,16 @@ Package opencode renders native OpenCode configuration from catalog references.
 - [func MemoryClause\(authorID string\) string](<#MemoryClause>)
 - [func ProviderNames\(ctx context.Context\) \(map\[string\]string, error\)](<#ProviderNames>)
 - [func Reload\(ctx context.Context\) error](<#Reload>)
+- [func SandboxConfigPath\(\) string](<#SandboxConfigPath>)
 - [func TaktPluginIDs\(\) \[\]string](<#TaktPluginIDs>)
 - [type AgentSpec](<#AgentSpec>)
 - [type Artifact](<#Artifact>)
   - [func PluginArtifacts\(taktAIBinary string\) \[\]Artifact](<#PluginArtifacts>)
   - [func RenderAutonomousConfig\(specs \[\]AgentSpec\) \(Artifact, error\)](<#RenderAutonomousConfig>)
+  - [func RenderAutonomousSandboxConfig\(specs \[\]AgentSpec\) \(Artifact, error\)](<#RenderAutonomousSandboxConfig>)
   - [func RenderCLIConfig\(\) \(Artifact, error\)](<#RenderCLIConfig>)
   - [func RenderConfig\(request ConfigRequest\) \(Artifact, error\)](<#RenderConfig>)
+  - [func RenderSandboxConfig\(specs \[\]AgentSpec\) \(Artifact, error\)](<#RenderSandboxConfig>)
   - [func TaktDagPluginArtifact\(taktAIBinary string\) Artifact](<#TaktDagPluginArtifact>)
   - [func TaktMemoryPluginArtifact\(taktAIBinary string\) Artifact](<#TaktMemoryPluginArtifact>)
   - [func TaktVFSPluginArtifact\(taktAIBinary string\) Artifact](<#TaktVFSPluginArtifact>)
@@ -62,7 +66,7 @@ const (
 ```
 
 <a name="AgentMode"></a>
-## func [AgentMode](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L51>)
+## func [AgentMode](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L67>)
 
 ```go
 func AgentMode(role model.RoleClass) string
@@ -71,7 +75,7 @@ func AgentMode(role model.RoleClass) string
 AgentMode is primary for the orchestrator, all for interlocutors, subagent otherwise.
 
 <a name="ArchifyClause"></a>
-## func [ArchifyClause](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L89>)
+## func [ArchifyClause](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L122>)
 
 ```go
 func ArchifyClause(role model.RoleClass) string
@@ -80,13 +84,22 @@ func ArchifyClause(role model.RoleClass) string
 ArchifyClause names the Archify launcher and the bridge skill. Roles granted the upstream archify skill also learn when to author with it, and carry the upstream rules line that limits explainer pages to requests.
 
 <a name="AutonomousConfigPath"></a>
-## func [AutonomousConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L39>)
+## func [AutonomousConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L46>)
 
 ```go
 func AutonomousConfigPath() string
 ```
 
 AutonomousConfigPath returns the path of the config layer that grants the crew's consents, relative to the install root.
+
+<a name="AutonomousSandboxConfigPath"></a>
+## func [AutonomousSandboxConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L55>)
+
+```go
+func AutonomousSandboxConfigPath() string
+```
+
+AutonomousSandboxConfigPath returns the path of the config layer that combines autonomous approvals with sandbox workspace secret file rules, relative to the install root.
 
 <a name="AvailableModels"></a>
 ## func [AvailableModels](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/models.go#L21>)
@@ -98,7 +111,7 @@ func AvailableModels(ctx context.Context) ([]opencodeapi.Model, error)
 AvailableModels returns the models \(reference and display name\) exposed by the local OpenCode V2 API, preserving the server's order.
 
 <a name="CLIConfigPath"></a>
-## func [CLIConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L42>)
+## func [CLIConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L58>)
 
 ```go
 func CLIConfigPath() string
@@ -107,7 +120,7 @@ func CLIConfigPath() string
 CLIConfigPath returns the terminal client configuration's home\-relative path.
 
 <a name="ComposePrompt"></a>
-## func [ComposePrompt](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L65>)
+## func [ComposePrompt](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L81>)
 
 ```go
 func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ...model.ComponentID) string
@@ -116,7 +129,7 @@ func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ..
 ComposePrompt chains BASELINE, PERSONA, SOUL and OPERATIONS by file reference, then the memory clause, and Archify guidance when Archify is selected and the agent declares the Takt Archify skill.
 
 <a name="ConfigDir"></a>
-## func [ConfigDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L32>)
+## func [ConfigDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L39>)
 
 ```go
 func ConfigDir() string
@@ -125,7 +138,7 @@ func ConfigDir() string
 ConfigDir is OpenCode's config root, relative to the install root.
 
 <a name="ConfigPath"></a>
-## func [ConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L35>)
+## func [ConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L42>)
 
 ```go
 func ConfigPath() string
@@ -143,7 +156,7 @@ func DefaultPluginUI() prompts.Registry
 DefaultPluginUI returns the validated embedded plugin UI registry, panicking if invalid because a build with broken UI templates must not run.
 
 <a name="DeployPath"></a>
-## func [DeployPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L45>)
+## func [DeployPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L61>)
 
 ```go
 func DeployPath(rel string) string
@@ -152,7 +165,7 @@ func DeployPath(rel string) string
 DeployPath returns the deployed location of a package file at rel.
 
 <a name="FileRef"></a>
-## func [FileRef](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L48>)
+## func [FileRef](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L64>)
 
 ```go
 func FileRef(rel string) string
@@ -170,7 +183,7 @@ func Handshake(ctx context.Context) (opencodeapi.Handshake, error)
 Handshake proves that the local OpenCode installation is functional for Takt before setup mutates anything \(PR\-ART\-2\).
 
 <a name="MemoryClause"></a>
-## func [MemoryClause](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L79>)
+## func [MemoryClause](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L112>)
 
 ```go
 func MemoryClause(authorID string) string
@@ -196,8 +209,17 @@ func Reload(ctx context.Context) error
 
 Reload asks the user's OpenCode server to rebuild loaded locations after a deployment, using normal server resolution so the handoff affects the session the user will run.
 
+<a name="SandboxConfigPath"></a>
+## func [SandboxConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/layout.go#L50>)
+
+```go
+func SandboxConfigPath() string
+```
+
+SandboxConfigPath returns the path of the config layer that allows workspace secret file names inside a sandbox, relative to the install root.
+
 <a name="TaktPluginIDs"></a>
-## func [TaktPluginIDs](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L305>)
+## func [TaktPluginIDs](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L309>)
 
 ```go
 func TaktPluginIDs() []string
@@ -240,7 +262,7 @@ type Artifact = shared.Artifact
 ```
 
 <a name="PluginArtifacts"></a>
-### func [PluginArtifacts](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L272>)
+### func [PluginArtifacts](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L276>)
 
 ```go
 func PluginArtifacts(taktAIBinary string) []Artifact
@@ -257,8 +279,17 @@ func RenderAutonomousConfig(specs []AgentSpec) (Artifact, error)
 
 RenderAutonomousConfig returns a config layer that grants every consent the Takt agents in specs would ask the user for. OpenCode appends a later layer's agent rules after opencode.json's, so loading it, for instance as OPENCODE\_CONFIG, runs the crew without asking and leaves opencode.json as it is.
 
+<a name="RenderAutonomousSandboxConfig"></a>
+### func [RenderAutonomousSandboxConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L180>)
+
+```go
+func RenderAutonomousSandboxConfig(specs []AgentSpec) (Artifact, error)
+```
+
+RenderAutonomousSandboxConfig returns a config layer combining autonomous approvals with sandbox workspace secret file rules.
+
 <a name="RenderCLIConfig"></a>
-### func [RenderCLIConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L182>)
+### func [RenderCLIConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L253>)
 
 ```go
 func RenderCLIConfig() (Artifact, error)
@@ -275,8 +306,17 @@ func RenderConfig(request ConfigRequest) (Artifact, error)
 
 RenderConfig returns the native OpenCode opencode.json artifact.
 
+<a name="RenderSandboxConfig"></a>
+### func [RenderSandboxConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L174>)
+
+```go
+func RenderSandboxConfig(specs []AgentSpec) (Artifact, error)
+```
+
+RenderSandboxConfig returns a config layer allowing workspace secret file names inside a sandbox while keeping credential stores and interactive approvals intact.
+
 <a name="TaktDagPluginArtifact"></a>
-### func [TaktDagPluginArtifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L293>)
+### func [TaktDagPluginArtifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/components.go#L297>)
 
 ```go
 func TaktDagPluginArtifact(taktAIBinary string) Artifact

@@ -101,8 +101,8 @@ func validPlan(p history.Projection, session string, units []PlanUnit) error {
 	if err != nil {
 		return err
 	}
-	if !acyclic(pending, dependents) {
-		return errors.New(texts.DispatchPrerequisiteCycle)
+	if cycle := findCycle(pending, dependents); len(cycle) > 0 {
+		return fmt.Errorf(texts.DispatchPrerequisiteCycleFmt, strings.Join(cycle, cycleArrow))
 	}
 	return nil
 }
@@ -184,10 +184,11 @@ func planUnitsBehind(p history.Projection, session, executed string, inPlan map[
 	return reached
 }
 
-// acyclic reports whether every unit settles once its prerequisites do
-// (Kahn's algorithm); a unit left blocked means the declared graph has a
-// cycle, which the commitment refuses. It consumes pending.
-func acyclic(pending map[string]int, dependents map[string][]string) bool {
+// findCycle runs Kahn's algorithm on pending/dependents and returns nil when
+// every unit settles. Otherwise it extracts a deterministic cycle in causal
+// order (each unit is a prerequisite of the next, closing back on the first).
+// It consumes pending.
+func findCycle(pending map[string]int, dependents map[string][]string) []string {
 	ready := make([]string, 0, len(pending))
 	for unit, blocked := range pending {
 		if blocked == 0 {
@@ -206,7 +207,41 @@ func acyclic(pending map[string]int, dependents map[string][]string) bool {
 			}
 		}
 	}
-	return settled == len(pending)
+	if settled == len(pending) {
+		return nil
+	}
+	remaining := make([]string, 0, len(pending)-settled)
+	for unit, blocked := range pending {
+		if blocked > 0 {
+			remaining = append(remaining, unit)
+		}
+	}
+	slices.Sort(remaining)
+	prereqsInR := make(map[string][]string, len(remaining))
+	for _, need := range remaining {
+		for _, next := range dependents[need] {
+			if pending[next] > 0 {
+				prereqsInR[next] = append(prereqsInR[next], need)
+			}
+		}
+	}
+	for unit, prereqs := range prereqsInR {
+		slices.Sort(prereqs)
+		prereqsInR[unit] = slices.Compact(prereqs)
+	}
+	pos := make(map[string]int, len(remaining))
+	path := make([]string, 0, len(remaining))
+	cur := remaining[0]
+	for {
+		if idx, seen := pos[cur]; seen {
+			loop := append(slices.Clone(path[idx:]), cur)
+			slices.Reverse(loop)
+			return loop
+		}
+		pos[cur] = len(path)
+		path = append(path, cur)
+		cur = prereqsInR[cur][0]
+	}
 }
 
 // Revise records a plan revision against its expected prior valid version

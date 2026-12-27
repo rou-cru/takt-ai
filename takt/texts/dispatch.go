@@ -32,7 +32,7 @@ const (
 // Plan commitment and revision errors.
 const (
 	DispatchCommitIncomplete          = "dispatch: a commitment records an identified baseline version and its work"
-	DispatchPrerequisiteCycle         = "dispatch: committed prerequisites form a cycle"
+	DispatchPrerequisiteCycleFmt      = "dispatch: committed prerequisites form a cycle: %s"
 	DispatchUnitIncomplete            = "dispatch: every committed unit needs an identity and a contract"
 	DispatchDuplicateIdentityFmt      = "dispatch: duplicate identity in commitment: %s"
 	DispatchUnknownPrerequisiteFmt    = "dispatch: unknown prerequisite identity: %s"

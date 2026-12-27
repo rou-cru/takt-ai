@@ -160,6 +160,8 @@ spec:
               value: {{ .Values.port | quote }}
             - name: TAKT_APPROVALS
               value: {{ .Values.approvals | quote }}
+            - name: TAKT_BOUNDARY
+              value: {{ .Values.boundary | quote }}
             {{- if $passwordSecret }}
             - name: OPENCODE_PASSWORD
               valueFrom:

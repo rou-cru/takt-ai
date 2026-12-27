@@ -36,6 +36,11 @@ server:
 # up front, guided asks the user each time.
 approvals: autonomous
 
+# Sensitive-path boundary: sandbox (default) delegates workspace *.env/*.key
+# rules to the pod while credential stores stay protected; host enforces Takt's
+# workspace sensitive-path rules.
+boundary: sandbox
+
 # Non-sensitive configuration for the crew's container. Every process in it,
 # specialist shells included, can read this environment, so a Secret reference
 # here fails the render: give credentials to gateway.env instead.

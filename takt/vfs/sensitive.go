@@ -34,6 +34,7 @@ type sensitiveClassifier struct {
 	rootDir     string
 	homeDir     string
 	homeSecrets []string
+	sandbox     bool
 }
 
 func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
@@ -69,7 +70,7 @@ func loadSensitiveClassifier(rootDir string) sensitiveClassifier {
 			}
 		}
 	}
-	return sensitiveClassifier{rootDir: canonRoot, homeDir: homeDir, homeSecrets: homeSecrets}
+	return sensitiveClassifier{rootDir: canonRoot, homeDir: homeDir, homeSecrets: homeSecrets, sandbox: model.IsSandboxBoundary()}
 }
 
 // sensitiveInspection reports whether workspace-relative rel is secret.
@@ -78,7 +79,7 @@ func (c sensitiveClassifier) sensitiveInspection(rel string, isDir bool) bool {
 	if cleaned == model.Empty || cleaned == model.CurrentDir {
 		return false
 	}
-	if model.MatchesSensitiveEntry(cleaned, isDir) {
+	if c.matchesWorkspaceEntry(cleaned, isDir) {
 		return true
 	}
 	return c.rootDir != model.Empty && c.isHomeSecretAbs(filepath.Join(c.rootDir, filepath.FromSlash(cleaned)))
@@ -96,10 +97,29 @@ func (c sensitiveClassifier) sensitiveAbsolute(abs string, isDir bool) bool {
 	}
 	if c.rootDir != model.Empty {
 		if rel, err := filepath.Rel(c.rootDir, abs); err == nil && filepath.IsLocal(rel) {
-			return model.MatchesSensitiveEntry(filepath.ToSlash(rel), isDir)
+			return c.matchesWorkspaceEntry(filepath.ToSlash(rel), isDir)
+		}
+		if model.MatchesCredentialStore(filepath.ToSlash(abs), isDir) {
+			return true
+		}
+		// Resolve the parent directory so a symlinked workspace root (e.g.
+		// /var -> /private/var on macOS) still matches the canonical rootDir
+		// while preserving the requested leaf name for symlink checks.
+		if parent, err := canonicalPathInRoot(model.Empty, filepath.Dir(abs)); err == nil {
+			cand := filepath.Join(parent, filepath.Base(abs))
+			if rel, err := filepath.Rel(c.rootDir, cand); err == nil && filepath.IsLocal(rel) {
+				return c.matchesWorkspaceEntry(filepath.ToSlash(rel), isDir)
+			}
 		}
 	}
 	return model.MatchesSensitiveEntry(filepath.ToSlash(abs), isDir)
+}
+
+func (c sensitiveClassifier) matchesWorkspaceEntry(rel string, isDir bool) bool {
+	if c.sandbox {
+		return model.MatchesCredentialStore(rel, isDir)
+	}
+	return model.MatchesSensitiveEntry(rel, isDir)
 }
 
 // sensitiveResource classifies an arbitrary resource path (workspace-relative,

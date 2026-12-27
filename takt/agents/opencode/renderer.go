@@ -165,15 +165,87 @@ func RenderConfig(request ConfigRequest) (Artifact, error) {
 // OPENCODE_CONFIG, runs the crew without asking and leaves opencode.json as
 // it is.
 func RenderAutonomousConfig(specs []AgentSpec) (Artifact, error) {
+	return renderOverlayConfig(AutonomousConfigPath(), specs, true, false)
+}
+
+// RenderSandboxConfig returns a config layer allowing workspace secret file
+// names inside a sandbox while keeping credential stores and interactive
+// approvals intact.
+func RenderSandboxConfig(specs []AgentSpec) (Artifact, error) {
+	return renderOverlayConfig(SandboxConfigPath(), specs, false, true)
+}
+
+// RenderAutonomousSandboxConfig returns a config layer combining autonomous
+// approvals with sandbox workspace secret file rules.
+func RenderAutonomousSandboxConfig(specs []AgentSpec) (Artifact, error) {
+	return renderOverlayConfig(AutonomousSandboxConfigPath(), specs, true, true)
+}
+
+func renderOverlayConfig(path string, specs []AgentSpec, autonomous, sandbox bool) (Artifact, error) {
 	agents := make(map[string]agentConfig, len(specs))
 	for _, spec := range specs {
-		agents[spec.ID] = agentConfig{Permissions: []permissionRule{consentRule(effectAllow)}}
+		agents[spec.ID] = agentConfig{Permissions: modeOverlayRules(spec, autonomous, sandbox)}
 	}
 	content, err := json.MarshalIndent(autonomousConfig{Schema: configSchemaURL, Agents: agents}, model.Empty, model.JSONIndent)
 	if err != nil {
-		return Artifact{}, fmt.Errorf(texts.OpenCodeMarshalAutonomousConfigFmt, err)
+		return Artifact{}, fmt.Errorf(texts.OpenCodeMarshalModeConfigFmt, path, err)
 	}
-	return Artifact{Path: AutonomousConfigPath(), Content: append(content, '\n')}, nil
+	return Artifact{Path: path, Content: append(content, '\n')}, nil
+}
+
+func modeOverlayRules(spec AgentSpec, autonomous, sandbox bool) []permissionRule {
+	var rules []permissionRule
+	if autonomous {
+		rules = append(rules, autonomousRoleRules(spec)...)
+	}
+	if sandbox {
+		rules = append(rules, sandboxRoleRules(spec, autonomous)...)
+	}
+	if autonomous {
+		rules = append(rules, consentRule(effectAllow))
+	}
+	return rules
+}
+
+func autonomousRoleRules(spec AgentSpec) []permissionRule {
+	var rules []permissionRule
+	switch spec.Role {
+	case model.RoleOrchestrator:
+		for _, canonical := range model.GitPermissionRules(model.RoleOrchestrator) {
+			if canonical.Effect == model.GitEffectAsk {
+				rules = append(rules, permissionRule{actionShell, canonical.Pattern, effectAllow})
+			}
+		}
+		rules = append(rules, sensitiveRules(model.OpenCodeToolRead, effectAllow)...)
+		rules = append(rules, sensitiveRules(model.OpenCodeToolEdit, effectAllow)...)
+		rules = append(rules, permissionRule{actionShell, shellAnyTaktDispatch, effectDeny})
+	case model.RolePlanningAuthor, model.RoleDirectInterlocutor:
+		rules = append(rules, permissionRule{actionShell, model.GlobAny, effectAllow})
+		rules = append(rules, gitRules(spec.Role)...)
+		rules = append(rules, vfsShellRules()...)
+		rules = append(rules, harnessCLIShellDenies()...)
+	case model.RoleExecution, model.RoleVerification, model.RoleQualityAssurance, model.RoleMaintenance:
+	}
+	return rules
+}
+
+func sandboxRoleRules(spec AgentSpec, autonomous bool) []permissionRule {
+	rules := workspaceSensitiveRules(model.OpenCodeToolRead, effectAllow)
+	restoreStores := !autonomous || spec.Role != model.RoleOrchestrator
+	storeEffect := effectDeny
+	if spec.Role == model.RoleOrchestrator {
+		storeEffect = effectAsk
+	}
+	if restoreStores {
+		rules = append(rules, credentialStoreRules(model.OpenCodeToolRead, storeEffect)...)
+	}
+	if spec.Role == model.RoleOrchestrator || spec.Role == model.RoleDirectInterlocutor || spec.Role == model.RolePlanningAuthor {
+		rules = append(rules, workspaceSensitiveRules(model.OpenCodeToolEdit, effectAllow)...)
+		if restoreStores {
+			rules = append(rules, credentialStoreRules(model.OpenCodeToolEdit, storeEffect)...)
+		}
+	}
+	return rules
 }
 
 // RenderCLIConfig returns the terminal client's cli.json artifact. OpenCode V2
@@ -254,7 +326,7 @@ const vfsConsolidateTool = "vfs_consolidate"
 // orchestratorToolNames are the orchestrator's own declarations to the
 // harness (plan, consumed inputs, direct activity, recovery, abandonment, exceptions,
 // contests); no other agent is offered them.
-var orchestratorToolNames = []string{"dispatch_commit", "dispatch_inputs", "dispatch_activity_start", "dispatch_activity_finish", "dispatch_declare_recovery", "dispatch_close_recovery", "dispatch_restore", "dispatch_abandon", "dispatch_exception", "dispatch_contest"}
+var orchestratorToolNames = []string{"dispatch_commit", "dispatch_status", "dispatch_inputs", "dispatch_activity_start", "dispatch_activity_finish", "dispatch_declare_recovery", "dispatch_close_recovery", "dispatch_restore", "dispatch_abandon", "dispatch_exception", "dispatch_contest"}
 
 // automationTools are OpenCode's native tools that schedule a prompt, code or
 // shell command to run later. Each firing of a shell action starts a shell with
@@ -402,6 +474,31 @@ func sensitiveRules(action, effect string) []permissionRule {
 		// Reopen descendants here; later rules and path-guard protect secrets inside.
 		if !rule.Exempt && strings.HasSuffix(rule.Glob, model.GlobAny) && !strings.HasSuffix(rule.Glob, model.GlobDescendants) {
 			rules = append(rules, permissionRule{action, globAnyDir + rule.Glob + model.GlobDescendants, effectAllow})
+		}
+	}
+	return rules
+}
+
+// workspaceSensitiveRules projects model.WorkspaceSensitiveFileGlobs for the
+// given action and effect. Credential stores are excluded.
+func workspaceSensitiveRules(action, effect string) []permissionRule {
+	globs := model.WorkspaceSensitiveFileGlobs()
+	rules := make([]permissionRule, 0, len(globs))
+	for _, glob := range globs {
+		rules = append(rules, permissionRule{action, globAnyDir + glob, effect})
+	}
+	return rules
+}
+
+// credentialStoreRules re-applies credential store rules after workspace
+// filename allows so store paths (including .env or .key inside them) keep
+// their policy under last-match-wins.
+func credentialStoreRules(action, effect string) []permissionRule {
+	canonical := model.SensitivePathRules()
+	var rules []permissionRule
+	for _, rule := range canonical {
+		if rule.Store {
+			rules = append(rules, permissionRule{action, globAnyDir + rule.Glob, effect})
 		}
 	}
 	return rules
