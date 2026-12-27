@@ -296,7 +296,11 @@ func (f *FS) guardInspectionClaimLocked(identity Identity, key BindingKey, scope
 		}
 		for _, path := range scope {
 			if call.Inspection.contains(path) {
-				return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptClaimExposesInspection, map[string]string{prompts.VarPath: path}))
+				promptID := promptClaimExposesInspection
+				if !identity.Prelaunch {
+					promptID = promptClaimExposesInspectionAuthor
+				}
+				return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptID, map[string]string{prompts.VarPath: path}))
 			}
 		}
 	}
@@ -311,7 +315,7 @@ func (f *FS) GuardNativeEdit(session string, resources []string) error {
 	if err := f.readyLocked(); err != nil {
 		return err
 	}
-	return f.guardNativeEditLocked(session, resources)
+	return f.guardNativeEditLocked(session, true, resources)
 }
 
 // GuardPath decides whether caller may perform a native "read" or "edit" on
@@ -334,7 +338,7 @@ func (f *FS) GuardPath(caller Caller, action string, resources []string) error {
 		if err := f.guardSensitiveResourcesLocked(model.OpenCodeToolEdit, resources); err != nil {
 			return err
 		}
-		return f.guardNativeEditLocked(caller.SessionID, resources)
+		return f.guardNativeEditLocked(caller.SessionID, caller.Agent == OrchestratorInstance, resources)
 	default:
 		return fmt.Errorf(texts.VFSUnsupportedPathGuardActionFmt, ErrIdentity, action)
 	}
@@ -364,7 +368,7 @@ func (f *FS) guardSensitiveResourcesLocked(action string, resources []string) er
 	return nil
 }
 
-func (f *FS) guardNativeEditLocked(session string, resources []string) error {
+func (f *FS) guardNativeEditLocked(session string, orchestrator bool, resources []string) error {
 	for _, resource := range resources {
 		if strings.TrimSpace(resource) == model.Empty {
 			continue
@@ -385,6 +389,13 @@ func (f *FS) guardNativeEditLocked(session string, resources []string) error {
 				continue
 			}
 			b := f.bindings[key]
+			if !orchestrator {
+				return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptEditHeldByClaimSpecialist, map[string]string{
+					prompts.VarPath:  path,
+					prompts.VarUnit:  b.WorkUnitID,
+					prompts.VarAgent: string(b.AgentID),
+				}))
+			}
 			return fmt.Errorf(texts.VFSEditHeldByClaimFmt, path, key, b.SessionID, b.WorkUnitID, b.AgentID, f.releaseExitLocked(session, key, b))
 		}
 	}

@@ -11,10 +11,6 @@ metadata:
 
 # Takt Invariant Authoring
 
-Shapes the document(s) a planning result becomes, before the general Takt memory contract and your
-own `takt-memory-<role>` skill govern how you record them. Your own skill lists the document
-types your role recognizes; this one covers what's shared across all of them.
-
 ## When nothing recognized fits
 
 Still a real document, never improvisation: `references/generic-artifact.md` holds the

@@ -105,6 +105,14 @@ entries:
       - shared/BASELINE.md
     text: "Command failed on a read-only or restricted path. Act only within approved paths: read non-sensitive workspace files and read-only git (status, diff, log, show, blame), write temporary files under $TMPDIR (or .takt-outbox/ when generating eligible drop-zone assets), and return any required workspace paths in your result."
 
+  - id: refusal.vfs.shell_kernel_blocked_readonly_no_outbox
+    surface: refusal_guidance
+    owner: vfs
+    audience: [delegated]
+    correlates_with:
+      - shared/BASELINE.md
+    text: "Command failed on a read-only or restricted path. Act only within approved paths: read non-sensitive workspace files and read-only git (status, diff, log, show, blame), write temporary files under $TMPDIR, and return any required workspace paths in your result."
+
   - id: refusal.vfs.shell_sandbox_unavailable
     surface: refusal_guidance
     owner: vfs
@@ -194,7 +202,7 @@ entries:
     audience: [verifiers]
     correlates_with:
       - skills/takt-vfs-verification/SKILL.md
-    text: "vfs_bind only binds implementation scope; verifier access is automatic"
+    text: "implementation scope binding does not apply here; verifier access is automatic"
 
   - id: refusal.vfs.consolidate_base_changed
     surface: refusal_guidance
@@ -216,12 +224,22 @@ entries:
   - id: refusal.vfs.ipc_timeout
     surface: refusal_guidance
     owner: plugin/takt-vfs
-    audience: [all]
+    audience: [orchestrator]
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
       - shared/BASELINE.md
     vars: [label, seconds]
     text: "{{label}} exceeded {{seconds}}s; the owned IPC process was cancelled; inspect its recorded disposition before repeating the operation"
+
+  - id: refusal.vfs.ipc_timeout_specialist
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-failure-handling/SKILL.md
+      - shared/BASELINE.md
+    vars: [label, seconds]
+    text: "{{label}} exceeded {{seconds}}s; the owned IPC process was cancelled; verify current state with your permitted read tools before repeating the operation once"
 
   - id: refusal.vfs.root_orchestrator_only
     surface: refusal_guidance
@@ -297,6 +315,23 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
     text: "no VFS binding in this delegation; call vfs_bind first"
+
+  - id: refusal.vfs.verifier_no_gates
+    surface: refusal_guidance
+    owner: vfs
+    audience: [verifiers]
+    correlates_with:
+      - skills/takt-vfs-verification/SKILL.md
+    text: "no staged gates are bound in this delegation; read workspace files with native read tools instead"
+
+  - id: refusal.vfs.edit_held_by_claim_specialist
+    surface: refusal_guidance
+    owner: vfs
+    audience: [analyst, architect, pm, product-designer, qa, spec, tpm]
+    correlates_with:
+      - shared/BASELINE.md
+    vars: [path, unit, agent]
+    text: "edit refused: {{path}} is held by active work unit {{unit}} ({{agent}}); record your deliverable with takt_memory_record or edit only unclaimed workspace paths"
 
   - id: refusal.vfs.several_held_bindings
     surface: refusal_guidance
@@ -426,8 +461,8 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
       - skills/takt-vfs-coordination/SKILL.md
-    vars: [key]
-    text: "this delegation already holds {{key}} with another scope; reassign it with claim_assign and that author_key"
+    vars: [key, scope]
+    text: "this delegation already holds {{key}} with scope [{{scope}}]; call vfs_bind with exactly that scope and stage changes only within those paths"
 
   - id: refusal.vfs.release_still_running
     surface: refusal_guidance
@@ -477,7 +512,7 @@ entries:
       - skills/takt-failure-handling/SKILL.md
       - skills/takt-vfs-mutation/SKILL.md
     vars: [dispatch]
-    text: "launch preparation for dispatch {{dispatch}} is incomplete; return to the orchestrator and retry the same subagent call"
+    text: "launch preparation for dispatch {{dispatch}} is incomplete; report this incomplete launch preparation"
 
   - id: refusal.vfs.launch_no_pending_claim
     surface: refusal_guidance
@@ -570,7 +605,7 @@ entries:
       - skills/takt-vfs-mutation/SKILL.md
       - skills/takt-vfs-coordination/SKILL.md
     vars: [path]
-    text: "{{path}} is outside this binding's scope; return that path to the orchestrator, which adds it with claim_assign and your author_key and delegates the unit again"
+    text: "{{path}} is outside this binding's scope; stay within your assigned paths, or finish what you can and report {{path}} as needed in your result"
 
   - id: refusal.vfs.path_in_outbox
     surface: refusal_guidance
@@ -627,7 +662,7 @@ entries:
     correlates_with:
       - skills/takt-vfs-coordination/SKILL.md
       - skills/takt-vfs-mutation/SKILL.md
-    text: "VFS claim mutation belongs to the root orchestrator; return to it for claim_assign or claim_release"
+    text: "VFS claim mutation belongs to the root orchestrator; continue with your role's permitted actions"
 
   - id: refusal.vfs.repair_approval_obsolete
     surface: refusal_guidance
@@ -681,27 +716,45 @@ entries:
       - skills/takt-vfs-mutation/SKILL.md
       - skills/takt-vfs-coordination/SKILL.md
     vars: [key]
-    text: "key {{key}} has no active binding; its claim was released or its work discarded, so the orchestrator assigns the scope again with claim_assign and delegates the unit again"
+    text: "key {{key}} has no active binding; its claim was released or its work discarded"
 
   - id: refusal.vfs.unit_holds_other_specialist
     surface: refusal_guidance
     owner: vfs
-    audience: [orchestrator, vfs_authors]
+    audience: [orchestrator]
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
       - skills/takt-vfs-coordination/SKILL.md
     vars: [unit, key, specialist, requested_specialist]
     text: "unit {{unit}} holds {{key}} for specialist {{specialist}}, not {{requested_specialist}}; reassign it with claim_assign and that author_key"
 
+  - id: refusal.vfs.unit_holds_other_specialist_author
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [unit, key, specialist, requested_specialist]
+    text: "unit {{unit}} holds {{key}} for specialist {{specialist}}, not {{requested_specialist}}"
+
   - id: refusal.vfs.unit_holds_other_scope
     surface: refusal_guidance
     owner: vfs
-    audience: [orchestrator, vfs_authors]
+    audience: [orchestrator]
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
       - skills/takt-vfs-coordination/SKILL.md
     vars: [unit, key]
     text: "unit {{unit}} already holds {{key}} for this attempt with another scope; reassign it with claim_assign and that author_key"
+
+  - id: refusal.vfs.unit_holds_other_scope_author
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [unit, key, scope]
+    text: "unit {{unit}} already holds {{key}} with scope [{{scope}}]; call vfs_bind with exactly that scope and stage changes only within those paths"
 
   - id: refusal.vfs.claim_exposes_inspection
     surface: refusal_guidance
@@ -711,6 +764,15 @@ entries:
       - skills/takt-vfs-coordination/SKILL.md
     vars: [path]
     text: "claim would expose {{path}} to an active governed inspection; retry claim_assign after that inspection completes"
+
+  - id: refusal.vfs.claim_exposes_inspection_author
+    surface: refusal_guidance
+    owner: vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [path]
+    text: "scope path {{path}} overlaps an active governed inspection; work on other paths in your assignment or retry vfs_bind after that inspection completes"
 
   - id: refusal.vfs.reads_collide
     surface: refusal_guidance

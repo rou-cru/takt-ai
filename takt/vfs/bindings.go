@@ -443,7 +443,11 @@ func (f *FS) heldBindingLocked(identity Identity, scope []string) (BindingKey, b
 			continue
 		}
 		if existing.Specialist != identity.Specialist {
-			return model.Empty, true, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptUnitHoldsOtherSpecialist, map[string]string{
+			promptID := promptUnitHoldsOtherSpecialist
+			if !identity.Prelaunch {
+				promptID = promptUnitHoldsOtherSpecialistAuthor
+			}
+			return model.Empty, true, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptID, map[string]string{
 				prompts.VarUnit:                strconv.Quote(identity.WorkUnitID),
 				prompts.VarKey:                 strconv.Quote(string(key)),
 				prompts.VarSpecialist:          strconv.Quote(existing.Specialist),
@@ -459,6 +463,13 @@ func (f *FS) heldBindingLocked(identity Identity, scope []string) (BindingKey, b
 			}
 		}
 		if !sameScope(f.ownedScopeLocked(key), scope) || !sameScope(existing.Reads, identity.Reads) {
+			if !identity.Prelaunch {
+				return model.Empty, true, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptUnitHoldsOtherScopeAuthor, map[string]string{
+					prompts.VarUnit:  strconv.Quote(identity.WorkUnitID),
+					prompts.VarKey:   strconv.Quote(string(key)),
+					prompts.VarScope: strings.Join(f.ownedScopeLocked(key), model.ListSeparator),
+				}))
+			}
 			return model.Empty, true, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptUnitHoldsOtherScope, map[string]string{
 				prompts.VarUnit: strconv.Quote(identity.WorkUnitID),
 				prompts.VarKey:  strconv.Quote(string(key)),

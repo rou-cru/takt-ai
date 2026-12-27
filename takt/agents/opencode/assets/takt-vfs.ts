@@ -24,7 +24,8 @@ const TEXT_ID = {
   refusal: {
     already_prepared: "refusal.vfs.already_prepared", consolidate_base_changed: "refusal.vfs.consolidate_base_changed",
     deliver_result_no_delegation: "refusal.vfs.deliver_result_no_delegation", inputs_missing_unit: "refusal.vfs.inputs_missing_unit",
-    ipc_timeout: "refusal.vfs.ipc_timeout", missing_specialist: "refusal.vfs.missing_specialist", missing_unit: "refusal.vfs.missing_unit",
+    ipc_timeout: "refusal.vfs.ipc_timeout", ipc_timeout_specialist: "refusal.vfs.ipc_timeout_specialist",
+    missing_specialist: "refusal.vfs.missing_specialist", missing_unit: "refusal.vfs.missing_unit",
     native_read_no_call_id: "refusal.vfs.native_read_no_call_id", no_running_delegation: "refusal.vfs.no_running_delegation",
     permission_denied: "refusal.vfs.permission_denied", prepare_no_disposition: "refusal.vfs.prepare_no_disposition",
     repair_diagnostic: "refusal.vfs.repair_diagnostic", repair_non_interlocutor: "refusal.vfs.repair_non_interlocutor",
@@ -101,8 +102,8 @@ const EXACT_DECODE = { onExcessProperty: "error" } as const
 
 // Short IPC has a transport deadline, never a deadline on a human decision.
 // Both pipes are drained together and only the process this call created is terminated.
-export function ipcOutput(proc: ReturnType<typeof Bun.spawn>, label: string, timeout = IPC_TIMEOUT_MS): Promise<[string, string, number]> {
- return drainProcess(proc, PROCESS_LABEL.ipc, timeout ? { ms: timeout, message: () => renderPrompt(TEXT_ID.refusal.ipc_timeout, { label, seconds: String(timeout / 1000) }) } : undefined)
+export function ipcOutput(proc: ReturnType<typeof Bun.spawn>, label: string, timeout = IPC_TIMEOUT_MS, timeoutPromptID: string = TEXT_ID.refusal.ipc_timeout): Promise<[string, string, number]> {
+ return drainProcess(proc, PROCESS_LABEL.ipc, timeout ? { ms: timeout, message: () => renderPrompt(timeoutPromptID, { label, seconds: String(timeout / 1000) }) } : undefined)
 }
 
 const TAKT_AI = "__TAKT_AI_BINARY__"
@@ -894,7 +895,10 @@ export default Plugin.define({
       proc.stdin.write(JSON.stringify(request))
       proc.stdin.end()
       // takt-ai reports its failures on stderr, so a refusal is read from there.
-      const [out, err, code] = await ipcOutput(proc, label)
+      const timeoutPromptID = asString(request.caller_agent, FORMAT.empty) === ORCHESTRATOR_ID
+        ? TEXT_ID.refusal.ipc_timeout
+        : TEXT_ID.refusal.ipc_timeout_specialist
+      const [out, err, code] = await ipcOutput(proc, label, IPC_TIMEOUT_MS, timeoutPromptID)
       let output: unknown
       try { output = JSON.parse(out) }
       catch (e) {

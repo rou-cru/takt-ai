@@ -80,7 +80,7 @@ At the bound, continue to Close/Report with residual risk or propose a finite
 
 After authorized repair consolidates, return to Accept for affected scope; invalidate its older
 evidence and re-run the applicable critiques. A documented blocker is a completed diagnostic
-result: record and deliver it through the existing handoff, without an incomplete plan or a
+result: retain it in the closing report to the user, without an incomplete plan or a
 fictitious artifact. Resume blocked work only when its missing input or ruling arrives.
 
 ## When this route does not fit

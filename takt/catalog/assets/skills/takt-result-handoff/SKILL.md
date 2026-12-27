@@ -15,7 +15,6 @@ your session and the orchestrator's. What you deliver decides how:
 | Your result | How it reaches the orchestrator |
 | --- | --- |
 | A Takt memory artifact: a plan, research, a design, a report | Record it with `takt_memory_record`, then `deliver_result` with its IDs |
-| Staged work | It is complete in VFS as it stands. Your final reply states what only you know of it, as your OPERATIONS lists. No `deliver_result` |
 | A blocker, whatever your work | Record it as its own entry, then `deliver_result` with its ID and `blocker` set |
 
 A result travels as the IDs of the entries you recorded for it in this session, never as its
@@ -23,8 +22,7 @@ text: each artifact is its own dedicated entry, and only entries you recorded in
 count as your result. Do not fabricate a standard artifact or present partial work as final.
 
 A blocker is a completed diagnostic result: a question, a missing input, a decision or an
-approval you need. Name what is missing and its evidence; never ask it in your reply. Work
-already staged stays staged.
+approval you need. Name what is missing and its evidence; never ask it in your reply.
 
 Example of a blocker delivered as a result:
 
@@ -40,14 +38,10 @@ takt_memory_record input:
 deliver_result input: { "result_ids": [412], "blocker": true }
 ```
 
-When the user asked for a repository copy of a document you authored, write it with native
-file tools before delivering; if that write failed, state the copy as unmet in the entry.
-
 A refused `deliver_result` is corrected in the same turn: fix the IDs as the error states and
 call it again. Re-record an entry only when the error says the entry itself was wrong. A refusal
 saying no running delegation was credited is not cleared by any correction: end your turn with
 the recorded IDs in your reply.
 
 Otherwise, when your result is an artifact or a blocker, end your turn only after
-`deliver_result` succeeds. What follows your delivery is the orchestrator's to decide: it
-accepts the work or delegates you again with what to correct.
+`deliver_result` succeeds, unless the Takt memory service is unavailable.

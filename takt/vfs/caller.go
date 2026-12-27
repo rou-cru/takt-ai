@@ -194,6 +194,9 @@ func (f *FS) resolveLocked(c Caller, named BindingKey, path string, read bool) (
 		}
 		return key, f.bindings[key].GateAuthorKey, nil
 	}
+	if read && RequireVFSCapability(string(c.Agent), model.VFSCapabilityVerify) == nil && RequireVFSCapability(string(c.Agent), model.VFSCapabilityBind) != nil {
+		return model.Empty, model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptVerifierNoGates, nil))
+	}
 	key, err = f.heldAuthorLocked(c, named)
 	return key, key, err
 }
@@ -250,7 +253,8 @@ func (f *FS) bindHeldLocked(c Caller, identity Identity, scope []string) (Bindin
 		}
 		if len(scope) > 0 && !sameScope(f.ownedScopeLocked(key), scope) {
 			return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptHeldWithOtherScope, map[string]string{
-				prompts.VarKey: strconv.Quote(string(key)),
+				prompts.VarKey:   strconv.Quote(string(key)),
+				prompts.VarScope: strings.Join(f.ownedScopeLocked(key), model.ListSeparator),
 			}))
 		}
 		return key, nil

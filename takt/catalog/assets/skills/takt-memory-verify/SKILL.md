@@ -17,7 +17,7 @@ metadata:
 - The evidence for each traceability matrix row you verified, naming the evaluated scope, in one
   column entry titled with the matrix's exact title followed by `: Evidence`. Its first version
   `supplements` the matrix; each later one is the complete column and `supersedes` the column's
-  current version, whoever wrote it; the column is yours to revise, so this needs no approval.
+  current version.
 
 ## When
 

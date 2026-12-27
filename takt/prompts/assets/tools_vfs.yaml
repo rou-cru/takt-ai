@@ -9,7 +9,7 @@ tools:
     vars: [max_rationale]
     params:
       sessionID: "Omit it: every delegation, a retry included, starts a new session. Set it only to continue a returned delegation that delivered a blocker, with the datum that unblocks it."
-      model: 'Set only for a model or variant the user explicitly requests, or to restore an unavailable seat under the restoration conditions in your Takt operations. Otherwise omit it. It must be a chat model; image and decision models cannot run subagents. Use "providerID/modelID" or "providerID/modelID#variant". Do not guess the ID: look it up with the models tool, filtering to your own provider first.'
+      model: 'Set only for a model or variant the user explicitly requests, or to restore an unavailable seat under the restoration conditions in your Takt operations. Otherwise omit it. It must be a chat model; image and decision models cannot run subagents. Use "providerID/modelID" or "providerID/modelID#variant". Use a model ID known from the user or this session; never guess it.'
       author_keys: "Staged author keys to review in this delegation; access is ready automatically, including retries."
       seat_reason: "Only when this delegation restores an unavailable seat with another model or a substitute: the recorded evidence of why its instance cannot run"
       seat_substitute: "Only after a recorded model reassignment of this seat still fails: fill it with a Takt substitute without the specialist's identity"

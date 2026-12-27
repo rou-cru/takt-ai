@@ -18,7 +18,7 @@ package texts
 // Admission policy parsing and placeholder resolution errors.
 const (
 	CatalogPolicyYAMLFmt           = "admission policy YAML: %w"
-	CatalogPolicyLimitFmt          = "admission policy: %s is %d, a limit must be positive; set a positive value for %s in admission_policy.yaml"
+	CatalogPolicyLimitFmt          = "admission policy: %s is %d, a limit must be positive (build/install defect: %s)"
 	CatalogPolicyUnresolvedNearFmt = "unresolved policy placeholder near %q"
 )
 
@@ -57,7 +57,7 @@ const (
 	CatalogInstanceEmptyNameFmt    = "agent instance %q: empty display name"
 	CatalogInstanceMissingNameFmt  = "agent instance %q: missing display name"
 	CatalogAgentUndeclaredVFSFmt   = "agent %q VFS capabilities declare undeclared instance %q"
-	CatalogInstanceVFSNotListFmt   = "agent instance %q: VFS capabilities must be an explicit list (use [] for no VFS access)"
+	CatalogInstanceVFSNotListFmt   = "agent instance %q: VFS capabilities must be an explicit list"
 	CatalogInstanceVFSMissingFmt   = "agent instance %q: missing explicit VFS capability"
 	CatalogInstanceVFSRoleFmt      = "agent instance %q: role class %s may not hold VFS capability %q; it may hold only %v"
 	CatalogInstanceVFSUnknownFmt   = "agent instance %q: unknown VFS capability %q"

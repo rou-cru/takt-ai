@@ -322,7 +322,7 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 		return status, fmt.Errorf(texts.ErrorDetailFmt, execErr, sandboxUnavailablePrompt(execErr.Error()))
 	}
 	if execErr == nil && status != 0 && sniffer.hasKernelBlock() && stderr != nil {
-		guidance := kernelBlockedPrompt(policy.Mode)
+		guidance := kernelBlockedPrompt(policy.Mode, policyHasOutbox(policy))
 		if policy.Mode == SandboxModeStaged && strings.Contains(sniffer.buf.String(), policy.WorkspaceRoot) {
 			guidance = prompts.Default().MustRender(promptShellWorkspaceIsCwd, map[string]string{prompts.VarRoot: policy.WorkspaceRoot})
 		}
@@ -377,11 +377,20 @@ func (s *stderrSniffer) hasGitConfigBlock() bool {
 	return gitConfigDenied.MatchString(s.buf.String())
 }
 
-func kernelBlockedPrompt(mode string) string {
+func policyHasOutbox(policy SandboxPolicy) bool {
+	return slices.ContainsFunc(policy.WritablePaths, func(p string) bool {
+		return filepath.Base(p) == model.OutboxDirName
+	})
+}
+
+func kernelBlockedPrompt(mode string, hasOutbox bool) string {
 	if mode == SandboxModeStaged {
 		return prompts.Default().MustRender(promptShellKernelBlockedStaged, map[string]string{
 			prompts.VarOutbox: model.OutboxDirName,
 		})
+	}
+	if !hasOutbox {
+		return prompts.Default().MustRender(promptShellKernelBlockedReadonlyNoOB, nil)
 	}
 	return prompts.Default().MustRender(promptShellKernelBlockedReadonly, nil)
 }

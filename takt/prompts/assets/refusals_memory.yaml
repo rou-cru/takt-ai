@@ -2,12 +2,22 @@ entries:
   - id: refusal.memory.service_unavailable
     surface: refusal_guidance
     owner: plugin/takt-memory
-    audience: [all]
+    audience: [orchestrator, interlocutors]
     correlates_with:
       - skills/takt-memory-contract/SKILL.md
       - shared/BASELINE.md
     vars: [reason]
-    text: "The Takt memory service is unavailable ({{reason}}). Holding the chat, tell the user; in a delegation, end your turn stating this failure. Use Takt memory again only once it is reported running."
+    text: "The Takt memory service is unavailable ({{reason}}). Tell the user. Use Takt memory again only once it is reported running."
+
+  - id: refusal.memory.service_unavailable_delegated
+    surface: refusal_guidance
+    owner: plugin/takt-memory
+    audience: [delegated]
+    correlates_with:
+      - skills/takt-memory-contract/SKILL.md
+      - shared/BASELINE.md
+    vars: [reason]
+    text: "The Takt memory service is unavailable ({{reason}}). End your turn stating this failure. Use Takt memory again only once it is reported running."
 
   - id: refusal.memory.non_crew_agent
     surface: refusal_guidance

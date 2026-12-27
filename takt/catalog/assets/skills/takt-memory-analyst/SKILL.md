@@ -16,7 +16,7 @@ metadata:
 - `observation` (`workspace`): the detected stack, toolchain versions, package manager, test runner, and environment facts, each with the file or command as evidence.
 - `observation` (`global`): an environment quirk that holds on this machine across projects, only when verified.
 - `hypothesis` (`workspace`): an interpretation of the code you could not verify, stated as such.
-- `proposal` (`workspace`): approaches you compared and did not see adopted, each with its tradeoff, in the past tense.
+- `proposal` (`workspace`): approaches you compared and did not see adopted, each with its tradeoff.
 
 ## Recognized documents
 

@@ -49,7 +49,7 @@ const (
 // Dispatch command flags, request and control errors of `takt-ai dispatch`.
 const (
 	DispatchFlagsRequired            = "dispatch: --workspace --request required"
-	DispatchNotDispatchActionFmt     = "dispatch: %q is not a dispatch action; a GC cycle action goes through `takt-ai gc coordinate`"
+	DispatchNotDispatchActionFmt     = "dispatch: %q is not a dispatch action"
 	DispatchUnknownActionFmt         = "dispatch: unknown action %q"
 	DispatchAwaitChildQuiescent      = "dispatch: await native child idle or deletion"
 	DispatchStopRequiresCancellation = "dispatch: interrupt and abandonment require pending cancellation"

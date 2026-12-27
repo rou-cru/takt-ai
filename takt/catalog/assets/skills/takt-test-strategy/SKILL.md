@@ -9,7 +9,7 @@ metadata:
 
 # Takt Test Strategy
 
-The organizational test strategy of every workspace the crew works in. Test policies and test
+Test policies and test
 plans refer to it and never restate it. A direct user instruction prevails within its scope.
 
 ## Quadrants

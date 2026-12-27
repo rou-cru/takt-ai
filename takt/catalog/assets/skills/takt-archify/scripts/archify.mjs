@@ -47,7 +47,7 @@ function guard(sub, args) {
   if (named(args, '--out')) refuse(`the launcher chooses where ${sub} writes; run it again without --out.`);
   const change = baselineFlags.find((flag) => named(args, flag));
   if (change) {
-    refuse(`${change} changes the project's analysis baseline. Ask the user first; with their approval, run: `
+    refuse(`${change} changes the project's analysis baseline. Baseline mutation requires explicit user approval from an interlocutor; read-only roles use read-only analysis commands only. Once approved, run: `
       + ['node', upstream, 'code-analysis', sub, ...args].map(quote).join(' '));
   }
 }

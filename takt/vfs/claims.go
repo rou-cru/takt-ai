@@ -43,7 +43,7 @@ func (f *FS) AssignScope(identity Identity, scope []string) (key BindingKey, err
 		return model.Empty, errIncompleteIdentity
 	}
 	// A claim carries no attempt and no holder until its target adopts it.
-	identity.AttemptID, identity.HostSession = model.Empty, model.Empty
+	identity.AttemptID, identity.HostSession, identity.Prelaunch = model.Empty, model.Empty, true
 	if key, held, err := f.heldBindingLocked(identity, scope); held || err != nil {
 		return key, err
 	}
@@ -59,8 +59,6 @@ func (f *FS) AssignScope(identity Identity, scope []string) (key BindingKey, err
 	}
 	// Assigning the claim a unit already holds changes nothing; a different
 	// scope for it is a reassignment, which names the work it keeps.
-
-	identity.Prelaunch = true
 	if identity, err = f.bindableIdentity(identity, scope); err != nil {
 		return model.Empty, err
 	}

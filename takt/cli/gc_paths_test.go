@@ -149,7 +149,7 @@ func TestDispatchRejectsBadInvocations(t *testing.T) {
 		"missing flags":  {[]string{"--workspace", s.root}, "--workspace --request required"},
 		"unknown flag":   {[]string{"--nope"}, "flag provided but not defined"},
 		"malformed json": {[]string{"--workspace", s.root, "--state", s.state, "--request", "{"}, "unexpected end of JSON"},
-		"unknown action": {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"bogus"}`}, "GC cycle action"},
+		"unknown action": {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"bogus"}`}, "not a dispatch action"},
 		"admit":          {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"admit"}`}, "not a dispatch action"},
 	}
 	for name, tc := range cases {

@@ -233,23 +233,32 @@ func TestBindRefusals(t *testing.T) {
 // the key it already holds; a different scope is a reassignment, which the
 // denial sends to the orchestrator.
 func TestRepeatedClaimReturnsTheHeldKeyOrNamesTheReassignment(t *testing.T) {
-	for name, claim := range map[string]func(*vfs.FS, []string) (vfs.BindingKey, error){
-		"Bind": func(f *vfs.FS, scope []string) (vfs.BindingKey, error) { return f.Bind(ident("a", "u", "dev"), scope) },
-		"AssignScope": func(f *vfs.FS, scope []string) (vfs.BindingKey, error) {
-			return f.AssignScope(ident("a", "u", "dev"), scope)
+	for name, tc := range map[string]struct {
+		claim func(*vfs.FS, []string) (vfs.BindingKey, error)
+		want  []string
+	}{
+		"Bind": {
+			claim: func(f *vfs.FS, scope []string) (vfs.BindingKey, error) { return f.Bind(ident("a", "u", "dev"), scope) },
+			want:  []string{"vfs_bind", "a.go"},
+		},
+		"AssignScope": {
+			claim: func(f *vfs.FS, scope []string) (vfs.BindingKey, error) {
+				return f.AssignScope(ident("a", "u", "dev"), scope)
+			},
+			want: []string{reassignCall, authorKeyInput},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, _, _ := newStore(t)
-			key, err := claim(f, []string{"a.go"})
+			key, err := tc.claim(f, []string{"a.go"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if again, err := claim(f, []string{"a.go"}); err != nil || again != key {
+			if again, err := tc.claim(f, []string{"a.go"}); err != nil || again != key {
 				t.Fatalf("same scope again = %q, %v; want the held key %q", again, err, key)
 			}
-			_, err = claim(f, []string{"b.go"})
-			refusedNaming(t, "another scope", err, vfs.ErrScopeDenied, reassignCall, authorKeyInput)
+			_, err = tc.claim(f, []string{"b.go"})
+			refusedNaming(t, "another scope", err, vfs.ErrScopeDenied, tc.want...)
 			if claims := f.OwnershipClaims(testSession); len(claims) != 1 || !slices.Equal(claims[0].Scope, []string{"a.go"}) {
 				t.Fatalf("claims = %+v; want only the first scope", claims)
 			}
@@ -720,7 +729,7 @@ func TestApplyRefusals(t *testing.T) {
 		want  error
 		names []string
 	}{
-		"unknown key":          {vfs.Operation{Key: "ghost", CallID: "c1", Action: vfs.OpRead, Path: "a.go"}, vfs.ErrIdentity, []string{reassignCall}},
+		"unknown key":          {vfs.Operation{Key: "ghost", CallID: "c1", Action: vfs.OpRead, Path: "a.go"}, vfs.ErrIdentity, []string{"no active binding"}},
 		"empty call id":        {vfs.Operation{Key: key, Action: vfs.OpRead, Path: "a.go", ExpectedRevision: created.Revision}, vfs.ErrIdentity, nil},
 		"stale revision":       {vfs.Operation{Key: key, CallID: "c2", Action: vfs.OpRead, Path: "a.go", ExpectedRevision: created.Revision + 1}, vfs.ErrStaleRevision, nil},
 		"replayed call":        {vfs.Operation{Key: key, CallID: "create", Action: vfs.OpRead, Path: "a.go", ExpectedRevision: created.Revision}, vfs.ErrDuplicateCall, nil},
@@ -728,7 +737,7 @@ func TestApplyRefusals(t *testing.T) {
 		"write without grant":  {vfs.Operation{Key: handed, CallID: "c4", Action: vfs.OpCreate, Path: "handed.go"}, vfs.ErrScopeDenied, nil},
 		"delete without grant": {vfs.Operation{Key: handed, CallID: "c5", Action: vfs.OpDelete, Path: "handed.go"}, vfs.ErrScopeDenied, nil},
 		"path outside scope": {vfs.Operation{Key: key, CallID: "c6", Action: vfs.OpCreate, Path: "elsewhere.go", ExpectedRevision: created.Revision},
-			vfs.ErrScopeDenied, []string{reassignCall, authorKeyInput}},
+			vfs.ErrScopeDenied, []string{"assigned paths", "elsewhere.go"}},
 		"path escapes": {vfs.Operation{Key: key, CallID: "c7", Action: vfs.OpCreate, Path: escapingPath, ExpectedRevision: created.Revision}, vfs.ErrInvalidPath, nil},
 	} {
 		_, err := f.Apply(tc.op)

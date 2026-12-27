@@ -17,7 +17,7 @@ package texts
 
 // Workspace state location errors.
 const (
-	ModelStateDirInsideWorkspaceFmt = "state directory %s must be outside workspace %s (set %s to an external path)"
+	ModelStateDirInsideWorkspaceFmt = "state directory %s must be outside workspace %s (%s)"
 )
 
 // Relative path validation errors.

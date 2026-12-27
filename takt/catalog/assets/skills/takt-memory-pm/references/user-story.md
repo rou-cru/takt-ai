@@ -7,4 +7,4 @@
 | Independent test | How this story alone is demonstrated working end to end, as its user would exercise it, and the value that run proves |
 | Rules | Each business rule the story must hold, one constraint per rule, each illustrated by concrete examples written as Given/When/Then, including negative and boundary cases |
 | Out of scope | Behaviors and refinements excluded from this story, marking where more becomes overengineering, and any split into further stories |
-| Traces to | The user's words this story formalizes, quoted verbatim, or the approval that set it |
+| Traces to | The user's words this story formalizes, quoted verbatim (verbatim user quotes may stay in the user's language), or the approval that set it |

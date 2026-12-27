@@ -44,9 +44,9 @@ const (
 
 // Memory store states and integrity failures.
 const (
-	MemoryNoStore           = "the Takt memory store does not exist; create it with init"
+	MemoryNoStore           = "the Takt memory store does not exist"
 	MemoryStoreExists       = "memory store already exists; open it instead of running init"
-	MemoryCorrupt           = "the Takt memory store is corrupt; restore it from a backup"
+	MemoryCorrupt           = "the Takt memory store is corrupt"
 	MemoryBusy              = "the Takt memory store is busy; retry the call"
 	MemoryNoEntriesTableFmt = "%w: no entries table"
 	MemoryMissingEntries    = "refused Takt memory entries"
@@ -65,7 +65,7 @@ const (
 	MemoryEnsureDirUnavailableFmt = "Takt memory directory is not available: %v" + MemoryCreateHint
 	MemoryDirUnavailableFmt       = "memory directory is not available: %w" + MemoryCreateHint
 	MemoryNotDirectoryFmt         = "memory directory %s is not a directory"
-	MemorySocketPathTooLongFmt    = "socket path %s is %d bytes; it must be shorter than %d: use a shorter memory directory (%s)"
+	MemorySocketPathTooLongFmt    = "socket path %s is %d bytes; it must be shorter than %d (%s)"
 	MemoryUnknownPID              = "unknown"
 	MemoryOwnerHeldFmt            = "another memory service owns %s (pid %s): %w"
 	MemoryOpenLockFmt             = "open %s: %v"

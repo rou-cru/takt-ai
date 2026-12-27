@@ -77,8 +77,8 @@ const (
 const (
 	VFSGCMaintenanceMalformed   = "gc: malformed maintenance state refused; retry the same coordination call"
 	VFSGCCycleInactive          = "gc: cycle no longer active"
-	VFSGCCloseThroughCoordinate = `gc: GC cycle changes close through gc coordinate --request with action "verdict", "acceptance" or "no-change", not ordinary VFS closure`
-	VFSGCMutationOutsideCollect = `gc: mutation refused outside collector phase; call gc coordinate --request with action "authorize" before vfs_write or vfs_delete`
+	VFSGCCloseThroughCoordinate = "gc: GC cycle changes cannot use ordinary VFS closure"
+	VFSGCMutationOutsideCollect = "gc: mutation refused outside authorized collector phase"
 	VFSGCPathOutsideScope       = "gc: path outside authorized scope; mutate only files the authorization returned"
 	VFSGCLaneNoAttemptFmt       = "%w: a GC lane has no attempt in the execution history; attach both lanes, then authorize again"
 	VFSPendingIdentityFmt       = "session=%s unit=%s agent=%s"
@@ -131,8 +131,8 @@ const (
 // Repair requests and approvals.
 const (
 	VFSRepairInspectFailedFmt        = "repair cannot inspect %s: %w; retain the evidence and restore access to that file before requesting repair"
-	VFSRepairIncompleteConsolidation = "incomplete consolidation; approve restoring its pre-flush snapshot, then evaluate the original operation again"
-	VFSRepairConsolidationDiverged   = "incomplete consolidation diverged; approve keeping the current physical files and closing this effect as interrupted; manifest and staged evidence are retained"
+	VFSRepairIncompleteConsolidation = "incomplete consolidation; pre-flush snapshot exists"
+	VFSRepairConsolidationDiverged   = "incomplete consolidation diverged; manifest and staged evidence are retained"
 	VFSRepairManifestStale           = "manifest repair approval is stale; no files changed; request approval for the current manifest and physical state"
 	VFSRepairCycleDiverged           = "GC cycle rollback diverged; approve keeping current files and closing this exact cycle as interrupted, retaining snapshots and deltas without acceptance"
 	VFSRepairCycleStale              = "cycle repair approval is stale; request approval for the current cycle and physical state"
@@ -215,7 +215,7 @@ const (
 	VFSStoreRequiredFmt      = "vfs: existing store required: %w"
 	VFSUnknownCommandFmt     = "unknown vfs command %q; %s"
 	VFSInvalidRequestFmt     = "vfs: invalid request: %w"
-	VFSHeaderIncomplete      = "vfs: session_id, caller_session and caller_agent are required; run takt-ai setup sync to re-deploy the plugin"
+	VFSHeaderIncomplete      = "vfs: session_id, caller_session and caller_agent are required"
 	VFSUnsupportedCommandFmt = "vfs: unsupported command %q"
 	VFSUnsupportedActionFmt  = "vfs: unsupported action %q"
 )

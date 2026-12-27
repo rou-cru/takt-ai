@@ -128,7 +128,7 @@ func TestBuildSkillPlanManagesReferenceFiles(t *testing.T) {
 		"takt-memory-pm/references/brief.md",
 		"takt-memory-pm/references/prd.md",
 		"takt-invariant-authoring/references/generic-artifact.md",
-		"takt-memory-contract/references/domain-writers.md",
+		"takt-invariant-planning/references/planning-dag-examples.md",
 		"takt-sdd-workflow/references/topology-reference.md",
 	} {
 		t.Run(name, func(t *testing.T) {

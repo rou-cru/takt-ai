@@ -82,12 +82,13 @@ func TestMaintenanceGuardCycleRules(t *testing.T) {
 	}
 	collector, verifier, author := cycleLanes(t, f, state)
 	setCycle(t, f, "c1", "collect")
-	for continuation, closeCycle := range map[string]func() error{
-		`gc coordinate --request with action "verdict"`: func() error { return f.VerifyAs(verifier, "v", author, true, "sound") },
-		`"acceptance"`: func() error { _, err := f.ConsolidateAs(orchestrator(testSession), author, "", nil); return err },
+	for name, closeCycle := range map[string]func() error{
+		"verify":      func() error { return f.VerifyAs(verifier, "v", author, true, "sound") },
+		"consolidate": func() error { _, err := f.ConsolidateAs(orchestrator(testSession), author, "", nil); return err },
 	} {
-		if err := closeCycle(); err == nil || !strings.Contains(err.Error(), continuation) {
-			t.Fatalf("ordinary closure of a cycle change = %v; want refused naming %s", err, continuation)
+		const want = "cannot use ordinary VFS closure"
+		if err := closeCycle(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s ordinary closure of a cycle change = %v; want refused naming %q", name, err, want)
 		}
 	}
 	operate := func(call string, action vfs.OperationType, path string) error {

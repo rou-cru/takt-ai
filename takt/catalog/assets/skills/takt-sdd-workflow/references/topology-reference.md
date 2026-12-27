@@ -48,9 +48,6 @@ settle; it is not a required shape.
                       └─────────────────┘
 ```
 
-Four independent nodes are ready; up to {{policy.concurrent_specialists}} run at once and the rest
-queue without gaining a dependency.
-
 Three topological readings that matter more than the labels:
 
 - **Every node belongs to S1.** Each one builds only the fragment of its layer that S1 needs,

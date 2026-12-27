@@ -23,6 +23,3 @@ metadata:
 ## Never records
 
 - Mutant source or tool output dumps.
-- Equivalent mutants as findings.
-- Defects of the implementation: a survivor speaks only about the suite.
-- What to do next about the survivors.

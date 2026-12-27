@@ -14,7 +14,9 @@ import {
 const TEXT_ID = {
   directive: { contractPointer: "directive.memory_contract_pointer" },
   refusal: {
-    serviceUnavailable: "refusal.memory.service_unavailable", httpError: "refusal.memory.http_error",
+    serviceUnavailable: "refusal.memory.service_unavailable",
+    serviceUnavailableDelegated: "refusal.memory.service_unavailable_delegated",
+    httpError: "refusal.memory.http_error",
     serviceRefused: "refusal.memory.service_refused", globalTierWorkspaceContent: "refusal.memory.global_tier_workspace_content",
     nonCrewAgent: "refusal.memory.non_crew_agent",
   },
@@ -68,6 +70,8 @@ const USER_ORDER_ACTION = `${CONFIRMATION_PREFIX}memory_user_order`
 
 // How OpenCode opens its refusal of a call whose arguments fail the tool's input schema.
 const INVALID_ARGUMENTS = "Invalid arguments for tool"
+// Human CLI setup hint stripped before returning service-unavailable text to an agent.
+const CLI_CREATE_HINT = "; create it with `takt-ai memory start --init`"
 // contractPointer names where a memory tool's contract is, so a retry reads it instead of guessing.
 const contractPointer = (tool: string) => renderPrompt(TEXT_ID.directive.contractPointer, { tool })
 
@@ -104,7 +108,11 @@ export default Plugin.define({
     const refused = <E extends Error>(reasonCode: string, c: { sessionID: string; agent: string }, error: E): E =>
       recordRefusal(TAKT_AI, IPC, OBS, workspaceDirectory, reasonCode, c.agent, c.sessionID, error)
 
-    const unavailable = (reason: string) => new Error(renderPrompt(TEXT_ID.refusal.serviceUnavailable, { reason }))
+    const unavailable = (reason: string, holdsChat: boolean) => {
+      const clean = reason.replace(CLI_CREATE_HINT, FORMAT.empty)
+      const id = holdsChat ? TEXT_ID.refusal.serviceUnavailable : TEXT_ID.refusal.serviceUnavailableDelegated
+      return new Error(renderPrompt(id, { reason: clean }))
+    }
 
     async function rpc(tool: string, args: Record<string, unknown>): Promise<unknown> {
       let res: Response
@@ -130,15 +138,15 @@ export default Plugin.define({
     }
 
     // An admin call; when the socket does not answer, the service is started once and the call retried.
-    async function admin(tool: string, build: (workspace: string) => Record<string, unknown>, retried = false): Promise<unknown> {
+    async function admin(tool: string, build: (workspace: string) => Record<string, unknown>, holdsChat: boolean, retried = false): Promise<unknown> {
       try {
         if (workspace === undefined || socket === undefined) throw new Unreachable(MEMORY_ERROR.noWorkspaceKey)
         return await rpc(tool, build(workspace))
       } catch (error) {
         if (!(error instanceof Unreachable)) throw error
-        if (retried) throw unavailable(error.message)
-        try { await start() } catch (startError) { throw unavailable(startError instanceof Error ? startError.message : String(startError)) }
-        return admin(tool, build, true)
+        if (retried) throw unavailable(error.message, holdsChat)
+        try { await start() } catch (startError) { throw unavailable(startError instanceof Error ? startError.message : String(startError), holdsChat) }
+        return admin(tool, build, holdsChat, true)
       }
     }
 
@@ -186,7 +194,8 @@ export default Plugin.define({
       if (!event.tool.startsWith(TOOL_PREFIX)) return
       if (!CREW_ROSTER.includes(event.agent)) throw refused(REASON.nonCrewAgent, event, new Error(renderPrompt(TEXT_ID.refusal.nonCrewAgent, { agent: event.agent })))
       const root = await claimedRoot(event.sessionID)
-      const bind = (extra: Record<string, unknown>) => admin(BIND, key => ({ host_session: event.sessionID, agent: event.agent, claimed_root: root, workspace: key, ...extra }))
+      const holdsChat = root === event.sessionID
+      const bind = (extra: Record<string, unknown>) => admin(BIND, key => ({ host_session: event.sessionID, agent: event.agent, claimed_root: root, workspace: key, ...extra }), holdsChat)
         .catch((error: unknown) => { throw refused(REASON.bindRefused, event, error instanceof Error ? error : new Error(String(error))) })
       await (event.tool === RECORD_TOOL ? vetRecord(event, bind) : bind({}))
     })

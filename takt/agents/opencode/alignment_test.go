@@ -13,6 +13,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/catalog"
+	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
@@ -264,6 +265,12 @@ func resolveAudience(t *testing.T, r renderedCatalog, selectors []string) []stri
 					add(spec.ID)
 				}
 			}
+		case "subagents":
+			for _, spec := range r.specs {
+				if opencode.AgentMode(spec.Role) == opencodeapi.AgentModeSubagent {
+					add(spec.ID)
+				}
+			}
 		case "vfs_authors":
 			for _, id := range r.pack.VFSAuthors() {
 				add(id)
@@ -327,20 +334,8 @@ func TestHarnessPromptsNameOnlyPermittedToolsForAudience(t *testing.T) {
 			}
 		}
 	}
-	// Refusals that deliberately name a tool forbidden to the caller (either to
-	// explain why the caller cannot run it or to instruct returning to the
-	// orchestrator, which owns that tool).
-	crossRoleRefusalMentions := map[string][]string{
-		"refusal.vfs.vfs_bind_verifier":                {"vfs_bind"},
-		"refusal.vfs.held_with_other_scope":            {"claim_assign"},
-		"refusal.vfs.no_active_binding":                {"claim_assign"},
-		"refusal.vfs.unit_holds_other_specialist":      {"claim_assign"},
-		"refusal.vfs.unit_holds_other_scope":           {"claim_assign"},
-		"refusal.vfs.path_outside_scope":               {"claim_assign"},
-		"refusal.vfs.claim_mutation_orchestrator_only": {"claim_assign", "claim_release"},
-	}
 	for _, entry := range reg.Entries {
-		checkText("prompt "+entry.ID, entry.Audience, entry.Text, crossRoleRefusalMentions[entry.ID])
+		checkText("prompt "+entry.ID, entry.Audience, entry.Text, nil)
 	}
 	for _, tool := range reg.Tools {
 		if tool.Description != "" {

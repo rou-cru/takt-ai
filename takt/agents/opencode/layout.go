@@ -17,15 +17,22 @@ import (
 const (
 	configDir           = model.OpenCodeConfigDir
 	packageName         = "takt"
+	architectID         = "architect"
 	ArchifyBridgeSkill  = "takt-archify"
-	contextPathCapacity = 6 // Context files plus the memory clause and optional Archify clause.
+	contextPathCapacity = 10 // Context files plus role/mode clauses, memory clause, and optional Archify clause.
 )
 
 // Context prompt entries.
 const (
-	promptMemoryClause     = "context.memory_clause"
-	promptArchifyAuthoring = "context.archify_authoring"
-	promptArchifyClause    = "context.archify_clause"
+	promptModePrimary           = "context.mode_primary"
+	promptModeInterlocutor      = "context.mode_interlocutor"
+	promptModeSubagent          = "context.mode_subagent"
+	promptEngineeringGuidelines = "context.engineering_guidelines"
+	promptRepoCopyClause        = "context.repo_copy_clause"
+	promptMemoryDialogueClause  = "context.memory_dialogue_clause"
+	promptMemoryClause          = "context.memory_clause"
+	promptArchifyAuthoring      = "context.archify_authoring"
+	promptArchifyClause         = "context.archify_clause"
 )
 
 // ConfigDir is OpenCode's config root, relative to the install root.
@@ -66,6 +73,23 @@ func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ..
 	parts := make([]string, 0, contextPathCapacity)
 	for _, p := range def.ContextPaths() {
 		parts = append(parts, FileRef(p))
+	}
+	switch AgentMode(def.Role) {
+	case opencodeapi.AgentModePrimary:
+		parts = append(parts, prompts.Default().MustRender(promptModePrimary, nil))
+	case opencodeapi.AgentModeAll:
+		parts = append(parts, prompts.Default().MustRender(promptModeInterlocutor, nil))
+	default:
+		parts = append(parts, prompts.Default().MustRender(promptModeSubagent, nil))
+	}
+	if def.Role == model.RoleOrchestrator || def.Role == model.RoleExecution || instanceID == architectID {
+		parts = append(parts, prompts.Default().MustRender(promptEngineeringGuidelines, nil))
+	}
+	if def.Role == model.RoleDirectInterlocutor || def.Role == model.RolePlanningAuthor {
+		parts = append(parts, prompts.Default().MustRender(promptRepoCopyClause, nil))
+	}
+	if def.Role == model.RoleOrchestrator || def.Role.HoldsInterface() {
+		parts = append(parts, prompts.Default().MustRender(promptMemoryDialogueClause, nil))
 	}
 	parts = append(parts, MemoryClause(instanceID))
 	if slices.Contains(components, model.ComponentArchify) && slices.Contains(def.Skills, ArchifyBridgeSkill) {

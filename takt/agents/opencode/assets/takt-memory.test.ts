@@ -148,10 +148,11 @@ describe("recovery through start", () => {
   })
 
   test("a service that still does not answer refuses the call as unavailable after one start", async () => {
-    const memory = await startMemory({ running: false })
+    const memory = await startMemory({ running: false, sessions: { child: { parentID: "root" } } })
     try {
       await expect(memory.run("search", { query: "x", scope: "workspace" })).rejects.toThrow(promptChunks("refusal.memory.service_unavailable")[0])
-      expect(memory.spawns).toHaveLength(2)
+      await expect(memory.run("search", { query: "x", scope: "workspace" }, "dev", "child")).rejects.toThrow("End your turn stating this failure.")
+      expect(memory.spawns).toHaveLength(3)
     } finally { memory.stop() }
   })
 })
