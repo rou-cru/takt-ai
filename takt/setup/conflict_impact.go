@@ -94,9 +94,9 @@ func hashOf(content []byte) string {
 // a conflict says which capability is at stake rather than showing only a
 // path.
 func capabilityFor(artifactPath string) string {
-	switch {
-	case strings.HasPrefix(artifactPath, model.OpenCodeSkillsDir+model.Slash):
-		return fmt.Sprintf(texts.ConflictAffectsSkillFmt, strings.Split(artifactPath, model.Slash)[2])
+	if skillPath, ok := strings.CutPrefix(artifactPath, model.OpenCodeSkillsDir+model.Slash); ok {
+		skill, _, _ := strings.Cut(skillPath, model.Slash)
+		return fmt.Sprintf(texts.ConflictAffectsSkillFmt, skill)
 	}
 	base := path.Base(artifactPath)
 	switch {
