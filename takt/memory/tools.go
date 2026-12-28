@@ -10,10 +10,6 @@ import (
 // replaces or collides with a user's server under a generic key such as "memory".
 const ServerKey = model.MemoryServerKey
 
-// PrefixedToolName names a memory tool as OpenCode presents it, delegating to
-// model so the prefix has one owner.
-func PrefixedToolName(tool string) string { return model.MemoryPrefixedToolName(tool) }
-
 // Names of the six tools served identically on /crew and /external, the single source of tool names.
 const (
 	ToolRecord          = model.MemoryToolRecord

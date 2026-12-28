@@ -49,6 +49,21 @@ const memoryToolNameSeparator = "_"
 
 // MemoryPrefixedToolName derives the name OpenCode exposes from the server
 // key that registers it, so callers never assemble the prefix themselves.
+// It names the tool in permission rules and tool events; an agent calls it
+// through MemoryCodeModeToolPath.
 func MemoryPrefixedToolName(tool string) string {
 	return MemoryServerKey + memoryToolNameSeparator + tool
+}
+
+// codeModeToolsObject is the object OpenCode's Code Mode exposes tools on.
+const codeModeToolsObject = "tools"
+
+// codeModePathSeparator joins the segments of a Code Mode tool path.
+const codeModePathSeparator = "."
+
+// MemoryCodeModeToolPath derives the call an agent writes inside execute for a
+// memory tool, so every text that names a memory tool to an agent gives the
+// callable path.
+func MemoryCodeModeToolPath(tool string) string {
+	return codeModeToolsObject + codeModePathSeparator + MemoryServerKey + codeModePathSeparator + tool
 }

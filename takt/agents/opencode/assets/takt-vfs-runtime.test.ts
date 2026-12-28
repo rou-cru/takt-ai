@@ -603,7 +603,7 @@ describe("delegation lifecycle", () => {
     const declared = await startVfs({ sessions: producerSessions, respond: acceptInputs })
     try {
       const system = await admitProducer(declared, [7, 8])
-      expect(system.map((entry) => entry.text)).toContain(prompt("context.invariants_consumed", { unit: "unit-r", entries: "#7, #8", read_tool: "takt_memory_read" }))
+      expect(system.map((entry) => entry.text)).toContain(prompt("context.invariants_consumed", { unit: "unit-r", entries: "#7, #8", read_tool: "tools.takt_memory.read" }))
     } finally { await declared.stop() }
     const none = await startVfs({ sessions: producerSessions })
     try {
@@ -635,7 +635,7 @@ describe("delegation lifecycle", () => {
       await restarted.fire(restarted.tool, "execute.before", { tool: "subagent", sessionID: "root", id: "call-r", input: { description: "unit-r", agent: RESULT_AGENT } })
       const context = { tools: {}, sessionID: "child-r", agent: RESULT_AGENT, system: systemEntries() }
       await restarted.fire(restarted.session, "context", context)
-      expect(context.system.map((entry) => entry.text)).toContain(prompt("context.invariants_consumed", { unit: "unit-r", entries: "#7", read_tool: "takt_memory_read" }))
+      expect(context.system.map((entry) => entry.text)).toContain(prompt("context.invariants_consumed", { unit: "unit-r", entries: "#7", read_tool: "tools.takt_memory.read" }))
     } finally { await restarted.stop() }
   })
 
@@ -1649,7 +1649,7 @@ describe("interlocutor switch", () => {
     const vfs = await startVfs({ respond: core() })
     try {
       await vfs.run("dispatch_switch", request, orchestrator)
-      expect(vfs.log.prompts[0].text).toEndWith("\nObjective: Ship it\nRequirements: Takt memory entries #7; read each with takt_memory_read\nClient: unknown")
+      expect(vfs.log.prompts[0].text).toEndWith("\nObjective: Ship it\nRequirements: Takt memory entries #7; read each with tools.takt_memory.read\nClient: unknown")
     } finally { await vfs.stop() }
   })
 
@@ -1996,9 +1996,9 @@ describe("claims and consolidation", () => {
       respond: (call) => call.command === "release" && !ended ? json({ ok: false, error: "unit still running" }) : undefined,
     })
     try {
-      await expect(vfs.run("claim_release", { claim_key: "k-active" }, orchestrator)).rejects.toThrow()
+      await expect(vfs.run("claim_release", { key: "k-active" }, orchestrator)).rejects.toThrow()
       ended = true
-      await vfs.run("claim_release", { claim_key: "k-active" }, orchestrator)
+      await vfs.run("claim_release", { key: "k-active" }, orchestrator)
       expect(vfs.actions("vfs")).toEqual(["release", "release"])
       expect(vfs.requests("vfs", "release")).toEqual([1, 2].map(() => ({
         session_id: "root", caller_session: "root", caller_agent: ORCHESTRATOR, key: "k-active",

@@ -300,13 +300,13 @@ func withheldWorkspacePaths(canonRoot string, classifier sensitiveClassifier, de
 	return sensitive, relExcludes
 }
 
-// installedSkillsDir returns the user's installed skills directory, or "" when
-// there is none to expose.
-func installedSkillsDir(home string) string {
+// homeDir returns the home-relative directory rel, or "" when there is none to
+// expose.
+func homeDir(home, rel string) string {
 	if home == model.Empty {
 		return model.Empty
 	}
-	dir := filepath.Join(home, filepath.FromSlash(model.OpenCodeSkillsDir))
+	dir := filepath.Join(home, filepath.FromSlash(rel))
 	if _, err := os.Stat(dir); err != nil {
 		return model.Empty
 	}
@@ -315,7 +315,7 @@ func installedSkillsDir(home string) string {
 
 // isolateShellHome creates a writing shell's per-call HOME instead of the real
 // one: tools that write under ~ stay confined, and the installed skills stay
-// reachable at their documented ~/.opencode/skills path.
+// reachable at their documented ~/.config/opencode/skills path.
 func isolateShellHome(call, skillsDir string) (string, error) {
 	home := filepath.Join(call, callHomeDir)
 	if err := os.Mkdir(home, shellDirMode); err != nil {
@@ -355,7 +355,7 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 	baseEnv := os.Environ()
 	setup := shellSetup{
 		base: base, call: call, index: index, stageKey: stageKey, canonRoot: canonRoot,
-		relExcludes: relExcludes, classifier: classifier, skillsDir: installedSkillsDir(realHome),
+		relExcludes: relExcludes, classifier: classifier, skillsDir: homeDir(realHome, model.OpenCodeSkillsDir),
 	}
 	policy := SandboxPolicy{
 		Mode:          SandboxModeReadOnly,
@@ -371,6 +371,11 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 	if setup.skillsDir != model.Empty {
 		policy.ReadOnlyPaths = append(policy.ReadOnlyPaths, setup.skillsDir)
 	}
+	// OpenCode points every agent to its saved tool output and its temporary directory.
+	if toolOutput := homeDir(realHome, model.OpenCodeToolOutputDir); toolOutput != model.Empty {
+		policy.ReadOnlyPaths = append(policy.ReadOnlyPaths, toolOutput)
+	}
+	policy.WritablePaths = append(policy.WritablePaths, filepath.Join(os.TempDir(), model.OpenCodeTempDirName))
 	if realHome != model.Empty {
 		policy.SecretGlobRoots = []string{realHome}
 	}

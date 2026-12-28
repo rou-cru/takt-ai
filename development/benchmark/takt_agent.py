@@ -67,8 +67,6 @@ class TaktOpenCode(OpenCode):
             "'.opencode.model=$m | .opencode_model_overrides=$o' "
             "| takt-ai setup image --root \"$HOME\" --yes --json; "
             "takt-ai memory start --init; "
-            "mkdir -p \"$HOME/.config/opencode/skills\"; "
-            "cp -a \"$HOME/.opencode/skills/.\" \"$HOME/.config/opencode/skills/\"; "
             "echo \"$HOME\"",
         )
         home = result.stdout.strip().splitlines()[-1]

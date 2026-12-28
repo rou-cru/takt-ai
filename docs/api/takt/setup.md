@@ -762,7 +762,7 @@ OwnershipTarget names a deployment target that owns managed files.
 type OwnershipTarget string
 ```
 
-<a name="TargetOpenCode"></a>Supported ownership targets: the native agent targets plus the skills target, which owns deployed skill files under .opencode/skills/.
+<a name="TargetOpenCode"></a>Supported ownership targets: the native agent targets plus the skills target, which owns deployed skill files under .config/opencode/skills/.
 
 ```go
 const (

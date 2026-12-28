@@ -330,8 +330,8 @@ entries:
     audience: [analyst, architect, pm, product-designer, qa, spec, tpm]
     correlates_with:
       - shared/BASELINE.md
-    vars: [path, unit, agent]
-    text: "edit refused: {{path}} is held by active work unit {{unit}} ({{agent}}); record your deliverable with takt_memory_record or edit only unclaimed workspace paths"
+    vars: [path, unit, agent, record_tool]
+    text: "edit refused: {{path}} is held by active work unit {{unit}} ({{agent}}); record your deliverable with {{record_tool}} or edit only unclaimed workspace paths"
 
   - id: refusal.vfs.several_held_bindings
     surface: refusal_guidance
@@ -697,7 +697,7 @@ entries:
     correlates_with:
       - skills/takt-vfs-coordination/SKILL.md
     vars: [key, staged]
-    text: "(claim_key {{key}}, staged paths [{{staged}}]); claim_assign with author_key {{key}} continues it"
+    text: "(key {{key}}, staged paths [{{staged}}]); claim_assign with author_key {{key}} continues it"
 
   - id: refusal.vfs.claim_staged_exit
     surface: refusal_guidance

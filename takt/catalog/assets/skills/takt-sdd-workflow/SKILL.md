@@ -176,20 +176,7 @@ grant — it is never assumed from silence.
 
 ## 4. Decomposition — Cutting By Story
 
-- **Cut into vertical slices, one per user story.** A story needing more than one slice gets
-  more than one, each ending in something functional; a story is never forced into one
-  overloaded slice, and no slice is called complete while its result does not work.
-- **Cut each slice into layer objectives and assign them by volume.** Small ones go together to one
-  agent; a voluminous one splits into sub-objectives across agents. Disjoint assignments run concurrently; a strong
-  dependency between them stays an edge (§6).
-- **Never cut a layer across stories.** "All the types", "the whole API layer", "all the
-  storage" delivers nothing until every layer is done; cut it into each story's fragment.
-
-**Orchestrator action:** return a cut to TPM when it bundles independently deliverable
-functional results that admit disjoint scopes and settled contracts, naming those results.
-Sharing a specialty, directory or agent, or avoiding coordination, does not justify bundling.
-Keep genuinely coupled work coherent; do not create shared files or dependencies to justify
-serializing otherwise independent work.
+The cut is TPM's. **Orchestrator action:** return a WBS to TPM naming the assignments and the rule each breaks; never re-cut it yourself.
 
 ---
 
@@ -265,7 +252,7 @@ No reason outside this list justifies an edge.
 
 When interfaces prevent
 concurrency, return to Architect; behavioral gaps go to Spec and experience gaps to
-Designer. TPM revises decomposition when needed; Takt revises the graph.
+Designer. TPM revises decomposition. Takt adjusts the graph: edges and order while planning, and during execution the tactical changes a result calls for; regrouping or re-cutting TPM's assignments is decomposition and goes back to TPM.
 
 ---
 
@@ -290,7 +277,7 @@ The following is an available route, not a procession required of every change:
    fill concurrency slots.
 3. **Compilation:** TPM is the first node: it cuts the specifications into slices and their assignments
    with their hard dependencies. Takt compiles the DAG from its WBS, commits it with
-   `dispatch_commit` (each node a unit with its contract and prerequisites), and assigns each node's contract; no specialist silently changes another's
+   `dispatch_commit` (each WBS assignment a unit with its contract and prerequisites), and assigns each node's contract; no specialist silently changes another's
    judgment.
 4. **Execution:** dispatch READY nodes as dependencies clear, each delegation named with its
    node's committed unit identity. A returned delivery is complete in VFS and nothing more:

@@ -52,7 +52,7 @@ const LAYOUT = { absolute: "absolute", column: "column", fill: "100%", noWrap: "
 const SLOT_KIND = { box: "box", pass: "pass" } as const
 const CONNECTOR = { merge: "merge", fork: "fork" } as const
 // Sides a link leaves or enters a slot through.
-const SIDE = { left: "left", right: "right", top: "top", bottom: "bottom" } as const
+const SIDE = { left: "left", right: "right", top: "top" } as const
 // GraphView modes.
 const VIEW = { route: "route" } as const
 // Sidebar row tones: the theme colours a row is drawn in.
@@ -200,13 +200,13 @@ export function topologyError(snapshot: DagSnapshot): string | undefined {
 // Layout — deterministic layers (PRD_DAG_TUI.md §5), assigned by Takt:
 // layer 0 without prerequisites, otherwise one more than the deepest prerequisite.
 // Layers are columns, flowing left to right. When the columns overflow the
-// viewport width, the flow snakes: the columns split into the fewest bands that
-// fit, balanced in width, and each band below flows the opposite way. Every
+// viewport width, the flow snakes: each band takes as many columns as fit before
+// the next one starts, and each band below flows the opposite way. Every
 // edge follows that flow (PR-DTUI-6): within a band it advances to the next
-// column; turning into the next band it only descends, leaving through the
-// bottom of a slot nothing lies below in its column and entering through the
-// top of one nothing lies above, and otherwise running down the gutter beside
-// the band ends. Edges that skip layers run along a straight track shared by
+// column; turning into the next band it runs down the gutter beside the band
+// ends and enters through the top of a slot nothing lies above in its column,
+// otherwise through its side. The gutter is a U-turn, so each band below is also
+// upside down: the links of one gutter nest instead of crossing. Edges that skip layers run along a straight track shared by
 // the origins that skip to the same targets, so every edge is a chain of links
 // between adjacent columns. An edge touches a box only at the side it leaves
 // or enters through and elsewhere keeps a blank cell from every box. A box is
@@ -637,8 +637,7 @@ function placeTracks(columns: readonly Slot[][], tracks: readonly Track[]): void
 }
 
 type Across = "left" | "right"
-/** The side a link leaves its slot through, and the side it enters the next one through. */
-type Exit = Across | "bottom"
+/** The side a link enters its slot through; it always leaves toward its band's flow. */
 type Entry = Across | "top"
 /** The arrowhead beside the side an edge enters a box through. */
 const HEAD: Record<Entry, string> = { left: "▶", right: "◀", top: "▼" }
@@ -668,16 +667,26 @@ function layoutComponent(component: DrawnGraph, width: number, sizing: Sizing): 
     const across = (direction: number): Across => (direction > 0 ? SIDE.right : SIDE.left)
     const turns = (link: Link) => band(link.from) !== band(link.to)
 
-    // The sides each link uses, chosen by where it goes: toward the next column
-    // within a band. Turning into the next band, it enters the top of a box
-    // nothing lies above in its column, otherwise the side toward the band end,
-    // where the flow turns; it leaves the bottom of a box nothing lies below
-    // only when it drops straight into such a top, otherwise the side toward
-    // the band end. A pass-through has no box: its track only runs across.
-    const lowest = (slot: Slot) => slot.kind === SLOT_KIND.box && columns[slot.column].every((o) => o === slot || o.top < slot.top)
-    const topmost = (slot: Slot) => slot.kind === SLOT_KIND.box && columns[slot.column].every((o) => o === slot || o.top > slot.top)
+    // A turn through a gutter is a U-turn: an odd band is the even one before
+    // it folded over, upside down as well as backwards, so the links of one
+    // gutter nest instead of crossing.
+    const extent = bands.map((cs) => {
+      const slots = cs.flatMap((c) => columns[c])
+      return { lo: Math.min(...slots.map((s) => s.top)), hi: Math.max(...slots.map((s) => s.top + slotRows(s))) }
+    })
+    const topOf = (slot: Slot) => {
+      const { lo, hi } = extent[band(slot)]
+      return flow(slot) > 0 ? slot.top : lo + hi - slot.top - slotRows(slot)
+    }
+
+    // The sides each link uses: it leaves toward its band's flow and, within a
+    // band, enters the next column. Turning into the next band, it enters the
+    // top of a box nothing lies above in its column, otherwise the side toward
+    // the band end, where the flow turns. A pass-through has no box: its track
+    // only runs across.
+    const topmost = (slot: Slot) => slot.kind === SLOT_KIND.box && columns[slot.column].every((o) => o === slot || topOf(o) > topOf(slot))
     const entryOf = (link: Link): Entry => (turns(link) && topmost(link.to) ? SIDE.top : across(-flow(link.to)))
-    const exitOf = (link: Link): Exit => (entryOf(link) === SIDE.top && lowest(link.from) ? SIDE.bottom : across(flow(link.from)))
+    const exitOf = (link: Link): Across => across(flow(link.from))
     const turning = links.filter(turns)
 
     // Below a band, a corridor row carries every link entering the top of the
@@ -687,21 +696,18 @@ function layoutComponent(component: DrawnGraph, width: number, sizing: Sizing): 
     const shift: number[] = []
     const corridor: number[] = []
     let bottom = 0
-    bands.forEach((cs, b) => {
-      const slots = cs.flatMap((c) => columns[c])
-      const lo = Math.min(...slots.map((s) => s.top))
-      const hi = Math.max(...slots.map((s) => s.top + slotRows(s)))
+    extent.forEach(({ lo, hi }, b) => {
       shift[b] = bottom - lo
       corridor[b] = bottom + hi - lo + 1
       bottom += hi - lo + (corridorUsed[b] ? Math.max(sizing.bandGap, 3) : sizing.bandGap)
     })
     const height = bottom - sizing.bandGap
-    const rowOf = (slot: Slot) => centreRow(slot) + shift[band(slot)]
+    const rowOf = (slot: Slot) => topOf(slot) + (slotRows(slot) - 1) / 2 + shift[band(slot)]
     // The row a turning link reaches its entry along: the corridor for a top, beside the slot for a side.
     const intoRow = (link: Link) => (entryOf(link) === SIDE.top ? corridor[band(link.from)] : rowOf(link.to))
 
     const gutter = (side: number) =>
-      assignLanes(turning.filter((l) => flow(l.from) === side && exitOf(l) !== SIDE.bottom).map((link) => ({ link, from: rowOf(link.from), to: intoRow(link) })), true)
+      assignLanes(turning.filter((l) => flow(l.from) === side).map((link) => ({ link, from: rowOf(link.from), to: intoRow(link) })), true)
     const [rightGutter, leftGutter] = [gutter(1), gutter(-1)]
 
     // A gutter keeps a blank column between its outermost lane and the edge.
@@ -709,21 +715,14 @@ function layoutComponent(component: DrawnGraph, width: number, sizing: Sizing): 
     const bandWidth = bands.map((cs) => cs.reduce((sum, c, i) => sum + colWidth[c] + (i < cs.length - 1 ? gapWidth[c] : 0), 0))
     const widest = Math.max(...bandWidth)
     const right = leftMargin + widest
-    // Every band is spread to the widest one's width, so the gutters sit beside the band ends.
-    const spread = [...gapWidth]
-    bands.forEach((cs, band) => {
-      const gaps = cs.length - 1
-      const extra = widest - bandWidth[band]
-      for (let i = 0; i < gaps; i++) spread[cs[i]] += Math.floor(extra / gaps) + (i < extra % gaps ? 1 : 0)
-    })
-    const colX = columnX(bands, colWidth, spread, leftMargin, right)
+    const colX = columnX(bands, colWidth, gapWidth, leftMargin, right)
 
     // A box sits against the side its edges enter from; a pass-through spans its column.
     const widthOf = (slot: Slot) => (slot.kind === SLOT_KIND.box ? slotWidth(slot) : colWidth[slot.column])
     const leftOf = (slot: Slot) => (flow(slot) > 0 ? colX[slot.column] : colX[slot.column] + colWidth[slot.column] - widthOf(slot))
     // The cell beside a side of a slot where a link attaches: beside a box, or on a pass-through's own track.
-    const portCell = (slot: Slot, side: Exit | Entry): Point => {
-      const [x, w, y, top] = [leftOf(slot), widthOf(slot), rowOf(slot), slot.top + shift[band(slot)]]
+    const portCell = (slot: Slot, side: Entry): Point => {
+      const [x, w, y, top] = [leftOf(slot), widthOf(slot), rowOf(slot), topOf(slot) + shift[band(slot)]]
       switch (side) {
         case SIDE.left:
           return [x - 1, y]
@@ -731,8 +730,6 @@ function layoutComponent(component: DrawnGraph, width: number, sizing: Sizing): 
           return [x + w, y]
         case SIDE.top:
           return [x + Math.floor(w / 2), slot.kind === SLOT_KIND.box ? top - 1 : y]
-        case SIDE.bottom:
-          return [x + Math.floor(w / 2), slot.kind === SLOT_KIND.box ? top + NODE_ROWS : y]
       }
     }
     // The lane a link runs along: in the gap after its column, or in the gutter beside the band end.
@@ -744,12 +741,10 @@ function layoutComponent(component: DrawnGraph, width: number, sizing: Sizing): 
       }
       return flow(link.from) > 0 ? right + 2 + laneIn(rightGutter, link) * LANE_PITCH : leftMargin - 3 - laneIn(leftGutter, link) * LANE_PITCH
     }
-    // The cells of a link from its exit to its entry: from a bottom straight
-    // along the corridor into a top, otherwise along its lane.
+    // The cells of a link from its exit to its entry, along its lane.
     const leg = (link: Link): Point[] => {
       const [a, b] = [portCell(link.from, exitOf(link)), portCell(link.to, entryOf(link))]
       const into: Point = [b[0], turns(link) ? intoRow(link) : b[1]]
-      if (exitOf(link) === SIDE.bottom) return [a, [a[0], into[1]], into, b]
       const lane = laneX(link)
       return [a, [lane, a[1]], [lane, into[1]], into, b]
     }
@@ -763,7 +758,7 @@ function layoutComponent(component: DrawnGraph, width: number, sizing: Sizing): 
     }
 
     return {
-      nodes: boxes.map((box) => ({ id: box.name, depth: box.layer, x: leftOf(box), y: box.top + shift[band(box)], width: widthOf(box) })),
+      nodes: boxes.map((box) => ({ id: box.name, depth: box.layer, x: leftOf(box), y: topOf(box) + shift[band(box)], width: widthOf(box) })),
       paths: traces.map(path),
       heads: traces.map(head),
       width: right + (rightGutter.count > 0 ? 4 + (rightGutter.count - 1) * LANE_PITCH : 0),
@@ -782,44 +777,15 @@ function layoutComponent(component: DrawnGraph, width: number, sizing: Sizing): 
   }
 }
 
-// wrapBands groups the columns into the fewest bands no wider than budget,
-// then narrows the limit to the smallest one that still needs no more bands and
-// evens the bands out: they come out the same width, not one full and one nearly
-// empty.
+// wrapBands fills each band with as many columns as fit in budget before
+// starting the next one; a column wider than budget takes a band alone.
 function wrapBands(colWidth: readonly number[], gapWidth: readonly number[], budget: number): number[][] {
-  const fill = (limit: number): number[][] => {
-    const bands: number[][] = []
-    for (let start = 0; start < colWidth.length; ) {
-      let end = start
-      for (let used = colWidth[start]; end + 1 < colWidth.length && used + gapWidth[end] + colWidth[end + 1] <= limit; end++) used += gapWidth[end] + colWidth[end + 1]
-      bands.push(Array.from({ length: end - start + 1 }, (_, i) => start + i))
-      start = end + 1
-    }
-    return bands
-  }
-  const width = (cs: readonly number[]) => cs.reduce((sum, c, i) => sum + colWidth[c] + (i < cs.length - 1 ? gapWidth[c] : 0), 0)
-  const all = Array.from({ length: colWidth.length }, (_, i) => i)
-  if (width(all) <= budget) return [all]
-  const count = fill(budget).length
-  let [lo, hi] = [Math.min(Math.max(...colWidth), budget), budget]
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi) / 2)
-    if (fill(mid).length <= count) hi = mid
-    else lo = mid + 1
-  }
-  const bands = fill(lo)
-  // The greedy fill leaves the last band short: move a trailing column on while that narrows the wider of the two.
-  for (let moved = true; moved; ) {
-    moved = false
-    for (let j = 0; j + 1 < bands.length; j++) {
-      if (bands[j].length < 2) continue
-      const [kept, shifted] = [bands[j].slice(0, -1), [...bands[j].slice(-1), ...bands[j + 1]]]
-      if (Math.max(width(kept), width(shifted)) < Math.max(width(bands[j]), width(bands[j + 1]))) {
-        bands[j] = kept
-        bands[j + 1] = shifted
-        moved = true
-      }
-    }
+  const bands: number[][] = []
+  for (let start = 0; start < colWidth.length; ) {
+    let end = start
+    for (let used = colWidth[start]; end + 1 < colWidth.length && used + gapWidth[end] + colWidth[end + 1] <= budget; end++) used += gapWidth[end] + colWidth[end + 1]
+    bands.push(Array.from({ length: end - start + 1 }, (_, i) => start + i))
+    start = end + 1
   }
   return bands
 }

@@ -5,7 +5,7 @@ Each scenario shows the assessment, the DAG it produces, and why each edge exist
 ## 1. Greenfield, raw intent
 
 Assessment: stories, intent, facts, experience, structure, and behavior all to generate.
-Empty workspace; the user's request, general and still ambiguous, is the only input.
+Empty workspace; the user's request, general and still ambiguous, is the only input and relies on nothing unknown.
 
 ```
                 ┌──────────────┐

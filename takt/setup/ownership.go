@@ -39,7 +39,7 @@ const OwnershipManifestFilename = ".takt-manifest.json"
 type OwnershipTarget string
 
 // Supported ownership targets: the native agent targets plus the skills
-// target, which owns deployed skill files under .opencode/skills/.
+// target, which owns deployed skill files under .config/opencode/skills/.
 const (
 	// TargetOpenCode is the OpenCode harness target.
 	TargetOpenCode OwnershipTarget = "opencode"

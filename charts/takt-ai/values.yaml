@@ -64,9 +64,9 @@ extraInitContainers: []
 gateway:
   image:
     repository: cr.agentgateway.dev/agentgateway
-    tag: v1.7.0
+    tag: v1.8.1
     # sha256 digest of the tag; when set it pins the image and takes precedence over tag.
-    digest: "sha256:60216aafb03d37f94e952ff3d51d2f630a65b10ecaebdc0a864882f92610c45b"
+    digest: "sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695"
     pullPolicy: IfNotPresent
   # Native agentgateway configuration (gateways, routes, backends, policies),
   # rendered as given. The chart keeps the admin interface off and owns the

@@ -93,7 +93,7 @@ func errForeignAuthor(key BindingKey, invariants InvariantSet) error {
 		return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptForeignAuthorWithInputs, map[string]string{
 			prompts.VarKey:      string(key),
 			prompts.VarEntries:  strings.Join(ids, model.ListSeparator),
-			prompts.VarReadTool: model.MemoryPrefixedToolName(model.MemoryToolRead),
+			prompts.VarReadTool: model.MemoryCodeModeToolPath(model.MemoryToolRead),
 		}))
 	}
 	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptForeignAuthorNoInputs, map[string]string{

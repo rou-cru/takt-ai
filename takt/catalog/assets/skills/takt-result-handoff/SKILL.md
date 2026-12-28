@@ -14,7 +14,7 @@ your session and the orchestrator's. What you deliver decides how:
 
 | Your result | How it reaches the orchestrator |
 | --- | --- |
-| A Takt memory artifact: a plan, research, a design, a report | Record it with `takt_memory_record`, then `deliver_result` with its IDs |
+| A Takt memory artifact: a plan, research, a design, a report | Record it with `tools.takt_memory.record`, then `deliver_result` with its IDs |
 | A blocker, whatever your work | Record it as its own entry, then `deliver_result` with its ID and `blocker` set |
 
 A result travels as the IDs of the entries you recorded for it in this session, never as its
@@ -27,7 +27,7 @@ approval you need. Name what is missing and its evidence; never ask it in your r
 Example of a blocker delivered as a result:
 
 ```
-takt_memory_record input:
+tools.takt_memory.record input:
   nature:   observation
   scope:    workspace
   title:    Blocker: retry policy for declined charges is undefined

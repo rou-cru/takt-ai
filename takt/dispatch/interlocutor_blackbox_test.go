@@ -254,7 +254,7 @@ func TestHandoffValidatesTheDeliveredEntries(t *testing.T) {
 	}
 	ctx := context.Background()
 	err := dispatch.ValidateHandoff(ctx, h, check, "root-1", "child-1", dispatch.HandoffOutcome{Result: "Standard"})
-	if err == nil || !strings.Contains(err.Error(), "at least one") || !strings.Contains(err.Error(), "takt_memory_record") {
+	if err == nil || !strings.Contains(err.Error(), "at least one") || !strings.Contains(err.Error(), "tools.takt_memory.record") {
 		t.Fatalf("completed result without IDs: %v", err)
 	}
 	err = dispatch.ValidateHandoff(ctx, h, check, "root-1", "child-1", dispatch.HandoffOutcome{Result: "Standard", ResultIDs: []int64{9}})

@@ -61,11 +61,11 @@ entries:
     correlates_with:
       - shared/BASELINE.md
       - skills/takt-memory-contract/SKILL.md
-    vars: [contract_skill, memory_skill]
+    vars: [contract_skill, memory_skill_dir]
     text: |
       ## Memory
 
-      The memory entries an assignment consumes are its inputs: consult them as your decisions need them; they prevail over any restatement in the brief. Before recording or searching memory, load the `{{contract_skill}}` skill; before recording, also `{{memory_skill}}`. They are the only memory rules that apply to you.
+      The memory entries an assignment consumes are its inputs: consult them as your decisions need them; they prevail over any restatement in the brief. Before recording or searching memory, load the `{{contract_skill}}` skill. Your role's memory rules follow; their relative paths resolve under `{{memory_skill_dir}}`. The contract and your role's rules are the only memory rules that apply to you.
 
   - id: context.archify_clause
     surface: system_clause

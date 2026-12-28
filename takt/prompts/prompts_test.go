@@ -35,8 +35,8 @@ func TestLoadEmbeddedRegistry(t *testing.T) {
 func TestRenderAndToolDescription(t *testing.T) {
 	reg := prompts.Default()
 	got, err := reg.Render("context.memory_clause", map[string]string{
-		"contract_skill": "skills/takt-memory-contract/SKILL.md",
-		"memory_skill":   "skills/takt-memory-dev/SKILL.md",
+		"contract_skill":   "skills/takt-memory-contract/SKILL.md",
+		"memory_skill_dir": "{env:HOME}/.config/opencode/skills/takt-memory-dev/",
 	})
 	if err != nil {
 		t.Fatalf("Render failed: %v", err)
@@ -45,13 +45,13 @@ func TestRenderAndToolDescription(t *testing.T) {
 		t.Fatalf("unexpected memory clause:\n%q", got)
 	}
 	literal, err := reg.Render("context.memory_clause", map[string]string{
-		"contract_skill": "{{memory_skill}}",
-		"memory_skill":   "skills/takt-memory-dev/SKILL.md",
+		"contract_skill":   "{{memory_skill_dir}}",
+		"memory_skill_dir": "{env:HOME}/.config/opencode/skills/takt-memory-dev/",
 	})
 	if err != nil {
 		t.Fatalf("Render with placeholder-like value failed: %v", err)
 	}
-	if !strings.Contains(literal, "{{memory_skill}}") {
+	if !strings.Contains(literal, "{{memory_skill_dir}}") {
 		t.Fatalf("expected value to stay literal, got:\n%q", literal)
 	}
 	if _, err := reg.Render("unknown.id", nil); err == nil {
@@ -61,7 +61,7 @@ func TestRenderAndToolDescription(t *testing.T) {
 		t.Fatal("expected error for missing variable")
 	}
 	if _, err := reg.Render("context.memory_clause", map[string]string{
-		"contract_skill": "a", "memory_skill": "b", "extra": "c",
+		"contract_skill": "a", "memory_skill_dir": "b", "extra": "c",
 	}); err == nil {
 		t.Fatal("expected error for unexpected variable")
 	}

@@ -1,6 +1,35 @@
 name: takt-ai
 
 services:
+  first-use:
+    build:
+      context: .
+      dockerfile: deploy/images/Dockerfile
+      target: first-use
+      args:
+        GO_VERSION:
+        NODE_VERSION:
+        DEV_UID: ${DEV_UID:-1000}
+        DEV_GID: ${DEV_GID:-1000}
+    image: takt-ai:first-use
+    user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+    stdin_open: true
+    tty: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
+      - OPENCODE_CONFIG_CONTENT
+    volumes:
+      - type: bind
+        source: ${DEV_REPO:-./.dev}
+        target: /workspace
+    working_dir: /workspace
+
   dev:
     build:
       context: .
@@ -28,6 +57,7 @@ services:
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY:-}
+      - OPENCODE_CONFIG_CONTENT
     # Explicit workspace input: point DEV_REPO at host work, or keep scratch.
     # Everything else (home dir, logins, caches) lives in the container's
     # writable layer and is gone the moment the container is removed.

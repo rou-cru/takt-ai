@@ -119,7 +119,7 @@ func TestForeignAuthorReadNamesTheUnitsInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := f.Operate(c, vfs.CallerOperation{CallID: "r", Action: vfs.OpRead, Path: "a.go", AuthorKey: implementer})
-	refusedNaming(t, "test author reading the implementer's staged work", err, vfs.ErrIdentity, "#7, #9", "takt_memory_read", "blocker")
+	refusedNaming(t, "test author reading the implementer's staged work", err, vfs.ErrIdentity, "#7, #9", "tools.takt_memory.read", "blocker")
 }
 
 func TestAReleasedKeyNoLongerWorks(t *testing.T) {

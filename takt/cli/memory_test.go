@@ -142,7 +142,7 @@ func deliveryTable(t *testing.T, bin string) {
 		{"completed result without IDs", nil, "at least one Takt memory entry ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireNamed(t, s.rejected(deliver(tc.ids...)), tc.want, "takt_memory_record", "deliver_result")
+			requireNamed(t, s.rejected(deliver(tc.ids...)), tc.want, "tools.takt_memory.record", "deliver_result")
 		})
 	}
 	var delivered struct {
@@ -167,7 +167,7 @@ func topLevelDelivery(t *testing.T, bin string) {
 		return request{Action: "validate_results", Session: top, ResultIDs: ids}
 	}
 	s.must(validate(final, before))
-	requireNamed(t, s.rejected(validate(draft)), "current version is "+idRef(final), "takt_memory_record")
+	requireNamed(t, s.rejected(validate(draft)), "current version is "+idRef(final), "tools.takt_memory.record")
 	requireNamed(t, s.rejected(validate(sibling)), "written by another session")
 	requireNamed(t, s.rejected(validate()), "at least one Takt memory entry ID")
 	requireNamed(t, s.rejected(validate(final+99)), idRef(final+99)+" does not exist")
@@ -370,7 +370,7 @@ func handoffNeedsRecordedResults(t *testing.T, bin string) {
 		{"IDs declared by an early close", handoff("EarlyHandoff", sibling), "written by another session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireNamed(t, s.rejected(tc.req), tc.want, "takt_memory_record", "dispatch_handoff")
+			requireNamed(t, s.rejected(tc.req), tc.want, "tools.takt_memory.record", "dispatch_handoff")
 			validate := tc.req
 			validate.Action = "validate_handoff"
 			requireNamed(t, s.rejected(validate), tc.want)

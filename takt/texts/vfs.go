@@ -90,9 +90,9 @@ const (
 	VFSUnsupportedPathGuardActionFmt = "%w: unsupported path-guard action %q (want \"read\" or \"edit\")"
 	VFSSensitivityUnresolvedFmt      = "%s refused: cannot resolve %s to check sensitivity: %w; %s"
 	VFSEditClaimUnresolvedFmt        = "edit refused: cannot resolve %s to check whether a claim holds it: %w; %s"
-	VFSEditHeldByClaimFmt            = "edit refused: %s is held by claim_key %s (root session %s, work unit %s, agent %s); %s"
+	VFSEditHeldByClaimFmt            = "edit refused: %s is held by key %s (root session %s, work unit %s, agent %s); %s"
 	VFSClaimGateExitFmt              = "it is a verifier gate over author_key %s; it is freed with that author's work"
-	VFSClaimIdleExitFmt              = "it holds no staged work: claim_release claim_key %s once its unit has ended; while its unit runs, %s"
+	VFSClaimIdleExitFmt              = "it holds no staged work: claim_release key %s once its unit has ended; while its unit runs, %s"
 )
 
 // Operations and revisions.

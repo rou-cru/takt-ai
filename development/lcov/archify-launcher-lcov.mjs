@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const sourceRel = 'takt/catalog/assets/skills/takt-archify/scripts/archify.mjs';
 // Must follow model.ArchifyLauncherRelPath.
-const deployedSuffix = '/.opencode/skills/takt-archify/scripts/archify.mjs';
+const deployedSuffix = '/.config/opencode/skills/takt-archify/scripts/archify.mjs';
 
 const [v8Dir, outFile] = process.argv.slice(2);
 if (!v8Dir || !outFile) {

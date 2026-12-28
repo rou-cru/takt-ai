@@ -1,15 +1,54 @@
-.PHONY: test-host test-containerized test-packages lint docs release-check release-snapshot dev bench
+.PHONY: test-host test-containerized test-packages lint docs release-check release-snapshot dev first-use bench
 .DEFAULT_GOAL := test-host
 
-# Build (if needed) and drop into the disposable dev container.
-# Exit 130 (128+SIGINT) means the interactive session ended cleanly
-# (^C or `exit` after one); any other code is a real failure.
-dev:
-	@set +e; \
-	GO_VERSION=$$(awk '$$1=="go"{print $$2}' go.mod) NODE_VERSION=$$(cat .node-version) docker compose run --rm dev; \
+# Optional extra `docker compose run` flags (e.g. local bind mounts).
+DEV_ARGS ?=
+# Set to 1 to export the host OpenCode v2 credentials into a temporary mount
+# for the container's ephemeral opencode.db (never persisted in the repo).
+SYNC_OPENCODE_AUTH ?= 0
+
+define run_compose_service
+	@set -eu; \
+	auth_tmp=""; \
+	cleanup() { if [ -n "$$auth_tmp" ] && [ -d "$$auth_tmp" ]; then rm -rf "$$auth_tmp"; fi; }; \
+	trap cleanup EXIT; \
+	extra_mount=""; \
+	if [ "$(SYNC_OPENCODE_AUTH)" = "1" ]; then \
+		opencode_bin="$$(command -v opencode || true)"; \
+		if [ -z "$$opencode_bin" ] && [ -x "$$HOME/.opencode/bin/opencode" ]; then \
+			opencode_bin="$$HOME/.opencode/bin/opencode"; \
+		fi; \
+		if [ -z "$$opencode_bin" ]; then \
+			echo "error: SYNC_OPENCODE_AUTH=1 requires host opencode CLI (not found in PATH or $$HOME/.opencode/bin/opencode)" >&2; \
+			exit 1; \
+		fi; \
+		auth_tmp="$$(mktemp -d /tmp/takt-opencode-auth.XXXXXX)"; \
+		chmod 0700 "$$auth_tmp"; \
+		(umask 077 && "$$opencode_bin" auth export > "$$auth_tmp/export.json"); \
+		if [ ! -s "$$auth_tmp/export.json" ]; then \
+			echo "error: opencode auth export produced an empty file" >&2; \
+			exit 1; \
+		fi; \
+		chmod 0644 "$$auth_tmp/export.json"; \
+		extra_mount="-v $$auth_tmp/export.json:/run/opencode-auth/export.json:ro"; \
+	fi; \
+	set +e; \
+	GO_VERSION=$$(awk '$$1=="go"{print $$2}' go.mod) NODE_VERSION=$$(cat .node-version) docker compose run --rm --build $$extra_mount $(DEV_ARGS) $(1); \
 	code=$$?; \
 	if [ "$$code" -eq 130 ]; then exit 0; fi; \
 	exit "$$code"
+endef
+
+# Build from the active working tree and drop into the disposable dev container.
+# Exit 130 (128+SIGINT) means the interactive session ended cleanly
+# (^C or `exit` after one); any other code is a real failure.
+dev:
+	$(call run_compose_service,dev)
+
+# Build from the active working tree and drop into a clean container without
+# Takt AI onboarding so first-use setup and OpenCode TUI can be tested end to end.
+first-use:
+	$(call run_compose_service,first-use)
 
 # Fail on unclassified, stale, or overlapping package entries before host tests.
 test-packages:

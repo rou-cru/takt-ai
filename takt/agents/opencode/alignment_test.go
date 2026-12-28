@@ -60,7 +60,7 @@ func renderCatalog(t *testing.T) renderedCatalog {
 
 var toolRegistration = regexp.MustCompile(`(?:name: |\bgc\(|\bdispatch\()TOOL_NAMES\.([a-z]+_[a-z_]+)`)
 
-func memoryToolName(tool string) string { return memory.PrefixedToolName(tool) }
+func memoryToolName(tool string) string { return model.MemoryPrefixedToolName(tool) }
 
 // memoryToolNames lists the tools OpenCode exposes from the memory MCP server.
 func memoryToolNames() []string {

@@ -391,9 +391,10 @@ func (f *FS) guardNativeEditLocked(session string, orchestrator bool, resources 
 			b := f.bindings[key]
 			if !orchestrator {
 				return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptEditHeldByClaimSpecialist, map[string]string{
-					prompts.VarPath:  path,
-					prompts.VarUnit:  b.WorkUnitID,
-					prompts.VarAgent: string(b.AgentID),
+					prompts.VarPath:       path,
+					prompts.VarUnit:       b.WorkUnitID,
+					prompts.VarAgent:      string(b.AgentID),
+					prompts.VarRecordTool: model.MemoryCodeModeToolPath(model.MemoryToolRecord),
 				}))
 			}
 			return fmt.Errorf(texts.VFSEditHeldByClaimFmt, path, key, b.SessionID, b.WorkUnitID, b.AgentID, f.releaseExitLocked(session, key, b))

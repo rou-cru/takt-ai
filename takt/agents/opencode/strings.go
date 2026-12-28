@@ -95,6 +95,7 @@ const (
 	mcpTypeRemote               = "remote"
 	fileRefOpen                 = "{file:./"
 	fileRefClose                = "}"
+	homeEnvRef                  = "{env:HOME}"
 	promptPartSeparator         = model.Newline + model.Newline
 )
 

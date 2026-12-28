@@ -1,11 +1,11 @@
 minimumReleaseAgeExclude:
-  - '@opencode/ai@2.6.5'
-  - '@opencode/client@2.6.5'
-  - '@opencode/plugin@2.6.5'
-  - '@opencode/protocol@2.6.5'
-  - '@opencode/schema@2.6.5'
-  - '@opencode/theme@2.6.5'
-  - '@opencode/util@2.6.5'
+  - '@opencode/ai@2.6.7'
+  - '@opencode/client@2.6.7'
+  - '@opencode/plugin@2.6.7'
+  - '@opencode/protocol@2.6.7'
+  - '@opencode/schema@2.6.7'
+  - '@opencode/theme@2.6.7'
+  - '@opencode/util@2.6.7'
   - glob@14.0.7
 overrides:
   "glob@10.5.0 || 13.0.5": 14.0.7

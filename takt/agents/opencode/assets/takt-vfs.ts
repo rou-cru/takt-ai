@@ -67,8 +67,8 @@ const TEXT_ID = {
   param: {
     actions: "actions", activity_id: "activity_id", additional_context: "additional_context", after: "after", agent: "agent", allowance: "allowance",
     attempt: "attempt", attempts: "attempts", author_key: "author_key", author_keys: "author_keys", base_version: "base_version", blocker: "blocker",
-    bound: "bound", checkpoint: "checkpoint", claim_key: "claim_key", client: "client", content: "content", demonstrated: "demonstrated",
-    event: "event", evidence: "evidence", extra_artifacts: "extra_artifacts", finding: "finding", limit: "limit", objective: "objective",
+    bound: "bound", checkpoint: "checkpoint", client: "client", content: "content", demonstrated: "demonstrated",
+    event: "event", evidence: "evidence", extra_artifacts: "extra_artifacts", finding: "finding", key: "key", limit: "limit", objective: "objective",
     origin: "origin", outcome: "outcome", pass: "pass", path: "path", plan: "plan", plan_contract: "plan_contract",
     plan_prerequisites: "plan_prerequisites", plan_unit: "plan_unit", qa_round_objective: "qa_round_objective", qa_round_units: "qa_round_units",
     rationale: "rationale", reads: "reads", requirements: "requirements", result: "result", result_ids: "result_ids", scope: "scope",
@@ -1597,10 +1597,10 @@ export default Plugin.define({
         Schema.Struct({
           version: str(paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.version)),
           base_version: Schema.optionalKey(str(paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.base_version))),
-          plan: Schema.mutable(Schema.Array(Schema.Struct({
+          plan: Schema.optionalKey(Schema.mutable(Schema.Array(Schema.Struct({
             unit: str(paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.plan_unit)), contract: str(paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.plan_contract)),
             prerequisites: Schema.optionalKey(strings(paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.plan_prerequisites))),
-          }))).annotate({ description: paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.plan) }),
+          }))).annotate({ description: paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.plan) })),
           qa_round: Schema.optionalKey(Schema.Struct({
             objective: str(paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.qa_round_objective)),
             units: Strings.check(Schema.isMinLength(1), Schema.isUnique()).annotate({ description: paramDesc(TOOL_NAMES.dispatch_commit, TEXT_ID.param.qa_round_units) }),
@@ -1615,7 +1615,7 @@ export default Plugin.define({
           ...(args.origin ? { origin: args.origin } : {}),
           ...(args.qa_round ? { qa_round: args.qa_round } : {}),
           ...(args.base_version ? { base_version: args.base_version } : {}),
-          plan: args.plan.map(item => ({ unit: item.unit, contract: item.contract, prerequisites: item.prerequisites ?? [] })),
+          ...(args.plan ? { plan: args.plan.map(item => ({ unit: item.unit, contract: item.contract, prerequisites: item.prerequisites ?? [] })) } : {}),
           ...(args.withdraw?.length ? { withdrawals: args.withdraw } : {}),
         }))
 
@@ -1665,10 +1665,10 @@ export default Plugin.define({
         const unit = args.work_unit_id.trim()
         return { content: JSON.stringify(await takt(VFS_COMMANDS.assign, c, { work_unit_id: unit, agent_id: args.agent, specialist: args.agent, scope: args.scope, reads: args.reads, author_key: args.author_key })) }
       } })
-      editor.add({ name: TOOL_NAMES.claim_release, description: toolDesc(TOOL_NAMES.claim_release), input: Schema.Struct({ claim_key: str(paramDesc(TOOL_NAMES.claim_release, TEXT_ID.param.claim_key)) }), async execute(args, c) {
+      editor.add({ name: TOOL_NAMES.claim_release, description: toolDesc(TOOL_NAMES.claim_release), input: Schema.Struct({ key: str(paramDesc(TOOL_NAMES.claim_release, TEXT_ID.param.key)) }), async execute(args, c) {
         // The core decides under its lock: staged work and a claim whose unit
         // is still running are refused there, each naming its exit.
-        const released = await takt(VFS_COMMANDS.release, c, { key: args.claim_key })
+        const released = await takt(VFS_COMMANDS.release, c, { key: args.key })
         return { content: JSON.stringify(released) }
       } })
 

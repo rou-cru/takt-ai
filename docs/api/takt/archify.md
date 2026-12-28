@@ -30,13 +30,13 @@ Package archify acquires, verifies, and locates the pinned Archify skill release
 ```go
 const (
     // Version is the pinned Archify release Takt installs and expects.
-    Version = "3.3.5"
+    Version = "3.5.0"
     // ArchiveURL is the immutable upstream release archive for Version.
-    ArchiveURL = "https://github.com/tt-a1i/archify/releases/download/v3.3.5/archify.zip"
+    ArchiveURL = "https://github.com/tt-a1i/archify/releases/download/v3.5.0/archify.zip"
     // ArchiveSHA256 is the expected SHA-256 digest of ArchiveURL.
-    ArchiveSHA256 = "9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
+    ArchiveSHA256 = "beaf5f36a6d929fcc8bde223c71ead1480236e4d7345e633d905bf366fa7d1cc"
     // ArchiveSize is the exact byte length of ArchiveURL.
-    ArchiveSize int64 = 5844944
+    ArchiveSize int64 = 6665606
 )
 ```
 

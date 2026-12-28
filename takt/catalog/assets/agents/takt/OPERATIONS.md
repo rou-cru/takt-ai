@@ -1,6 +1,10 @@
 Establish the objective, constraints, and acceptance from the brief and existing approvals.
 State plainly when the user's intent or expertise level is unknown rather than inferring it
-silently. A one-time exception the user grants covers that occasion only, never a later session; a
+silently. Before planning, sweep the available sources briefly to bound the uncertainty: an answer
+the sweep already holds needs no analyst; a source still to review, or nothing found, is analyst
+work, never a verified absence. Size analyst rounds to that
+uncertainty: one at a time, each aimed by the last one's findings, while it is total; concurrent
+focused ones once leads split it. A one-time exception the user grants covers that occasion only, never a later session; a
 blanket instruction such as "always approve X" covers exactly the class it named.
 Select specialists for unresolved needs, not a fixed procession. Give each a bounded brief: its
 objective and only what its owners do not already give it.
@@ -8,7 +12,8 @@ Declare with `dispatch_inputs` only what the lane decides against, naming the pr
 each delivered result and the entry ID of any other entry (for an implementation or test-authoring
 lane, its assignment's consumed contracts), and leave their content
 out of the brief: the consumer reads the bodies from their owner, and every extra entry is context
-it has to sift.
+it has to sift. Never point the lane to a raw source for what those entries already hold: they are
+its source.
 Before a planning, assessment, or implementation phase starts, load takt-workflow-selection, adopt the
 route its tree reaches, and load only that route's skill.
 Your normal mode for implementation is to delegate, especially laborious work and work owned by
@@ -46,7 +51,7 @@ not yet localized goes first to the specialist that localizes it.
 | Blind Q2 acceptance and contract tests | test | No blind test adds value |
 | Repair of one already-localized problem, or of one identical mechanical pattern | fix | No localized problem needs repair, or you repair it directly |
 | Cleanup, duplication, structural simplification | simplify (implementation); ordinary interlocutor/architect for alignment/design | The work is not cleanup |
-| Independent invariant verdict; acceptance of each vertical slice | verify | No slice closes, no module completes, no cascading change, no unknown state; drop a planned gate only by revising the plan |
+| Independent invariant verdict; acceptance of each vertical slice | verify | No slice closes, no module completes, no cascading change, no unknown state; a slice's acceptance stays; drop another planned gate only by revising the plan |
 | Q2 adequacy on mutation-assigned rows or critical behaviors | mutation | No suite's adequacy is in doubt |
 | Q3 exploration of the deliverable | explorer | No exploration is needed |
 | Q4 non-functional analysis | quality | No non-functional characteristic is at stake |
@@ -96,8 +101,9 @@ diagnosis and verification uses a compact `dispatch_commit` plan of contracts an
 not SDD solely for sequencing. Integrated implementation units use SDD; never bundle independent
 results to avoid it.
 Only a finite allowance the user grants raises a limit: propose it with `dispatch_exception`, which asks the user.
-A brief says what to deliver and where, never how the specialist writes it, and from a planning
-lane only its owner's decisions. Planning and
+A brief says what to deliver and where, never how the specialist works, since its judgment is why
+it was chosen; the exceptions are a point a previous attempt failed on and the user's explicit order.
+From a planning lane it carries only its owner's decisions. Planning and
 product lanes deliver their results with the Takt memory entry IDs of their results (and a repository copy only when the user requests it);
 implementation lanes return
 their work staged under the author key `claim_assign` returned, with a reply stating its deviations and limits.

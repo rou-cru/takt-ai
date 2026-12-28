@@ -14,7 +14,7 @@ zero, establish where things stand.
 
 ## Locating the session
 
-Find candidates at the lowest cost, with `takt_memory_sessions`:
+Find candidates at the lowest cost, with `tools.takt_memory.sessions`:
 
 1. Query with the key words of the topic, not the whole sentence, and a small `limit`. Query an
    id by itself, exactly as listed. When nothing matches, retry with fewer words before
@@ -53,7 +53,7 @@ open.
 ## Resuming
 
 - Start from the state at close, or from the interrupted session's entries.
-- Declare continuity with a closed session you resume through `takt_memory_continue_session`.
+- Declare continuity with a closed session you resume through `tools.takt_memory.continue_session`.
 - Check the claims the state names against the current workspace and any repository the
   Takt memory names; verified repository state prevails.
 - Present in one message the objective, what Takt memory claims that the repositories do not show

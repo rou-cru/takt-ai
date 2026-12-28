@@ -139,7 +139,7 @@ func TestTaktVFSPluginArtifact(t *testing.T) {
 		t.Error("plugin missing the injected orchestrator identity")
 	}
 	tools, _ := json.Marshal(map[string]string{
-		"record": memory.PrefixedToolName(memory.ToolRecord), "read": memory.PrefixedToolName(memory.ToolRead),
+		"record": model.MemoryCodeModeToolPath(memory.ToolRecord), "read": model.MemoryCodeModeToolPath(memory.ToolRead),
 	})
 	if !strings.Contains(content, string(tools)) {
 		t.Errorf("plugin lacks the memory tool names %s", tools)
@@ -180,7 +180,7 @@ func TestTaktMemoryPluginArtifact(t *testing.T) {
 	wantRoster, _ := json.Marshal(roster)
 	wantBinary, _ := json.Marshal(`/opt/takt "ai"/takt-ai`)
 	wire, _ := json.Marshal(map[string]string{
-		"tool_prefix": memory.PrefixedToolName(""), "record": memory.ToolRecord, "bind": memory.AdminBind,
+		"tool_prefix": model.MemoryPrefixedToolName(""), "record": memory.ToolRecord, "bind": memory.AdminBind,
 		"admin_path": memory.PathAdmin,
 	})
 	for name, want := range map[string]string{"wire names": string(wire), "binary": string(wantBinary), "crew roster": string(wantRoster)} {

@@ -227,7 +227,7 @@ func DeliveryRefusal(cause error, retry string) error {
 		msg: prompts.Default().MustRender(refusalDeliveryRetry, map[string]string{
 			prompts.VarCause:      cause.Error(),
 			prompts.VarRetry:      retry,
-			prompts.VarRecordTool: memory.PrefixedToolName(memory.ToolRecord),
+			prompts.VarRecordTool: model.MemoryCodeModeToolPath(model.MemoryToolRecord),
 		}),
 		err: cause,
 	}

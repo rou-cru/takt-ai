@@ -156,8 +156,8 @@ func TaktVFSPluginArtifact(taktAIBinary string) Artifact {
 		placeholderOrchestratorID:  jsonValue(shared.OrchestratorID),
 		placeholderVFSAuthors:      jsonValue(shared.Catalog().VFSAuthors()),
 		placeholderMemoryTools: jsonValue(map[string]string{
-			wireKeyRecord: model.MemoryPrefixedToolName(model.MemoryToolRecord),
-			wireKeyRead:   model.MemoryPrefixedToolName(model.MemoryToolRead),
+			wireKeyRecord: model.MemoryCodeModeToolPath(model.MemoryToolRecord),
+			wireKeyRead:   model.MemoryCodeModeToolPath(model.MemoryToolRead),
 		}),
 		placeholderResultAgents:  jsonValue(resultAgentIDs()),
 		placeholderVFSTools:      jsonValue(claimTools),

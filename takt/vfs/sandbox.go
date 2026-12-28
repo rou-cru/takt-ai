@@ -118,18 +118,19 @@ const (
 
 // Fixture of the confinement smoke check: its layout, contents and command.
 const (
-	smokeTempPattern   = "takt-sandbox-smoke-*"
-	smokeWorkspaceDir  = "ws"
-	smokeCallDir       = "call"
-	smokeOKFile        = "ok.txt"
-	smokeOKContent     = "ok\n"
-	smokeReadonlyFile  = "readonly.txt"
-	smokeKeepContent   = "keep\n"
-	smokeSecretFile    = ".env"
-	smokeSecretContent = "SECRET=1\n"
-	smokeBlockedFile   = "blocked.txt"
-	smokeScratchFile   = "ok"
-	smokeCommandFmt    = "/bin/cat %s >/dev/null || exit 1; echo x > %s 2>/dev/null && exit 2; /bin/cat %s >/dev/null 2>&1 && exit 3; if command -v truncate >/dev/null 2>&1; then truncate -s 0 %s 2>/dev/null && exit 4; fi; : > %s 2>/dev/null && exit 4; echo ok > %s || exit 5"
+	smokeTempPattern      = "takt-sandbox-smoke-*"
+	smokeWorkspaceDir     = "ws"
+	smokeCallDir          = "call"
+	smokeOKFile           = "ok.txt"
+	smokeOKContent        = "ok\n"
+	smokeReadonlyFile     = "readonly.txt"
+	smokeKeepContent      = "keep\n"
+	smokeSecretFile       = ".env"
+	smokeSecretContent    = "SECRET=1\n"
+	smokeBlockedFile      = "blocked.txt"
+	smokeScratchFile      = "ok"
+	smokeWorkspaceReadFmt = "/bin/ls %s >/dev/null"
+	smokeCommandFmt       = "/bin/cat %s >/dev/null || exit 1; echo x > %s 2>/dev/null && exit 2; /bin/cat %s >/dev/null 2>&1 && exit 3; if command -v truncate >/dev/null 2>&1; then truncate -s 0 %s 2>/dev/null && exit 4; fi; : > %s 2>/dev/null && exit 4; echo ok > %s || exit 5"
 )
 
 // SandboxPolicy describes the exact paths, mode, environment, and command for
@@ -401,9 +402,20 @@ func sandboxUnavailablePrompt(reason string) string {
 	})
 }
 
-// CheckSandbox verifies kernel confinement support for workspace.
+// CheckSandbox verifies kernel confinement support for workspace, including
+// that a confined shell can read the workspace itself: a filesystem the kernel
+// does not apply path rules to denies every read inside the sandbox.
 func CheckSandbox(workspace string) SandboxHealth {
-	return checkSandbox(workspace)
+	health := checkSandbox(workspace)
+	if !health.OK {
+		return health
+	}
+	if err := runWorkspaceReadCheck(workspace); err != nil {
+		health.OK = false
+		health.Detail = fmt.Sprintf(texts.SandboxWorkspaceReadFailedFmt, workspace, err)
+		health.Remedy = texts.SandboxWorkspaceReadRemedy
+	}
+	return health
 }
 
 func validateSandboxPolicy(p SandboxPolicy) error {
@@ -772,6 +784,47 @@ func runSmokeCheck() error {
 			shellSingleQuote(scratchOK),
 		),
 	}
+	if err := execSmokePolicy(specPath, policy); err != nil {
+		return err
+	}
+	if _, err := os.Stat(outside); !errors.Is(err, os.ErrNotExist) {
+		return errors.New(texts.VFSSmokeOutsideWrite)
+	}
+	if got, err := os.ReadFile(readonlyFile); err != nil || string(got) != smokeKeepContent {
+		return errors.New(texts.VFSSmokeReadonlyModified)
+	}
+	if _, err := os.Stat(filepath.Join(scratch, smokeScratchFile)); err != nil {
+		return fmt.Errorf(texts.VFSSmokeScratchWriteFailedFmt, err)
+	}
+	return nil
+}
+
+// runWorkspaceReadCheck lists workspace from a readonly confined shell.
+func runWorkspaceReadCheck(workspace string) error {
+	tmp, err := os.MkdirTemp(model.Empty, smokeTempPattern)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	scratch := filepath.Join(tmp, scratchDir)
+	if err := os.MkdirAll(scratch, shellDirMode); err != nil {
+		return err
+	}
+	return execSmokePolicy(filepath.Join(tmp, specFile), SandboxPolicy{
+		Mode:          SandboxModeReadOnly,
+		WorkspaceRoot: workspace,
+		ScratchDir:    scratch,
+		ConfirmPath:   filepath.Join(tmp, confirmFile),
+		HomeDir:       scratch,
+		Cwd:           workspace,
+		Env:           BuildSafeEnv(os.Environ(), scratch, scratch),
+		Command:       fmt.Sprintf(smokeWorkspaceReadFmt, shellSingleQuote(workspace)),
+	})
+}
+
+// execSmokePolicy runs policy confined through a spec at specPath and fails on
+// a non-zero exit.
+func execSmokePolicy(specPath string, policy SandboxPolicy) error {
 	data, err := json.Marshal(policy)
 	if err != nil {
 		return err
@@ -785,15 +838,6 @@ func runSmokeCheck() error {
 	}
 	if status != 0 {
 		return fmt.Errorf(texts.VFSSmokeExitFmt, status)
-	}
-	if _, err := os.Stat(outside); !errors.Is(err, os.ErrNotExist) {
-		return errors.New(texts.VFSSmokeOutsideWrite)
-	}
-	if got, err := os.ReadFile(readonlyFile); err != nil || string(got) != smokeKeepContent {
-		return errors.New(texts.VFSSmokeReadonlyModified)
-	}
-	if _, err := os.Stat(filepath.Join(scratch, smokeScratchFile)); err != nil {
-		return fmt.Errorf(texts.VFSSmokeScratchWriteFailedFmt, err)
 	}
 	return nil
 }

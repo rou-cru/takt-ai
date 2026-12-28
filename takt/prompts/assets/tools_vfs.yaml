@@ -85,7 +85,7 @@ tools:
       - skills/takt-vfs-coordination/SKILL.md
     description: "A claim that holds staged work is not released: consolidate it, reassign it with claim_assign and its author_key, or discard it. A claim with no staged work is released once its unit has ended."
     params:
-      claim_key: "Exact key returned by claim_list; never infer this key"
+      key: "Exact key returned by claim_list; never infer this key"
 
   - name: dispatch_activity_start
     owner: plugin/takt-vfs

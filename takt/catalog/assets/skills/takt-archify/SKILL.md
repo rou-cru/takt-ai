@@ -13,7 +13,7 @@ metadata:
 Run Archify through Takt's launcher. It keeps analysis output in a private scratch, keeps the installed version fixed, and prints every follow-up command ready to run:
 
 ```sh
-node ~/.opencode/skills/takt-archify/scripts/archify.mjs code-analysis check <repo-root>
+node ~/.config/opencode/skills/takt-archify/scripts/archify.mjs code-analysis check <repo-root>
 ```
 
 | Need | Command after the launcher |

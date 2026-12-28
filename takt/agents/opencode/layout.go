@@ -19,7 +19,7 @@ const (
 	packageName         = "takt"
 	architectID         = "architect"
 	ArchifyBridgeSkill  = "takt-archify"
-	contextPathCapacity = 10 // Context files plus role/mode clauses, memory clause, and optional Archify clause.
+	contextPathCapacity = 11 // Context files plus role/mode clauses, memory clause, role memory skill, and optional Archify clause.
 )
 
 // Context prompt entries.
@@ -76,8 +76,9 @@ func AgentMode(role model.RoleClass) string {
 }
 
 // ComposePrompt chains BASELINE, PERSONA, SOUL and OPERATIONS by file
-// reference, then the memory clause, and Archify guidance when Archify is selected
-// and the agent declares the Takt Archify skill.
+// reference, then the memory clause and the role's memory skill (RET-4), and
+// Archify guidance when Archify is selected and the agent declares the Takt
+// Archify skill.
 func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ...model.ComponentID) string {
 	parts := make([]string, 0, contextPathCapacity)
 	for _, p := range def.ContextPaths() {
@@ -100,20 +101,28 @@ func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ..
 	if def.Role == model.RoleOrchestrator || def.Role.HoldsInterface() {
 		parts = append(parts, prompts.Default().MustRender(promptMemoryDialogueClause, nil))
 	}
-	parts = append(parts, MemoryClause(instanceID))
+	memorySkill := shared.MemorySkillID(instanceID)
+	parts = append(parts, MemoryClause(memorySkill), skillFileRef(memorySkill))
 	if slices.Contains(components, model.ComponentArchify) && slices.Contains(def.Skills, ArchifyBridgeSkill) {
 		parts = append(parts, ArchifyClause(def.Role))
 	}
 	return strings.Join(parts, promptPartSeparator)
 }
 
-// MemoryClause states how consumed entries are read (CTX-11) and names the
-// installed memory skills without injecting their content.
-func MemoryClause(authorID string) string {
+// MemoryClause states how consumed entries are read (CTX-11), names the
+// contract skill, and gives the deployed directory the role's memory skill,
+// injected after it, resolves its relative paths under.
+func MemoryClause(memorySkill string) string {
 	return prompts.Default().MustRender(promptMemoryClause, map[string]string{
-		prompts.VarContractSkill: shared.ContractSkillID,
-		prompts.VarMemorySkill:   shared.MemorySkillID(authorID),
+		prompts.VarContractSkill:  shared.ContractSkillID,
+		prompts.VarMemorySkillDir: homeEnvRef + model.Slash + model.OpenCodeSkillsDir + model.Slash + memorySkill + model.Slash,
 	})
+}
+
+// skillFileRef returns the {file:...} reference to a deployed skill's
+// descriptor, relative to the config root.
+func skillFileRef(skill string) string {
+	return fileRefOpen + model.OpenCodeSkillsSubdir + model.Slash + skill + model.Slash + catalog.SkillFileName + fileRefClose
 }
 
 // ArchifyClause names the Archify launcher and the bridge skill. Roles granted

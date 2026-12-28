@@ -9,7 +9,7 @@ registers each instance with direct file references in this order:
 BASELINE → PERSONA → SOUL → OPERATIONS, followed by a memory clause stating that consumed entries are read as inputs and naming the
 Takt memory contract and, for recording, the agent's Takt memory skill. Only undeclared optional files are omitted.
 This order does not introduce an authority hierarchy. PERSONA and SOUL carry identity and voice only: every working procedure, contract, and judgment criterion a role needs lives in BASELINE, OPERATIONS, or skills, so a substitute composed without them can hold an unavailable seat (`PR-CRW-13`). Both judge instances share
-one package. Skills are deployed to `~/.opencode/skills/`, where OpenCode
+one package. Skills are deployed to `~/.config/opencode/skills/`, where OpenCode
 discovers them; they are not injected into initial prompts. `shared/GUIDELINES.md` is registered in `instructions`, so every session loads it. Resource bytes are
 copied unchanged, except that a double-brace `policy.<name>` marker in Markdown prose is
 replaced at install with the matching value of `takt/catalog/admission_policy.yaml`;

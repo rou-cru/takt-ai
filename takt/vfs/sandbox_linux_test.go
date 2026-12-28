@@ -382,7 +382,7 @@ func TestLinuxControlProtocolAndChildLifecycle(t *testing.T) {
 	if code, msg := runChild(okPlan, nil, nil); code != 7 || msg != "done:7" {
 		t.Fatalf("normal child = (%d, %q); want (7, done:7)", code, msg)
 	}
-	if health := vfs.CheckSandbox(""); !health.OK || !strings.HasPrefix(health.Backend, "landlock-v") {
+	if health := vfs.CheckSandbox(t.TempDir()); !health.OK || !strings.HasPrefix(health.Backend, "landlock-v") {
 		t.Fatalf("CheckSandbox() = %+v; want healthy landlock", health)
 	}
 	// The child installs its handler before it starts bash, so bash creating

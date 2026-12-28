@@ -47,7 +47,7 @@ name the file in your report.
 
 ## Your report
 
-- One entry with `takt_memory_record` before you return, in the shape your Takt memory role skill
+- One entry with `tools.takt_memory.record` before you return, in the shape your Takt memory role skill
   states: every finding with what reproduces it, and what you could not reach, with the
   reason.
 - Deliver the entry's ID as `takt-result-handoff` states.

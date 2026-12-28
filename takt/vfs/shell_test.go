@@ -908,6 +908,18 @@ func TestCheckSandbox(t *testing.T) {
 	}
 }
 
+func TestCheckSandboxReportsUnreadableWorkspace(t *testing.T) {
+	ws := t.TempDir()
+	if err := os.Chmod(ws, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ws, 0o700) })
+	health := vfs.CheckSandbox(ws)
+	if health.OK || !strings.Contains(health.Detail, ws) || health.Remedy == "" {
+		t.Fatalf("CheckSandbox = %+v; want failure naming the unreadable workspace", health)
+	}
+}
+
 func TestShellRegressions(t *testing.T) {
 	f, root, state := newStore(t)
 	initGitWorkspace(t, root)
@@ -1493,8 +1505,8 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
 
-	// Read-only role: ~/.opencode/skills/... is readable; truncate, home credential stores, scanned workspace secrets, and host caches are blocked.
-	roPlan, err := f.PrepareShell(verifier, "ro-skill", "cat ~/.opencode/skills/takt-archify/scripts/archify.mjs")
+	// Read-only role: ~/.config/opencode/skills/... is readable; truncate, home credential stores, scanned workspace secrets, and host caches are blocked.
+	roPlan, err := f.PrepareShell(verifier, "ro-skill", "cat ~/.config/opencode/skills/takt-archify/scripts/archify.mjs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1543,11 +1555,11 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		t.Fatalf("truncate modified data.txt: %q", disk)
 	}
 
-	// Staged mode: ~/.opencode/skills/... resolves read-only through the per-call
+	// Staged mode: ~/.config/opencode/skills/... resolves read-only through the per-call
 	// HOME link, scratch-local GOCACHE/GOMODCACHE/CARGO_HOME are writable even
 	// with Helm-style home caches, while host caches, skills writes, and
 	// home/workspace secrets stay blocked.
-	stOK, err := f.PrepareShell(c, "st-skill-and-cache", `cat ~/.opencode/skills/takt-archify/scripts/archify.mjs && mkdir -p "$GOCACHE" "$GOMODCACHE" "$CARGO_HOME/registry" && printf ok > "$GOCACHE/ok" && printf ok > "$GOMODCACHE/ok" && printf ok > "$CARGO_HOME/registry/ok"`)
+	stOK, err := f.PrepareShell(c, "st-skill-and-cache", `cat ~/.config/opencode/skills/takt-archify/scripts/archify.mjs && mkdir -p "$GOCACHE" "$GOMODCACHE" "$CARGO_HOME/registry" && printf ok > "$GOCACHE/ok" && printf ok > "$GOMODCACHE/ok" && printf ok > "$CARGO_HOME/registry/ok"`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1566,7 +1578,7 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 	}
 	// The documented launcher command runs under the staged policy.
 	if _, nodeErr := exec.LookPath("node"); nodeErr == nil {
-		stNode, err := f.PrepareShell(c, "st-skill-node", "node ~/.opencode/skills/takt-archify/scripts/archify.mjs guide")
+		stNode, err := f.PrepareShell(c, "st-skill-node", "node ~/.config/opencode/skills/takt-archify/scripts/archify.mjs guide")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1579,8 +1591,8 @@ func TestShellTruncateSkillsVendorSecretsAndCaches(t *testing.T) {
 		}
 	}
 	for i, cmd := range []string{
-		"printf evil > ~/.opencode/skills/takt-archify/scripts/archify.mjs",
-		"printf evil > ~/.opencode/skills/takt-archify/references/guide.md",
+		"printf evil > ~/.config/opencode/skills/takt-archify/scripts/archify.mjs",
+		"printf evil > ~/.config/opencode/skills/takt-archify/references/guide.md",
 		"cat " + filepath.Join(fakeHome, ".aws", "credentials"),
 		"cat " + filepath.Join(fakeHome, ".ssh", "id_rsa"),
 		"printf evil > " + filepath.Join(cargoHome, "registry", "poison"),

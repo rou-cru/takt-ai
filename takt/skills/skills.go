@@ -73,7 +73,7 @@ func LoadSkills(components ...model.ComponentID) ([]SkillDefinition, error) {
 
 // skillDeploymentPath returns the deployment path for a skill definition.
 // The path format is the preferred OpenCode V2 location:
-// .opencode/skills/<ID>/<filename>
+// .config/opencode/skills/<ID>/<filename>
 func skillDeploymentPath(skill SkillDefinition) string {
 	return path.Join(model.OpenCodeSkillsDir, skill.Name, skill.FileName)
 }
@@ -102,7 +102,7 @@ func BuildSkillManagedPaths(artifacts []setup.Artifact) []string {
 }
 
 // BuildSkillPlan creates a TargetPlan for deploying active skills to the
-// .opencode/skills/ directory under the "skills" ownership target.
+// .config/opencode/skills/ directory under the "skills" ownership target.
 func BuildSkillPlan(components ...model.ComponentID) (setup.TargetPlan, error) {
 	definitions, err := LoadSkills(components...)
 	if err != nil {

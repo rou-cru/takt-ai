@@ -201,10 +201,10 @@ func TestGuardPathReadAndEditSingleClassifier(t *testing.T) {
 	if err := f.GuardPath(orch, "edit", []string{"plain.txt"}); err != nil {
 		t.Errorf("GuardPath(orch, edit, plain.txt) = %v; want nil", err)
 	}
-	if err := f.GuardPath(orch, "edit", []string{"src/app.go"}); err == nil || !strings.Contains(err.Error(), "held by claim_key") {
+	if err := f.GuardPath(orch, "edit", []string{"src/app.go"}); err == nil || !strings.Contains(err.Error(), "held by key") {
 		t.Errorf("GuardPath(orch, edit, claimed src/app.go) = %v; want claim refusal", err)
 	}
-	if err := f.GuardPath(orch, "edit", []string{"src-nested-link/../app.go"}); err == nil || !strings.Contains(err.Error(), "held by claim_key") {
+	if err := f.GuardPath(orch, "edit", []string{"src-nested-link/../app.go"}); err == nil || !strings.Contains(err.Error(), "held by key") {
 		t.Errorf("GuardPath(orch, edit, claimed via symlink/.. src-nested-link/../app.go) = %v; want claim refusal", err)
 	}
 	if err := f.GuardPath(dev, "edit", []string{"plain.txt"}); err == nil || !strings.Contains(err.Error(), "VFS authors cannot use native edit") {

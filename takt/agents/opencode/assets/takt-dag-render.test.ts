@@ -272,15 +272,24 @@ describe("graph layout", () => {
     }
   })
 
-  test("a turn into the next band leaves a box's bottom and enters a box's top when nothing is in the way", () => {
+  test("a turn into the next band enters a box's top when nothing is in the way", () => {
     const layout = computeLayout(chain(4), undefined, { width: 40, height: 100 })
     expect(layout.bands).toBeGreaterThan(1)
     const turn = layout.heads.find((head) => head.glyph === "▼")
     expect(turn).toBeDefined()
     const boxes = [...layout.nodes.values()]
-    // The arrowhead sits right above a box, and some path starts right below one.
+    // The arrowhead sits right above a box.
     expect(boxes.some((n) => turn && turn.y === n.y - 1 && turn.x >= n.x && turn.x < n.x + n.width)).toBe(true)
-    expect(layout.paths.some(([[x, y]]) => boxes.some((n) => y === n.y + 3 && x >= n.x && x < n.x + n.width))).toBe(true)
+  })
+
+  test("wrapping into bands adds no crossing: the links of one gutter nest", () => {
+    const crossings = (layout: ReturnType<typeof computeLayoutOf>) => [...edgeRows(layout).join("")].filter((cell) => cell === "╫").length
+    const unwrapped = crossings(computeLayoutOf(real))
+    for (const width of [100, 120, 160, 200]) {
+      const layout = computeLayoutOf(real, undefined, { width, height: 1000 })
+      expect(layout.bands).toBeGreaterThan(1)
+      expect(crossings(layout)).toBeLessThanOrEqual(unwrapped)
+    }
   })
 
   test("edges into one box share one arrowhead", () => {
@@ -289,15 +298,6 @@ describe("graph layout", () => {
     const heads = edgePorts(computeLayout(fanIn))
     expect(heads).toHaveLength(3)
     expect(new Set(heads.map((head) => `${head.x},${head.y}`)).size).toBe(1)
-  })
-
-  test("splits the columns into bands of even width", () => {
-    const layout = computeLayout(chain(7), undefined, { width: 60, height: 100 })
-    const perBand = new Map<number, number>()
-    for (const placed of layout.nodes.values()) perBand.set(placed.y, (perBand.get(placed.y) ?? 0) + 1)
-    const sizes = [...perBand.values()]
-    expect(sizes.length).toBeGreaterThan(1)
-    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1)
   })
 
   test("keeps a blank column at both edges and between parallel rails, and tells a crossing from a junction", () => {

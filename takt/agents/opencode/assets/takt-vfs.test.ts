@@ -137,13 +137,15 @@ describe("plugin setup", () => {
       await expect(execute("dispatch_status", {})).rejects.toThrow(prompt("refusal.vfs.root_orchestrator_only", { operation: "dispatch_status" }))
       const orchestrator = { sessionID: "root", agent: "takt" }
       expect((await execute("claim_list", {}, orchestrator)).content).toContain("claim-1")
-      await execute("claim_release", { claim_key: "claim-1" }, orchestrator)
+      await execute("claim_release", { key: "claim-1" }, orchestrator)
       await execute("dispatch_inputs", { work_unit_id: "unit-b", result_ids: [] }, orchestrator)
       await execute("claim_assign", { work_unit_id: "unit-b", agent: "test", scope: ["src/new.ts"] }, orchestrator)
       await execute("dispatch_commit", { version: "plan-1", plan: [{ unit: "unit-b", contract: "unit tests" }] }, orchestrator)
       const qaRound = { objective: "acceptance/cart", units: ["unit-b"] }
       await execute("dispatch_commit", { version: "plan-2", base_version: "plan-1", qa_round: qaRound, plan: [{ unit: "unit-b", contract: "unit tests" }] }, orchestrator)
       expect(requests.some(({ request }) => request.version === "plan-2" && JSON.stringify(request.qa_round) === JSON.stringify(qaRound))).toBe(true)
+      await execute("dispatch_commit", { version: "plan-3", base_version: "plan-2", withdraw: ["unit-b"] }, orchestrator)
+      expect(requests.some(({ request }) => request.version === "plan-3" && !("plan" in request) && JSON.stringify(request.withdrawals) === JSON.stringify(["unit-b"]))).toBe(true)
       expect(JSON.parse((await execute("dispatch_status", {}, orchestrator)).content)).toEqual({ plan_version: "plan-2", remaining: 1, ready: ["unit-b"] })
       expect(requests.some(({ request }) => request.action === "plan_status" && request.session === "root")).toBe(true)
       await execute("dispatch_activity_start", { activity_id: "activity-1" }, orchestrator)

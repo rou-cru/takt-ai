@@ -42,7 +42,7 @@ BuildSkillManagedPaths returns the sorted list of managed paths for skill artifa
 func BuildSkillPlan(components ...model.ComponentID) (setup.TargetPlan, error)
 ```
 
-BuildSkillPlan creates a TargetPlan for deploying active skills to the .opencode/skills/ directory under the "skills" ownership target.
+BuildSkillPlan creates a TargetPlan for deploying active skills to the .config/opencode/skills/ directory under the "skills" ownership target.
 
 <a name="SkillDefinition"></a>
 ## type [SkillDefinition](<https://github.com/rou-cru/takt-ai/blob/main/takt/skills/skills.go#L35-L39>)

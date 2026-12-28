@@ -351,8 +351,9 @@ const (
     OpenCodeCLIConfigFile = "cli.json"
     // OpenCodeCLIConfigRelativePath is the slash-separated manifest path of the terminal client configuration.
     OpenCodeCLIConfigRelativePath = OpenCodeConfigDir + "/" + OpenCodeCLIConfigFile
-    // OpenCodeSkillsDir is the home-relative directory OpenCode V2 loads skills from.
-    OpenCodeSkillsDir = ".opencode/skills"
+    // OpenCodeSkillsDir is the home-relative directory under OpenCode's configuration
+    // directory that its skill tool loads skills from.
+    OpenCodeSkillsDir = OpenCodeConfigDir + "/skills"
 
     // ArchifySkillID is the upstream Archify skill directory name OpenCode discovers.
     ArchifySkillID = "archify"
@@ -592,7 +593,7 @@ const WorkspacesDirName = "workspaces"
 ```
 
 <a name="ArchifyBinaryPath"></a>
-## func [ArchifyBinaryPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L229>)
+## func [ArchifyBinaryPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L230>)
 
 ```go
 func ArchifyBinaryPath(root string) string
@@ -601,7 +602,7 @@ func ArchifyBinaryPath(root string) string
 ArchifyBinaryPath resolves the Archify CLI exactly where extraction wrote it, so callers never guess the entrypoint.
 
 <a name="ArchifySkillDir"></a>
-## func [ArchifySkillDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L223>)
+## func [ArchifySkillDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L224>)
 
 ```go
 func ArchifySkillDir(root string) string
@@ -610,7 +611,7 @@ func ArchifySkillDir(root string) string
 ArchifySkillDir resolves the installed Archify tree, so acquisition, ownership and removal address the same location.
 
 <a name="CodegraphManagedPrefix"></a>
-## func [CodegraphManagedPrefix](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L217>)
+## func [CodegraphManagedPrefix](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L218>)
 
 ```go
 func CodegraphManagedPrefix(root string) string
@@ -700,7 +701,7 @@ func NormalizeRelPath(candidate string) (string, error)
 NormalizeRelPath validates and cleans a slash\-separated relative path. It rejects empty paths, backslashes, parent\-directory components, and absolute paths.
 
 <a name="OpenCodeConfigPath"></a>
-## func [OpenCodeConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L235>)
+## func [OpenCodeConfigPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L236>)
 
 ```go
 func OpenCodeConfigPath(home string) string
@@ -709,7 +710,7 @@ func OpenCodeConfigPath(home string) string
 OpenCodeConfigPath resolves the config OpenCode loads, so every writer and reader targets that file rather than a second guess.
 
 <a name="OpenCodePluginPath"></a>
-## func [OpenCodePluginPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L241>)
+## func [OpenCodePluginPath](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L242>)
 
 ```go
 func OpenCodePluginPath(home, file string) string
@@ -718,7 +719,7 @@ func OpenCodePluginPath(home, file string) string
 OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it, so deployment and loading agree.
 
 <a name="ReadOnlyStoreDSN"></a>
-## func [ReadOnlyStoreDSN](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L132>)
+## func [ReadOnlyStoreDSN](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L133>)
 
 ```go
 func ReadOnlyStoreDSN(path string) string
@@ -727,7 +728,7 @@ func ReadOnlyStoreDSN(path string) string
 ReadOnlyStoreDSN is the read\-only data source of the SQLite store at path, with the bounded busy wait, so a reader never fails a concurrent writer.
 
 <a name="StateRoot"></a>
-## func [StateRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L139>)
+## func [StateRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L140>)
 
 ```go
 func StateRoot() (string, error)
@@ -754,7 +755,7 @@ func ValidateRoleClass(subject string, r RoleClass) error
 ValidateRoleClass fails fast on missing or unknown classes so bad configs surface before dispatch.
 
 <a name="WorkspacePathHash"></a>
-## func [WorkspacePathHash](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L180>)
+## func [WorkspacePathHash](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L181>)
 
 ```go
 func WorkspacePathHash(workspace string) string
@@ -772,7 +773,7 @@ func WorkspaceSensitiveFileGlobs() []string
 WorkspaceSensitiveFileGlobs returns credential\-bearing file name globs protected inside and outside the workspace.
 
 <a name="WorkspaceStateRoot"></a>
-## func [WorkspaceStateRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L162>)
+## func [WorkspaceStateRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/model/paths.go#L163>)
 
 ```go
 func WorkspaceStateRoot(workspace string) (string, error)

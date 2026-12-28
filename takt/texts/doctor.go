@@ -122,6 +122,9 @@ const (
 	SandboxLandlockSmokeRemedy    = "Verify container seccomp profile permits landlock_create_ruleset/landlock_add_rule/landlock_restrict_self and PR_SET_CHILD_SUBREAPER"
 	SandboxLandlockActiveFmt      = "Landlock ABI v%d active"
 
+	SandboxWorkspaceReadFailedFmt = "confined shell cannot read workspace %s: %v"
+	SandboxWorkspaceReadRemedy    = "Place the workspace on a filesystem where the kernel sandbox applies path rules; Docker Desktop bind mounts do not under Landlock"
+
 	SandboxUnsupportedDetail = "kernel confinement requires macOS Seatbelt or Linux Landlock"
 	SandboxUnsupportedRemedy = "Run " + Brand + " on macOS ARM64 or Linux kernel >= 6.2 with Landlock ABI >= 3"
 )

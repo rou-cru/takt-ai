@@ -44,14 +44,17 @@ results). After consolidation, you decide which partial invariants stop serving.
 ## 3. Plan
 
 Connect lanes by consumption: an edge exists only where one lane's decisions depend on
-another's result. A lane started before its input exists guesses it.
+another's result. A lane started before its input exists guesses it; handing it raw sources in
+place of that input does not remove the edge. Start a lane ahead of an input only on evidence
+that the input won't change its decisions.
 
-- pm roots the plan whenever it is a lane: stories first, then the business documents a
-  different pm delegation formalizes from them; every other lane decides against those. Spec follows pm directly only when no experience or structure lane
-  stands between them.
-- analyst runs on a concrete question derived from an invariant already in hand — a fact that
-  intent, experience, or structure depends on — never first by default with nothing to
-  investigate.
+- Root the plan at what blocks understanding the request; the first that holds:
+  1. It relies on something the sweep left unknown (an existing system, data, earlier work):
+     analyst establishes it; dependents wait.
+  2. Its intent is open: pm, stories first, then the business documents a different pm
+     delegation formalizes from them; every other lane decides against those.
+  3. Intent settled: its consumers start; analyst only for a fact they depend on.
+- Spec follows pm directly only when no experience or structure lane stands between them.
 - designer and architect are independent unless one's decisions constrain the other; both
   feed spec as strict invariants.
 - qa follows spec, and architect when it is a lane, consuming the specification, the frozen

@@ -67,7 +67,7 @@ const (
 	VarMarkers             = "markers"
 	VarMaxActions          = "max_actions"
 	VarMaxAttempts         = "max_attempts"
-	VarMemorySkill         = "memory_skill"
+	VarMemorySkillDir      = "memory_skill_dir"
 	VarModel               = "model"
 	VarNature              = "nature"
 	VarObjective           = "objective"

@@ -289,7 +289,7 @@ func RenderAutonomousSandboxConfig(specs []AgentSpec) (Artifact, error)
 RenderAutonomousSandboxConfig returns a config layer combining autonomous approvals with sandbox workspace secret file rules.
 
 <a name="RenderCLIConfig"></a>
-### func [RenderCLIConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L253>)
+### func [RenderCLIConfig](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/opencode/renderer.go#L254>)
 
 ```go
 func RenderCLIConfig() (Artifact, error)

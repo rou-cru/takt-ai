@@ -39,8 +39,17 @@ const (
 	OpenCodeCLIConfigFile = "cli.json"
 	// OpenCodeCLIConfigRelativePath is the slash-separated manifest path of the terminal client configuration.
 	OpenCodeCLIConfigRelativePath = OpenCodeConfigDir + "/" + OpenCodeCLIConfigFile
-	// OpenCodeSkillsDir is the home-relative directory OpenCode V2 loads skills from.
-	OpenCodeSkillsDir = ".opencode/skills"
+	// OpenCodeSkillsSubdir is the directory, relative to OpenCode's configuration
+	// directory, that its skill tool loads skills from.
+	OpenCodeSkillsSubdir = "skills"
+	// OpenCodeSkillsDir is the home-relative form of OpenCodeSkillsSubdir.
+	OpenCodeSkillsDir = OpenCodeConfigDir + "/" + OpenCodeSkillsSubdir
+	// OpenCodeToolOutputDir is the home-relative directory where OpenCode saves
+	// a truncated tool result's full output and points the agent to it.
+	OpenCodeToolOutputDir = ".local/share/opencode/tool-output"
+	// OpenCodeTempDirName is the directory under the system temporary directory
+	// that OpenCode advertises to every agent as its temporary directory.
+	OpenCodeTempDirName = "opencode"
 
 	// ArchifySkillID is the upstream Archify skill directory name OpenCode discovers.
 	ArchifySkillID = "archify"

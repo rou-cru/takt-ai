@@ -143,7 +143,7 @@ func TestBuildSkillPlanManagesReferenceFiles(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			deployed := ".opencode/skills/" + name
+			deployed := model.OpenCodeSkillsDir + "/" + name
 			if got, ok := artifacts[deployed]; !ok || !bytes.Equal(got, want) {
 				t.Errorf("%s missing or content differs from embedded reference", deployed)
 			}
@@ -203,7 +203,7 @@ func TestBuildSkillArtifacts(t *testing.T) {
 	}
 
 	artifact := artifacts[0]
-	expectedPath := ".opencode/skills/takt-test-skill/SKILL.md"
+	expectedPath := model.OpenCodeSkillsDir + "/takt-test-skill/SKILL.md"
 	if artifact.Path != expectedPath {
 		t.Errorf("artifact path = %q, want %q", artifact.Path, expectedPath)
 	}
@@ -214,8 +214,8 @@ func TestBuildSkillArtifacts(t *testing.T) {
 
 func TestBuildSkillManagedPaths(t *testing.T) {
 	artifacts := []setup.Artifact{
-		{Path: ".opencode/skills/b-skill/SKILL.md"},
-		{Path: ".opencode/skills/a-skill/SKILL.md"},
+		{Path: model.OpenCodeSkillsDir + "/b-skill/SKILL.md"},
+		{Path: model.OpenCodeSkillsDir + "/a-skill/SKILL.md"},
 	}
 
 	paths := skills.BuildSkillManagedPaths(artifacts)
@@ -224,11 +224,11 @@ func TestBuildSkillManagedPaths(t *testing.T) {
 	}
 
 	// Verify paths are sorted.
-	if paths[0] != ".opencode/skills/a-skill/SKILL.md" {
-		t.Errorf("paths[0] = %q, want %q", paths[0], ".opencode/skills/a-skill/SKILL.md")
+	if paths[0] != model.OpenCodeSkillsDir + "/a-skill/SKILL.md" {
+		t.Errorf("paths[0] = %q, want %q", paths[0], model.OpenCodeSkillsDir + "/a-skill/SKILL.md")
 	}
-	if paths[1] != ".opencode/skills/b-skill/SKILL.md" {
-		t.Errorf("paths[1] = %q, want %q", paths[1], ".opencode/skills/b-skill/SKILL.md")
+	if paths[1] != model.OpenCodeSkillsDir + "/b-skill/SKILL.md" {
+		t.Errorf("paths[1] = %q, want %q", paths[1], model.OpenCodeSkillsDir + "/b-skill/SKILL.md")
 	}
 }
 

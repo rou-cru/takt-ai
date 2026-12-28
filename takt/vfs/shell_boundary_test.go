@@ -132,7 +132,7 @@ func TestShellPreparationIgnoresLinksPlantedInScratch(t *testing.T) {
 		t.Fatal(err)
 	}
 	victim := filepath.Join(t.TempDir(), "victim")
-	keep := filepath.Join(victim, "skills", "keep.txt")
+	keep := filepath.Join(victim, "opencode", "skills", "keep.txt")
 	if err := os.MkdirAll(filepath.Dir(keep), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -146,10 +146,10 @@ func TestShellPreparationIgnoresLinksPlantedInScratch(t *testing.T) {
 	}
 	c, _ := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
 	// The shell plants a link where earlier preparation managed the skills link.
-	if status, _, serr := runConfined(t, f, c, "plant", `rm -rf "$TMPDIR/.opencode" && ln -s `+victim+` "$TMPDIR/.opencode"`); status != 0 {
+	if status, _, serr := runConfined(t, f, c, "plant", `rm -rf "$TMPDIR/.config" && ln -s `+victim+` "$TMPDIR/.config"`); status != 0 {
 		t.Fatalf("plant failed: %q", serr)
 	}
-	status, out, serr := runConfined(t, f, c, "after", "cat ~/.opencode/skills/demo/SKILL.md")
+	status, out, serr := runConfined(t, f, c, "after", "cat ~/.config/opencode/skills/demo/SKILL.md")
 	if status != 0 || !strings.Contains(out, "installed-skill") {
 		t.Fatalf("installed skill unreadable after plant (%d): out=%q stderr=%q", status, out, serr)
 	}
@@ -385,6 +385,46 @@ func TestShellCommandOwnsCredentialNamedScratchFiles(t *testing.T) {
 	}
 	if status, out, _ := runConfined(t, f, c, "user-key", "cat "+userKey); status == 0 || strings.Contains(out, "user-secret") {
 		t.Fatalf("user's credential file was readable (%d): %q", status, out)
+	}
+}
+
+func TestShellReachesOpenCodeToolOutputAndTempDir(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("XDG_CACHE_HOME", "")
+	saved := filepath.Join(fakeHome, filepath.FromSlash(model.OpenCodeToolOutputDir), "tool_1")
+	if err := os.MkdirAll(filepath.Dir(saved), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(saved, []byte("full-output\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, root, state := newStore(t)
+	if err := os.WriteFile(filepath.Join(root, "data.txt"), []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, author := delegate(t, f, state, testSession, "dev", "unit", "data.txt")
+	verifier, _ := judge(t, f, state, testSession, "verify", "unit/verify", author)
+	analyst := vfs.Caller{SessionID: testSession, HostSession: "producer", Agent: "analyst"}
+	tmp := t.TempDir()
+	ocTmp := filepath.Join(tmp, model.OpenCodeTempDirName)
+	if err := os.MkdirAll(ocTmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+
+	for _, who := range []struct {
+		name string
+		c    vfs.Caller
+	}{{"staged", c}, {"readonly", verifier}, {"outbox", analyst}} {
+		note := filepath.Join(ocTmp, who.name)
+		status, out, serr := runConfined(t, f, who.c, who.name+"-opencode", "cat "+saved+" && printf note > "+note)
+		if status != 0 || !strings.Contains(out, "full-output") {
+			t.Fatalf("%s shell cannot read saved tool output or write the OpenCode temp dir (%d): out=%q stderr=%q", who.name, status, out, serr)
+		}
+		if got, err := os.ReadFile(note); err != nil || string(got) != "note" {
+			t.Fatalf("%s shell note in the OpenCode temp dir = %q, %v", who.name, got, err)
+		}
 	}
 }
 
