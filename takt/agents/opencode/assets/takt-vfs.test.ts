@@ -330,6 +330,31 @@ describe("lost host stream", () => {
       restoreSpawn()
     }
   })
+
+  test("an invalid native subagent schema fails the plugin's registration", async () => {
+    const registered = { dispose() {} }
+    const restoreSpawn = patchGlobal(Bun, "spawn", () => ({ stdin: { write() {}, end() {} }, stdout: "{}", stderr: "", exited: Promise.resolve(0) }))
+    try {
+      await expect(setupPlugin(vfsPlugin.setup, {
+        location: { directory: "/workspace" },
+        session: { async hook() { return registered }, async get({ sessionID }: { sessionID: string }) { return { id: sessionID } } },
+        agent: { async get({ agentID }: { agentID: string }) { return { data: { id: agentID, permissions: [] } } } },
+        permission: { async hook() { return registered }, async assert() {} },
+        shell: { async hook() { return registered } },
+        tool: {
+          async hook() { return registered },
+          // The host's callback is synchronous: it is called without awaiting its result.
+          async transform(callback: (editor: { list(): never[]; get(): { input: () => void }; update(): void; add(): void }) => void) {
+            callback({ list() { return [] }, get() { return { input() {} } }, update() {}, add() {} })
+            return registered
+          },
+        },
+        event: { subscribe() { return { async *[Symbol.asyncIterator]() {} } } },
+      })).rejects.toThrow("subagent input is not a schema")
+    } finally {
+      restoreSpawn()
+    }
+  })
 })
 
 describe("type guards", () => {

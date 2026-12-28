@@ -1550,7 +1550,7 @@ export default Plugin.define({
         .catch(error => console.error(LOG.sessionDeletedAction, error))
     }
 
-    await ctx.tool.transform(async (editor) => {
+    await ctx.tool.transform((editor) => {
       const subagent = editor.get(TOOL_NAMES.subagent)
       if (subagent) {
         // Native tools use Effect schemas; plugin tools may use plain JSON Schema.
