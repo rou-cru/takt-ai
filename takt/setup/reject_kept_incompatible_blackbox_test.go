@@ -32,7 +32,7 @@ func gatePlans(config string) []setup.TargetPlan {
 func installedWithBrokenConfig(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	if _, err := setup.ApplyContext(context.Background(), root, gatePlans("{\"a\": 1}\n"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, gatePlans("{\"a\": 1}\n")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(incompatibleConfigPath)), []byte(brokenConfig), 0o644); err != nil {
@@ -84,7 +84,7 @@ func TestRejectKeptIncompatibleAllowsRestoreAndUnrelatedKeeps(t *testing.T) {
 func TestRejectKeptIncompatibleWithoutConflictsIsNil(t *testing.T) {
 	root := t.TempDir()
 	plans := gatePlans("{\"a\": 1}\n")
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatal(err)
 	}
 	if err := setup.RejectKeptIncompatible(root, plans, true, incompatibleConfigPath); err != nil {

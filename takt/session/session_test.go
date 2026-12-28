@@ -45,7 +45,7 @@ func newDurableSession(t *testing.T) (*session.Session, string) {
 
 // bind acquires scope through the production entry point: a trusted
 // coordinator's dispatch identity, not tool args.
-func bind(t *testing.T, s *session.Session, agent, unit, specialist string, scope ...string) vfs.AgentID {
+func bind(t *testing.T, s *session.Session, agent, unit, specialist string, scope ...string) vfs.BindingKey {
 	t.Helper()
 	key, err := s.FS.Bind(vfs.Identity{
 		SessionID: "session-1", WorkUnitID: unit, AttemptID: "1",
@@ -80,7 +80,7 @@ func queryEvents(t *testing.T, workspace, sessionID string, afterID int64, limit
 	if arg <= 0 {
 		arg = -1
 	}
-	rows, err := db.Query(`SELECT id, written_at, schema_version, wall_timestamp, source, acting_agent, event_class,
+	rows, err := db.Query(`SELECT id, written_at, wall_timestamp, source, acting_agent, event_class,
 		work_unit_id, attempt_id, journal_entry_ref, attributes FROM events WHERE session_id=? AND id>? ORDER BY id LIMIT ?`,
 		sessionID, afterID, arg)
 	if err != nil {
@@ -100,7 +100,7 @@ func queryEvents(t *testing.T, workspace, sessionID string, afterID int64, limit
 			attrs         sql.NullString
 		)
 		e := &ev.Envelope
-		if err := rows.Scan(&ev.ID, &written, &e.SchemaVersion, &wall, &source, &e.Authority, &class,
+		if err := rows.Scan(&ev.ID, &written, &wall, &source, &e.Authority, &class,
 			&e.Correlations.WorkUnitID, &e.Correlations.AttemptID, &e.Correlations.JournalEntryRef, &attrs); err != nil {
 			t.Fatal(err)
 		}

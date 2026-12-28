@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/gc"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -35,8 +37,8 @@ const (
 // gcLaneReq is a request from a lane session as the plugin builds it: the
 // cycle's root, the lane as host session and unit, and no cycle attribution.
 func gcLaneReq(lane string, extra map[string]any) map[string]any {
-	req := map[string]any{"ipc_version": vfsIPCVersion, "session_id": gcLaneRoot, "caller_session": lane,
-		"caller_agent": gc.CollectorSpecialistID}
+	req := map[string]any{"session_id": gcLaneRoot, "caller_session": lane,
+		"caller_agent": model.LaneAgentCollector}
 	for k, v := range extra {
 		req[k] = v
 	}
@@ -53,17 +55,17 @@ func TestVFSCollectorLaneResolvesItsCycleBinding(t *testing.T) {
 	for path, content := range map[string]string{
 		"a.go":   "package main\nfunc dead() {}\nfunc main() {}\n",
 		"go.mod": "module fixture\n\ngo 1.25.0\n",
-		"analyzer": `#!/bin/sh
-if [ "$1" = version ]; then echo fixture-1; exit; fi
-printf '[{"Funcs":[{"Name":"fixture.dead","Position":{"File":"a.go","Line":2}}]}]'
-`,
-		"check": "#!/bin/sh\ntrue\n",
 	} {
 		if err := os.WriteFile(filepath.Join(root, path), []byte(content), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cfg, err := json.Marshal(gc.ProjectConfig{Version: 1, Locks: []string{"go.mod"}, Checks: [][]string{{"./check"}},
+	testutil.WriteFakeTool(t, root, "analyzer", `#!/bin/sh
+if [ "$1" = version ]; then echo fixture-1; exit; fi
+printf '[{"Funcs":[{"Name":"fixture.dead","Position":{"File":"a.go","Line":2}}]}]'
+`)
+	testutil.WriteFakeTool(t, root, "check", "#!/bin/sh\ntrue\n")
+	cfg, err := json.Marshal(gc.ProjectConfig{Locks: []string{"go.mod"}, Checks: [][]string{{"./check"}},
 		Analyzers: []gc.Analyzer{{Language: "go", Mandate: gc.MandateDeadCode, Tool: "deadcode", Version: "fixture-1",
 			Command: []string{"./analyzer", "-json", "./..."}, VersionCommand: []string{"./analyzer", "version"}}}})
 	if err != nil {

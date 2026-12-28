@@ -25,11 +25,11 @@ type Action string
 // Actions are the closed set of lifecycle operations the UI can request.
 const (
 	// ActionInstall deploys managed artifacts so a fresh root becomes usable.
-	ActionInstall Action = "install"
+	ActionInstall Action = lifecycle.ActionInstall
 	// ActionSync redeploys changed artifacts while preserving local edits.
-	ActionSync Action = "sync"
+	ActionSync Action = lifecycle.ActionSync
 	// ActionUninstall removes managed configuration so a root returns to user content.
-	ActionUninstall Action = "uninstall"
+	ActionUninstall Action = lifecycle.ActionUninstall
 	// ActionCorrectDrift restores selected paths so drift correction stays scoped.
 	ActionCorrectDrift Action = "correct-drift"
 	// ActionReassignModels updates one target's overrides so unchanged agents stay untouched.
@@ -61,32 +61,13 @@ type ActionRequest struct {
 
 // ActionResult reports affected paths from a lifecycle operation.
 type ActionResult struct {
-	Action    Action
-	Changed   []string
-	Unchanged []string
-	Removed   []string
-	Preserved []string
-	Actions   []string
+	lifecycle.LifecycleResult
+	Action Action
 	// Unresolved lists drift paths missing from the installed plan so review can explain them.
 	Unresolved []string
-	// Restored lists files put back to pre-install content so users see what returned.
-	Restored []string
-	// Retained, RetainedDir and Incomplete describe the uninstall handoff so kept files stay findable.
-	Retained    []string
-	RetainedDir string
-	// BackedUp lists replaced files with the copy an install or sync wrote of their earlier content.
-	BackedUp []setup.Backup
-	// RetainedMemory is the memory backup inside RetainedDir, empty when none was written.
-	RetainedMemory string
-	Incomplete     []string
-	Verify         *verify.Report
-	// Outcome, NotApplied, BackupDir and CancelRequested describe cancellation so screens report honestly.
-	Outcome         lifecycle.Outcome
-	NotApplied      []string
-	BackupDir       string
+	Verify     *verify.Report
+	// CancelRequested describes cancellation so screens report honestly.
 	CancelRequested bool
-	ReloadAttempted bool
-	ReloadError     error
 }
 
 // ErrVersionMismatch blocks drift correction built from the wrong definitions.
@@ -144,24 +125,14 @@ func (adapter Adapter) Command(ctx context.Context, request ActionRequest, obser
 	}
 }
 
-// Execute runs a lifecycle operation to completion.
-func (adapter Adapter) Execute(request ActionRequest) (ActionResult, error) {
-	return adapter.ExecuteContext(context.Background(), request)
-}
-
-// ExecuteContext runs a request with cancellation.
-func (adapter Adapter) ExecuteContext(ctx context.Context, request ActionRequest) (ActionResult, error) {
-	return adapter.ExecuteContextProgress(ctx, request, nil)
-}
-
 // ExecuteContextProgress executes a request while reporting lifecycle progress.
 func (adapter Adapter) ExecuteContextProgress(ctx context.Context, request ActionRequest, progress func(setup.DeploymentProgress)) (ActionResult, error) {
 	started := time.Now()
 	result, err := adapter.execute(ctx, request, progress)
-	if result.Outcome == "" && err == nil {
+	if result.Outcome == model.Empty && err == nil {
 		result.Outcome = lifecycle.OutcomeCompleted
 	}
-	if result.Outcome == lifecycle.OutcomeCancelledPartial && result.BackupDir == "" {
+	if result.Outcome == lifecycle.OutcomeCancelledPartial && result.BackupDir == model.Empty {
 		result.BackupDir = setup.BackupsSince(request.RootDir, started)
 	}
 	return result, err
@@ -170,77 +141,52 @@ func (adapter Adapter) ExecuteContextProgress(ctx context.Context, request Actio
 // execute routes a request to its handler so each action keeps one code path.
 func (adapter Adapter) execute(ctx context.Context, request ActionRequest, progress func(setup.DeploymentProgress)) (ActionResult, error) {
 	if request.Action == ActionCorrectDrift {
-		return adapter.executeCorrectDrift(ctx, request)
+		return executeCorrectDrift(ctx, request)
 	}
 	if request.Action == ActionReassignModels {
-		return adapter.executeReassignModels(ctx, request)
+		return executeReassignModels(ctx, request)
 	}
-	planRequest, err := adapter.planRequest(request)
+	planRequest, err := planRequest(request)
 	if err != nil {
 		return ActionResult{}, err
 	}
 	// The choice travels on the adapter copy so Run's signature
 	// stays shared with the CLI, whose zero value discards the memory.
 	adapter.lifecycle.RetainMemory = request.RetainMemory
+	adapter.lifecycle.Retention = setup.RetentionChoices{Keep: request.RetainPaths, Remove: request.RemovePaths}
 	adapter.lifecycle.Progress = progress
 	result, err := adapter.lifecycle.Run(ctx, string(request.Action), request.RootDir, planRequest, request.PreservePaths...)
-	out := actionResult(request.Action, result)
+	out := ActionResult{LifecycleResult: result, Action: request.Action}
 	if err == nil && out.Outcome == lifecycle.OutcomeCompleted && progress != nil && (request.Action == ActionInstall || request.Action == ActionSync) {
-		progress(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseVerifyingInstallation})
+		progress(setup.DeploymentProgress{Message: texts.PhaseVerifyingInstallation})
 	}
-	return adapter.finishExecution(ctx, request, result, out, err)
+	return finishExecution(ctx, request, out, err)
 }
 
-func (adapter Adapter) finishExecution(ctx context.Context, request ActionRequest, result lifecycle.LifecycleResult, out ActionResult, err error) (ActionResult, error) {
+func finishExecution(ctx context.Context, request ActionRequest, out ActionResult, err error) (ActionResult, error) {
 	if err != nil {
 		// Work done before the failure is still reported: a failed operation
 		// must not hide what it already changed on disk.
 		return out, err
 	}
 	if out.Outcome != lifecycle.OutcomeCompleted {
-		// Stopped at a stable point: retention choices, risk records and
-		// verification belong to a completed operation only.
-		out.NotApplied = slices.Concat(out.NotApplied, request.RemovePaths, request.RetainPaths)
+		// Stopped at a stable point: risk records and verification belong to
+		// a completed operation only.
 		return out, nil
-	}
-
-	if request.Action == ActionUninstall {
-		end, err := setup.BeginOperation(request.RootDir, string(request.Action))
-		if err != nil {
-			return out, err
-		}
-		defer end()
-		// Kept files share the retained directory the memory backup reserved.
-		choices := setup.RetentionChoices{Keep: request.RetainPaths, Remove: request.RemovePaths, RetainedDir: out.RetainedDir}
-		retention, err := setup.ApplyUninstallRetention(ctx, request.RootDir, choices, time.Now())
-		out.Removed = append(out.Removed, retention.Removed...)
-		out.Retained, out.NotApplied = retention.Retained, retention.NotApplied
-		if retention.RetainedDir != "" {
-			out.RetainedDir = retention.RetainedDir
-		}
-		out.Incomplete = append(out.Incomplete, retention.Incomplete...)
-		if lifecycle.Cancelled(ctx, err) {
-			out.Outcome = lifecycle.CancelledOutcome(len(out.Removed) + len(out.Restored) + len(out.Retained))
-			return out, nil
-		}
-		return out, err
 	}
 
 	// Run post-deployment verification for install and sync.
 	if request.Action == ActionInstall || request.Action == ActionSync {
 		// A failed record only means the same question is asked again; it must not turn a completed operation into a failure.
 		_ = setup.RecordRiskAcceptances(request.RootDir, request.AcceptedRisks)
-		report := verify.CollectWithReload(ctx, request.RootDir, verify.ReloadStatus{
-			Attempted: result.ReloadAttempted,
-			Err:       result.ReloadError,
-		})
+		report := lifecycle.VerifyDeployment(ctx, request.RootDir, out.LifecycleResult)
 		out.Verify = &report
 	}
 
 	return out, nil
 }
 
-func (adapter Adapter) planRequest(request ActionRequest) (setup.PlanRequest, error) {
+func planRequest(request ActionRequest) (setup.PlanRequest, error) {
 	if request.Action != ActionInstall && request.Action != ActionSync {
 		return setup.PlanRequest{}, nil
 	}
@@ -252,17 +198,12 @@ func (adapter Adapter) planRequest(request ActionRequest) (setup.PlanRequest, er
 	return built, nil
 }
 
-// actionResult projects a lifecycle result onto the action result the screens render.
-func actionResult(action Action, result lifecycle.LifecycleResult) ActionResult {
-	return ActionResult{Action: action, Changed: result.Changed, Unchanged: result.Unchanged, Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, Actions: result.Actions, Incomplete: result.Incomplete, BackedUp: result.BackedUp, Outcome: result.Outcome, NotApplied: result.NotApplied, BackupDir: result.BackupDir, RetainedDir: result.RetainedDir, RetainedMemory: result.RetainedMemory, ReloadAttempted: result.ReloadAttempted, ReloadError: result.ReloadError}
-}
-
 // executeCorrectDrift restores selected paths from the installed record so other paths survive.
-func (adapter Adapter) executeCorrectDrift(ctx context.Context, request ActionRequest) (ActionResult, error) {
+func executeCorrectDrift(ctx context.Context, request ActionRequest) (ActionResult, error) {
 	if !SameInstalledVersion(request.RootDir) {
-		return ActionResult{}, fmt.Errorf("correct drift: %w", ErrVersionMismatch)
+		return ActionResult{}, fmt.Errorf(texts.CorrectDriftErrFmt, ErrVersionMismatch)
 	}
-	preview, err := installedPreview(request.RootDir)
+	preview, err := lifecycle.InstalledPreview(request.RootDir)
 	if err != nil {
 		return ActionResult{}, err
 	}
@@ -271,13 +212,15 @@ func (adapter Adapter) executeCorrectDrift(ctx context.Context, request ActionRe
 		return ActionResult{}, err
 	}
 	defer end()
-	result, err := setup.CorrectDriftContext(ctx, request.RootDir, preview.Plans, request.SelectedDriftPaths, adapter.lifecycle.ProviderActions)
+	result, err := setup.CorrectDriftContext(ctx, request.RootDir, preview.Plans, request.SelectedDriftPaths)
 	out := ActionResult{
+		LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{
+			Changed:    result.Changed,
+			Unchanged:  result.Unchanged,
+			NotApplied: result.NotApplied,
+		}},
 		Action:     ActionCorrectDrift,
-		Changed:    result.Changed,
-		Unchanged:  result.Unchanged,
 		Unresolved: result.Unresolved,
-		NotApplied: result.NotApplied,
 	}
 	if lifecycle.Cancelled(ctx, err) {
 		reinjectErr := reinjectDrift(ctx, request.RootDir, request.SelectedDriftPaths, &out)
@@ -333,39 +276,8 @@ func SameInstalledVersion(rootDir string) bool {
 	return setup.IsCurrentVersion(setup.InstalledVersion(rootDir))
 }
 
-// installedPreview resolves the installed record's plans so drift judges what was installed.
-func installedPreview(rootDir string) (lifecycle.InstallPreview, error) {
-	installed, err := setup.LoadInstalledConfig(rootDir)
-	if err != nil {
-		return lifecycle.InstallPreview{}, err
-	}
-	// DefaultPlanRequest never populates OpenCode, so this always resets the
-	// recorded fallback model/prompt to defaults, keeping the rest of the
-	// recorded selection (see TestInstalledPreviewResetsOpenCodeModelToDefault).
-	defaults, err := setup.DefaultPlanRequest()
-	if err != nil {
-		return lifecycle.InstallPreview{}, err
-	}
-	installed.OpenCode = defaults.OpenCode
-	preview, err := lifecycle.PreviewLifecycle(string(ActionInstall), rootDir, installed)
-	if err != nil {
-		return lifecycle.InstallPreview{}, err
-	}
-	installPreview, ok := preview.(lifecycle.InstallPreview)
-	if !ok {
-		return lifecycle.InstallPreview{}, fmt.Errorf("lifecycle preview returned %T, want lifecycle.InstallPreview", preview)
-	}
-	return installPreview, nil
-}
-
-// ScanDrift reports drift without writing.
-func (adapter Adapter) ScanDrift(rootDir string) ([]setup.ConflictEntry, error) {
-	preview, err := installedPreview(rootDir)
-	return preview.Conflicts, err
-}
-
 // executeReassignModels applies every changed assignment in one redeploy so untouched agents keep running.
-func (adapter Adapter) executeReassignModels(ctx context.Context, request ActionRequest) (ActionResult, error) {
+func executeReassignModels(ctx context.Context, request ActionRequest) (ActionResult, error) {
 	if _, err := setup.LoadInstalledConfig(request.RootDir); err != nil {
 		return ActionResult{}, err
 	}
@@ -398,7 +310,7 @@ func (adapter Adapter) executeReassignModels(ctx context.Context, request Action
 	if ctx.Err() != nil {
 		return cancelled()
 	}
-	result, err := setup.ApplyModelOverrideChanges(ctx, request.RootDir, changes, adapter.lifecycle.ProviderActions)
+	result, err := setup.ApplyModelOverrideChanges(ctx, request.RootDir, changes)
 	out.Changed, out.Unchanged = result.Changed, result.Unchanged
 	if lifecycle.Cancelled(ctx, err) {
 		return cancelled()
@@ -457,12 +369,17 @@ type InstallPlan struct {
 	// their conflicting fields, as the rest of Takt's fields apply.
 	KeptModify []string
 	// Summary states what the plan sets up in the user's terms.
-	Summary InstallSummary
+	Summary lifecycle.InstallSummary
 }
 
 // PreviewPlan resolves request's plan and classifies every planned file
-// against disk, without writing anything: previewing stays read-only.
-func (adapter Adapter) PreviewPlan(request PreviewRequest) (InstallPlan, error) {
+// against disk, without writing anything: previewing stays read-only. A
+// cancelled ctx stops it between stages; the lifecycle preview itself runs to
+// its end.
+func PreviewPlan(ctx context.Context, request PreviewRequest) (InstallPlan, error) {
+	if err := ctx.Err(); err != nil {
+		return InstallPlan{}, err
+	}
 	planRequest, err := buildPlanRequest(request.Components, request.OpenCodeModelOverrides)
 	if err != nil {
 		return InstallPlan{}, err
@@ -472,44 +389,35 @@ func (adapter Adapter) PreviewPlan(request PreviewRequest) (InstallPlan, error) 
 	if err != nil {
 		return InstallPlan{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return InstallPlan{}, err
+	}
 	installPreview, ok := preview.(lifecycle.InstallPreview)
 	if !ok {
-		return InstallPlan{}, nil
+		return InstallPlan{}, fmt.Errorf(texts.LifecyclePreviewNotInstallFmt, preview)
 	}
 	plan := InstallPlan{InstallPreview: installPreview}
 	if plan.Add, plan.Modify, plan.KeptModify, err = setup.PlannedChanges(request.RootDir, installPreview.Plans, request.Action == ActionSync); err != nil {
 		return InstallPlan{}, err
 	}
-	plan.Summary, err = summarize(request.RootDir, planRequest, plan)
-	if err != nil {
+	if plan.Summary, err = lifecycle.Summarize(planRequest, installPreview); err != nil {
+		return InstallPlan{}, err
+	}
+	if plan.Summary.Configs, err = lifecycle.ConfigChanges(request.RootDir, plan.Modify, plan.KeptModify); err != nil {
 		return InstallPlan{}, err
 	}
 	return plan, nil
 }
 
-// PreviewUninstall computes what uninstalling would remove or preserve without
-// touching disk.
-func (adapter Adapter) PreviewUninstall(rootDir string) (setup.UninstallResult, error) {
-	preview, err := lifecycle.PreviewLifecycle(string(ActionUninstall), rootDir, setup.PlanRequest{})
-	if err != nil {
-		return setup.UninstallResult{}, err
-	}
-	result, ok := preview.(setup.UninstallResult)
-	if !ok {
-		return setup.UninstallResult{}, fmt.Errorf("lifecycle preview returned %T, want setup.UninstallResult", preview)
-	}
-	return result, nil
-}
-
 // OpenCodeModels reports the models the local OpenCode installation offers;
 // asking the binary is execution, so it stays at the runtime boundary.
-func (adapter Adapter) OpenCodeModels() ([]opencodeapi.Model, error) {
-	return opencode.AvailableModels(context.Background())
+func OpenCodeModels(ctx context.Context) ([]opencodeapi.Model, error) {
+	return opencode.AvailableModels(ctx)
 }
 
 // OpenCodeProviderNames reports the display name of each OpenCode provider.
-func (adapter Adapter) OpenCodeProviderNames() (map[string]string, error) {
-	return opencode.ProviderNames(context.Background())
+func OpenCodeProviderNames(ctx context.Context) (map[string]string, error) {
+	return opencode.ProviderNames(ctx)
 }
 
 // preserveModelChoices keeps preview and execution on the same installed baseline.

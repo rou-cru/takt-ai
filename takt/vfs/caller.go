@@ -25,6 +25,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // The commands in this file serve a Caller: each resolves, under the store
@@ -35,103 +36,103 @@ import (
 var (
 	// errNoHeldBinding refuses an author operation from a delegation holding no
 	// author binding.
-	errNoHeldBinding = fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.no_held_binding", nil))
+	errNoHeldBinding = fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptNoHeldBinding, nil))
 	// errSeveralHeld refuses an operation that names no key while the
 	// delegation holds more than one author binding.
-	errSeveralHeld = fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.several_held_bindings", nil))
+	errSeveralHeld = fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptSeveralHeldBindings, nil))
 	// errReadAgain refuses a verdict over a state the gate did not read.
-	errReadAgain = fmt.Errorf("%w: %s", ErrInvalidVerdict, prompts.Default().MustRender("refusal.vfs.verdict_read_again", nil))
+	errReadAgain = fmt.Errorf(texts.ErrorDetailFmt, ErrInvalidVerdict, prompts.Default().MustRender(promptVerdictReadAgain, nil))
 	// errNotThisSession refuses consolidating, discarding or releasing a key no
 	// binding has.
-	errNotThisSession = fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.unknown_author_key", nil))
+	errNotThisSession = fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptUnknownAuthorKey, nil))
 	// errOrchestratorOnly refuses consolidation or discard by any other agent.
-	errOrchestratorOnly = fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.orchestrator_only", nil))
+	errOrchestratorOnly = fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptOrchestratorOnly, nil))
 	// errStaleAcceptance refuses an acceptance given for another staged state.
-	errStaleAcceptance = fmt.Errorf("%w: %s", ErrStaleRevision, prompts.Default().MustRender("refusal.vfs.stale_acceptance", nil))
+	errStaleAcceptance = fmt.Errorf(texts.ErrorDetailFmt, ErrStaleRevision, prompts.Default().MustRender(promptStaleAcceptance, nil))
 	// ErrNoAdmission is returned when a delegated unit binds or is given a gate
 	// without an admitted delegation in the execution history.
-	ErrNoAdmission = errors.New("vfs: no admitted delegation")
+	ErrNoAdmission = errors.New(texts.VFSNoAdmission)
 )
 
 // errGateKey refuses closing a verifier gate's key in place of its author's.
-func errGateKey(key, author AgentID) error {
-	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.gate_key_not_author", map[string]string{
-		"key":    string(key),
-		"author": string(author),
+func errGateKey(key, author BindingKey) error {
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptGateKeyNotAuthor, map[string]string{
+		prompts.VarKey:    string(key),
+		prompts.VarAuthor: string(author),
 	}))
 }
 
 // errOtherRoot refuses closing work another root session staged, naming the
 // claim_assign that continues it in the caller's root.
-func errOtherRoot(key AgentID, b Identity, staged []string) error {
-	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.other_root_session", map[string]string{
-		"key":        string(key),
-		"session_id": b.SessionID,
-		"unit":       b.WorkUnitID,
-		"specialist": b.Specialist,
-		"staged":     strings.Join(staged, ", "),
+func errOtherRoot(key BindingKey, b Identity, staged []string) error {
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptOtherRootSession, map[string]string{
+		prompts.VarKey:        string(key),
+		prompts.VarSessionID:  b.SessionID,
+		prompts.VarUnit:       b.WorkUnitID,
+		prompts.VarSpecialist: b.Specialist,
+		prompts.VarStaged:     strings.Join(staged, model.ListSeparator),
 	}))
 }
 
-func errKeyNotHeld(key AgentID) error {
-	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.key_not_held", map[string]string{
-		"key": string(key),
+func errKeyNotHeld(key BindingKey) error {
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptKeyNotHeld, map[string]string{
+		prompts.VarKey: string(key),
 	}))
 }
 
 // errForeignAuthor answers a read of another author's staged work with the
 // memory entries the caller's own unit consumes, by ID.
-func errForeignAuthor(key AgentID, invariants InvariantSet) error {
+func errForeignAuthor(key BindingKey, invariants InvariantSet) error {
 	var ids []string
 	for _, invariant := range invariants {
 		if id, ok := strings.CutPrefix(invariant, memoryInvariantPrefix); ok {
-			ids = append(ids, "#"+id)
+			ids = append(ids, model.MemoryEntryRefMarker+id)
 		}
 	}
 	if len(ids) > 0 {
-		return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.foreign_author_with_inputs", map[string]string{
-			"key":       string(key),
-			"entries":   strings.Join(ids, ", "),
-			"read_tool": model.MemoryPrefixedToolName(model.MemoryToolRead),
+		return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptForeignAuthorWithInputs, map[string]string{
+			prompts.VarKey:      string(key),
+			prompts.VarEntries:  strings.Join(ids, model.ListSeparator),
+			prompts.VarReadTool: model.MemoryCodeModeToolPath(model.MemoryToolRead),
 		}))
 	}
-	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.foreign_author_no_inputs", map[string]string{
-		"key": string(key),
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptForeignAuthorNoInputs, map[string]string{
+		prompts.VarKey: string(key),
 	}))
 }
 
 // errStagedRead answers a native read of staged work the caller's unit reads:
 // the physical file is not that work, so vfs_read serves it.
 func errStagedRead(path string) error {
-	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.staged_read_use_vfs", map[string]string{
-		"path": path,
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptStagedReadUseVFS, map[string]string{
+		prompts.VarPath: path,
 	}))
 }
 
-func errNotYourGate(key AgentID, gates []AgentID) error {
+func errNotYourGate(key BindingKey, gates []BindingKey) error {
 	authors := make([]string, len(gates))
 	for i, gate := range gates {
 		authors[i] = string(gate)
 	}
-	return fmt.Errorf("%w: %s", ErrIdentity, prompts.Default().MustRender("refusal.vfs.not_your_gate", map[string]string{
-		"key":   string(key),
-		"gates": strings.Join(authors, ", "),
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptNotYourGate, map[string]string{
+		prompts.VarKey:   string(key),
+		prompts.VarGates: strings.Join(authors, model.ListSeparator),
 	}))
 }
 
 func errUnadmitted(unit string) error {
-	return fmt.Errorf("%w: %s", ErrNoAdmission, prompts.Default().MustRender("refusal.vfs.unadmitted_delegation", map[string]string{
-		"unit": unit,
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrNoAdmission, prompts.Default().MustRender(promptUnadmittedDelegation, map[string]string{
+		prompts.VarUnit: unit,
 	}))
 }
 
 // heldLocked lists, in key order, the bindings c holds: its author bindings, or
 // its gates (superseded ones included only when asked).
-func (f *FS) heldLocked(c Caller, gates, superseded bool) []AgentID {
-	var held []AgentID
+func (f *FS) heldLocked(c Caller, gates, superseded bool) []BindingKey {
+	var held []BindingKey
 	for _, key := range slices.Sorted(maps.Keys(f.bindings)) {
 		b := f.bindings[key]
-		if c.holds(b) && (b.GateAuthorKey != "") == gates && (superseded || !b.Superseded) {
+		if c.holds(b) && (b.GateAuthorKey != model.Empty) == gates && (superseded || !b.Superseded) {
 			held = append(held, key)
 		}
 	}
@@ -140,39 +141,39 @@ func (f *FS) heldLocked(c Caller, gates, superseded bool) []AgentID {
 
 // heldAuthorLocked resolves c's author binding: named is honored only when c
 // holds it, and an empty name takes the single binding c holds.
-func (f *FS) heldAuthorLocked(c Caller, named AgentID) (AgentID, error) {
+func (f *FS) heldAuthorLocked(c Caller, named BindingKey) (BindingKey, error) {
 	authors := f.heldLocked(c, false, false)
 	switch {
-	case named != "" && slices.Contains(authors, named):
+	case named != model.Empty && slices.Contains(authors, named):
 		return named, nil
-	case named != "" && len(authors) == 1 && f.bindings[named].AgentID != "":
+	case named != model.Empty && len(authors) == 1 && f.bindings[named].AgentID != model.Empty:
 		// Another author's staged work: the way forward is this unit's own inputs.
-		return "", errForeignAuthor(named, f.bindings[authors[0]].Invariants)
-	case named != "":
-		return "", errKeyNotHeld(named)
+		return model.Empty, errForeignAuthor(named, f.bindings[authors[0]].Invariants)
+	case named != model.Empty:
+		return model.Empty, errKeyNotHeld(named)
 	case len(authors) == 0:
-		return "", errNoHeldBinding
+		return model.Empty, errNoHeldBinding
 	case len(authors) > 1:
-		return "", errSeveralHeld
+		return model.Empty, errSeveralHeld
 	}
 	return authors[0], nil
 }
 
 // heldGateLocked resolves the gate c reads through: the gate over named, or
 // else the gate whose author owns path, or else the first gate.
-func (f *FS) heldGateLocked(c Caller, named AgentID, path string) (AgentID, error) {
+func (f *FS) heldGateLocked(c Caller, named BindingKey, path string) (BindingKey, error) {
 	gates := f.heldLocked(c, true, false)
-	judged := make([]AgentID, len(gates))
+	judged := make([]BindingKey, len(gates))
 	for i, gate := range gates {
 		judged[i] = f.bindings[gate].GateAuthorKey
 	}
-	if named != "" {
+	if named != model.Empty {
 		if i := slices.Index(judged, named); i >= 0 {
 			return gates[i], nil
 		}
-		return "", errNotYourGate(named, judged)
+		return model.Empty, errNotYourGate(named, judged)
 	}
-	if i := slices.Index(judged, f.owners[path]); i >= 0 && f.owners[path] != "" {
+	if i := slices.Index(judged, f.owners[path]); i >= 0 && f.owners[path] != model.Empty {
 		return gates[i], nil
 	}
 	return gates[0], nil
@@ -181,17 +182,20 @@ func (f *FS) heldGateLocked(c Caller, named AgentID, path string) (AgentID, erro
 // resolveLocked returns the binding key c acts through and the staged view it
 // reads or writes. A read by a caller holding gates goes through a gate,
 // unless it names c's own author binding.
-func (f *FS) resolveLocked(c Caller, named AgentID, path string, read bool) (key, view AgentID, err error) {
+func (f *FS) resolveLocked(c Caller, named BindingKey, path string, read bool) (key, view BindingKey, err error) {
 	c, err = f.currentCallerLocked(c, false)
 	if err != nil {
-		return "", "", err
+		return model.Empty, model.Empty, err
 	}
-	if read && len(f.heldLocked(c, true, false)) > 0 && (named == "" || !slices.Contains(f.heldLocked(c, false, false), named)) {
+	if read && len(f.heldLocked(c, true, false)) > 0 && (named == model.Empty || !slices.Contains(f.heldLocked(c, false, false), named)) {
 		key, err = f.heldGateLocked(c, named, path)
 		if err != nil {
-			return "", "", err
+			return model.Empty, model.Empty, err
 		}
 		return key, f.bindings[key].GateAuthorKey, nil
+	}
+	if read && RequireVFSCapability(string(c.Agent), model.VFSCapabilityVerify) == nil && RequireVFSCapability(string(c.Agent), model.VFSCapabilityBind) != nil {
+		return model.Empty, model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptVerifierNoGates, nil))
 	}
 	key, err = f.heldAuthorLocked(c, named)
 	return key, key, err
@@ -200,7 +204,7 @@ func (f *FS) resolveLocked(c Caller, named AgentID, path string, read bool) (key
 // BindResult is what a bind issued: the key, the attempt and invariant-set
 // version it belongs to, and the staged state it continues when it holds any.
 type BindResult struct {
-	Key               AgentID
+	Key               BindingKey
 	AttemptID         string
 	InvariantsVersion string
 	Staged            bool
@@ -238,18 +242,19 @@ func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result B
 	return result, nil
 }
 
-func (f *FS) bindHeldLocked(c Caller, identity Identity, scope []string) (AgentID, error) {
+func (f *FS) bindHeldLocked(c Caller, identity Identity, scope []string) (BindingKey, error) {
 	if key, adopted, err := f.adoptPrelaunchLocked(identity, scope); adopted || err != nil {
 		return key, err
 	}
 	for _, key := range slices.Sorted(maps.Keys(f.bindings)) {
 		b := f.bindings[key]
-		if !c.holds(b) || b.GateAuthorKey != "" {
+		if !c.holds(b) || b.GateAuthorKey != model.Empty {
 			continue
 		}
 		if len(scope) > 0 && !sameScope(f.ownedScopeLocked(key), scope) {
-			return "", fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.held_with_other_scope", map[string]string{
-				"key": strconv.Quote(string(key)),
+			return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptHeldWithOtherScope, map[string]string{
+				prompts.VarKey:   strconv.Quote(string(key)),
+				prompts.VarScope: strings.Join(f.ownedScopeLocked(key), model.ListSeparator),
 			}))
 		}
 		return key, nil
@@ -261,10 +266,10 @@ func (f *FS) bindHeldLocked(c Caller, identity Identity, scope []string) (AgentI
 // it judges, the author's scope, and why adoption failed when it did, so the
 // caller can act on each gate separately.
 type AdoptedGate struct {
-	Key       AgentID  `json:"key"`
-	AuthorKey AgentID  `json:"author_key"`
-	Scope     []string `json:"scope"`
-	Error     string   `json:"error,omitempty"`
+	Key       BindingKey `json:"key"`
+	AuthorKey BindingKey `json:"author_key"`
+	Scope     []string   `json:"scope"`
+	Error     string     `json:"error,omitempty"`
 }
 
 // AdoptGates moves every pending gate of the caller's root, unit and agent
@@ -286,7 +291,7 @@ func (f *FS) AdoptGates(c Caller) (gates []AdoptedGate, err error) {
 	gates = []AdoptedGate{}
 	for _, key := range slices.Sorted(maps.Keys(f.bindings)) {
 		gate := f.bindings[key]
-		if gate.GateAuthorKey == "" || gate.Superseded || gate.SessionID != c.SessionID || gate.AgentID != c.Agent {
+		if gate.GateAuthorKey == model.Empty || gate.Superseded || gate.SessionID != c.SessionID || gate.AgentID != c.Agent {
 			continue
 		}
 		entry := AdoptedGate{Key: key, AuthorKey: gate.GateAuthorKey, Scope: f.scopeLocked(gate.GateAuthorKey)}
@@ -307,10 +312,10 @@ func (f *FS) AdoptGates(c Caller) (gates []AdoptedGate, err error) {
 	return gates, nil
 }
 
-func (f *FS) adoptGateLocked(key AgentID, c Caller, attempt string) error {
+func (f *FS) adoptGateLocked(key BindingKey, c Caller, attempt string) error {
 	gate := f.bindings[key]
-	if gate.CycleID == "" {
-		if attempt == "" || gate.AttemptID != "" && gate.AttemptID != attempt {
+	if gate.CycleID == model.Empty {
+		if attempt == model.Empty || gate.AttemptID != model.Empty && gate.AttemptID != attempt {
 			return errUnadmitted(c.WorkUnitID)
 		}
 		gate.AttemptID = attempt
@@ -330,7 +335,7 @@ type CallerOperation struct {
 	Action    OperationType
 	Path      string
 	Content   []byte
-	AuthorKey AgentID
+	AuthorKey BindingKey
 }
 
 // Operate performs one operation through the binding the caller holds at the
@@ -345,14 +350,17 @@ func (f *FS) Operate(c Caller, op CallerOperation) (result OperationResult, err 
 	}
 	switch op.Action {
 	case OpRead, OpCreate, OpPatch, OpDelete:
+	case OpShell, OpFlush, OpRollback, OpVerdict, OpRecovery:
+		// Journaled by their own paths, never requested through Operate.
+		fallthrough
 	default:
-		return result, fmt.Errorf("%w: unsupported operation %q", ErrIdentity, op.Action)
+		return result, fmt.Errorf(texts.VFSUnsupportedOperationFmt, ErrIdentity, op.Action)
 	}
 	key, view, err := f.resolveLocked(c, op.AuthorKey, op.Path, op.Action == OpRead)
 	if err != nil {
 		return result, err
 	}
-	if err = f.guardMaintenanceLocked("op", string(op.Action), op.Path, key); err != nil {
+	if err = f.guardMaintenanceLocked(model.IPCVFSOp, string(op.Action), op.Path, key); err != nil {
 		return result, err
 	}
 	revision, hash := f.revisionOf(view), f.deltaHashLocked(view)
@@ -368,7 +376,7 @@ func (f *FS) Operate(c Caller, op CallerOperation) (result OperationResult, err 
 // recordJudgedLocked records gate's read of path at its author's revision and
 // hash and returns the paths read under an earlier author state, so the gate
 // knows which earlier reads the change invalidated.
-func (f *FS) recordJudgedLocked(key AgentID, revision uint64, hash, path string) []string {
+func (f *FS) recordJudgedLocked(key BindingKey, revision uint64, hash, path string) []string {
 	gate := f.bindings[key]
 	moved := gate.JudgedHash != hash || gate.JudgedRevision != revision
 	var outdated []string
@@ -386,7 +394,7 @@ func (f *FS) recordJudgedLocked(key AgentID, revision uint64, hash, path string)
 // VerifyAs attaches c's verdict over author through the gate c holds over it,
 // at the author state that gate last read. A gate that never read, or whose
 // author changed since, is refused.
-func (f *FS) VerifyAs(c Caller, callID string, author AgentID, pass bool, finding string) (err error) {
+func (f *FS) VerifyAs(c Caller, callID string, author BindingKey, pass bool, finding string) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -396,19 +404,19 @@ func (f *FS) VerifyAs(c Caller, callID string, author AgentID, pass bool, findin
 	if err != nil {
 		return err
 	}
-	var gate AgentID
-	var judged []AgentID
+	var gate BindingKey
+	var judged []BindingKey
 	for _, key := range f.heldLocked(c, true, true) {
 		b := f.bindings[key]
 		judged = append(judged, b.GateAuthorKey)
-		if b.GateAuthorKey == author && (gate == "" || !b.Superseded) {
+		if b.GateAuthorKey == author && (gate == model.Empty || !b.Superseded) {
 			gate = key
 		}
 	}
-	if gate == "" {
+	if gate == model.Empty {
 		return errNotYourGate(author, judged)
 	}
-	if err = f.guardMaintenanceLocked("verify", "", "", gate); err != nil {
+	if err = f.guardMaintenanceLocked(model.IPCVFSVerify, model.Empty, model.Empty, gate); err != nil {
 		return err
 	}
 	return f.verifyJudgedLocked(gate, author, callID, pass, finding)
@@ -417,9 +425,9 @@ func (f *FS) VerifyAs(c Caller, callID string, author AgentID, pass bool, findin
 // verifyJudgedLocked attaches gate's verdict over author at the author state
 // the gate last read; a gate that never read, or whose author changed since,
 // is refused.
-func (f *FS) verifyJudgedLocked(gate, author AgentID, callID string, pass bool, finding string) error {
+func (f *FS) verifyJudgedLocked(gate, author BindingKey, callID string, pass bool, finding string) error {
 	g := f.bindings[gate]
-	if g.JudgedHash == "" || g.JudgedRevision != f.revisionOf(author) || g.JudgedHash != f.deltaHashLocked(author) {
+	if g.JudgedHash == model.Empty || g.JudgedRevision != f.revisionOf(author) || g.JudgedHash != f.deltaHashLocked(author) {
 		return errReadAgain
 	}
 	return f.verifyLocked(gate, author, callID, g.JudgedRevision, g.JudgedHash, pass, finding)
@@ -428,11 +436,11 @@ func (f *FS) verifyJudgedLocked(gate, author AgentID, callID string, pass bool, 
 // orchestratorKeyLocked authorizes the orchestrator's act over author, so
 // consolidation and discard stay with the orchestrator of the author's root
 // and never pass to a delegated agent or another session.
-func (f *FS) orchestratorKeyLocked(c Caller, author AgentID, capability model.VFSCapability) error {
+func (f *FS) orchestratorKeyLocked(c Caller, author BindingKey, capability model.VFSCapability) error {
 	if c.HostSession != c.SessionID {
 		return errOrchestratorOnly
 	}
-	if err := f.guardMaintenanceLocked("consolidate", "", "", author); err != nil {
+	if err := f.guardMaintenanceLocked(model.IPCVFSConsolidate, model.Empty, model.Empty, author); err != nil {
 		return err
 	}
 	if c.Agent != OrchestratorInstance {
@@ -446,12 +454,12 @@ func (f *FS) orchestratorKeyLocked(c Caller, author AgentID, capability model.VF
 
 // closableKeyLocked refuses an author key the orchestrator of session cannot
 // close as it stands, naming what would make it closable.
-func (f *FS) closableKeyLocked(session string, author AgentID) error {
+func (f *FS) closableKeyLocked(session string, author BindingKey) error {
 	b, ok := f.bindings[author]
 	switch {
 	case !ok:
 		return errNotThisSession
-	case b.GateAuthorKey != "":
+	case b.GateAuthorKey != model.Empty:
 		return errGateKey(author, b.GateAuthorKey)
 	case b.SessionID != session:
 		return errOtherRoot(author, b, f.stagedPathsLocked(author))
@@ -461,7 +469,7 @@ func (f *FS) closableKeyLocked(session string, author AgentID) error {
 
 // stagedPathsLocked lists the paths key's staged work changes, sorted, so a
 // refusal names exactly what the claim still holds.
-func (f *FS) stagedPathsLocked(key AgentID) []string {
+func (f *FS) stagedPathsLocked(key BindingKey) []string {
 	d := f.staged[key]
 	if d == nil {
 		return nil
@@ -492,7 +500,7 @@ func (e *FailingVerdictError) Unwrap() error { return e.err }
 // the orchestrator of its root and returns the journal position of the last
 // entry it wrote. accepted carries the user's acceptance of a failing verdict,
 // valid only for the staged state the refusal named.
-func (f *FS) ConsolidateAs(c Caller, author AgentID, checkpoint string, accepted *StagedState) (seq int, err error) {
+func (f *FS) ConsolidateAs(c Caller, author BindingKey, checkpoint string, accepted *StagedState) (seq int, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -517,7 +525,7 @@ func (f *FS) ConsolidateAs(c Caller, author AgentID, checkpoint string, accepted
 
 // DiscardAs discards author's staged work for the orchestrator of its root,
 // releasing the paths it owns.
-func (f *FS) DiscardAs(c Caller, author AgentID) (err error) {
+func (f *FS) DiscardAs(c Caller, author BindingKey) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -528,7 +536,7 @@ func (f *FS) DiscardAs(c Caller, author AgentID) (err error) {
 	}
 	start := len(f.journal)
 	defer func() {
-		f.correlateLocked(start, author, author, "")
+		f.correlateLocked(start, author, author, model.Empty)
 		f.finishLocked(&err)
 	}()
 	f.rollbackLocked(author)
@@ -539,7 +547,7 @@ func (f *FS) DiscardAs(c Caller, author AgentID) (err error) {
 // claim holding staged work, or whose unit inFlight still reports running, is
 // refused: release needs effective termination. inFlight runs under the FS lock
 // with the claim's own identity, and the refusal names the running dispatch.
-func (f *FS) ReleaseClaim(session string, key AgentID, inFlight func(Identity) (dispatch string, running bool)) (err error) {
+func (f *FS) ReleaseClaim(session string, key BindingKey, inFlight func(Identity) (dispatch string, running bool)) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -555,11 +563,12 @@ func (f *FS) ReleaseClaim(session string, key AgentID, inFlight func(Identity) (
 			return errors.Join(ErrStagedWork, errOtherRoot(key, b, f.stagedPathsLocked(key)))
 		}
 	} else if dispatch, running := inFlight(b); running {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.release_still_running", map[string]string{
-			"unit":     b.WorkUnitID,
-			"agent":    string(b.AgentID),
-			"root":     b.SessionID,
-			"dispatch": dispatch,
+		return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptReleaseStillRunning, map[string]string{
+			prompts.VarUnit:     b.WorkUnitID,
+			prompts.VarAgent:    string(b.AgentID),
+			prompts.VarRoot:     b.SessionID,
+			prompts.VarDispatch: dispatch,
+			prompts.VarExit:     runningUnitExit(session, b),
 		}))
 	}
 	return f.revokeLocked(key)

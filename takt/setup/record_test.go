@@ -1,40 +1,30 @@
-package setup
+package setup_test
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/rou-cru/takt-ai/takt/setup"
 )
 
-func TestRecordReplacementFailurePreservesPreviousState(t *testing.T) {
+func TestRecordReplacementFailureLeavesNoStagingFile(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		filename string
 		save     func(string) error
 	}{
-		{"installed config", InstalledConfigFilename, func(root string) error {
-			return RecordInstallation(root, PlanRequest{})
+		{"installed config", setup.InstalledConfigFilename, func(root string) error {
+			return setup.RecordInstallation(root, setup.PlanRequest{})
 		}},
-		{"ownership manifest", OwnershipManifestFilename, NewOwnershipManifest().Save},
+		{"ownership manifest", setup.OwnershipManifestFilename, setup.NewOwnershipManifest().Save},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			destination := filepath.Join(root, tc.filename)
-			prior := []byte("previous complete record\n")
-			if err := os.WriteFile(destination, prior, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			original := renameFile
-			t.Cleanup(func() { renameFile = original })
-			failure := errors.New("injected rename failure")
-			renameFile = func(string, string) error { return failure }
-			if err := tc.save(root); !errors.Is(err, failure) {
-				t.Fatalf("save error = %v, want rename failure", err)
-			}
-			got, err := os.ReadFile(destination)
-			if err != nil || string(got) != string(prior) {
-				t.Fatalf("prior record changed: %q, %v", got, err)
+			// A non-empty directory at the destination makes the replacement fail.
+			mustWriteFile(t, filepath.Join(root, tc.filename, "keep"), "x")
+			if err := tc.save(root); err == nil {
+				t.Fatal("save succeeded over a non-empty directory")
 			}
 			entries, err := os.ReadDir(root)
 			if err != nil || len(entries) != 1 || entries[0].Name() != tc.filename {

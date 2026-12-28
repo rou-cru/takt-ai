@@ -20,8 +20,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/rou-cru/takt-ai/takt/internal/artifacts"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // NewManagedPaths returns OpenCode's owned paths, normalized and sorted for
@@ -31,12 +31,12 @@ func NewManagedPaths(generated []string) ([]string, error) {
 	normalized := make([]string, 0, len(all))
 	seen := make(map[string]struct{}, len(all))
 	for _, candidate := range all {
-		clean, err := artifacts.NormalizeRelPath(candidate)
+		clean, err := model.NormalizeRelPath(candidate)
 		if err != nil {
-			return nil, fmt.Errorf("invalid OpenCode managed path %s: %w", candidate, err)
+			return nil, fmt.Errorf(texts.OpenCodeManagedPathInvalidFmt, candidate, err)
 		}
 		if _, exists := seen[clean]; exists {
-			return nil, fmt.Errorf("duplicate OpenCode managed path %s", clean)
+			return nil, fmt.Errorf(texts.OpenCodeManagedPathDuplicateFmt, clean)
 		}
 		seen[clean] = struct{}{}
 		normalized = append(normalized, clean)

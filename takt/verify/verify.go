@@ -62,10 +62,9 @@ func Collect(ctx context.Context, rootDir string) Report {
 func CollectWithReload(ctx context.Context, rootDir string, reload ReloadStatus) Report {
 	manifest, err := setup.LoadOwnershipManifest(rootDir)
 	if err != nil {
-		return summarize([]CheckResult{{"installation", NotVerifiable, fmt.Sprintf(texts.VerifyInstallationUnknownFmt, err)}})
+		return summarize([]CheckResult{{installationCheckID, NotVerifiable, fmt.Sprintf(texts.VerifyInstallationUnknownFmt, err)}})
 	}
-	targets := ownedTargets(manifest)
-	produce := func() []CheckResult { return produceChecks(ctx, rootDir, targets) }
+	produce := func() []CheckResult { return produceChecks(ctx, rootDir, openCodeInstalled(manifest)) }
 	var checks []CheckResult
 	if reload.Attempted && reload.Err == nil {
 		// Reload's POST /api/location/reload returns as soon as the HTTP
@@ -80,31 +79,26 @@ func CollectWithReload(ctx context.Context, rootDir string, reload ReloadStatus)
 	return summarize(checks)
 }
 
-// ownedTargets indexes the ownership manifest's targets for a quick lookup
-// of whether an integration was installed.
-func ownedTargets(manifest *setup.OwnershipManifest) map[setup.OwnershipTarget]bool {
-	targets := make(map[setup.OwnershipTarget]bool)
+// openCodeInstalled reports whether the ownership manifest records an
+// OpenCode-owned file.
+func openCodeInstalled(manifest *setup.OwnershipManifest) bool {
 	for _, entry := range manifest.Entries {
-		for _, target := range entry.Targets {
-			targets[target] = true
+		if slices.Contains(entry.Targets, setup.TargetOpenCode) {
+			return true
 		}
 	}
-	return targets
+	return false
 }
 
-// produceChecks runs the managed-MCP and native-orchestrator checks for
-// every installed target, in place of an unbuilt one.
-func produceChecks(ctx context.Context, rootDir string, targets map[setup.OwnershipTarget]bool) []CheckResult {
+// produceChecks runs the managed-MCP and native-orchestrator checks when
+// OpenCode is installed, in place of an unbuilt one.
+func produceChecks(ctx context.Context, rootDir string, openCode bool) []CheckResult {
 	var checks []CheckResult
-	for _, target := range []setup.OwnershipTarget{setup.TargetOpenCode} {
-		if targets[target] {
-			checks = append(checks, managedMCPChecks(ctx, rootDir, target)...)
-		}
-	}
-	if targets[setup.TargetOpenCode] {
+	if openCode {
+		checks = append(checks, managedMCPChecks(ctx, rootDir, setup.TargetOpenCode)...)
 		checks = append(checks, nativeOpenCodeChecks(ctx, rootDir)...)
 	} else {
-		checks = append(checks, CheckResult{"orchestrator:opencode:takt", NotVerifiable, texts.VerifyOrchestratorRequiresOpenCode})
+		checks = append(checks, CheckResult{orchestratorUnbuiltCheckID, NotVerifiable, texts.VerifyOrchestratorRequiresOpenCode})
 	}
 	return checks
 }
@@ -116,16 +110,16 @@ func reloadCheck(reload ReloadStatus) []CheckResult {
 		return nil
 	}
 	if reload.Err != nil {
-		return []CheckResult{{"reload:opencode", NotVerified, fmt.Sprintf(texts.VerifyReloadFailedFmt, reload.Err)}}
+		return []CheckResult{{reloadCheckID, NotVerified, fmt.Sprintf(texts.VerifyReloadFailedFmt, reload.Err)}}
 	}
-	return []CheckResult{{"reload:opencode", Verified, texts.VerifyReloadOK}}
+	return []CheckResult{{reloadCheckID, Verified, texts.VerifyReloadOK}}
 }
 
 // reloadSettleTimeout and reloadSettleInterval bound settleAfterReload's wait
 // for OpenCode to connect managed MCP servers and evaluate plugins after a
 // reload, at the same order of magnitude as takt/memory/client.go's availability
-// polls. They are package vars only so tests can shrink them.
-var (
+// polls.
+const (
 	reloadSettleTimeout  = 5 * time.Second
 	reloadSettleInterval = 250 * time.Millisecond
 )
@@ -147,7 +141,13 @@ func settleAfterReload(ctx context.Context, produce func() []CheckResult) []Chec
 		case <-deadline.Done():
 			return checks
 		case <-ticker.C:
-			checks = produce()
+			// A sample taken while ctx was cancelled reflects the cancellation,
+			// not OpenCode: the last real sample stands.
+			next := produce()
+			if ctx.Err() != nil {
+				return checks
+			}
+			checks = next
 			if !anyNotVerified(checks) {
 				return checks
 			}

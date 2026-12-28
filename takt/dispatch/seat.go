@@ -28,6 +28,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // UnprovenModelCause prefixes the refusal of an autonomous reassignment to a
@@ -53,7 +54,7 @@ type Seat struct {
 // Restores reports whether the delegation restores the seat: another model
 // than the effective one before the override, or a substitute.
 func (s Seat) Restores() bool {
-	return s.Substitute || (s.Model != "" && s.Model != s.Previous)
+	return s.Substitute || (s.Model != model.Empty && s.Model != s.Previous)
 }
 
 // ValidateSeat refuses a restoration PR-CRW-13 does not admit, before any
@@ -62,9 +63,9 @@ func (s Seat) Restores() bool {
 // the user's approval, a model this session has not seen complete work.
 func ValidateSeat(h *history.History, root string, s Seat) error {
 	if !s.Restores() {
-		if s.Reason != "" {
-			return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_unchanged_model", map[string]string{
-				"agent": s.Agent,
+		if s.Reason != model.Empty {
+			return errors.New(prompts.Default().MustRender(refusalSeatUnchangedModel, map[string]string{
+				prompts.VarAgent: s.Agent,
 			}))
 		}
 		return nil
@@ -74,22 +75,22 @@ func ValidateSeat(h *history.History, root string, s Seat) error {
 		return e
 	}
 	if role == model.RoleOrchestrator {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_orchestrator", nil))
+		return errors.New(prompts.Default().MustRender(refusalSeatOrchestrator, nil))
 	}
-	if strings.TrimSpace(s.Reason) == "" || s.Model == "" {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_missing_reason_or_model", map[string]string{
-			"agent": s.Agent,
+	if strings.TrimSpace(s.Reason) == model.Empty || s.Model == model.Empty {
+		return errors.New(prompts.Default().MustRender(refusalSeatMissingReasonOrModel, map[string]string{
+			prompts.VarAgent: s.Agent,
 		}))
 	}
 	p := h.Project()
 	if s.Substitute && !reassignmentFailed(h.Entries(), root, s.Agent) {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.seat_substitute_before_reassignment", map[string]string{
-			"agent": s.Agent,
+		return errors.New(prompts.Default().MustRender(refusalSeatSubstituteBeforeReassignment, map[string]string{
+			prompts.VarAgent: s.Agent,
 		}))
 	}
 	if !s.UserConfirmed && !proven(p, root, s.Model) {
-		return fmt.Errorf("%w: %s", ErrUnprovenModel, prompts.Default().MustRender("refusal.dispatch.seat_unproven_model", map[string]string{
-			"model": s.Model,
+		return fmt.Errorf(texts.ErrorDetailFmt, ErrUnprovenModel, prompts.Default().MustRender(refusalSeatUnprovenModel, map[string]string{
+			prompts.VarModel: s.Model,
 		}))
 	}
 	return nil
@@ -106,7 +107,7 @@ func reassignmentFailed(entries []history.Entry, root, agent string) bool {
 		if e.SessionID != root {
 			continue
 		}
-		latest := unit != "" && e.WorkUnitID == unit && e.AttemptID == attempt
+		latest := unit != model.Empty && e.WorkUnitID == unit && e.AttemptID == attempt
 		switch {
 		case e.Kind == history.KindSeatRestored && e.Agent == agent && !e.Substitute:
 			unit, attempt, launched, failed = e.WorkUnitID, e.AttemptID, false, false
@@ -158,14 +159,14 @@ func SubstituteIdentity(agent string) ([]string, error) {
 		}
 		var texts []string
 		for _, name := range []string{def.Context.Persona, def.Context.Soul} {
-			if name == "" {
+			if name == model.Empty {
 				continue
 			}
-			raw, e := fs.ReadFile(catalog.AssetFS(), path.Join("agents", def.ID, name))
+			raw, e := fs.ReadFile(catalog.AssetFS(), path.Join(catalog.AgentsDir, def.ID, name))
 			if e != nil {
 				return nil, e
 			}
-			resolved, e := ResolvePolicyPlaceholders(raw)
+			resolved, e := catalog.ResolvePolicyPlaceholders(raw)
 			if e != nil {
 				return nil, e
 			}
@@ -173,7 +174,7 @@ func SubstituteIdentity(agent string) ([]string, error) {
 		}
 		return texts, nil
 	}
-	return nil, errors.New(prompts.Default().MustRender("refusal.dispatch.unknown_crew_member", map[string]string{
-		"agent": strconv.Quote(agent),
+	return nil, errors.New(prompts.Default().MustRender(refusalUnknownCrewMember, map[string]string{
+		prompts.VarAgent: strconv.Quote(agent),
 	}))
 }

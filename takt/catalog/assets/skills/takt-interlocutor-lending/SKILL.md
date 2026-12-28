@@ -9,9 +9,6 @@ metadata:
 
 # Takt Interlocutor Lending
 
-Governs lending the chat interface to pm, architect or product-designer, and resuming after
-it returns.
-
 ## Lend or delegate
 
 | Situation | Route |
@@ -22,12 +19,8 @@ it returns.
 
 ## Lending
 
-1. Call `dispatch_switch` naming the specialist and the objective. The user accepts them
-   before the switch takes effect; a refusal means no lending: reevaluate. Its
-   `requirements` list the current entry IDs of the invariants the specialist consumes and of
-   the settled decisions that bind it. When no useful entry exists, pass `requirements` empty
-   rather than inventing one. `client`
-   always carries what is known of the user, and states as unknown what is not. The specialist starts from `objective`, `requirements`
+1. Call `dispatch_switch` naming the specialist and the objective. When no useful entry exists, pass `requirements` empty
+   rather than inventing one. The specialist starts from `objective`, `requirements`
    and `client` alone.
 2. Only the user aborts a lent session: if they ask, tell them to run `/takt-abort`.
 

@@ -22,18 +22,18 @@ import (
 
 func TestAdapterLifecycleActions(t *testing.T) {
 	root := t.TempDir()
-	adapter := testAdapter(t, nil)
+	adapter := testAdapter(t)
 
-	install, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root})
+	install, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root})
 	if err != nil || len(install.Changed) == 0 {
 		t.Fatalf("install = %+v, %v", install, err)
 	}
-	sync, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
+	sync, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
 	if err != nil || len(sync.Unchanged) == 0 {
 		t.Fatalf("sync = %+v, %v", sync, err)
 	}
-	uninstall, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root})
-	if err != nil || len(uninstall.Removed) == 0 {
+	uninstall, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root})
+	if err != nil || len(uninstall.Uninstall.Removed) == 0 {
 		t.Fatalf("uninstall = %+v, %v", uninstall, err)
 	}
 }
@@ -46,9 +46,9 @@ func TestAdapterUpgradeHonorsReplaceAndPreserve(t *testing.T) {
 	t.Cleanup(func() { setup.BuildVersion = previous })
 	for _, preserve := range []bool{false, true} {
 		root := t.TempDir()
-		adapter := testAdapter(t, nil)
+		adapter := testAdapter(t)
 		setup.BuildVersion = "0.0.25"
-		install, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root})
+		install, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root})
 		if err != nil {
 			t.Fatalf("install error = %v", err)
 		}
@@ -65,7 +65,7 @@ func TestAdapterUpgradeHonorsReplaceAndPreserve(t *testing.T) {
 		if preserve {
 			request.PreservePaths = []string{path}
 		}
-		if _, err := adapter.Execute(request); err != nil {
+		if _, err := execute(t, adapter, request); err != nil {
 			t.Fatalf("upgrade error = %v", err)
 		}
 		got, err := os.ReadFile(full)
@@ -115,7 +115,7 @@ func olderInstallThenEdit(t *testing.T, root, path string) {
 
 func TestAdapterInstallDeploysSkills(t *testing.T) {
 	root := t.TempDir()
-	result, err := testAdapter(t, nil).Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root})
+	result, err := execute(t, testAdapter(t), runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root})
 	if err != nil {
 		t.Fatalf("install error = %v", err)
 	}
@@ -138,18 +138,18 @@ func TestAdapterInstallDeploysSkills(t *testing.T) {
 
 func TestAdapterSyncPreservesModifiedAndRedeploysDeletedSkills(t *testing.T) {
 	skillPath, embedded := skillsutil.FirstSkill(t)
-	adapter := testAdapter(t, nil)
+	adapter := testAdapter(t)
 
 	t.Run("locally modified skill is preserved", func(t *testing.T) {
 		root := t.TempDir()
-		if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
+		if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
 			t.Fatalf("install error = %v", err)
 		}
 		local := append(append([]byte(nil), embedded...), []byte("\nlocal edit")...)
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(skillPath)), local, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
+		result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
 		if err != nil {
 			t.Fatalf("sync error = %v", err)
 		}
@@ -167,13 +167,13 @@ func TestAdapterSyncPreservesModifiedAndRedeploysDeletedSkills(t *testing.T) {
 
 	t.Run("locally deleted skill is redeployed", func(t *testing.T) {
 		root := t.TempDir()
-		if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
+		if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
 			t.Fatalf("install error = %v", err)
 		}
 		if err := os.Remove(filepath.Join(root, filepath.FromSlash(skillPath))); err != nil {
 			t.Fatal(err)
 		}
-		result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
+		result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
 		if err != nil {
 			t.Fatalf("sync error = %v", err)
 		}
@@ -192,15 +192,15 @@ func TestAdapterSyncPreservesModifiedAndRedeploysDeletedSkills(t *testing.T) {
 
 func TestAdapterUninstallRemovesSkills(t *testing.T) {
 	root := t.TempDir()
-	adapter := testAdapter(t, nil)
-	if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
+	adapter := testAdapter(t)
+	if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
 		t.Fatalf("install error = %v", err)
 	}
 	skillPath, _ := skillsutil.FirstSkill(t)
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(skillPath))); err != nil {
 		t.Fatalf("precondition: installed skill file: %v", err)
 	}
-	if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root}); err != nil {
+	if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root}); err != nil {
 		t.Fatalf("uninstall error = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(skillPath))); !errors.Is(err, os.ErrNotExist) {
@@ -226,8 +226,8 @@ func TestActionCommandReturnsErrorMessage(t *testing.T) {
 
 func TestAdapterExecuteCarriesComponents(t *testing.T) {
 	root := t.TempDir()
-	adapter := testAdapter(t, nil)
-	if _, err := adapter.Execute(runtime.ActionRequest{
+	adapter := testAdapter(t)
+	if _, err := execute(t, adapter, runtime.ActionRequest{
 		Action:     runtime.ActionInstall,
 		RootDir:    root,
 		Components: []string{"context7"},
@@ -242,7 +242,7 @@ func TestAdapterExecuteCarriesComponents(t *testing.T) {
 		t.Fatalf("opencode.json missing component merge:\n%s", config)
 	}
 
-	plain, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
+	plain, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionSync, RootDir: root})
 	if err != nil {
 		t.Fatalf("sync without components error = %v", err)
 	}
@@ -255,11 +255,11 @@ func TestAdapterExecuteCarriesComponents(t *testing.T) {
 // definitions are not substituted for a different installed version.
 func TestCorrectDriftBlockedOnVersionMismatch(t *testing.T) {
 	root := t.TempDir()
-	adapter := testAdapter(t, nil)
+	adapter := testAdapter(t)
 	previous := setup.BuildVersion
 	setup.BuildVersion = "1.0.0"
 	t.Cleanup(func() { setup.BuildVersion = previous })
-	if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
+	if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
 		t.Fatalf("install error = %v", err)
 	}
 	agentPath := filepath.Join(root, ".config", "opencode", "takt", "agents", "takt-analyst", "OPERATIONS.md")
@@ -270,7 +270,7 @@ func TestCorrectDriftBlockedOnVersionMismatch(t *testing.T) {
 	if runtime.SameInstalledVersion(root) {
 		t.Fatal("SameInstalledVersion = true across 1.0.0 -> 2.0.0")
 	}
-	_, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{".config/opencode/takt/agents/takt-analyst/OPERATIONS.md"}})
+	_, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{".config/opencode/takt/agents/takt-analyst/OPERATIONS.md"}})
 	if !errors.Is(err, runtime.ErrVersionMismatch) {
 		t.Fatalf("error = %v, want ErrVersionMismatch", err)
 	}
@@ -283,8 +283,8 @@ func TestCorrectDriftBlockedOnVersionMismatch(t *testing.T) {
 // handoff runs inside the runtime action.
 func TestAdapterUninstallAppliesRetentionChoices(t *testing.T) {
 	root := t.TempDir()
-	adapter := testAdapter(t, nil)
-	if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
+	adapter := testAdapter(t)
+	if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
 		t.Fatalf("install error = %v", err)
 	}
 	kept, removed := ".config/opencode/takt/agents/takt-analyst/OPERATIONS.md", ".config/opencode/takt/agents/takt-dev/OPERATIONS.md"
@@ -293,15 +293,15 @@ func TestAdapterUninstallAppliesRetentionChoices(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root, RetainPaths: []string{kept}, RemovePaths: []string{removed}})
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root, RetainPaths: []string{kept}, RemovePaths: []string{removed}})
 	if err != nil {
 		t.Fatalf("uninstall error = %v", err)
 	}
-	if !slices.Equal(result.Retained, []string{kept}) || result.RetainedDir == "" || len(result.Incomplete) != 0 {
+	if !slices.Equal(result.Retained, []string{kept}) || result.RetainedDir == "" || result.HasIncomplete() {
 		t.Fatalf("result = %+v, want %s retained with a directory", result, kept)
 	}
-	if !slices.Contains(result.Removed, removed) {
-		t.Fatalf("removed = %v, want %s", result.Removed, removed)
+	if !slices.Contains(result.Uninstall.Removed, removed) {
+		t.Fatalf("removed = %v, want %s", result.Uninstall.Removed, removed)
 	}
 	if got, err := os.ReadFile(filepath.Join(result.RetainedDir, filepath.FromSlash(kept))); err != nil || string(got) != "user edit" {
 		t.Fatalf("retained copy = %q, err = %v", got, err)
@@ -315,14 +315,10 @@ func TestAdapterUninstallAppliesRetentionChoices(t *testing.T) {
 // holding one entry.
 func installedWithMemory(t *testing.T, adapter runtime.Adapter) (root, dir string) {
 	t.Helper()
-	dir = testutil.MemoryDir(t)
-	root = t.TempDir()
-	if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
-		t.Fatalf("install error = %v", err)
-	}
-	if _, err := memory.Start(context.Background(), dir, true); err != nil {
-		t.Fatalf("memory.Start: %v", err)
-	}
+	root, dir = testutil.InstalledWithMemory(t, func(root string) error {
+		_, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root})
+		return err
+	})
 	store, err := memory.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -338,16 +334,16 @@ func installedWithMemory(t *testing.T, adapter runtime.Adapter) (root, dir strin
 // TestAdapterUninstallDiscardsTheMemoryByDefault verifies that a request that does not retain the
 // memory deletes it and reports nothing retained.
 func TestAdapterUninstallDiscardsTheMemoryByDefault(t *testing.T) {
-	adapter := testAdapter(t, nil)
+	adapter := testAdapter(t)
 	root, dir := installedWithMemory(t, adapter)
-	result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root})
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root})
 	if err != nil {
 		t.Fatalf("uninstall error = %v", err)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("memory directory after uninstall: %v, want removed", err)
 	}
-	if result.RetainedMemory != "" || result.RetainedDir != "" || len(result.Incomplete) != 0 {
+	if result.RetainedMemory != "" || result.RetainedDir != "" || result.HasIncomplete() {
 		t.Errorf("result = %+v, want nothing retained and nothing incomplete", result)
 	}
 }
@@ -355,18 +351,18 @@ func TestAdapterUninstallDiscardsTheMemoryByDefault(t *testing.T) {
 // TestAdapterUninstallRetainDeliversMemoryBesideKeptFiles verifies the memory backup lands in the same
 // retained directory as kept files, its location reaches the result, and nothing is reported as incomplete.
 func TestAdapterUninstallRetainDeliversMemoryBesideKeptFiles(t *testing.T) {
-	adapter := testAdapter(t, nil)
+	adapter := testAdapter(t)
 	root, dir := installedWithMemory(t, adapter)
 	kept := ".config/opencode/takt/agents/takt-analyst/OPERATIONS.md"
 	if err := os.WriteFile(filepath.Join(root, kept), []byte("user edit"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root, RetainPaths: []string{kept}, RetainMemory: true})
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionUninstall, RootDir: root, RetainPaths: []string{kept}, RetainMemory: true})
 	if err != nil {
 		t.Fatalf("uninstall error = %v", err)
 	}
-	if len(result.Incomplete) != 0 {
-		t.Fatalf("incomplete = %v, want none", result.Incomplete)
+	if result.HasIncomplete() {
+		t.Fatalf("incomplete = %v, want none", result.Uninstall.Incomplete)
 	}
 	want := filepath.Join(result.RetainedDir, setup.RetainedMemoryDirName, memory.StoreFile)
 	if result.RetainedDir == "" || result.RetainedMemory != want {
@@ -388,13 +384,11 @@ func TestAdapterUninstallRetainDeliversMemoryBesideKeptFiles(t *testing.T) {
 	}
 }
 
-// installedPreview always resets the recorded fallback model to defaults
-// (DefaultPlanRequest never sets OpenCode), independent of native content —
-// this locks that behavior down so a later cleanup of the dead Content guard
-// cannot change it.
-func TestInstalledPreviewResetsOpenCodeModelToDefault(t *testing.T) {
-	root := t.TempDir()
-	installed, err := setup.DefaultPlanRequest()
+// Drift correction rebuilds the plan from the installed record with the recorded fallback model
+// reset to defaults (DefaultPlanRequest never sets OpenCode).
+func TestCorrectDriftResetsTheRecordedFallbackModelToDefault(t *testing.T) {
+	root, adapter := installedAdapterRoot(t)
+	installed, err := setup.LoadInstalledConfig(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,98 +396,36 @@ func TestInstalledPreviewResetsOpenCodeModelToDefault(t *testing.T) {
 	if err := setup.RecordInstallation(root, installed); err != nil {
 		t.Fatal(err)
 	}
-	preview, err := runtime.InstalledPreview(root)
-	if err != nil {
+	full := filepath.Join(root, filepath.FromSlash(driftedConfig))
+	if err := os.WriteFile(full, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, plan := range preview.Plans {
-		for _, artifact := range plan.Artifacts {
-			if strings.Contains(string(artifact.Content), "custom-model") {
-				t.Fatalf("artifact %s carries the recorded fallback model; installedPreview must reset it to defaults", artifact.Path)
-			}
-		}
+	if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{driftedConfig}}); err != nil {
+		t.Fatalf("correct drift error = %v", err)
+	}
+	data, err := os.ReadFile(full)
+	if err != nil || len(data) <= len("{}") {
+		t.Fatalf("restored file = %q, %v; want the configuration restored", data, err)
+	}
+	if strings.Contains(string(data), "custom-model") {
+		t.Errorf("restored configuration carries the recorded fallback model; it must reset to defaults:\n%s", data)
 	}
 }
 
-func testAdapter(t *testing.T, calls *[][]string) runtime.Adapter {
+// execute runs a request through the adapter's command, the path the TUI drives,
+// and unpacks its result message.
+func execute(t *testing.T, adapter runtime.Adapter, request runtime.ActionRequest) (runtime.ActionResult, error) {
+	t.Helper()
+	msg, ok := adapter.Command(context.Background(), request)().(runtime.ActionResultMsg)
+	if !ok {
+		t.Fatalf("Command(%v) did not produce a runtime.ActionResultMsg", request.Action)
+	}
+	return msg.Result, msg.Err
+}
+
+func testAdapter(t *testing.T) runtime.Adapter {
 	t.Helper()
 	// An uninstall deletes the memory directory: a test that does not choose its own never reaches the user's.
 	t.Setenv(memory.EnvDir, filepath.Join(t.TempDir(), "absent"))
-	return runtime.NewAdapterFor(lifecycle.Runtime{Model: testutil.FakeModel(t), Archify: testutil.FakeArchify(t), ProviderActions: setup.ProviderRuntime{
-		LookPath: func(program string) (string, error) { return "/fake/" + program, nil },
-		Run: func(_ context.Context, program string, args ...string) ([]byte, error) {
-			if calls != nil {
-				*calls = append(*calls, append([]string{program}, args...))
-			}
-			return nil, nil
-		},
-	}})
+	return runtime.NewAdapterFor(lifecycle.Runtime{Model: testutil.FakeModel(t), Archify: testutil.FakeArchify(t)})
 }
-
-/*
-// Ctrl+C reaches the running action's context once; the model stays busy
-// until the typed result arrives.
-func TestCommandReportsCompletedWhenCancelArrivesLate(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	adapter := runtime.NewAdapterFor(lifecycle.Runtime{ProviderActions: setup.ProviderRuntime{
-		LookPath: func(program string) (string, error) { return "/fake/" + program, nil },
-		Run: func(context.Context, string, ...string) ([]byte, error) {
-			cancel()
-			return nil, nil
-		},
-	}})
-	request := runtime.ActionRequest{ID: 42, Action: runtime.ActionInstall, RootDir: t.TempDir()}
-	message := adapter.Command(ctx, request)().(runtime.ActionResultMsg)
-	if message.Err != nil || message.Result.Outcome != lifecycle.OutcomeCompleted || !message.Result.CancelRequested || message.Result.Cancelled() {
-		t.Fatalf("result = %+v, %v; want completed after a late cancellation", message.Result, message.Err)
-	}
-}
-
-// Cancellation before writes must not reinject; cancellation after a provider
-// failure keeps changed paths and restores the required memory integration.
-func TestCorrectDriftCancellationBoundaries(t *testing.T) {
-	for _, partial := range []bool{false, true} {
-		t.Run(map[bool]string{false: "no changes", true: "partial"}[partial], func(t *testing.T) {
-			root := t.TempDir()
-			if _, err := testAdapter(t, nil).Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
-				t.Fatal(err)
-			}
-			path := ".config/opencode/opencode.json"
-			if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(path)), []byte("{}"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			adapter := runtime.NewAdapterFor(lifecycle.Runtime{ProviderActions: setup.ProviderRuntime{
-				LookPath: func(string) (string, error) { return "/fake/opencode", nil },
-				Run:      func(context.Context, string, ...string) ([]byte, error) { cancel(); return nil, context.Canceled },
-			}})
-			if !partial {
-				cancel()
-			}
-			msg := adapter.Command(ctx, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{path}})().(runtime.ActionResultMsg)
-			if msg.Err != nil {
-				t.Fatal(msg.Err)
-			}
-			if partial {
-				if msg.Result.Outcome != lifecycle.OutcomeCancelledPartial || !slices.Contains(msg.Result.Changed, path) {
-					t.Fatalf("result=%+v", msg.Result)
-				}
-				data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
-				if err != nil || !strings.Contains(string(data), memory.ServerKey) {
-					t.Fatalf("missing reinjection: %s, %v", data, err)
-				}
-			} else {
-				if msg.Result.Outcome != lifecycle.OutcomeCancelledNothingApplied || len(msg.Result.Changed) != 0 {
-					t.Fatalf("result=%+v", msg.Result)
-				}
-				data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
-				if err != nil || string(data) != "{}" {
-					t.Fatalf("cancelled operation wrote config: %s, %v", data, err)
-				}
-			}
-		})
-	}
-}
-*/

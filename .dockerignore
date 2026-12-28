@@ -5,6 +5,8 @@ deploy/manual-trial/
 coverage.out
 takt-ai
 generate-logo
+cli
+.archify/
 dist/
 .codegraph/
 .dev/
@@ -14,3 +16,4 @@ dist/
 **/coverage/
 coverage-containerized.out
 coverage-containerized-audit.out
+.ruff_cache/

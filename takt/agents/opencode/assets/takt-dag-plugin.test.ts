@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test"
 import * as solid from "solid-js"
 import { testRender } from "@opentui/solid"
 import type { JSX } from "solid-js"
-import dagPlugin from "./takt-dag"
-import { must, patchGlobal, setupPluginSync } from "./test-support"
+import dagPlugin from "./takt-dag/tui"
+import { TAKT_AI, must, patchGlobal, prompt, setupPluginSync } from "./test-support"
 
 const FRAME = { width: 100, height: 40 }
+const title = (detail: string) => prompt("dag.title_with_detail", { detail })
 const SETTLE_ATTEMPTS = 100
 const SETTLE_STEP_MS = 2
 
@@ -41,9 +42,9 @@ afterAll(() => {
   mock.module("solid-js", () => solid)
 })
 const snapshot = (extra: Record<string, unknown> = {}) => ({
-  schema_version: 1, projection_revision: 4, history_position: 4, session_id: "root", capture: "current", plan_version: "plan-7",
+  projection_revision: 4, history_position: 4, session_id: "root", capture: "current", plan_version: "plan-7",
   counts: { planned: 0, in_flight: 0, completed: 1, failed: 0, backtracked: 0, interrupted: 0, withdrawn: 0 },
-  nodes: [{ id: "unit-a", node_kind: "delegated", state: "settled", outcome: "completed", launched: true, layer: 0 }], edges: [], activities: [], ...extra,
+  nodes: [{ id: "unit-a", state: "settled", outcome: "completed", launched: true, layer: 0 }], edges: [], activities: [], ...extra,
 })
 const reply = (value: unknown): Reply => ({ out: JSON.stringify(value) })
 
@@ -124,63 +125,63 @@ async function visit(respond: () => Reply, view: (dag: ReturnType<typeof startDa
 describe("DAG route view", () => {
   test("polls the session's snapshot and shows its header, graph and legend", async () => {
     const { frame, spawned } = await visit(() => reply(snapshot()), (d) => d.route("root"))
-    expect(frame).toContain("Takt DAG · 1 done")
+    expect(frame).toContain(title(`1 ${prompt("dag.count.done")}`))
     expect(frame).toContain("unit-a")
     expect(frame).not.toContain("projection")
     expect(spawned[0]).toEqual([
-      "__TAKT_AI_BINARY__", "dag", "status", "--workspace", "/workspace",
+      TAKT_AI, "dag", "status", "--workspace", "/workspace",
       "--session", "root", "--format", "json",
     ])
   })
 
   test("a failing query with nothing to keep leaves the DAG unavailable and says why", async () => {
     const { frame } = await visit(() => ({ code: 2, err: " store locked\n" }), (d) => d.route("root"))
-    expect(frame).toContain("Takt DAG · unavailable")
+    expect(frame).toContain(title("unavailable"))
     expect(frame).toContain("store locked")
-    expect(frame).toContain("no confirmed projection")
+    expect(frame).toContain(prompt("dag.state.none"))
   })
 
   test("an exit code without stderr is reported by its code", async () => {
     const { frame } = await visit(() => ({ code: 9 }), (d) => d.route("root"))
-    expect(frame).toContain("dag status exited 9")
+    expect(frame).toContain(prompt("dag.status.exited", { code: "9" }))
   })
 
   test("output that is not JSON is reported as a failed query", async () => {
     const { frame } = await visit(() => ({ out: "not json" }), (d) => d.route("root"))
-    expect(frame).toContain("Takt DAG · unavailable")
-    expect(frame).toContain("no confirmed projection")
+    expect(frame).toContain(title("unavailable"))
+    expect(frame).toContain(prompt("dag.state.none"))
   })
 
   test("a snapshot that does not match the wire contract is reported as a failed query", async () => {
     const { frame } = await visit(() => reply({ capture: "current", nodes: [], edges: [] }), (d) => d.route("root"))
     expect(frame).toContain("invalid DAG snapshot JSON")
-    expect(frame).toContain("Takt DAG · unavailable")
+    expect(frame).toContain(title("unavailable"))
   })
 
   test("takt answering that it cannot project is unavailable, not a failure", async () => {
     const { frame } = await visit(() => reply({ capture: "unavailable" }), (d) => d.route("root"))
-    expect(frame).toContain("takt cannot provide a projection")
-    expect(frame).toContain("Takt DAG · unavailable")
+    expect(frame).toContain(prompt("dag.status.unavailable"))
+    expect(frame).toContain(title("unavailable"))
   })
 
   test("a snapshot with a broken topology is rejected as invalid", async () => {
-    const twins = snapshot({ nodes: [{ id: "a", node_kind: "delegated", state: "planned", launched: false, layer: 0 }, { id: "a", node_kind: "delegated", state: "planned", launched: false, layer: 0 }] })
+    const twins = snapshot({ nodes: [{ id: "a", state: "planned", launched: false, layer: 0 }, { id: "a", state: "planned", launched: false, layer: 0 }] })
     const { frame } = await visit(() => reply(twins), (d) => d.route("root"))
-    expect(frame).toContain("projection rejected: duplicate node identity")
-    expect(frame).toContain("Takt DAG · invalid")
-    expect(frame).toContain("no confirmed projection")
+    expect(frame).toContain(prompt("dag.status.rejected", { reason: "duplicate node identity" }))
+    expect(frame).toContain(title("invalid"))
+    expect(frame).toContain(prompt("dag.state.none"))
   })
 
   test("a confirmed empty DAG says there is no planned work", async () => {
     const { frame } = await visit(() => reply(snapshot({ capture: "empty", nodes: [] })), (d) => d.route("root"))
-    expect(frame).toContain("Takt DAG · empty")
-    expect(frame).toContain("empty DAG · no planned work")
+    expect(frame).toContain(title("empty"))
+    expect(frame).toContain(prompt("dag.state.empty"))
   })
 
   test("waits for a session before asking takt anything", async () => {
     const { frame, spawned } = await visit(() => reply(snapshot()), (d) => d.route(undefined))
-    expect(frame).toContain("Takt DAG · waiting")
-    expect(frame).toContain("waiting for confirmed projection")
+    expect(frame).toContain(title("waiting"))
+    expect(frame).toContain(prompt("dag.state.waiting"))
     expect(spawned).toEqual([])
   })
 })
@@ -214,7 +215,7 @@ describe("/takt-abort", () => {
       must(abort, "abort command").run()
       await until(() => dag.synthetics.length > 0)
       expect(dag.spawned).toEqual([[
-        "__TAKT_AI_BINARY__", "dispatch", "--workspace", "/workspace",
+        TAKT_AI, "dispatch", "--workspace", "/workspace",
         "--request", JSON.stringify({ action: "abort_switch", child: "child", evidence: "the user ran /takt-abort", origin: "user" }),
       ]])
       expect(dag.interrupts).toEqual(["child"])
@@ -258,11 +259,11 @@ describe("/takt-abort", () => {
   })
 
   test("a refusal from the core is shown and stops nothing", async () => {
-    const dag = startDag(() => ({ out: JSON.stringify({ ok: false, error: "harness: no interlocutor switch is active for this session; nothing to abort" }), code: 1 }), { current: "root" })
+    const dag = startDag(() => ({ out: JSON.stringify({ ok: false, error: "no interlocutor switch is active for this session; nothing to abort" }), code: 1 }), { current: "root" })
     try {
       must(command(dag), "abort command").run()
       await until(() => dag.toasts.length > 0)
-      expect(dag.toasts).toEqual([{ variant: "error", message: "harness: no interlocutor switch is active for this session; nothing to abort" }])
+      expect(dag.toasts).toEqual([{ variant: "error", message: "no interlocutor switch is active for this session; nothing to abort" }])
       expect(dag.interrupts).toEqual([])
       expect(dag.synthetics).toEqual([])
     } finally { dag.stop() }
@@ -284,6 +285,18 @@ describe("DAG route exit", () => {
       unmount()
     } finally { dag.stop() }
   })
+
+  test("? consumes its key both when it shows and when it hides the legend", async () => {
+    const dag = startDag(() => ({ hang: true }))
+    try {
+      const view = await testRender(() => dag.route("root"), FRAME)
+      const legend = must(dag.layers.flatMap((layer) => layer().commands ?? []).find((command) => command.id === "takt.dag.legend"), "legend command")
+      expect(legend.run()).not.toBe(false)
+      expect(legend.run()).not.toBe(false)
+      view.renderer.destroy()
+      unmount()
+    } finally { dag.stop() }
+  })
 })
 
 describe("DAG sidebar view", () => {
@@ -291,8 +304,8 @@ describe("DAG sidebar view", () => {
     const running = snapshot({
       counts: { planned: 0, in_flight: 1, completed: 1, failed: 0, backtracked: 0, interrupted: 0, withdrawn: 0 },
       nodes: [
-        { id: "unit-a", node_kind: "delegated", state: "settled", outcome: "completed", launched: true, layer: 0 },
-        { id: "unit-b", node_kind: "delegated", state: "in_flight", flight: "observed_running", launched: true, layer: 1 },
+        { id: "unit-a", state: "settled", outcome: "completed", launched: true, layer: 0 },
+        { id: "unit-b", state: "in_flight", flight: "observed_running", launched: true, layer: 1 },
       ],
       edges: [{ from: "unit-a", to: "unit-b" }],
     })

@@ -196,7 +196,7 @@
       "title": "When",
       "items": [
         "Exceptional: requires concrete evidence of damage of unknown extent or of unresolved divergence needing greater assurance; concurrency width never activates it",
-        "Skill triggers, not product norm (takt-verification-consolidation): the user asks, deviations of unknown origin, unknown real state, exhausted recovery, a DAG ending in two or more phases at the ceiling, a large refactor of unknown impact",
+        "Skill triggers, not product norm (takt-verification-consolidation-recovery): the user asks, deviations of unknown origin, unknown real state, exhausted recovery, a large refactor of unknown impact",
         "Judges review and report; they do not repair"
       ]
     },

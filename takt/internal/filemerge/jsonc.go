@@ -22,6 +22,16 @@ import (
 	"slices"
 
 	"github.com/tailscale/hujson"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
+)
+
+// Layout tokens of a JSONC edit: the blanks an indent is made of and a
+// Windows line break.
+const (
+	horizontalWhitespace = " \t"
+	crlf                 = "\r\n"
 )
 
 // jsonEdit sets the member at keys of a JSON object to value, or removes it.
@@ -52,23 +62,23 @@ func editJSON(raw []byte, object map[string]any, edits []jsonEdit) ([]byte, erro
 }
 
 func applyEdit(root *hujson.Value, edit jsonEdit) error {
-	holder, indent := root, ""
+	holder, indent := root, model.Empty
 	parents, name := edit.keys[:len(edit.keys)-1], edit.keys[len(edit.keys)-1]
 	for _, key := range parents {
 		object, isObject := holder.Value.(*hujson.Object)
 		if !isObject {
-			return fmt.Errorf("edit %s: no object holds %q", FieldPointer(edit.keys...), key)
+			return fmt.Errorf(texts.FileMergeEditNoHolderFmt, fieldPointer(edit.keys...), key)
 		}
 		at := memberIndex(object, key)
 		if at < 0 {
-			return fmt.Errorf("edit %s: no object holds %q", FieldPointer(edit.keys...), key)
+			return fmt.Errorf(texts.FileMergeEditNoHolderFmt, fieldPointer(edit.keys...), key)
 		}
 		indent = memberIndent(object.Members[at], indent)
 		holder = &object.Members[at].Value
 	}
 	object, isObject := holder.Value.(*hujson.Object)
 	if !isObject {
-		return fmt.Errorf("edit %s: its parent is not an object", FieldPointer(edit.keys...))
+		return fmt.Errorf(texts.FileMergeEditParentNotObjFmt, fieldPointer(edit.keys...))
 	}
 	at := memberIndex(object, name)
 	switch {
@@ -95,21 +105,21 @@ func applyEdit(root *hujson.Value, edit jsonEdit) error {
 	}
 	// A new member follows the layout of the last one, or opens an empty
 	// object one level deeper than its parent.
-	before, childIndent := "\n"+indent+"  ", indent+"  "
+	before, childIndent := model.Newline+indent+model.JSONIndent, indent+model.JSONIndent
 	if len(object.Members) > 0 {
-		before = " "
+		before = model.Space
 		if lastIndent, ok := extraIndent(object.Members[len(object.Members)-1].Name.BeforeExtra); ok {
-			before, childIndent = "\n"+lastIndent, lastIndent
+			before, childIndent = model.Newline+lastIndent, lastIndent
 		}
 	} else if len(scanJSONComments(object.AfterExtra)) > 0 {
-		trimmed := bytes.TrimRight(object.AfterExtra, " \t")
+		trimmed := bytes.TrimRight(object.AfterExtra, horizontalWhitespace)
 		if bytes.HasSuffix(trimmed, []byte{'\n'}) {
 			object.AfterExtra = hujson.Extra(string(trimmed) + indent)
 		} else {
-			object.AfterExtra = hujson.Extra(string(trimmed) + "\n" + indent)
+			object.AfterExtra = hujson.Extra(string(trimmed) + model.Newline + indent)
 		}
 	} else {
-		object.AfterExtra = hujson.Extra("\n" + indent)
+		object.AfterExtra = hujson.Extra(model.Newline + indent)
 	}
 	value, err := encodeAt(edit.value, childIndent)
 	if err != nil {
@@ -117,7 +127,7 @@ func applyEdit(root *hujson.Value, edit jsonEdit) error {
 	}
 	object.Members = append(object.Members, hujson.ObjectMember{
 		Name:  hujson.Value{BeforeExtra: hujson.Extra(before), Value: hujson.String(name)},
-		Value: hujson.Value{BeforeExtra: hujson.Extra(" "), Value: value},
+		Value: hujson.Value{BeforeExtra: hujson.Extra(model.Space), Value: value},
 	})
 	return nil
 }
@@ -138,13 +148,29 @@ func memberIndent(member hujson.ObjectMember, parent string) string {
 	if indent, ok := extraIndent(member.Name.BeforeExtra); ok {
 		return indent
 	}
-	return parent + "  "
+	return parent + model.JSONIndent
 }
 
 // extraIndent returns the leading horizontal whitespace on the last line of
 // extra outside comments, and whether extra contains a newline outside
 // comments.
 func extraIndent(extra hujson.Extra) (string, bool) {
+	lastNewline := lastNewlineOutsideComments(extra)
+	if lastNewline < 0 {
+		return model.Empty, false
+	}
+	rest := extra[lastNewline+1:]
+	end := 0
+	for end < len(rest) && (rest[end] == ' ' || rest[end] == '\t') {
+		end++
+	}
+	return string(rest[:end]), true
+}
+
+// lastNewlineOutsideComments returns the index of the last newline of extra
+// that is not inside a comment (a line comment's own terminating newline
+// counts), or -1 when there is none.
+func lastNewlineOutsideComments(extra hujson.Extra) int {
 	lastNewline := -1
 	line, block := false, false
 	for i := 0; i < len(extra); i++ {
@@ -174,15 +200,7 @@ func extraIndent(extra hujson.Extra) (string, bool) {
 			lastNewline = i
 		}
 	}
-	if lastNewline < 0 {
-		return "", false
-	}
-	rest := extra[lastNewline+1:]
-	end := 0
-	for end < len(rest) && (rest[end] == ' ' || rest[end] == '\t') {
-		end++
-	}
-	return string(rest[:end]), true
+	return lastNewline
 }
 
 func mergeRemovedComments(before, after hujson.Extra, indent string) ([]byte, bool) {
@@ -210,7 +228,7 @@ func extractLeadingComments(extra hujson.Extra) ([]byte, bool) {
 func prependCommentExtra(dest, comment []byte, endsWithLine bool, indent string) hujson.Extra {
 	out := make([]byte, 0, len(comment)+1+len(indent)+len(dest))
 	out = append(out, comment...)
-	if endsWithLine && !bytes.HasPrefix(dest, []byte{'\n'}) && !bytes.HasPrefix(dest, []byte("\r\n")) {
+	if endsWithLine && !bytes.HasPrefix(dest, []byte{'\n'}) && !bytes.HasPrefix(dest, []byte(crlf)) {
 		out = append(out, '\n')
 		out = append(out, indent...)
 	}
@@ -224,7 +242,7 @@ func encodeAt(value any, indent string) (hujson.ValueTrimmed, error) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent(indent, "  ")
+	encoder.SetIndent(indent, model.JSONIndent)
 	if err := encoder.Encode(value); err != nil {
 		return nil, err
 	}
@@ -238,7 +256,7 @@ func encodeObject(object map[string]any) ([]byte, error) {
 	var out bytes.Buffer
 	encoder := json.NewEncoder(&out)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
+	encoder.SetIndent(model.Empty, model.JSONIndent)
 	if err := encoder.Encode(object); err != nil {
 		return nil, err
 	}
@@ -267,22 +285,6 @@ func removeMember(object map[string]any, keys []string, kept func(parents []stri
 		edits = append(edits, jsonEdit{keys: parents[:depth], remove: true})
 	}
 	return edits
-}
-
-// withoutMember returns raw with the member at keys removed, and parents it
-// leaves empty; raw comes back as it is, and false, when it holds no such
-// member or is no JSON object.
-func withoutMember(raw []byte, keys ...string) ([]byte, bool, error) {
-	object, err := ParseJSONObject(raw)
-	if err != nil {
-		return raw, false, nil
-	}
-	edits := removeMember(object, keys, nil)
-	if len(edits) == 0 {
-		return raw, false, nil
-	}
-	out, err := editJSON(raw, object, edits)
-	return out, err == nil, err
 }
 
 func findJSONPath(root map[string]any, parents []string) ([]map[string]any, bool) {

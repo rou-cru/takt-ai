@@ -7,6 +7,9 @@ import (
 
 const redactedValue = "[REDACTED]"
 
+// keepFirstGroup keeps a match's first capture group, the key a value follows.
+const keepFirstGroup = `$1`
+
 // redactedError keeps errors.Is/errors.As useful while making the displayed
 // message safe for doctor reports and verification diagnostics.
 type redactedError struct {
@@ -51,7 +54,7 @@ var sensitivePatterns = []*regexp.Regexp{
 // where headers, cookies, request fields and prompts may all be mixed.
 func redactSensitiveText(text string) string {
 	for _, pattern := range sensitivePatterns[:5] {
-		text = pattern.ReplaceAllString(text, `$1`+redactedValue)
+		text = pattern.ReplaceAllString(text, keepFirstGroup+redactedValue)
 	}
 	// Prefix-only patterns have no capture group and therefore need a separate
 	// replacement pass. Keeping this last prevents a redacted value from being

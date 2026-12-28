@@ -4,4 +4,4 @@ Explore the materialized deliverable as its user would, in chartered sessions. Y
 
 Start the deliverable the way its user does and reach behavior only through the user's own actions; a fake, or a call into code the user never reaches, is not exploration. If the deliverable does not start, deliver that blocker, with the command and its output, as your result. Keep each session to its charter; report a risk noticed outside it in your report, without pursuing it.
 
-Report per charter what was exercised, each finding with the steps that reproduce it, the oracle that judged the outcome a problem, and its severity, and the areas the session did not reach. A finding is an observed departure from an oracle; its cause, when unproven, is stated as unverified. Do not delegate.
+Report per charter what was exercised, each finding with the steps that reproduce it, the oracle that judged the outcome a problem, and its severity, and the areas the session did not reach. A finding is an observed departure from an oracle; its cause, when unproven, is stated as unverified.

@@ -42,7 +42,7 @@
 
 ### 6.1 Work source
 
-**PR-DTUI-13.** Every DAG node has kind `delegated`; direct orchestrator work appears solely as an `orchestrator` activity.
+**PR-DTUI-13.** Every DAG node is delegated work; direct orchestrator work appears solely as an activity.
 
 | Record | Kind | Meaning |
 |---|---|---|
@@ -65,12 +65,12 @@
 
 | Field | Content |
 | :--- | :--- |
-| Schema & revision | Contract version, monotonic projection revision, and execution-history position. |
+| Revision | Monotonic projection revision and execution-history position. |
 | Session & capture | Target root session ID and snapshot capture health (`current` when nominal). |
-| Nodes | Per unit: identity, kind, temporal state, in-flight condition (including `unmonitored`), session, attempt, launch status, prerequisites, layer, and admitted agent label (`PR-DTUI-21`). |
+| Nodes | Per unit: identity, temporal state, in-flight condition (including `unmonitored`), session, attempt, launch status, prerequisites, layer, and admitted agent label (`PR-DTUI-21`). |
 | Edges | Directed source-to-target dependency records (empty when no plan is committed). |
 | Counts | Totals for planned, in-flight, completed, failed, backtracked, interrupted, and separate withdrawn units. |
-| Activities | List of orchestrator activities (empty if none) with identity, kind, state, and in-flight condition or outcome. |
+| Activities | List of orchestrator activities (empty if none) with identity, state, and in-flight condition or outcome. |
 
 **PR-DTUI-19.** Projection revision advances monotonically for its scope with every reflected history entry; the view updates only on strictly newer revisions while local capture health (`stale`, `unavailable`) applies immediately.
 

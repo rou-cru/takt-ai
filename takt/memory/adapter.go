@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // sessionKeyBytes is the entropy an adapter process draws for its external
@@ -38,14 +40,13 @@ func RunAdapter(ctx context.Context, dir string, opts AdapterOptions, in io.Read
 		return err
 	}
 	a := &adapter{http: unixHTTPClient(dir), url: endpoint(PathCrew)}
+	defer a.http.CloseIdleConnections()
 	if !opts.Crew {
 		raw := make([]byte, sessionKeyBytes)
-		if _, err := rand.Read(raw); err != nil {
-			return err
-		}
+		_, _ = rand.Read(raw)
 		a.url = endpoint(PathExternal)
 		a.identity = map[string]any{MetaExternalSession: hex.EncodeToString(raw)}
-		if opts.Workspace != "" {
+		if opts.Workspace != model.Empty {
 			a.identity[MetaExternalWorkspace] = WorkspaceKey(ctx, opts.Workspace)
 		}
 	}
@@ -84,12 +85,12 @@ type adapter struct {
 func (a *adapter) relay(ctx context.Context, line []byte) (_ []byte, err error) {
 	var msg map[string]json.RawMessage
 	if err := json.Unmarshal(line, &msg); err != nil {
-		return rpcError(nil, jsonrpc.CodeParseError, "each line must be one JSON-RPC message object: "+err.Error()), nil
+		return rpcError(nil, jsonrpc.CodeParseError, texts.MemoryAdapterNotMessagePrefix+err.Error()), nil
 	}
 	if msg == nil { // the line `null` decodes without error to a nil map
-		return rpcError(nil, jsonrpc.CodeParseError, "each line must be one JSON-RPC message object: got null"), nil
+		return rpcError(nil, jsonrpc.CodeParseError, texts.MemoryAdapterNullMessage), nil
 	}
-	id := msg["id"]
+	id := msg[rpcKeyID]
 	body := line
 	if a.identity != nil {
 		var err error
@@ -104,16 +105,16 @@ func (a *adapter) relay(ctx context.Context, line []byte) (_ []byte, err error) 
 	// The stateless Streamable HTTP handler refuses a POST without a JSON Content-Type and an Accept
 	// naming both application/json and text/event-stream (go-sdk v1.8.0 mcp/streamable.go:388-397); it
 	// needs no protocol version header.
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set(headerContentType, mimeJSON)
+	req.Header.Set(headerAccept, acceptJSONOrEventStream)
 	resp, err := a.http.Do(req)
 	if err != nil {
-		return reply(id, jsonrpc.CodeInternalError, "the Takt memory service is unavailable: "+err.Error()), nil
+		return reply(id, jsonrpc.CodeInternalError, texts.MemoryAdapterUnavailablePrefix+err.Error()), nil
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	payload, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return reply(id, jsonrpc.CodeInternalError, "the Takt memory service is unavailable: "+err.Error()), nil
+		return reply(id, jsonrpc.CodeInternalError, texts.MemoryAdapterUnavailablePrefix+err.Error()), nil
 	}
 	switch {
 	case resp.StatusCode == http.StatusAccepted:
@@ -121,11 +122,11 @@ func (a *adapter) relay(ctx context.Context, line []byte) (_ []byte, err error) 
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
 		// The transport states its refusal in the body, such as the request cap of a 413; the
 		// client sees only what is relayed here.
-		return reply(id, jsonrpc.CodeInternalError, fmt.Sprintf("the Takt memory service refused the request (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(payload)))), nil
+		return reply(id, jsonrpc.CodeInternalError, fmt.Sprintf(texts.MemoryAdapterRefusedFmt, resp.StatusCode, strings.TrimSpace(string(payload)))), nil
 	}
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, payload); err != nil {
-		return reply(id, jsonrpc.CodeInternalError, "the Takt memory service answered with a malformed response: "+err.Error()), nil
+		return reply(id, jsonrpc.CodeInternalError, texts.MemoryAdapterMalformedPrefix+err.Error()), nil
 	}
 	return compact.Bytes(), nil
 }
@@ -141,9 +142,9 @@ func reply(id json.RawMessage, code int64, message string) []byte {
 
 func rpcError(id json.RawMessage, code int64, message string) []byte {
 	if id == nil {
-		id = json.RawMessage("null")
+		id = json.RawMessage(model.JSONNull)
 	}
-	out, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": message}})
+	out, _ := json.Marshal(map[string]any{rpcKeyJSONRPC: rpcVersion, rpcKeyID: id, rpcKeyError: map[string]any{rpcKeyCode: code, rpcKeyMessage: message}})
 	return out
 }
 
@@ -153,15 +154,15 @@ func rpcError(id json.RawMessage, code int64, message string) []byte {
 // survive.
 func withIdentity(msg map[string]json.RawMessage, identity map[string]any) ([]byte, error) {
 	params := map[string]json.RawMessage{}
-	if raw := msg["params"]; raw != nil {
+	if raw := msg[rpcKeyParams]; raw != nil {
 		if err := json.Unmarshal(raw, &params); err != nil || params == nil {
-			return nil, errors.New("params must be a JSON object")
+			return nil, errors.New(texts.MemoryParamsNotObject)
 		}
 	}
 	meta := map[string]json.RawMessage{}
-	if raw := params["_meta"]; raw != nil {
+	if raw := params[rpcKeyMeta]; raw != nil {
 		if err := json.Unmarshal(raw, &meta); err != nil || meta == nil {
-			return nil, errors.New("params._meta must be a JSON object")
+			return nil, errors.New(texts.MemoryMetaNotObject)
 		}
 	}
 	delete(meta, MetaExternalWorkspace)
@@ -173,10 +174,10 @@ func withIdentity(msg map[string]json.RawMessage, identity map[string]any) ([]by
 		meta[k] = raw
 	}
 	var err error
-	if params["_meta"], err = json.Marshal(meta); err != nil {
+	if params[rpcKeyMeta], err = json.Marshal(meta); err != nil {
 		return nil, err
 	}
-	if msg["params"], err = json.Marshal(params); err != nil {
+	if msg[rpcKeyParams], err = json.Marshal(params); err != nil {
 		return nil, err
 	}
 	return json.Marshal(msg)

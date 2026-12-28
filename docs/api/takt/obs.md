@@ -12,30 +12,27 @@ Package obs keeps one local event stream and control record so sessions stay obs
 
 - [Constants](<#constants>)
 - [Variables](<#variables>)
-- [func PublishCollisionEvent\(bus \*Bus, clock \*Clock, attemptingAgent, owningAgent, path, workUnitID string\) error](<#PublishCollisionEvent>)
-- [func PublishControlEffectEvent\(bus \*Bus, clock \*Clock, action ActionClass, agent, policyRef, triggeringCondition, workUnitID string\) error](<#PublishControlEffectEvent>)
-- [func PublishCycleReeditEvent\(bus \*Bus, clock \*Clock, agent, cycleID, mandateClass, pathHash, workUnitID string\) error](<#PublishCycleReeditEvent>)
-- [func PublishProblemRateEvent\(bus \*Bus, clock \*Clock, agent, signal string, count, denominator int64, rate float64, workUnitID string\) error](<#PublishProblemRateEvent>)
-- [func PublishVFSEvent\(bus \*Bus, clock \*Clock, agent, journalRef, workUnitID string, attributes map\[string\]any\) error](<#PublishVFSEvent>)
+- [func PublishCollisionEvent\(bus \*Bus, attemptingAgent, owningAgent, path, workUnitID string\) error](<#PublishCollisionEvent>)
+- [func PublishControlEffectEvent\(bus \*Bus, action ActionClass, agent, policyRef, triggeringCondition, workUnitID string\) error](<#PublishControlEffectEvent>)
+- [func PublishCycleReeditEvent\(bus \*Bus, agent, cycleID, mandateClass, pathHash, workUnitID string\) error](<#PublishCycleReeditEvent>)
+- [func PublishProblemRateEvent\(bus \*Bus, agent, signal string, count, denominator int64, rate float64, workUnitID string\) error](<#PublishProblemRateEvent>)
+- [func PublishVFSEvent\(bus \*Bus, agent, journalRef, workUnitID string, attributes map\[string\]any\) error](<#PublishVFSEvent>)
 - [func StorePath\(workspace string\) \(string, error\)](<#StorePath>)
+- [func WireNames\(\) map\[string\]string](<#WireNames>)
 - [type ActionClass](<#ActionClass>)
 - [type Bus](<#Bus>)
-  - [func NewBus\(sessionID string, clock \*Clock\) \*Bus](<#NewBus>)
+  - [func NewBus\(sessionID string\) \*Bus](<#NewBus>)
   - [func \(b \*Bus\) AttachStore\(s \*Store\)](<#Bus.AttachStore>)
-  - [func \(b \*Bus\) Degrade\(reason string\)](<#Bus.Degrade>)
+  - [func \(b \*Bus\) Degrade\(\) error](<#Bus.Degrade>)
   - [func \(b \*Bus\) Publish\(e Envelope\) error](<#Bus.Publish>)
   - [func \(b \*Bus\) SessionID\(\) string](<#Bus.SessionID>)
-- [type Clock](<#Clock>)
-  - [func NewClock\(\) \*Clock](<#NewClock>)
-  - [func \(c \*Clock\) Now\(\) SessionTime](<#Clock.Now>)
 - [type ControlRecord](<#ControlRecord>)
   - [func \(r \*ControlRecord\) Validate\(\) error](<#ControlRecord.Validate>)
 - [type CorrelationIDs](<#CorrelationIDs>)
 - [type Envelope](<#Envelope>)
-  - [func NewEnvelope\(clock \*Clock, source SourcePlane, agent string\) Envelope](<#NewEnvelope>)
+  - [func NewEnvelope\(source SourcePlane, agent string\) Envelope](<#NewEnvelope>)
   - [func \(e \*Envelope\) Validate\(\) error](<#Envelope.Validate>)
 - [type EventClass](<#EventClass>)
-- [type SessionTime](<#SessionTime>)
 - [type SourcePlane](<#SourcePlane>)
 - [type Store](<#Store>)
   - [func OpenStore\(workspace string\) \(\*Store, error\)](<#OpenStore>)
@@ -43,6 +40,7 @@ Package obs keeps one local event stream and control record so sessions stay obs
   - [func \(s \*Store\) AppendEvent\(e Envelope\) \(int64, error\)](<#Store.AppendEvent>)
   - [func \(s \*Store\) Close\(\) error](<#Store.Close>)
   - [func \(s \*Store\) Events\(sessionID string, class EventClass, afterID, beforeID int64, limit int\) \(out \[\]StoredEvent, err error\)](<#Store.Events>)
+  - [func \(s \*Store\) Head\(\) \(head int64, err error\)](<#Store.Head>)
 - [type StoreHealth](<#StoreHealth>)
   - [func InspectStore\(workspace string\) \(health StoreHealth, err error\)](<#InspectStore>)
 - [type StoredAction](<#StoredAction>)
@@ -77,19 +75,72 @@ const (
 )
 ```
 
+<a name="AttrOperation"></a>Event attribute keys, the closed vocabulary allowedAttributes admits per class.
+
+```go
+const (
+    AttrOperation           = "operation"
+    AttrOwningAgent         = "owning_agent"
+    AttrPath                = "path"
+    AttrDecision            = "decision"
+    AttrSpecialist          = "specialist"
+    AttrDispatchID          = "dispatch_id"
+    AttrReasonCode          = "reason_code"
+    AttrParallelism         = "parallelism"
+    AttrTransition          = "transition"
+    AttrFromState           = "from_state"
+    AttrToState             = "to_state"
+    AttrPlatform            = "platform"
+    AttrTool                = "tool"
+    AttrCallID              = "call_id"
+    AttrPhase               = "phase"
+    AttrOutcome             = "outcome"
+    AttrDurationMS          = "duration_ms"
+    AttrPathHash            = "path_hash"
+    AttrStream              = "stream"
+    AttrState               = "state"
+    AttrProvider            = "provider"
+    AttrModel               = "model"
+    AttrMessageID           = "message_id"
+    AttrUsageEventID        = "usage_event_id"
+    AttrInputTokens         = "input_tokens"
+    AttrOutputTokens        = "output_tokens"
+    AttrReasoningTokens     = "reasoning_tokens"
+    AttrCacheReadTokens     = "cache_read_tokens"
+    AttrCacheWriteTokens    = "cache_write_tokens"
+    AttrCostUSD             = "cost_usd"
+    AttrFindingKind         = "finding_kind"
+    AttrTarget              = "target"
+    AttrCount               = "count"
+    AttrCycleID             = "cycle_id"
+    AttrMandateClass        = "mandate_class"
+    AttrSignal              = "signal"
+    AttrDenominator         = "denominator"
+    AttrRate                = "rate"
+    AttrPolicyRef           = "policy_ref"
+    AttrTriggeringCondition = "triggering_condition"
+)
+```
+
+<a name="ControlBusStream"></a>ControlBusStream names the control bus in its own stream\_liveness events, so a degraded bus is told apart from a lost capture stream.
+
+```go
+const ControlBusStream = "control_bus"
+```
+
+<a name="HarnessAuthority"></a>HarnessAuthority is the acting agent of records the harness itself raises.
+
+```go
+const HarnessAuthority = "harness"
+```
+
 <a name="PolicyObserve"></a>PolicyObserve is the policy reference of the automatic watch record, so every action names a policy.
 
 ```go
 const PolicyObserve = "bus.observe"
 ```
 
-<a name="SchemaVersion"></a>SchemaVersion pins the envelope shape so old and new readers never misread events.
-
-```go
-const SchemaVersion = "2.0.0"
-```
-
-<a name="StateDirName"></a>StateDirName is the workspace\-local state directory, shared with the execution history so all Takt state lives in one place.
+<a name="StateDirName"></a>StateDirName names Takt's state directory. The event store is never inside the workspace: like the execution history, it lives under \<state\>/workspaces/\<hash\>/.
 
 ```go
 const StateDirName = model.StateDirName
@@ -106,20 +157,20 @@ const StoreFileName = model.EventStoreFileName
 <a name="ErrContentForbidden"></a>ErrContentForbidden fails validation when content slips in, so leaks surface immediately.
 
 ```go
-var ErrContentForbidden = errors.New("obs: envelope must not carry file contents, prompts, responses, or secrets")
+var ErrContentForbidden = errors.New(texts.ObsContentForbidden)
 ```
 
 <a name="ErrUnsafeStore"></a>ErrUnsafeStore reports a telemetry path that is not a private regular file in a real state directory, such as a symlink planted in the workspace.
 
 ```go
-var ErrUnsafeStore = errors.New("telemetry store is not a private regular file")
+var ErrUnsafeStore = errors.New(texts.ObsUnsafeStore)
 ```
 
 <a name="PublishCollisionEvent"></a>
 ## func PublishCollisionEvent
 
 ```go
-func PublishCollisionEvent(bus *Bus, clock *Clock, attemptingAgent, owningAgent, path, workUnitID string) error
+func PublishCollisionEvent(bus *Bus, attemptingAgent, owningAgent, path, workUnitID string) error
 ```
 
 PublishCollisionEvent publishes a cross\-agent write collision intercepted by the VFS.
@@ -128,7 +179,7 @@ PublishCollisionEvent publishes a cross\-agent write collision intercepted by th
 ## func PublishControlEffectEvent
 
 ```go
-func PublishControlEffectEvent(bus *Bus, clock *Clock, action ActionClass, agent, policyRef, triggeringCondition, workUnitID string) error
+func PublishControlEffectEvent(bus *Bus, action ActionClass, agent, policyRef, triggeringCondition, workUnitID string) error
 ```
 
 PublishControlEffectEvent publishes the PR\-OBS\-CTL\-5 event for every control action beyond OBSERVE \(THROTTLE, CONTAIN, ROLLBACK, GATE, ESCALATE\). Deciding when to act belongs to takt/gc; this only makes the chosen action observable on the bus.
@@ -137,7 +188,7 @@ PublishControlEffectEvent publishes the PR\-OBS\-CTL\-5 event for every control 
 ## func PublishCycleReeditEvent
 
 ```go
-func PublishCycleReeditEvent(bus *Bus, clock *Clock, agent, cycleID, mandateClass, pathHash, workUnitID string) error
+func PublishCycleReeditEvent(bus *Bus, agent, cycleID, mandateClass, pathHash, workUnitID string) error
 ```
 
 PublishCycleReeditEvent publishes the PR\-MNT\-31 event for a path a maintenance cycle already consolidated that is edited again, attributing the reversion to that cycle and its mandate class instead of leaving it unattributed.
@@ -146,7 +197,7 @@ PublishCycleReeditEvent publishes the PR\-MNT\-31 event for a path a maintenance
 ## func PublishProblemRateEvent
 
 ```go
-func PublishProblemRateEvent(bus *Bus, clock *Clock, agent, signal string, count, denominator int64, rate float64, workUnitID string) error
+func PublishProblemRateEvent(bus *Bus, agent, signal string, count, denominator int64, rate float64, workUnitID string) error
 ```
 
 PublishProblemRateEvent publishes the PR\-MNT\-9 derivation: the raw signal count and the recorded\-work denominator it was divided by travel with the rate, so a level change can be checked against both \(PR\-MNT\-11\) and a replay of the same interval reproduces them.
@@ -155,7 +206,7 @@ PublishProblemRateEvent publishes the PR\-MNT\-9 derivation: the raw signal coun
 ## func PublishVFSEvent
 
 ```go
-func PublishVFSEvent(bus *Bus, clock *Clock, agent, journalRef, workUnitID string, attributes map[string]any) error
+func PublishVFSEvent(bus *Bus, agent, journalRef, workUnitID string, attributes map[string]any) error
 ```
 
 PublishVFSEvent constructs and publishes an envelope referencing a VFS journal entry by ref, describing it through attributes without content.
@@ -168,6 +219,15 @@ func StorePath(workspace string) (string, error)
 ```
 
 StorePath returns where a workspace keeps its event database, outside the workspace tree, the only location the store ever uses.
+
+<a name="WireNames"></a>
+## func WireNames
+
+```go
+func WireNames() map[string]string
+```
+
+WireNames returns the observability vocabulary injected into the plugins that emit events: source planes, event classes, stream states and the harness authority.
 
 <a name="ActionClass"></a>
 ## type ActionClass
@@ -212,7 +272,7 @@ type Bus struct {
 ### func NewBus
 
 ```go
-func NewBus(sessionID string, clock *Clock) *Bus
+func NewBus(sessionID string) *Bus
 ```
 
 NewBus creates one bus per session so events never leak across runs.
@@ -230,10 +290,10 @@ AttachStore persists everything published from now on, so a bus outlives its pro
 ### func \(\*Bus\) Degrade
 
 ```go
-func (b *Bus) Degrade(reason string)
+func (b *Bus) Degrade() error
 ```
 
-Degrade marks the control plane as unavailable. The fallback posture is the static deterministic budgets defined elsewhere.
+Degrade records that the control plane lost signal \(PR\-OBS\-BUS\-5\): a disconnected control\_bus liveness event, which StoreHealth counts as unmonitored execution. The fallback posture is the static deterministic budgets defined elsewhere. It fails when the event itself cannot be recorded.
 
 <a name="Bus.Publish"></a>
 ### func \(\*Bus\) Publish
@@ -253,35 +313,6 @@ func (b *Bus) SessionID() string
 
 SessionID returns the session identifier for this bus instance.
 
-<a name="Clock"></a>
-## type Clock
-
-Clock owns monotonic session time for duration measurements.
-
-```go
-type Clock struct {
-    // contains filtered or unexported fields
-}
-```
-
-<a name="NewClock"></a>
-### func NewClock
-
-```go
-func NewClock() *Clock
-```
-
-NewClock starts a session clock so all later budgets share one origin.
-
-<a name="Clock.Now"></a>
-### func \(\*Clock\) Now
-
-```go
-func (c *Clock) Now() SessionTime
-```
-
-Now reads elapsed session time so callers share one consistent clock.
-
 <a name="ControlRecord"></a>
 ## type ControlRecord
 
@@ -299,8 +330,6 @@ type ControlRecord struct {
     ActingAgent string `json:"acting_agent"`
     // Correlations links session, work and journal entry, so decisions stay joinable to events and file operations.
     Correlations CorrelationIDs `json:"correlations"`
-    // Timestamp marks session time, so ordering stays reproducible.
-    Timestamp SessionTime `json:"timestamp"`
 }
 ```
 
@@ -338,10 +367,6 @@ Envelope carries one normalized event without content so telemetry stays safe to
 
 ```go
 type Envelope struct {
-    // SchemaVersion tags the shape, so readers can reject unknown versions fast.
-    SchemaVersion string `json:"schema_version"`
-    // SessionTimestamp holds elapsed time for analysis, never budget enforcement.
-    SessionTimestamp SessionTime `json:"session_timestamp"`
     // WallTimestamp holds wall-clock time, so cross-system correlation stays possible.
     WallTimestamp time.Time `json:"wall_timestamp"`
     // Source names the origin plane, so mixed signals stay separable.
@@ -361,10 +386,10 @@ type Envelope struct {
 ### func NewEnvelope
 
 ```go
-func NewEnvelope(clock *Clock, source SourcePlane, agent string) Envelope
+func NewEnvelope(source SourcePlane, agent string) Envelope
 ```
 
-NewEnvelope builds a pre\-stamped envelope so callers cannot forget versions or timestamps.
+NewEnvelope builds a pre\-stamped envelope so callers cannot forget timestamps.
 
 <a name="Envelope.Validate"></a>
 ### func \(\*Envelope\) Validate
@@ -397,6 +422,8 @@ const (
     // EventUnitLifecycle marks work-unit transitions, so progress is measurable without reading reports.
     EventUnitLifecycle EventClass = "unit_lifecycle"
     // EventToolActivity marks platform tool use, so liveness is observable without tool arguments.
+    // Its work_unit_id correlation and call_id attribute identify the tool execution
+    // it records, which is one action of that unit's recovery budget (PR-OBS-PRG-2).
     EventToolActivity EventClass = "tool_activity"
     // EventStreamLiveness marks the state of a capture stream, so a lost stream is never read as an empty or completed session.
     EventStreamLiveness EventClass = "stream_liveness"
@@ -419,15 +446,6 @@ const (
     // EventControlEscalate marks an ESCALATE action taken, so its effect reaches later evaluation.
     EventControlEscalate EventClass = "control_escalate"
 )
-```
-
-<a name="SessionTime"></a>
-## type SessionTime
-
-SessionTime counts elapsed time for analysis, not action\-denominated budgets.
-
-```go
-type SessionTime = time.Duration
 ```
 
 <a name="SourcePlane"></a>
@@ -494,7 +512,7 @@ AppendAction validates then writes one control action and returns its id.
 func (s *Store) AppendEvent(e Envelope) (int64, error)
 ```
 
-AppendEvent validates then writes one event under its own session and returns its id. The session clock is not stored: it restarts each process, so row id is the order.
+AppendEvent validates then writes one event under its own session and returns its id; row id is the order.
 
 <a name="Store.Close"></a>
 ### func \(\*Store\) Close
@@ -514,6 +532,15 @@ func (s *Store) Events(sessionID string, class EventClass, afterID, beforeID int
 
 Events returns up to limit persisted events for sessionID with id in \(afterID, beforeID\], in AppendEvent's id order — registration order, never wall\-clock time \(PR\-MNT\-9/PR\-MNT\-11\). class filters to one EventClass, the zero value matching all; beforeID or limit of 0 means unbounded.
 
+<a name="Store.Head"></a>
+### func \(\*Store\) Head
+
+```go
+func (s *Store) Head() (head int64, err error)
+```
+
+Head is the id of the latest persisted event across all sessions; zero when there is none, so every recorded event lies after it.
+
 <a name="StoreHealth"></a>
 ## type StoreHealth
 
@@ -529,6 +556,9 @@ type StoreHealth struct {
     Events int64
     // LastEventAt is when the latest event was written; zero when none was.
     LastEventAt time.Time
+    // Degradations counts the times the control bus lost signal (PR-OBS-BUS-5)
+    // in the latest session, the one of the latest event; execution around each is unmonitored.
+    Degradations int64
 }
 ```
 

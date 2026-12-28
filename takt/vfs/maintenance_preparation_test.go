@@ -53,7 +53,7 @@ func TestDelegatedGateRefusesMaintenanceAuthor(t *testing.T) {
 		t.Fatal(err)
 	}
 	judge := ident("verify", "review", "verify")
-	if err := f.PrepareDelegation(judge, []vfs.AgentID{author}, false, nil); !errors.Is(err, vfs.ErrIdentity) {
+	if err := f.PrepareDelegation(judge, []vfs.BindingKey{author}, false, nil); !errors.Is(err, vfs.ErrIdentity) {
 		t.Fatalf("PrepareDelegation() over a collector = %v; want ErrIdentity", err)
 	}
 }

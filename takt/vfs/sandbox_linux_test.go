@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -118,6 +119,28 @@ func TestLinuxSetupErrorDistinctFromExit122(t *testing.T) {
 	}
 }
 
+func TestLinuxLandlockHomeUnderSystemGrant(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires native Landlock confinement")
+	}
+	// The test image provides writable space under /opt; /dev also exercises
+	// partitioning a system grant with links to process file descriptors.
+	for _, base := range []string{"/opt/models", "/dev/shm"} {
+		t.Run(base, func(t *testing.T) {
+			home, err := os.MkdirTemp(base, "takt-home-")
+			if err != nil {
+				t.Skipf("no writable fixture directory under %s: %v", base, err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(home) })
+			alias := filepath.Join(t.TempDir(), "home")
+			if err := os.Symlink(home, alias); err != nil {
+				t.Fatal(err)
+			}
+			checkToolchainHome(t, alias)
+		})
+	}
+}
+
 func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 	// 1. Clean workspace with no denied paths uses the fast-path RODirs rule.
 	clean := t.TempDir()
@@ -181,6 +204,11 @@ func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 		}
 	}
 
+	// An external toolchain grant must not expose credentials, even a
+	// template inside a credential store. The sibling launcher still runs.
+	writeProjected(t, ".aws/token.env.example", "BLOCKED=1")(roExtra)
+	writeProjected(t, "production.key", "BLOCKED=1")(roExtra)
+	testutil.WriteFakeTool(t, roExtra, "launcher", "#!/bin/sh\necho launcher-ok\n")
 	t.Setenv("TAKT_TEST_HOST_SECRET", "super-secret-host-credential")
 	runFixtureCmd := func(id, command string) (int, string, error) {
 		t.Helper()
@@ -216,14 +244,15 @@ func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 	}
 
 	st, out, execErr := runFixtureCmd("allowed", fmt.Sprintf(
-		"cat ok.txt && echo '' && cat ok-link && echo '' && cat dir-link/in.txt && echo '' && cat %q && echo '' && printf rw-ok > %q && cat /proc/$PPID/environ | tr '\\0' '\\n'",
+		"%q && cat ok.txt && echo '' && cat ok-link && echo '' && cat dir-link/in.txt && echo '' && cat %q && echo '' && printf rw-ok > %q && cat /proc/$PPID/environ | tr '\\0' '\\n'",
+		filepath.Join(roExtra, "launcher"),
 		filepath.Join(roExtra, "skill.mjs"),
 		filepath.Join(rwAllowed, "out.txt"),
 	))
 	if execErr != nil || st != 0 {
 		t.Fatalf("ExecShell(allowed fixture) = (%d, %v): out=%q", st, execErr, out)
 	}
-	for _, want := range []string{"ws-ok", "sub-ok", "skill-ok"} {
+	for _, want := range []string{"launcher-ok", "ws-ok", "sub-ok", "skill-ok"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("ExecShell(allowed fixture) output missing %q: %q", want, out)
 		}
@@ -237,6 +266,8 @@ func TestLinuxLandlockPlanSymlinksAndCleanWorkspace(t *testing.T) {
 		"cat secdir/.env",
 		"cat secdir-link/.env",
 		"cat ext-link",
+		fmt.Sprintf("cat %q", filepath.Join(roExtra, ".aws/token.env.example")),
+		fmt.Sprintf("cat %q", filepath.Join(roExtra, "production.key")),
 		fmt.Sprintf("cat %q", filepath.Join(roBlocked, "cred.json")),
 		fmt.Sprintf("printf x > %q", filepath.Join(rwOverlappingDeny, "escape")),
 	} {
@@ -351,7 +382,7 @@ func TestLinuxControlProtocolAndChildLifecycle(t *testing.T) {
 	if code, msg := runChild(okPlan, nil, nil); code != 7 || msg != "done:7" {
 		t.Fatalf("normal child = (%d, %q); want (7, done:7)", code, msg)
 	}
-	if health := vfs.CheckSandbox(""); !health.OK || !strings.HasPrefix(health.Backend, "landlock-v") {
+	if health := vfs.CheckSandbox(t.TempDir()); !health.OK || !strings.HasPrefix(health.Backend, "landlock-v") {
 		t.Fatalf("CheckSandbox() = %+v; want healthy landlock", health)
 	}
 	// The child installs its handler before it starts bash, so bash creating
@@ -420,9 +451,7 @@ func TestLinuxReflinkBaselineAndOutboxEdgeCases(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "big.bin"), large, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(ws, "run.sh"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, ws, "run.sh", "#!/bin/sh\nexit 0\n")
 
 	// 1. Unchanged multi-chunk COW clone passes coarse-window byte comparison against baseDir.
 	stageOK := filepath.Join(t.TempDir(), "stage")
@@ -469,7 +498,7 @@ func TestLinuxReflinkBaselineAndOutboxEdgeCases(t *testing.T) {
 		t.Fatalf("SyncAndHarvestReflinkForTest(non-dir stage) = %v; want ErrInvalidPath", err)
 	}
 
-	// 4. Unbound outbox view projects directory symlinks and partial excluded subtrees, while rejecting symlinks or secrets in .takt-outbox.
+	// 4. Unbound outbox view projects directory symlinks and partial excluded subtrees, while rejecting symlinks or preexisting secrets in .takt-outbox.
 	store, outboxWS, _ := newStore(t)
 	if err := os.MkdirAll(filepath.Join(outboxWS, "real-dir"), 0o755); err != nil {
 		t.Fatal(err)
@@ -486,7 +515,13 @@ func TestLinuxReflinkBaselineAndOutboxEdgeCases(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outboxWS, "mixed", "public.txt"), []byte("pub"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(outboxWS, "mixed", ".env"), []byte("SECRET=1"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(outboxWS, "mixed", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(outboxWS, ".takt-outbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outboxWS, ".takt-outbox", ".env"), []byte(syntheticGitHubToken()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

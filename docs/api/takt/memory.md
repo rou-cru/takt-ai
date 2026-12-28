@@ -15,7 +15,7 @@ Package memory is Takt's own memory store: a SQLite database owned by the memory
 - [func Assess\(ctx context.Context, dir string\) \(StatusOutput, Health, error\)](<#Assess>)
 - [func FormatSessions\(list \[\]SessionInfo\) string](<#FormatSessions>)
 - [func Init\(dir string\) error](<#Init>)
-- [func PrefixedToolName\(tool string\) string](<#PrefixedToolName>)
+- [func ProtocolNames\(\) map\[string\]string](<#ProtocolNames>)
 - [func ResolveDir\(\) \(string, error\)](<#ResolveDir>)
 - [func RunAdapter\(ctx context.Context, dir string, opts AdapterOptions, in io.Reader, out io.Writer\) error](<#RunAdapter>)
 - [func Serve\(ctx context.Context, dir, version string\) \(err error\)](<#Serve>)
@@ -36,6 +36,7 @@ Package memory is Takt's own memory store: a SQLite database owned by the memory
 - [type BackupInput](<#BackupInput>)
 - [type BackupOutput](<#BackupOutput>)
 - [type BindArgs](<#BindArgs>)
+- [type BindResult](<#BindResult>)
 - [type CloseInput](<#CloseInput>)
 - [type ContinuationsInput](<#ContinuationsInput>)
 - [type ContinuationsOutput](<#ContinuationsOutput>)
@@ -49,6 +50,10 @@ Package memory is Takt's own memory store: a SQLite database owned by the memory
 - [type Health](<#Health>)
 - [type Hit](<#Hit>)
 - [type Identity](<#Identity>)
+- [type Mode](<#Mode>)
+  - [func \(m \*Mode\) UnmarshalJSON\(data \[\]byte\) error](<#Mode.UnmarshalJSON>)
+- [type Nature](<#Nature>)
+  - [func \(n \*Nature\) UnmarshalJSON\(data \[\]byte\) error](<#Nature.UnmarshalJSON>)
 - [type OutlineEntry](<#OutlineEntry>)
 - [type ReadInput](<#ReadInput>)
 - [type ReadResult](<#ReadResult>)
@@ -59,8 +64,12 @@ Package memory is Takt's own memory store: a SQLite database owned by the memory
 - [type RefusalError](<#RefusalError>)
   - [func \(e \*RefusalError\) Error\(\) string](<#RefusalError.Error>)
 - [type RelatesTo](<#RelatesTo>)
+- [type Relation](<#Relation>)
+  - [func \(r \*Relation\) UnmarshalJSON\(data \[\]byte\) error](<#Relation.UnmarshalJSON>)
 - [type RelationView](<#RelationView>)
 - [type Rule](<#Rule>)
+- [type Scope](<#Scope>)
+  - [func \(s \*Scope\) UnmarshalJSON\(data \[\]byte\) error](<#Scope.UnmarshalJSON>)
 - [type SearchArgs](<#SearchArgs>)
 - [type SearchResult](<#SearchResult>)
   - [func \(r SearchResult\) Text\(\) string](<#SearchResult.Text>)
@@ -75,7 +84,7 @@ Package memory is Takt's own memory store: a SQLite database owned by the memory
 - [type Store](<#Store>)
   - [func Open\(dir string\) \(\*Store, error\)](<#Open>)
   - [func \(s \*Store\) Backup\(ctx context.Context, path string\) \(string, int64, error\)](<#Store.Backup>)
-  - [func \(s \*Store\) Bind\(ctx context.Context, a BindArgs\) error](<#Store.Bind>)
+  - [func \(s \*Store\) Bind\(ctx context.Context, a BindArgs\) \(BindResult, error\)](<#Store.Bind>)
   - [func \(s \*Store\) Close\(\) error](<#Store.Close>)
   - [func \(s \*Store\) CloseSession\(ctx context.Context, id Identity, objective, state string\) \(RecordedClose, error\)](<#Store.CloseSession>)
   - [func \(s \*Store\) Continuations\(ctx context.Context, root string\) \(\[\]string, error\)](<#Store.Continuations>)
@@ -95,53 +104,12 @@ Package memory is Takt's own memory store: a SQLite database owned by the memory
 
 ## Constants
 
-<a name="NatureProposal"></a>Natures of an entry. A nature is fixed for the entry's life, so a later entry, never an edit, changes what it is.
-
-```go
-const (
-    NatureProposal    = "proposal"
-    NatureDecision    = "decision"
-    NatureObservation = "observation"
-    NatureHypothesis  = "hypothesis"
-)
-```
-
-<a name="ScopeWorkspace"></a>Scopes of an entry; each names the tier the entry lives in, and the tier decides its partition and where it is visible, so a search never crosses tiers.
-
-```go
-const (
-    ScopeWorkspace = "workspace"
-    ScopeGlobal    = "global"
-)
-```
-
-<a name="RelationCorrects"></a>Relation kinds between entries \(MEM\-SCP\-4\); the kind decides whether the entry becomes the new current version or stands beside it, so a caller revises and annotates by choosing a kind.
-
-```go
-const (
-    RelationCorrects    = "corrects"
-    RelationSupersedes  = "supersedes"
-    RelationSupplements = "supplements"
-    RelationExceptionTo = "exception-to"
-    RelationDisputes    = "disputes"
-)
-```
-
 <a name="PrincipalCrew"></a>Principals that reach the service. The principal decides where a caller's identity comes from and which session it may close.
 
 ```go
 const (
     PrincipalCrew     = "crew"
     PrincipalExternal = "external"
-)
-```
-
-<a name="ModeLexical"></a>Search modes. Lexical matches the full\-text index and always works; semantic matches vectors and needs the loaded model.
-
-```go
-const (
-    ModeLexical  = "lexical"
-    ModeSemantic = "semantic"
 )
 ```
 
@@ -181,10 +149,9 @@ const (
 
 ```go
 const (
-    StateReady      = "ready"
-    StateNoStore    = "no_store"
-    StateCorrupt    = "corrupt"
-    StateNewerStore = "newer_store"
+    StateReady   = "ready"
+    StateNoStore = "no_store"
+    StateCorrupt = "corrupt"
 )
 ```
 
@@ -195,6 +162,19 @@ const (
     SessionClosed  = "closed"
     SessionOpen    = "open"
     SessionCurrent = "current" // the caller's own open session
+)
+```
+
+<a name="CommandName"></a>The memory command surface: the words and flags of \`takt\-ai memory\`, shared by the CLI and the launcher of a detached owner.
+
+```go
+const (
+    CommandName  = "memory"
+    CommandServe = "serve"
+    CommandMCP   = "mcp"
+    CommandStart = "start"
+    FlagCrew     = PrincipalCrew
+    FlagInit     = "init"
 )
 ```
 
@@ -263,18 +243,19 @@ const StoreFile = "memory.db"
 ```go
 var (
     // ErrUnreachable means nothing accepted a connection on the socket.
-    ErrUnreachable = errors.New("the Takt memory service is unreachable")
+    ErrUnreachable = errors.New(texts.MemoryUnreachable)
     // ErrMalformed means something answered that is not a valid memory service.
-    ErrMalformed = errors.New("the Takt memory service answered with a malformed response")
+    ErrMalformed = errors.New(texts.MemoryMalformed)
 )
 ```
 
-<a name="Natures"></a>Natures and Relations list every valid value; the MCP input schema enums are built from them, so the tool schema and the documented set cannot drift.
+<a name="Natures"></a>Natures, scopes and Relations list every valid value; the MCP input schema enums, the decoders and the store's CHECK constraints are built from them, so the tool schema, the accepted set and the stored set cannot drift.
 
 ```go
 var (
-    Natures   = []string{NatureProposal, NatureDecision, NatureObservation, NatureHypothesis}
-    Relations = []string{RelationCorrects, RelationSupersedes, RelationSupplements, RelationExceptionTo, RelationDisputes}
+    Natures = []Nature{NatureProposal, NatureDecision, NatureObservation, NatureHypothesis}
+
+    Relations = []Relation{RelationCorrects, RelationSupersedes, RelationSupplements, RelationExceptionTo, RelationDisputes}
 )
 ```
 
@@ -283,22 +264,20 @@ var (
 ```go
 var (
     // ErrNoStore reports that the memory directory holds no store file.
-    ErrNoStore = errors.New("the Takt memory store does not exist; create it with init")
+    ErrNoStore = errors.New(texts.MemoryNoStore)
     // ErrStoreExists reports that a store file already exists; init never replaces one.
-    ErrStoreExists = errors.New("memory store already exists; open it instead of running init")
-    // ErrNewerStore reports a store whose schema version is newer than this build supports; the file is left unchanged.
-    ErrNewerStore = errors.New("the Takt memory store schema is newer than this build; use a newer takt-ai")
-    // ErrCorrupt reports a store that fails its integrity check or is not a store of this schema; the file is left unchanged.
-    ErrCorrupt = errors.New("the Takt memory store is corrupt; restore it from a backup")
+    ErrStoreExists = errors.New(texts.MemoryStoreExists)
+    // ErrCorrupt reports a store that fails its integrity check; the file is left unchanged.
+    ErrCorrupt = errors.New(texts.MemoryCorrupt)
     // ErrBusy reports a write that could not take the write lock in time; it had no effect and can be retried.
-    ErrBusy = errors.New("the Takt memory store is busy; retry the call")
+    ErrBusy = errors.New(texts.MemoryBusy)
 )
 ```
 
 <a name="ErrMissingEntries"></a>ErrMissingEntries marks a refusal of IDs that name no entry: only those IDs need correcting; any other Current error leaves the IDs valid to retry.
 
 ```go
-var ErrMissingEntries = errors.New("refused Takt memory entries")
+var ErrMissingEntries = errors.New(texts.MemoryMissingEntries)
 ```
 
 <a name="Tools"></a>Tools are the six tools of /crew and /external, with the same texts for every caller.
@@ -334,14 +313,14 @@ func Init(dir string) error
 
 Init creates the store in the existing memory directory dir. It returns ErrStoreExists when a store file is already there and never replaces it.
 
-<a name="PrefixedToolName"></a>
-## func PrefixedToolName
+<a name="ProtocolNames"></a>
+## func ProtocolNames
 
 ```go
-func PrefixedToolName(tool string) string
+func ProtocolNames() map[string]string
 ```
 
-PrefixedToolName names a memory tool as OpenCode presents it, delegating to model so the prefix has one owner.
+ProtocolNames returns the memory service protocol injected into the memory plugin: the endpoint base, the HTTP method and headers of a relayed POST, the JSON\-RPC version and tool\-call method, and the markdown code fence.
 
 <a name="ResolveDir"></a>
 ## func ResolveDir
@@ -414,7 +393,7 @@ type AdapterOptions struct {
 <a name="Admin"></a>
 ## type Admin
 
-Admin is a connection to /admin for Takt's own callers \(PR\-MSV\-41\).
+Admin is a connection to /admin for Takt's own callers \(PR\-MSV\-41\). It owns the one HTTP client of the connection, whose idle connections Close releases.
 
 ```go
 type Admin struct {
@@ -456,7 +435,7 @@ Bind records a crew binding; the service upserts it and appends the approved gra
 func (a *Admin) Close() error
 ```
 
-Close releases the client session, so a caller that dialed the admin endpoint does not leak it.
+Close releases the client session and the idle connections of its HTTP client, so a caller that dialed the admin endpoint does not leak either.
 
 <a name="Admin.Continuations"></a>
 ### func \(\*Admin\) Continuations
@@ -543,6 +522,21 @@ type BindArgs struct {
     Workspace string `json:"workspace"`
     // Grants are the record arguments the user approved for this call.
     Grants []RecordArgs `json:"grants,omitempty"`
+    // Record is a record the caller is about to ask the user to approve: Bind checks it
+    // against the traceability matrix and answers the title it will carry.
+    Record *RecordArgs `json:"record,omitempty"`
+}
+```
+
+<a name="BindResult"></a>
+## type BindResult
+
+BindResult is what a bind answers.
+
+```go
+type BindResult struct {
+    // Title is the title the bind's Record will carry; empty without a Record.
+    Title string `json:"title,omitempty"`
 }
 ```
 
@@ -654,8 +648,8 @@ DescribedRelation names the entry at the other end of a relation and its kind, s
 
 ```go
 type DescribedRelation struct {
-    Entry int64  `json:"entry"`
-    Kind  string `json:"kind"`
+    Entry int64    `json:"entry"`
+    Kind  Relation `json:"kind"`
 }
 ```
 
@@ -676,11 +670,10 @@ const (
     HealthUnreachable Health = iota
     // HealthMalformed means something answered that is not a valid memory service.
     HealthMalformed
-    // HealthNewerStore means the store is newer than this build.
-    HealthNewerStore
     // HealthNotReady means the service reports any other state than ready, no store among them.
     HealthNotReady
-    // HealthUncovered means the service is ready but some entries have no semantic vector.
+    // HealthUncovered means the service is ready but some entries have no semantic vector
+    // or its last embedding run failed.
     HealthUncovered
     // HealthReady means the service is ready, with every entry covered.
     HealthReady
@@ -695,8 +688,8 @@ Hit is one search result, carrying the metadata a caller needs to choose an entr
 ```go
 type Hit struct {
     ID        int64
-    Nature    string
-    Tier      string
+    Nature    Nature
+    Tier      Scope
     Title     string
     Author    string
     CreatedAt int64
@@ -719,6 +712,62 @@ type Identity struct {
     Workspace   string
 }
 ```
+
+<a name="Mode"></a>
+## type Mode
+
+Search modes. Lexical matches the full\-text index and always works; semantic matches vectors and needs the loaded model.
+
+```go
+type Mode string
+```
+
+<a name="ModeLexical"></a>
+
+```go
+const (
+    ModeLexical  Mode = "lexical"
+    ModeSemantic Mode = "semantic"
+)
+```
+
+<a name="Mode.UnmarshalJSON"></a>
+### func \(\*Mode\) UnmarshalJSON
+
+```go
+func (m *Mode) UnmarshalJSON(data []byte) error
+```
+
+
+
+<a name="Nature"></a>
+## type Nature
+
+Nature is what an entry is. It is fixed for the entry's life, so a later entry, never an edit, changes what it is. A decoded Nature is always one of Natures.
+
+```go
+type Nature string
+```
+
+<a name="NatureProposal"></a>
+
+```go
+const (
+    NatureProposal    Nature = "proposal"
+    NatureDecision    Nature = "decision"
+    NatureObservation Nature = "observation"
+    NatureHypothesis  Nature = "hypothesis"
+)
+```
+
+<a name="Nature.UnmarshalJSON"></a>
+### func \(\*Nature\) UnmarshalJSON
+
+```go
+func (n *Nature) UnmarshalJSON(data []byte) error
+```
+
+
 
 <a name="OutlineEntry"></a>
 ## type OutlineEntry
@@ -752,8 +801,8 @@ ReadResult is one entry as read \(MEM\-RET\-8\). In an outline read, Outline lis
 ```go
 type ReadResult struct {
     ID        int64
-    Nature    string
-    Tier      string
+    Nature    Nature
+    Tier      Scope
     Title     string
     Author    string
     Session   string
@@ -787,8 +836,8 @@ RecordArgs are the arguments of a record. Content is the complete body, also for
 
 ```go
 type RecordArgs struct {
-    Nature    string     `json:"nature"`
-    Scope     string     `json:"scope"`
+    Nature    Nature     `json:"nature"`
+    Scope     Scope      `json:"scope"`
     Title     string     `json:"title"`
     Content   string     `json:"content,omitempty"`
     Evidence  string     `json:"evidence,omitempty"`
@@ -800,11 +849,13 @@ type RecordArgs struct {
 <a name="RecordResult"></a>
 ## type RecordResult
 
-RecordResult is the outcome of a record; its ID is what a later entry or a caller cites, so it is returned at once.
+RecordResult is the outcome of a record; its ID is what a later entry or a caller cites, so it is returned at once. Title is the title the entry carries, and Retitled says the harness set it instead of the one the author gave.
 
 ```go
 type RecordResult struct {
-    ID int64
+    ID       int64
+    Title    string
+    Retitled bool
 }
 ```
 
@@ -848,10 +899,40 @@ RelatesTo names the entry a record relates to and how.
 
 ```go
 type RelatesTo struct {
-    ID       int64  `json:"id"`
-    Relation string `json:"relation"`
+    ID       int64    `json:"id"`
+    Relation Relation `json:"relation"`
 }
 ```
+
+<a name="Relation"></a>
+## type Relation
+
+Relation is the kind of a link between entries \(MEM\-SCP\-4\); the kind decides whether the entry becomes the new current version or stands beside it, so a caller revises and annotates by choosing a kind. A decoded Relation is always one of Relations.
+
+```go
+type Relation string
+```
+
+<a name="RelationCorrects"></a>
+
+```go
+const (
+    RelationCorrects    Relation = "corrects"
+    RelationSupersedes  Relation = "supersedes"
+    RelationSupplements Relation = "supplements"
+    RelationExceptionTo Relation = "exception-to"
+    RelationDisputes    Relation = "disputes"
+)
+```
+
+<a name="Relation.UnmarshalJSON"></a>
+### func \(\*Relation\) UnmarshalJSON
+
+```go
+func (r *Relation) UnmarshalJSON(data []byte) error
+```
+
+
 
 <a name="RelationView"></a>
 ## type RelationView
@@ -861,7 +942,7 @@ RelationView is one relation seen from the entry read; Outgoing tells whether th
 ```go
 type RelationView struct {
     // Kind is the relation kind.
-    Kind string
+    Kind Relation
     // Outgoing is true when the entry is the source of the relation, false when it is the target.
     Outgoing bool
     // Other is the entry on the other end.
@@ -882,6 +963,33 @@ type Rule struct {
 }
 ```
 
+<a name="Scope"></a>
+## type Scope
+
+Scope names the tier an entry lives in, and the tier decides its partition and where it is visible, so a search never crosses tiers. A decoded Scope is always one of scopes.
+
+```go
+type Scope string
+```
+
+<a name="ScopeWorkspace"></a>
+
+```go
+const (
+    ScopeWorkspace Scope = "workspace"
+    ScopeGlobal    Scope = "global"
+)
+```
+
+<a name="Scope.UnmarshalJSON"></a>
+### func \(\*Scope\) UnmarshalJSON
+
+```go
+func (s *Scope) UnmarshalJSON(data []byte) error
+```
+
+
+
 <a name="SearchArgs"></a>
 ## type SearchArgs
 
@@ -890,8 +998,8 @@ SearchArgs are the arguments of a search. Scope is required; Mode defaults to le
 ```go
 type SearchArgs struct {
     Query          string `json:"query"`
-    Mode           string `json:"mode,omitempty"`
-    Scope          string `json:"scope"`
+    Mode           Mode   `json:"mode,omitempty"`
+    Scope          Scope  `json:"scope"`
     Limit          int    `json:"limit,omitempty"`
     IncludeHistory bool   `json:"include_history,omitempty"`
     AllWorkspaces  bool   `json:"all_workspaces,omitempty"`
@@ -957,7 +1065,7 @@ SessionLine is one entry of a session chronology; it never carries a body \(MEM\
 type SessionLine struct {
     ID      int64
     Title   string
-    Nature  string
+    Nature  Nature
     Author  string
     Current bool // false when a corrects or supersedes relation retired the entry
 }
@@ -988,6 +1096,9 @@ type StatusOutput struct {
     Reason  string `json:"reason,omitempty"`
     Covered int64  `json:"covered"`
     Total   int64  `json:"total"`
+    // EmbeddingError is why entries can stay uncovered: the model failed to load, or the last
+    // embedding run failed. Empty when neither did.
+    EmbeddingError string `json:"embedding_error,omitempty"`
 }
 ```
 
@@ -1036,7 +1147,7 @@ type Store struct {
 func Open(dir string) (*Store, error)
 ```
 
-Open opens the existing store in the existing memory directory dir. It never creates the directory or the store: it returns ErrNoStore when there is no store file, ErrNewerStore for a newer schema, and ErrCorrupt when the integrity check fails, leaving the file unchanged.
+Open opens the existing store in the existing memory directory dir. It never creates the directory or the store: it returns ErrNoStore when there is no store file and ErrCorrupt when the integrity check fails, leaving the file unchanged.
 
 <a name="Store.Backup"></a>
 ### func \(\*Store\) Backup
@@ -1051,10 +1162,10 @@ Backup writes a consistent copy of the store to path, which must be absolute and
 ### func \(\*Store\) Bind
 
 ```go
-func (s *Store) Bind(ctx context.Context, a BindArgs) error
+func (s *Store) Bind(ctx context.Context, a BindArgs) (BindResult, error)
 ```
 
-Bind upserts the crew binding of a host session and appends the approved grants to its pending grants. An existing binding keeps its root; for a new one, a claimed root that is itself bound resolves to that binding's root.
+Bind upserts the crew binding of a host session and appends the approved grants to its pending grants. An existing binding keeps its root; for a new one, a claimed root that is itself bound resolves to that binding's root. The record and every grant must pass the traceability matrix Record applies, so a record the matrix refuses is never put to the user and leaves no grant.
 
 <a name="Store.Close"></a>
 ### func \(\*Store\) Close

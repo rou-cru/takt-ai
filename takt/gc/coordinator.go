@@ -11,18 +11,42 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
+
+// Phase is where a cycle stands; the set is closed and checked when a cycle is decoded.
+type Phase string
+
+// The phases of a cycle, in the order it normally passes through them;
+// blocked and aborting hold a cycle that has to be stopped.
+const (
+	PhaseBaseline      Phase = "baseline"
+	PhaseInvestigate   Phase = "investigate"
+	PhaseCollect       Phase = model.GCPhaseCollect
+	PhaseVerify        Phase = "verify"
+	PhaseConsolidating Phase = "consolidating"
+	PhaseAcceptance    Phase = "acceptance"
+	PhaseBlocked       Phase = "blocked"
+	PhaseAborting      Phase = "aborting"
+	PhaseClosed        Phase = "closed"
+)
+
+var phases = []Phase{PhaseBaseline, PhaseInvestigate, PhaseCollect, PhaseVerify, PhaseConsolidating, PhaseAcceptance, PhaseBlocked, PhaseAborting, PhaseClosed}
+
+// UnmarshalJSON rejects a phase outside the closed set where it is acquired.
+func (p *Phase) UnmarshalJSON(b []byte) error { return decodeMember(b, phases, texts.GCMemberPhase, p) }
 
 // Cycle persists the declaration independently of mutations, so a cycle that
 // changes nothing is still recorded and accountable.
 type Cycle struct {
 	Plan           Plan              `json:"plan"`
-	Phase          string            `json:"phase"`
+	Phase          Phase             `json:"phase"`
 	Scope          []string          `json:"scope"`
 	Sessions       map[string]string `json:"sessions"`
-	AuthorKey      vfs.AgentID       `json:"author_key,omitempty"`
-	VerifierKey    vfs.AgentID       `json:"verifier_key,omitempty"`
+	AuthorKey      vfs.BindingKey    `json:"author_key,omitempty"`
+	VerifierKey    vfs.BindingKey    `json:"verifier_key,omitempty"`
 	Baseline       []CheckEvidence   `json:"baseline,omitempty"`
 	Acceptance     []CheckEvidence   `json:"acceptance,omitempty"`
 	Report         Report            `json:"report"`
@@ -41,7 +65,6 @@ type Coordinator struct {
 	Since           int `json:"dispatch_after"`
 	observedJournal int
 	observedHistory int
-	Version         int  `json:"version"`
 	Units           int  `json:"units"`
 	Mutations       int  `json:"mutations"`
 	Cursor          int  `json:"cursor"`
@@ -68,11 +91,8 @@ func (c *Coordinator) Demote(m MandateClass) {
 	}
 }
 
-// Specialist identities used by the maintenance cycle. These are catalog
-// instance IDs, centralized here so CLI and coordinator cannot drift.
+// Maintenance cycle identifiers and configuration.
 const (
-	CollectorSpecialistID = "simplify"
-	VerifierSpecialistID  = "verify"
 	// cycleIDBytes is the random byte length used for cycle identifiers.
 	cycleIDBytes = 16
 	// ProjectConfigPath is the reviewed project configuration a maintenance cycle
@@ -84,14 +104,11 @@ const (
 // lane sessions, the cycle's keys and its authorized scope are projections of
 // history and the core bindings, never persisted mirrors.
 func LoadCoordinator(fs *vfs.FS) (*Coordinator, error) {
-	c := &Coordinator{Version: 1, Cursor: -1, Since: -1, observedJournal: -1, observedHistory: -1}
+	c := &Coordinator{Cursor: -1, Since: -1, observedJournal: -1, observedHistory: -1}
 	if raw := fs.Maintenance(); len(raw) > 0 {
 		if err := json.Unmarshal(raw, c); err != nil {
 			return nil, err
 		}
-	}
-	if c.Version != 1 {
-		return nil, errors.New("gc: invalid coordinator state")
 	}
 	c.NextMandate = len(c.History) % len(mandateRotation)
 	if c.Cycle != nil {
@@ -99,7 +116,7 @@ func LoadCoordinator(fs *vfs.FS) (*Coordinator, error) {
 		c.Cycle.AuthorKey, c.Cycle.VerifierKey = fs.CycleKeys(c.Cycle.Plan.CycleID)
 		c.Cycle.Scope = []string{}
 		for _, claim := range fs.OwnershipClaims(c.Cycle.Plan.SessionID) {
-			if c.Cycle.AuthorKey != "" && claim.Key == c.Cycle.AuthorKey {
+			if c.Cycle.AuthorKey != model.Empty && claim.Key == c.Cycle.AuthorKey {
 				c.Cycle.Scope = claim.Scope
 			}
 		}
@@ -130,7 +147,7 @@ func SaveCoordinator(fs *vfs.FS, c *Coordinator) error {
 // withoutProjections blanks what a cycle record only mirrors from history and
 // the core bindings: its lane sessions, keys and scope.
 func withoutProjections(cycle Cycle) Cycle {
-	cycle.Sessions, cycle.Scope, cycle.AuthorKey, cycle.VerifierKey = map[string]string{}, []string{}, "", ""
+	cycle.Sessions, cycle.Scope, cycle.AuthorKey, cycle.VerifierKey = map[string]string{}, []string{}, model.Empty, model.Empty
 	return cycle
 }
 
@@ -160,7 +177,7 @@ func (c *Coordinator) ObserveExecutions(h *history.History) {
 // over its own session's delta (PR-MNT-4), so work a previous root session left
 // behind in this workspace never counts toward the next session's cadence.
 func (c *Coordinator) Bind(session string) {
-	if session == "" || session == c.Session {
+	if session == model.Empty || session == c.Session {
 		return
 	}
 	c.reset()
@@ -176,7 +193,7 @@ func (c *Coordinator) Observe(entries []vfs.JournalEntry) {
 	c.observedJournal = c.Cursor
 	for _, e := range entries {
 		c.observedJournal = max(c.observedJournal, e.Seq)
-		if e.Seq <= c.Cursor || e.CycleID != "" || e.Outcome != "" || e.BeforeHash == e.AfterHash || e.SessionID != "" && e.SessionID != c.Session {
+		if e.Seq <= c.Cursor || e.CycleID != model.Empty || e.Outcome != model.Empty || e.BeforeHash == e.AfterHash || e.SessionID != model.Empty && e.SessionID != c.Session {
 			continue
 		}
 		if e.Operation == vfs.OpCreate || e.Operation == vfs.OpPatch || e.Operation == vfs.OpDelete {
@@ -215,8 +232,7 @@ func (c *Coordinator) Advance(ctx context.Context, fs *vfs.FS, h *history.Histor
 	unfinished := unfinishedUnitIDs(proj)
 	b := Barrier(BarrierInput{
 		Decision: d, Deferrals: c.Deferrals,
-		ActiveUnits: len(unfinished), ActiveUnitIDs: unfinished,
-		PendingOrdinaryDeltas: fs.PendingOrdinaryDeltas(), PendingDeltaIdentities: fs.PendingOrdinaryDeltaIdentities(),
+		ActiveUnitIDs: unfinished, PendingDeltaIdentities: fs.PendingOrdinaryDeltaIdentities(),
 	})
 	c.Deferrals = b.Deferrals
 	if !b.Proceed {
@@ -225,24 +241,18 @@ func (c *Coordinator) Advance(ctx context.Context, fs *vfs.FS, h *history.Histor
 		return d, b, nil
 	}
 	id := make([]byte, cycleIDBytes)
-	if _, e = rand.Read(id); e != nil {
-		// The barrier cleared but the cycle still didn't start: a
-		// deterministic failure here must still count toward the abort valve
-		// instead of resetting to 0 every tick.
-		c.Deferrals++
-		return d, b, e
-	}
+	_, _ = rand.Read(id)
 	plan, e := Declare(ctx, entries, Request{SessionID: session, CycleID: hex.EncodeToString(id), Mandate: mandateRotation[c.NextMandate]}, reach)
 	if e != nil {
 		c.Deferrals++
 		return d, b, e
 	}
 	c.Deferrals = 0
-	c.Cycle = &Cycle{Plan: plan, Phase: "baseline", Scope: []string{}, Sessions: map[string]string{}, Started: time.Now().UTC()}
+	c.Cycle = &Cycle{Plan: plan, Phase: PhaseBaseline, Scope: []string{}, Sessions: map[string]string{}, Started: time.Now().UTC()}
 	return d, b, nil
 }
 
-// unfinishedUnitIDs names the units ActiveUnits counts: in flight, or planned
+// unfinishedUnitIDs names the units the barrier waits on: in flight, or planned
 // and still awaiting their turn, since the orchestrator is not idle while its
 // plan has work left. It lets a stalled barrier say which units block it.
 func unfinishedUnitIDs(p history.Projection) []string {
@@ -268,7 +278,7 @@ func (c *Coordinator) Close(reason string) {
 	if c.Cycle == nil {
 		return
 	}
-	c.Cycle.Phase = "closed"
+	c.Cycle.Phase = PhaseClosed
 	c.Cycle.Reason = reason
 	c.History = append(c.History, *c.Cycle)
 	c.Cycle = nil
@@ -280,8 +290,8 @@ func (c *Coordinator) Close(reason string) {
 // Require errors unless session is the persisted participant for role in the
 // active cycle, so only attached children can drive cycle phases.
 func (c *Coordinator) Require(session, role string) error {
-	if c.Cycle == nil || c.Cycle.Sessions[role] == "" || c.Cycle.Sessions[role] != session {
-		return errors.New("gc: caller is not the persisted cycle participant")
+	if c.Cycle == nil || c.Cycle.Sessions[role] == model.Empty || c.Cycle.Sessions[role] != session {
+		return errors.New(texts.GCNotCycleParticipant)
 	}
 	return nil
 }
@@ -300,7 +310,7 @@ func AuthorizedScope(plan Plan, findings []Finding, investigations []Investigati
 			continue
 		}
 		if !slices.Contains(plan.Closure, f.Path) {
-			return nil, fmt.Errorf("gc: finding outside causal closure: %s", f.Path)
+			return nil, fmt.Errorf(texts.GCFindingOutsideClosureFmt, f.Path)
 		}
 		if n >= p.Limits.Findings {
 			break

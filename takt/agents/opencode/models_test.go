@@ -2,13 +2,12 @@ package opencode_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 const modelResponse = `{"location":{},"data":[
@@ -22,9 +21,7 @@ func fakeCommand(t *testing.T, modelBody string) {
 	dir := t.TempDir()
 	escape := func(value string) string { return strings.ReplaceAll(value, "'", "'\"'\"'") }
 	script := "#!/bin/sh\ncase \"$*\" in\n  *'GET /api/info') printf '%s' '" + escape(`{"version":"`+opencodeapi.MinimumVersion+`"}`) + "' ;;\n  *'GET /api/model') printf '%s' '" + escape(modelBody) + "' ;;\n  *) exit 1 ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, dir, "opencode", script)
 	t.Setenv("PATH", dir)
 	t.Setenv("HOME", t.TempDir())
 }
@@ -60,9 +57,7 @@ func TestAvailableModelsFailsWhenOpenCodeIsMissing(t *testing.T) {
 
 func TestAvailableModelsFailsOnNonZeroExit(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, dir, "opencode", "#!/bin/sh\nexit 1\n")
 	t.Setenv("PATH", dir)
 
 	if models, err := opencode.AvailableModels(context.Background()); err == nil {

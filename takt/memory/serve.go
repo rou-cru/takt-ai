@@ -16,6 +16,8 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/internal/flock"
 	"github.com/rou-cru/takt-ai/takt/memory/embed"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // EnvDir is the one way to relocate the memory directory, so deployments and
@@ -46,21 +48,21 @@ const shutdownWait = 10 * time.Second
 
 // ResolveDir is the single definition of the memory directory: TAKT_MEMORY_DIR when set, else ~/.takt-ai/memory.
 func ResolveDir() (string, error) {
-	if dir := os.Getenv(EnvDir); dir != "" {
+	if dir := os.Getenv(EnvDir); dir != model.Empty {
 		return dir, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve home directory: %w", err)
+		return model.Empty, fmt.Errorf(texts.ResolveHomeDirFmt, err)
 	}
-	return filepath.Join(home, ".takt-ai", "memory"), nil
+	return filepath.Join(home, model.StateDirName, memoryDirName), nil
 }
 
 // SocketPath is the owner's socket inside dir. A path the platform cannot bind is refused, naming the limit.
 func SocketPath(dir string) (string, error) {
 	path := filepath.Join(dir, SocketFile)
 	if len(path) >= maxSocketPath {
-		return "", fmt.Errorf("socket path %s is %d bytes; it must be shorter than %d: use a shorter memory directory (%s)", path, len(path), maxSocketPath, EnvDir)
+		return model.Empty, fmt.Errorf(texts.MemorySocketPathTooLongFmt, path, len(path), maxSocketPath, EnvDir)
 	}
 	return path, nil
 }
@@ -68,10 +70,10 @@ func SocketPath(dir string) (string, error) {
 // lockOwner is the PID the lock file records, for the message of a refused second owner.
 func lockOwner(path string) string {
 	raw, _ := os.ReadFile(path)
-	if pid := strings.TrimSpace(string(raw)); pid != "" {
+	if pid := strings.TrimSpace(string(raw)); pid != model.Empty {
 		return pid
 	}
-	return "unknown"
+	return texts.MemoryUnknownPID
 }
 
 // Serve runs the memory service on the existing directory dir until ctx ends. It
@@ -80,33 +82,15 @@ func lockOwner(path string) string {
 func Serve(ctx context.Context, dir, version string) (err error) {
 	ctx, shutdown := context.WithCancel(ctx)
 	defer shutdown()
-	info, err := os.Stat(dir)
-	if err != nil {
-		return fmt.Errorf("memory directory is not available: %w; create it with `takt-ai memory start --init`", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("memory directory %s is not a directory", dir)
-	}
-	socketPath, err := SocketPath(dir)
+	socketPath, err := ownerSocketPath(dir)
 	if err != nil {
 		return err
 	}
-	lockPath := filepath.Join(dir, LockFile)
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, ownerFileMode)
+	release, err := acquireOwnerLock(ctx, dir)
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, lock.Close()) }()
-	if err := flock.Exclusive(ctx, lock, lockWait); err != nil {
-		return fmt.Errorf("another memory service owns %s (pid %s): %w", dir, lockOwner(lockPath), err)
-	}
-	if err := lock.Truncate(0); err != nil {
-		return err
-	}
-	if _, err := lock.WriteString(strconv.Itoa(os.Getpid())); err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, lock.Truncate(0)) }()
+	defer func() { err = errors.Join(err, release()) }()
 
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	workerDone := make(chan struct{})
@@ -119,10 +103,7 @@ func Serve(ctx context.Context, dir, version string) (err error) {
 	}}
 	defer func() { err = errors.Join(err, svc.close()) }()
 
-	if home, herr := os.UserHomeDir(); herr == nil {
-		// A model that cannot load leaves svc.model nil, whose entries then stay without a semantic vector, which `status` reports as a coverage gap.
-		svc.model, _ = embed.Load(embed.ModelDir(home))
-	}
+	svc.model, svc.modelErr = loadModel()
 	go svc.embedWorker(workerCtx, trigger, workerDone)
 	defer func() { stopWorker(); <-workerDone }()
 	svc.mu.Lock()
@@ -133,34 +114,104 @@ func Serve(ctx context.Context, dir, version string) (err error) {
 	}
 	svc.embedNow()
 
+	mux, err := svc.newMux()
+	if err != nil {
+		return err
+	}
+	ln, err := listenOwnerSocket(socketPath)
+	if err != nil {
+		return err
+	}
+	return serveUntilDone(ctx, ln, mux)
+}
+
+// loadModel loads the local embedding model. A model that cannot load is nil, and its entries then stay
+// without a semantic vector, which `status` reports as a coverage gap together with this error.
+func loadModel() (*embed.Model, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf(texts.MemoryResolveModelHomeFmt, err)
+	}
+	m, err := embed.Load(embed.ModelDir(home))
+	if err != nil {
+		return nil, fmt.Errorf(texts.MemoryLoadModelFmt, err)
+	}
+	return m, nil
+}
+
+// ownerSocketPath checks that dir is an existing directory and returns the
+// socket path inside it.
+func ownerSocketPath(dir string) (string, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return model.Empty, fmt.Errorf(texts.MemoryDirUnavailableFmt, err)
+	}
+	if !info.IsDir() {
+		return model.Empty, fmt.Errorf(texts.MemoryNotDirectoryFmt, dir)
+	}
+	return SocketPath(dir)
+}
+
+// acquireOwnerLock takes the directory's single-owner lock and records this
+// PID in it. The returned release clears the PID and closes the lock.
+func acquireOwnerLock(ctx context.Context, dir string) (release func() error, err error) {
+	lockPath := filepath.Join(dir, LockFile)
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, ownerFileMode)
+	if err != nil {
+		return nil, err
+	}
+	if err := flock.Exclusive(ctx, lock, lockWait); err != nil {
+		return nil, errors.Join(fmt.Errorf(texts.MemoryOwnerHeldFmt, dir, lockOwner(lockPath), err), lock.Close())
+	}
+	if err := lock.Truncate(0); err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	if _, err := lock.WriteString(strconv.Itoa(os.Getpid())); err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	return func() error { return errors.Join(lock.Truncate(0), lock.Close()) }, nil
+}
+
+// newMux serves the crew, external and admin MCP servers, each on its own path.
+func (s *service) newMux() (*http.ServeMux, error) {
+	crew, err := s.newMemoryServer(PrincipalCrew)
+	if err != nil {
+		return nil, err
+	}
+	external, err := s.newMemoryServer(PrincipalExternal)
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
-	crew, err := svc.newMemoryServer(PrincipalCrew)
-	if err != nil {
-		return err
-	}
-	external, err := svc.newMemoryServer(PrincipalExternal)
-	if err != nil {
-		return err
-	}
-	for path, server := range map[string]*mcp.Server{PathCrew: crew, PathExternal: external, PathAdmin: svc.newAdminServer()} {
+	for path, server := range map[string]*mcp.Server{PathCrew: crew, PathExternal: external, PathAdmin: s.newAdminServer()} {
 		mux.Handle(path, mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 			Stateless:    true,
 			JSONResponse: true,
 		}))
 	}
+	return mux, nil
+}
 
-	// Holding the lock makes any existing socket file a leftover of a dead owner.
-	if err := os.Remove(socketPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+// listenOwnerSocket binds the owner's private socket. Holding the lock makes
+// any existing socket file a leftover of a dead owner.
+func listenOwnerSocket(path string) (net.Listener, error) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
-	ln, err := net.Listen("unix", socketPath)
+	ln, err := net.Listen(socketNetwork, path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := os.Chmod(socketPath, ownerFileMode); err != nil {
-		return errors.Join(err, ln.Close())
+	if err := os.Chmod(path, ownerFileMode); err != nil {
+		return nil, errors.Join(err, ln.Close())
 	}
-	httpServer := &http.Server{Handler: mux}
+	return ln, nil
+}
+
+// serveUntilDone serves handler on ln until ctx ends or the server fails, then
+// shuts down within shutdownWait.
+func serveUntilDone(ctx context.Context, ln net.Listener, handler http.Handler) (err error) {
+	httpServer := &http.Server{Handler: handler}
 	defer func() {
 		sctx, cancel := context.WithTimeout(context.Background(), shutdownWait)
 		defer cancel()
@@ -186,9 +237,9 @@ func (s *service) embedWorker(ctx context.Context, trigger <-chan struct{}, done
 			return
 		case <-trigger:
 		}
-		// A failed run leaves entries without a vector, which `status` reports as uncovered.
-		if st, err := s.ready(); err == nil {
-			_ = st.EmbedPending(ctx, s.model)
+		// A failed run leaves entries without a vector, which `status` reports as uncovered with its cause.
+		if st, err := s.ready(); err == nil && s.model != nil {
+			s.setEmbedErr(st.EmbedPending(ctx, s.model))
 		}
 	}
 }

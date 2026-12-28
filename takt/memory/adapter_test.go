@@ -53,7 +53,15 @@ func resultText(t *testing.T, reply map[string]any) (string, bool) {
 		t.Fatalf("reply has no content: %v", reply)
 	}
 	isError, _ := res["isError"].(bool)
-	return content[0].(map[string]any)["text"].(string), isError
+	first, ok := content[0].(map[string]any)
+	if !ok {
+		t.Fatalf("reply content is %T, not an object: %v", content[0], reply)
+	}
+	body, ok := first["text"].(string)
+	if !ok {
+		t.Fatalf("reply content has no text: %v", first)
+	}
+	return body, isError
 }
 
 func TestAdapterRelaysCrewUnchanged(t *testing.T) {
@@ -66,7 +74,14 @@ func TestAdapterRelaysCrewUnchanged(t *testing.T) {
 	if len(replies) != 2 {
 		t.Fatalf("got %d replies: %v", len(replies), replies)
 	}
-	tools := replies[0]["result"].(map[string]any)["tools"].([]any)
+	result, ok := replies[0]["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("tools/list result is %T, not an object", replies[0]["result"])
+	}
+	tools, ok := result["tools"].([]any)
+	if !ok {
+		t.Fatalf("tools/list result has no tools: %v", result)
+	}
 	if len(tools) != len(memory.Tools) {
 		t.Fatalf("/crew lists %d tools, want %d", len(tools), len(memory.Tools))
 	}

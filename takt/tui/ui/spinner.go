@@ -40,7 +40,7 @@ func (s Spinner) Update(msg tea.Msg) (Spinner, tea.Cmd) {
 // View renders the current frame, or the ASCII baseline when disabled.
 func (s Spinner) View() string {
 	if !theme.Animation() {
-		return "*"
+		return theme.SpinnerStill
 	}
 	return s.inner.View()
 }

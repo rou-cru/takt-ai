@@ -10,7 +10,7 @@ metadata:
 # Takt SDD Recovery
 
 Use this route after a second failure or a code–contract discrepancy in committed SDD
-work. A first localized failure within the unit's scope and acceptance retries in place.
+work.
 
 1. Freeze the affected node and its dependents; keep independent lanes running. For
    conflicting staged deltas, freeze both and preserve them for diagnosis.

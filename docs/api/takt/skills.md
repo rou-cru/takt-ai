@@ -10,21 +10,12 @@ Package skills implements the skill deployment lifecycle: it loads skill definit
 
 ## Index
 
-- [Constants](<#constants>)
 - [func BuildSkillArtifacts\(definitions \[\]SkillDefinition\) \[\]setup.Artifact](<#BuildSkillArtifacts>)
 - [func BuildSkillManagedPaths\(artifacts \[\]setup.Artifact\) \[\]string](<#BuildSkillManagedPaths>)
 - [func BuildSkillPlan\(components ...model.ComponentID\) \(setup.TargetPlan, error\)](<#BuildSkillPlan>)
 - [type SkillDefinition](<#SkillDefinition>)
   - [func LoadSkills\(components ...model.ComponentID\) \(\[\]SkillDefinition, error\)](<#LoadSkills>)
 
-
-## Constants
-
-<a name="TargetSkills"></a>TargetSkills is the ownership target for skill files.
-
-```go
-const TargetSkills = "skills"
-```
 
 <a name="BuildSkillArtifacts"></a>
 ## func BuildSkillArtifacts
@@ -51,7 +42,7 @@ BuildSkillManagedPaths returns the sorted list of managed paths for skill artifa
 func BuildSkillPlan(components ...model.ComponentID) (setup.TargetPlan, error)
 ```
 
-BuildSkillPlan creates a TargetPlan for deploying active skills to the .opencode/skills/ directory under the "skills" ownership target.
+BuildSkillPlan creates a TargetPlan for deploying active skills to the .config/opencode/skills/ directory under the "skills" ownership target.
 
 <a name="SkillDefinition"></a>
 ## type SkillDefinition

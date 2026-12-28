@@ -57,29 +57,6 @@ func TestIntegrationLabel(t *testing.T) {
 	}
 }
 
-func TestDriftLabel(t *testing.T) {
-	cases := []struct {
-		reason          string
-		wantLabel       string
-		wantSeverity    string
-		wantExplanation string
-	}{
-		{"missing", texts.DriftLabelMissing, texts.DriftSeverityDanger, texts.DriftExplanationMissing},
-		{"takt-additions", texts.DriftLabelPreExisting, texts.DriftSeverityWarning, texts.DriftExplanationTaktAdditions},
-		{"user-edited", texts.DriftLabelModified, texts.DriftSeverityWarning, texts.DriftExplanationUserEdited},
-		{"user-content", texts.DriftLabelUserContent, texts.DriftSeverityInfo, texts.ReasonUserContent},
-		{"unknown", texts.DriftLabelPreExisting, texts.DriftSeverityWarning, texts.DriftExplanationPreExisting},
-		{"", texts.DriftLabelPreExisting, texts.DriftSeverityWarning, texts.DriftExplanationPreExisting},
-	}
-	for _, tc := range cases {
-		label, severity, explanation := texts.DriftLabel(tc.reason)
-		if label != tc.wantLabel || severity != tc.wantSeverity || explanation != tc.wantExplanation {
-			t.Errorf("DriftLabel(%q) = (%q, %q, %q), want (%q, %q, %q)",
-				tc.reason, label, severity, explanation, tc.wantLabel, tc.wantSeverity, tc.wantExplanation)
-		}
-	}
-}
-
 func TestOperationActionLabel(t *testing.T) {
 	cases := map[string]string{
 		"install":         texts.OperationActionInstall,

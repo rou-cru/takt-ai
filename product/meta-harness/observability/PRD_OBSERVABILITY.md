@@ -6,8 +6,8 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-OBS-ENV-1 | All OpenCode v2 and Takt session telemetry normalizes into one envelope schema before evaluation, carrying schema version, timestamps, source plane/runtime, acting agent and role, event class, applicable correlation IDs (never inventing work units for session events), and redacted attributes. |
-| PR-OBS-ENV-2 | The canonical definition pins the adopted OpenCode v2 event schema version, attribute subset, and Takt extensions, advancing versions together through canonical updates. |
+| PR-OBS-ENV-1 | All OpenCode v2 and Takt session telemetry normalizes into one envelope schema before evaluation, carrying timestamps, source plane/runtime, acting agent and role, event class, applicable correlation IDs (never inventing work units for session events), and redacted attributes. |
+| PR-OBS-ENV-2 | The canonical definition fixes the adopted OpenCode v2 event attribute subset and Takt extensions, changed only through canonical updates. |
 | PR-OBS-ENV-3 | OpenCode v2 signals are captured via projected native hooks or telemetry config without unsupported runtime patches, reporting any capture gaps explicitly. |
 | PR-OBS-ENV-4 | Takt-native signals (VFS journal, denials, gates, collisions, dispatches, consolidations) enter the same envelope, referencing Action Journal entries rather than duplicating them. |
 | PR-OBS-ENV-5 | Every event attributes the acting agent and separates actor from decision authority on user decisions. |

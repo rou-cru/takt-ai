@@ -20,7 +20,7 @@ func TestActionResultCancelled(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := runtime.ActionResult{Outcome: tc.outcome}
+			result := runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{Outcome: tc.outcome}}
 			if got := result.Cancelled(); got != tc.want {
 				t.Errorf("Cancelled() with outcome %q = %v, want %v", tc.outcome, got, tc.want)
 			}
@@ -40,7 +40,7 @@ func TestActionResultPartial(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			result := runtime.ActionResult{Outcome: tc.outcome}
+			result := runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{Outcome: tc.outcome}}
 			if got := result.Partial(); got != tc.want {
 				t.Errorf("Partial() with outcome %q = %v, want %v", tc.outcome, got, tc.want)
 			}

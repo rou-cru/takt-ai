@@ -27,6 +27,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // SkillDefinition carries one skill file's bytes from the catalog to
@@ -44,7 +45,7 @@ type SkillDefinition struct {
 func LoadSkills(components ...model.ComponentID) ([]SkillDefinition, error) {
 	c, err := catalog.LoadPackages()
 	if err != nil {
-		return nil, fmt.Errorf("load catalog packages: %w", err)
+		return nil, fmt.Errorf(texts.LoadCatalogPackagesFmt, err)
 	}
 
 	definitions := make([]SkillDefinition, 0, len(c.Skills))
@@ -54,9 +55,9 @@ func LoadSkills(components ...model.ComponentID) ([]SkillDefinition, error) {
 		}
 		for _, f := range pkg.Files {
 			content := f.Content
-			if strings.HasSuffix(f.Path, ".md") {
+			if strings.HasSuffix(f.Path, model.MarkdownExt) {
 				if content, err = catalog.ResolvePolicyPlaceholders(content); err != nil {
-					return nil, fmt.Errorf("resolve skill %s/%s: %w", pkg.ID, f.Path, err)
+					return nil, fmt.Errorf(texts.SkillResolveFmt, pkg.ID, f.Path, err)
 				}
 			}
 			definitions = append(definitions, SkillDefinition{Name: pkg.ID, FileName: f.Path, Content: content})
@@ -72,7 +73,7 @@ func LoadSkills(components ...model.ComponentID) ([]SkillDefinition, error) {
 
 // skillDeploymentPath returns the deployment path for a skill definition.
 // The path format is the preferred OpenCode V2 location:
-// .opencode/skills/<ID>/<filename>
+// .config/opencode/skills/<ID>/<filename>
 func skillDeploymentPath(skill SkillDefinition) string {
 	return path.Join(model.OpenCodeSkillsDir, skill.Name, skill.FileName)
 }
@@ -101,25 +102,22 @@ func BuildSkillManagedPaths(artifacts []setup.Artifact) []string {
 }
 
 // BuildSkillPlan creates a TargetPlan for deploying active skills to the
-// .opencode/skills/ directory under the "skills" ownership target.
+// .config/opencode/skills/ directory under the "skills" ownership target.
 func BuildSkillPlan(components ...model.ComponentID) (setup.TargetPlan, error) {
 	definitions, err := LoadSkills(components...)
 	if err != nil {
-		return setup.TargetPlan{}, fmt.Errorf("load skills: %w", err)
+		return setup.TargetPlan{}, fmt.Errorf(texts.SkillLoadFmt, err)
 	}
 	if len(definitions) == 0 {
-		return setup.TargetPlan{}, fmt.Errorf("no skills found")
+		return setup.TargetPlan{}, fmt.Errorf(texts.SkillNoneFound)
 	}
 
 	artifacts := BuildSkillArtifacts(definitions)
 	managedPaths := BuildSkillManagedPaths(artifacts)
 
 	return setup.TargetPlan{
-		Target:       TargetSkills,
+		Target:       setup.TargetSkills,
 		ManagedPaths: managedPaths,
 		Artifacts:    artifacts,
 	}, nil
 }
-
-// TargetSkills is the ownership target for skill files.
-const TargetSkills = "skills"

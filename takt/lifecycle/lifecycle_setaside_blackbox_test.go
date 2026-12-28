@@ -11,6 +11,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/codegraph"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 // staleLauncher reports a version older than any Takt pins, so resolution
@@ -21,13 +22,7 @@ const staleLauncher = "#!/bin/sh\necho 0.0.1\n"
 func writeStale(t *testing.T, root, rel string) string {
 	t.Helper()
 	file := filepath.Join(root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, []byte(staleLauncher), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return file
+	return testutil.WriteFakeTool(t, filepath.Dir(file), filepath.Base(file), staleLauncher)
 }
 
 // isolateNpm leaves PATH holding only an npm that runs script, so no compatible host binary resolves and
@@ -35,15 +30,13 @@ func writeStale(t *testing.T, root, rel string) string {
 func isolateNpm(t *testing.T, script string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "npm"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, dir, "npm", "#!/bin/sh\n"+script)
 	t.Setenv("PATH", dir)
 }
 
 // npmInstallsCodegraph links a compatible codegraph and its ownership marker where npm would put them.
 var npmInstallsCodegraph = `bin="$3/node_modules/.bin"
-marker="$3/` + strings.TrimPrefix(codegraph.ManagedMarkerKey(), codegraph.ManagedPrefixKey()+"/") + `"
+marker="$3/` + strings.TrimPrefix(codegraph.ManagedMarkerKey, codegraph.ManagedPrefixKey+"/") + `"
 /bin/mkdir -p "$bin" "$(/usr/bin/dirname "$marker")"
 echo '{}' > "$marker"
 printf '#!/bin/sh\necho ` + codegraph.CodegraphVersion + `\n' > "$bin/codegraph"
@@ -56,14 +49,14 @@ const npmFails = "exit 1\n"
 func TestInstallBacksUpAStaleManagedPrerequisiteBeforeReplacingIt(t *testing.T) {
 	isolateNpm(t, npmInstallsCodegraph)
 	root := t.TempDir()
-	launcher := filepath.ToSlash(filepath.Join(codegraph.ManagedPrefixKey(), "node_modules", ".bin", "codegraph"))
+	launcher := filepath.ToSlash(filepath.Join(codegraph.ManagedPrefixKey, "node_modules", ".bin", "codegraph"))
 	writeStale(t, root, launcher)
 
 	result, err := installRuntime(t).Run(context.Background(), "install", root, setuputil.TestPlanRequest())
 	if err != nil {
 		t.Fatalf("Run(install) error = %v", err)
 	}
-	want := setup.Backup{Path: codegraph.ManagedPrefixKey(), Copy: setup.BackupDir + "/" + codegraph.ManagedPrefixKey()}
+	want := setup.Backup{Path: codegraph.ManagedPrefixKey, Copy: setup.BackupDir + "/" + codegraph.ManagedPrefixKey}
 	if !slices.Contains(result.BackedUp, want) {
 		t.Fatalf("BackedUp = %+v, want it to contain %+v", result.BackedUp, want)
 	}
@@ -76,7 +69,7 @@ func TestInstallBacksUpAStaleManagedPrerequisiteBeforeReplacingIt(t *testing.T) 
 func TestFailedInstallRestoresAStaleManagedPrerequisite(t *testing.T) {
 	isolateNpm(t, npmFails)
 	root := t.TempDir()
-	launcher := filepath.ToSlash(filepath.Join(codegraph.ManagedPrefixKey(), "node_modules", ".bin", "codegraph"))
+	launcher := filepath.ToSlash(filepath.Join(codegraph.ManagedPrefixKey, "node_modules", ".bin", "codegraph"))
 	binary := writeStale(t, root, launcher)
 
 	if _, err := installRuntime(t).Run(context.Background(), "install", root, setuputil.TestPlanRequest()); err == nil || !strings.Contains(err.Error(), "codegraph capability unavailable") {

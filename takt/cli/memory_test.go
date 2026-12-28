@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -83,7 +84,11 @@ func (s *session) crewCall(host, tool string, args map[string]any) string {
 	if err != nil || res.IsError {
 		s.t.Fatalf("%s as %s: %v %+v", tool, host, err, res)
 	}
-	return res.Content[0].(*mcp.TextContent).Text
+	content, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		s.t.Fatalf("%s as %s: content is %T, not text", tool, host, res.Content[0])
+	}
+	return content.Text
 }
 
 // bindRoot binds host as the root crew session of its own conversation.
@@ -137,7 +142,7 @@ func deliveryTable(t *testing.T, bin string) {
 		{"completed result without IDs", nil, "at least one Takt memory entry ID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireNamed(t, s.rejected(deliver(tc.ids...)), tc.want, "takt_memory_record", "deliver_result")
+			requireNamed(t, s.rejected(deliver(tc.ids...)), tc.want, "tools.takt_memory.record", "deliver_result")
 		})
 	}
 	var delivered struct {
@@ -162,7 +167,7 @@ func topLevelDelivery(t *testing.T, bin string) {
 		return request{Action: "validate_results", Session: top, ResultIDs: ids}
 	}
 	s.must(validate(final, before))
-	requireNamed(t, s.rejected(validate(draft)), "current version is "+idRef(final), "takt_memory_record")
+	requireNamed(t, s.rejected(validate(draft)), "current version is "+idRef(final), "tools.takt_memory.record")
 	requireNamed(t, s.rejected(validate(sibling)), "written by another session")
 	requireNamed(t, s.rejected(validate()), "at least one Takt memory entry ID")
 	requireNamed(t, s.rejected(validate(final+99)), idRef(final+99)+" does not exist")
@@ -304,6 +309,39 @@ func failedSwitchBind(t *testing.T, bin string) {
 	}
 }
 
+// hungMemoryService: a memory service that accepts the connection and never
+// answers holds the dispatch command no longer than its bound, and the refusal
+// names the retry instead of the service's own error.
+func hungMemoryService(t *testing.T, bin string) {
+	s := newSession(t, bin)
+	dir, err := os.MkdirTemp("/tmp", "tkt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ln, err := net.Listen("unix", filepath.Join(dir, memory.SocketFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() })
+		}
+	}()
+	s.env = append(s.env, memory.EnvDir+"="+dir)
+	started := time.Now()
+	res := s.rejected(request{Action: "validate_switch", Session: rootSession, Agent: "pm", Requirements: []int64{1}})
+	requireNamed(t, res, "did not answer within 10 s", "retry the same call")
+	if took := time.Since(started); took > 25*time.Second {
+		t.Fatalf("the refusal took %s; the command held the workspace past its bound", took)
+	}
+}
+
 // handoffNeedsRecordedResults covers PR-HAR-24 for a lent session: a completed handoff delivers the
 // entries the holder recorded, the envelope carries exactly those IDs, an early close
 // needs none, and validate_handoff refuses what the handoff refuses without recording anything.
@@ -332,7 +370,7 @@ func handoffNeedsRecordedResults(t *testing.T, bin string) {
 		{"IDs declared by an early close", handoff("EarlyHandoff", sibling), "written by another session"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requireNamed(t, s.rejected(tc.req), tc.want, "takt_memory_record", "dispatch_handoff")
+			requireNamed(t, s.rejected(tc.req), tc.want, "tools.takt_memory.record", "dispatch_handoff")
 			validate := tc.req
 			validate.Action = "validate_handoff"
 			requireNamed(t, s.rejected(validate), tc.want)

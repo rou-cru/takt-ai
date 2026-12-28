@@ -13,7 +13,6 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/memory"
-	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 )
 
 // Exercise the public command, including the real catalog-derived summary,
@@ -31,8 +30,11 @@ func TestSetupPlanStatesTheInstalledCapabilities(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			plan := preview.(lifecycle.InstallPreview)
-			summary, err := runtime.Summarize(root, request, plan)
+			plan, ok := preview.(lifecycle.InstallPreview)
+			if !ok {
+				t.Fatalf("%s preview is %T, not an install preview", command, preview)
+			}
+			summary, err := lifecycle.Summarize(request, plan)
 			if err != nil {
 				t.Fatal(err)
 			}

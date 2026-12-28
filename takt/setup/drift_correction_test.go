@@ -13,11 +13,8 @@ import (
 func TestCorrectDriftContextAppliesSelectedPaths(t *testing.T) {
 	root := t.TempDir()
 	request := setuputil.TestPlanRequest()
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	plans := setuputil.TargetPlans(t, request)
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 
@@ -35,7 +32,7 @@ func TestCorrectDriftContextAppliesSelectedPaths(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	result, err := setup.CorrectDriftContext(context.Background(), root, plans, []string{target}, setup.ProviderRuntime{})
+	result, err := setup.CorrectDriftContext(context.Background(), root, plans, []string{target})
 	if err != nil {
 		t.Fatalf("CorrectDriftContext() error = %v", err)
 	}
@@ -56,15 +53,12 @@ func TestCorrectDriftContextAppliesSelectedPaths(t *testing.T) {
 func TestCorrectDriftContextReportsUnresolvedPath(t *testing.T) {
 	root := t.TempDir()
 	request := setuputil.TestPlanRequest()
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatalf("BuildTargetPlans() error = %v", err)
-	}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	plans := setuputil.TargetPlans(t, request)
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 
-	result, err := setup.CorrectDriftContext(context.Background(), root, plans, []string{"not/a/real/managed/path.json"}, setup.ProviderRuntime{})
+	result, err := setup.CorrectDriftContext(context.Background(), root, plans, []string{"not/a/real/managed/path.json"})
 	if err != nil {
 		t.Fatalf("CorrectDriftContext() error = %v", err)
 	}

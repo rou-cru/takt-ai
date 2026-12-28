@@ -25,15 +25,13 @@ import (
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-func newBus(t *testing.T) (*obs.Bus, *obs.Clock) {
+func newBus(t *testing.T) *obs.Bus {
 	t.Helper()
-	clock := obs.NewClock()
-	bus := obs.NewBus("session-test", clock)
-	return bus, clock
+	return obs.NewBus("session-test")
 }
 
-func newEnv(clock *obs.Clock, source obs.SourcePlane, agent string) obs.Envelope {
-	env := obs.NewEnvelope(clock, source, agent)
+func newEnv(source obs.SourcePlane, agent string) obs.Envelope {
+	env := obs.NewEnvelope(source, agent)
 	env.EventClass = obs.EventVFSDelta
 	env.Correlations = obs.CorrelationIDs{SessionID: "session-test", WorkUnitID: "wu-1"}
 	return env
@@ -41,33 +39,18 @@ func newEnv(clock *obs.Clock, source obs.SourcePlane, agent string) obs.Envelope
 
 // ─── Envelope normalization ──────────────────────────────────────────────────
 
-func TestNewEnvelope_SchemaPinned(t *testing.T) {
-	// Schema version must be pinned.
-	clock := obs.NewClock()
-	env := obs.NewEnvelope(clock, obs.PlaneVFS, "agent-a")
-	if env.SchemaVersion != obs.SchemaVersion {
-		t.Errorf("SchemaVersion = %q; want %q", env.SchemaVersion, obs.SchemaVersion)
-	}
-}
-
-func TestNewEnvelope_TimestampsSet(t *testing.T) {
-	// Session and wall timestamps must be set.
+func TestNewEnvelope_TimestampSet(t *testing.T) {
+	// The wall timestamp must be set.
 	before := time.Now()
-	clock := obs.NewClock()
-	env := obs.NewEnvelope(clock, obs.PlaneVFS, "agent-a")
+	env := obs.NewEnvelope(obs.PlaneVFS, "agent-a")
 	if env.WallTimestamp.Before(before) {
 		t.Errorf("WallTimestamp %v is before test start %v", env.WallTimestamp, before)
-	}
-	// Session timestamp must be a non-negative elapsed duration.
-	if env.SessionTimestamp < 0 {
-		t.Errorf("SessionTimestamp is negative: %v", env.SessionTimestamp)
 	}
 }
 
 func TestEnvelope_Validate_RequiresActingAgent(t *testing.T) {
 	// Every event must attribute the acting agent.
-	clock := obs.NewClock()
-	env := obs.NewEnvelope(clock, obs.PlaneVFS, "")
+	env := obs.NewEnvelope(obs.PlaneVFS, "")
 	if err := env.Validate(); err == nil {
 		t.Error("Validate() with empty ActingAgent = nil; want error")
 	}
@@ -75,10 +58,9 @@ func TestEnvelope_Validate_RequiresActingAgent(t *testing.T) {
 
 func TestEnvelope_Validate_ForbiddenAttributes(t *testing.T) {
 	// The envelope must not carry file contents, prompts, or secrets.
-	clock := obs.NewClock()
 	forbidden := []string{"content", "file_content", "prompt", "response", "secret", "credential", "token", "password", "api_key"}
 	for _, key := range forbidden {
-		env := obs.NewEnvelope(clock, obs.PlaneVFS, "agent")
+		env := obs.NewEnvelope(obs.PlaneVFS, "agent")
 		env.EventClass = obs.EventVFSDelta
 		env.Attributes = map[string]any{key: "some-value"}
 		if err := env.Validate(); !errors.Is(err, obs.ErrContentForbidden) {
@@ -89,8 +71,7 @@ func TestEnvelope_Validate_ForbiddenAttributes(t *testing.T) {
 
 func TestEnvelope_Validate_SafeAttributes(t *testing.T) {
 	// The content-free attribute a VFS delta carries must pass validation.
-	clock := obs.NewClock()
-	env := obs.NewEnvelope(clock, obs.PlaneVFS, "agent")
+	env := obs.NewEnvelope(obs.PlaneVFS, "agent")
 	env.EventClass = obs.EventVFSDelta
 	env.Attributes = map[string]any{"operation": "write"}
 	if err := env.Validate(); err != nil {
@@ -99,8 +80,7 @@ func TestEnvelope_Validate_SafeAttributes(t *testing.T) {
 }
 
 func TestEnvelope_Validate_ModelUsageEventID(t *testing.T) {
-	clock := obs.NewClock()
-	env := obs.NewEnvelope(clock, obs.PlanePlatform, "agent-a")
+	env := obs.NewEnvelope(obs.PlanePlatform, "agent-a")
 	env.EventClass = obs.EventModelUsage
 	env.Attributes = map[string]any{
 		"usage_event_id": "evt-1",
@@ -117,11 +97,11 @@ func TestEnvelope_Validate_ModelUsageEventID(t *testing.T) {
 func TestBus_Publish_AcceptsValidEnvelopes(t *testing.T) {
 	// Publishing valid envelopes must succeed synchronously: the bus operates
 	// locally with zero network egress.
-	bus, clock := newBus(t)
+	bus := newBus(t)
 	done := make(chan struct{})
 	go func() {
 		for range 5 {
-			env := newEnv(clock, obs.PlaneVFS, "agent-a")
+			env := newEnv(obs.PlaneVFS, "agent-a")
 			env.Attributes = map[string]any{"operation": "write"}
 			if err := bus.Publish(env); err != nil {
 				t.Errorf("Publish: %v", err)
@@ -138,32 +118,12 @@ func TestBus_Publish_AcceptsValidEnvelopes(t *testing.T) {
 
 func TestBus_Publish_RejectsInvalidEnvelope(t *testing.T) {
 	// Bus must reject envelopes that fail governance validation.
-	bus, clock := newBus(t)
-	env := obs.NewEnvelope(clock, obs.PlaneVFS, "agent")
+	bus := newBus(t)
+	env := obs.NewEnvelope(obs.PlaneVFS, "agent")
 	env.EventClass = obs.EventVFSDelta
 	env.Attributes = map[string]any{"prompt": "forbidden"}
 	if err := bus.Publish(env); !errors.Is(err, obs.ErrContentForbidden) {
 		t.Errorf("Publish forbidden envelope = %v; want ErrContentForbidden", err)
-	}
-}
-
-// ─── Session Clock ───────────────────────────────────────────────────────────
-
-func TestClock_NowIsNonDecreasing(t *testing.T) {
-	clock := obs.NewClock()
-	t1 := clock.Now()
-	time.Sleep(1 * time.Millisecond)
-	t2 := clock.Now()
-	if t2 < t1 {
-		t.Errorf("clock went backwards: %v < %v", t2, t1)
-	}
-}
-
-func TestClock_ElapsedPositive(t *testing.T) {
-	clock := obs.NewClock()
-	time.Sleep(1 * time.Millisecond)
-	if clock.Now() <= 0 {
-		t.Error("Clock.Now() should be positive after sleep")
 	}
 }
 
@@ -172,16 +132,16 @@ func TestClock_ElapsedPositive(t *testing.T) {
 func TestPublishVFSEvent_Succeeds(t *testing.T) {
 	// A VFS envelope must publish cleanly with its journal reference and no
 	// duplicated content.
-	bus, clock := newBus(t)
-	if err := obs.PublishVFSEvent(bus, clock, "agent-a", "journal-ref-xyz", "wu-1", map[string]any{"operation": "create"}); err != nil {
+	bus := newBus(t)
+	if err := obs.PublishVFSEvent(bus, "agent-a", "journal-ref-xyz", "wu-1", map[string]any{"operation": "create"}); err != nil {
 		t.Fatalf("PublishVFSEvent: %v", err)
 	}
 }
 
 func TestPublishCollisionEvent_Succeeds(t *testing.T) {
 	// A collision envelope must publish cleanly without file content.
-	bus, clock := newBus(t)
-	if err := obs.PublishCollisionEvent(bus, clock, "agent-b", "agent-a", "agents/x.md", "wu-1"); err != nil {
+	bus := newBus(t)
+	if err := obs.PublishCollisionEvent(bus, "agent-b", "agent-a", "agents/x.md", "wu-1"); err != nil {
 		t.Fatalf("PublishCollisionEvent: %v", err)
 	}
 }
@@ -189,8 +149,8 @@ func TestPublishCollisionEvent_Succeeds(t *testing.T) {
 func TestPublishCycleReeditEvent_Succeeds(t *testing.T) {
 	// A reedit envelope must publish cleanly and carry the cycle attribution
 	// PR-MNT-31 requires, without any file content.
-	bus, clock := newBus(t)
-	if err := obs.PublishCycleReeditEvent(bus, clock, "agent-a", "cycle-1", "dead-code", "hash-xyz", "wu-1"); err != nil {
+	bus := newBus(t)
+	if err := obs.PublishCycleReeditEvent(bus, "agent-a", "cycle-1", "dead-code", "hash-xyz", "wu-1"); err != nil {
 		t.Fatalf("PublishCycleReeditEvent: %v", err)
 	}
 }
@@ -205,9 +165,9 @@ func TestPublishProblemRateEvent_Succeeds(t *testing.T) {
 		t.Fatalf("OpenStore: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	bus, clock := newBus(t)
+	bus := newBus(t)
 	bus.AttachStore(store)
-	if err := obs.PublishProblemRateEvent(bus, clock, "agent-a", "cycle_reedit", 2, 8, 0.25, "wu-1"); err != nil {
+	if err := obs.PublishProblemRateEvent(bus, "agent-a", "cycle_reedit", 2, 8, 0.25, "wu-1"); err != nil {
 		t.Fatalf("PublishProblemRateEvent: %v", err)
 	}
 	// The work unit is the per-task join key of the published rate.
@@ -239,14 +199,14 @@ func TestControlActionTaxonomyIsComplete(t *testing.T) {
 		}
 	}
 
-	bus, clock := newBus(t)
+	bus := newBus(t)
 	for _, class := range []obs.ActionClass{obs.ActionThrottle, obs.ActionContain, obs.ActionRollback,
 		obs.ActionGate, obs.ActionEscalate} {
-		if err := obs.PublishControlEffectEvent(bus, clock, class, "agent-a", "policy.ref", "cond", "wu-1"); err != nil {
+		if err := obs.PublishControlEffectEvent(bus, class, "agent-a", "policy.ref", "cond", "wu-1"); err != nil {
 			t.Errorf("PublishControlEffectEvent(%s) = %v, want nil", class, err)
 		}
 	}
-	if err := obs.PublishControlEffectEvent(bus, clock, obs.ActionObserve, "agent-a", "policy.ref", "cond", "wu-1"); err == nil {
+	if err := obs.PublishControlEffectEvent(bus, obs.ActionObserve, "agent-a", "policy.ref", "cond", "wu-1"); err == nil {
 		t.Error("PublishControlEffectEvent(OBSERVE) = nil, want an error: OBSERVE has no effect event")
 	}
 }

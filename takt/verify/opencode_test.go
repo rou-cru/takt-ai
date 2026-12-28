@@ -19,6 +19,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/skills"
 	"github.com/rou-cru/takt-ai/takt/texts"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/verify"
 )
 
@@ -26,15 +27,16 @@ import (
 func collectInventory(t *testing.T, responses map[string]string) []verify.CheckResult {
 	t.Helper()
 	root, bin := t.TempDir(), t.TempDir()
-	writeManifest(t, root, `{"version":1,"entries":{"a.txt":{"path":"a.txt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","mode":420,"targets":["opencode"]}}}`)
+	writeManifest(t, root, `{"entries":{"a.txt":{"path":"a.txt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","mode":420,"targets":["opencode"]}}}`)
+	if err := setup.RecordInstallation(root, setup.PlanRequest{}); err != nil {
+		t.Fatal(err)
+	}
 	script := "#!/bin/sh\ncase \"$*\" in\n"
 	for path, body := range responses {
 		script += "'api GET " + path + "') cat <<'RESPONSE'\n" + body + "\nRESPONSE\n;;\n"
 	}
 	script += "*) exit 1 ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, bin, "opencode", script)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return verify.Collect(context.Background(), root).Checks
 }
@@ -169,7 +171,7 @@ func TestNativeAgentsMustBeDelegatable(t *testing.T) {
 }
 
 func TestServerInventoryMatchesDeployedPluginIDs(t *testing.T) {
-	artifacts := []opencode.Artifact{opencode.TaktMemoryPluginArtifact("/bin/takt-ai"), opencode.TaktVFSPluginArtifact("/bin/takt-ai", true)}
+	artifacts := []opencode.Artifact{opencode.TaktMemoryPluginArtifact("/bin/takt-ai"), opencode.TaktVFSPluginArtifact("/bin/takt-ai")}
 	ids := opencode.TaktPluginIDs()
 	if len(ids) != len(artifacts) {
 		t.Fatalf("server inventory: %v", ids)
@@ -181,19 +183,26 @@ func TestServerInventoryMatchesDeployedPluginIDs(t *testing.T) {
 	}
 }
 
-func TestNativeSkillsCheckTracksArchifySelection(t *testing.T) {
-	coreDefs, err := skills.LoadSkills()
+// coreSkillEntries lists every core skill, once per name, as /api/skill entries.
+func coreSkillEntries(t *testing.T) []string {
+	t.Helper()
+	defs, err := skills.LoadSkills()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var skillEntries []string
+	var entries []string
 	seen := map[string]bool{}
-	for _, d := range coreDefs {
+	for _, d := range defs {
 		if !seen[d.Name] {
 			seen[d.Name] = true
-			skillEntries = append(skillEntries, fmt.Sprintf(`{"id":%q,"name":%q}`, d.Name, d.Name))
+			entries = append(entries, fmt.Sprintf(`{"id":%q,"name":%q}`, d.Name, d.Name))
 		}
 	}
+	return entries
+}
+
+func TestNativeSkillsCheckTracksArchifySelection(t *testing.T) {
+	skillEntries := coreSkillEntries(t)
 
 	// Without Archify recorded, core-only skills verify without archify or takt-archify.
 	responses := healthyResponses(t)
@@ -205,7 +214,7 @@ func TestNativeSkillsCheckTracksArchifySelection(t *testing.T) {
 
 	// With Archify recorded in .takt-installed-config.json, missing archify/takt-archify must fail.
 	root, bin := t.TempDir(), t.TempDir()
-	writeManifest(t, root, `{"version":1,"entries":{"a.txt":{"path":"a.txt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","mode":420,"targets":["opencode"]}}}`)
+	writeManifest(t, root, `{"entries":{"a.txt":{"path":"a.txt","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","mode":420,"targets":["opencode"]}}}`)
 	if err := setup.RecordInstallation(root, setup.PlanRequest{Components: []string{string(model.ComponentArchify)}}); err != nil {
 		t.Fatal(err)
 	}
@@ -214,9 +223,7 @@ func TestNativeSkillsCheckTracksArchifySelection(t *testing.T) {
 		script += "'api GET " + p + "') cat <<'RESPONSE'\n" + body + "\nRESPONSE\n;;\n"
 	}
 	script += "*) exit 1 ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, bin, "opencode", script)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	got := checkByID(t, verify.Collect(context.Background(), root).Checks, "skills:opencode:takt")
 	missingPrefix := texts.VerifySkillsMissingPrefix

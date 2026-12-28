@@ -19,31 +19,16 @@ func TestSelectableOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCapabilities() error = %v", err)
 	}
-	selectable := make(map[string]bool)
+	selectable := make(map[model.ComponentID]bool)
 	for _, c := range manifest.Components {
 		if c.Selectable {
 			selectable[c.ID] = true
 		}
 	}
-	for _, id := range order {
-		if !selectable[string(id)] {
-			t.Errorf("SelectableOrder() returned %q, which the manifest does not mark selectable", id)
+	for _, c := range order {
+		if !selectable[c.ID] {
+			t.Errorf("SelectableOrder() returned %q, which the manifest does not mark selectable", c.ID)
 		}
-	}
-}
-
-func TestComponentPurposeKnownAndUnknown(t *testing.T) {
-	order, err := catalog.SelectableOrder()
-	if err != nil || len(order) == 0 {
-		t.Fatalf("SelectableOrder() = %v, %v", order, err)
-	}
-	if purpose := catalog.ComponentPurpose(order[0]); purpose == "" {
-		t.Errorf("ComponentPurpose(%q) is empty, want a non-empty purpose", order[0])
-	}
-
-	unknown := model.ComponentID("does-not-exist")
-	if got := catalog.ComponentPurpose(unknown); got != string(unknown) {
-		t.Errorf("ComponentPurpose(unknown) = %q, want the id echoed back (%q)", got, unknown)
 	}
 }
 
@@ -52,7 +37,11 @@ func TestReconcileSelection(t *testing.T) {
 	if err != nil || len(order) == 0 {
 		t.Fatalf("SelectableOrder() = %v, %v", order, err)
 	}
-	kept, removals, err := catalog.ReconcileSelection(order)
+	ids := make([]model.ComponentID, 0, len(order))
+	for _, c := range order {
+		ids = append(ids, c.ID)
+	}
+	kept, removals, err := catalog.ReconcileSelection(ids)
 	if err != nil {
 		t.Fatalf("ReconcileSelection() error = %v", err)
 	}
@@ -60,7 +49,7 @@ func TestReconcileSelection(t *testing.T) {
 		t.Errorf("ReconcileSelection() with every selectable component selected kept %d, want %d (removals: %+v)", len(kept), len(order), removals)
 	}
 	wantOrder := []model.ComponentID{model.ComponentContext7, model.ComponentArchify}
-	if len(order) != len(wantOrder) || order[0] != wantOrder[0] || order[1] != wantOrder[1] {
-		t.Errorf("SelectableOrder() = %v, want %v", order, wantOrder)
+	if len(ids) != len(wantOrder) || ids[0] != wantOrder[0] || ids[1] != wantOrder[1] {
+		t.Errorf("SelectableOrder() = %v, want %v", ids, wantOrder)
 	}
 }

@@ -30,7 +30,30 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/session"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
+)
+
+// Flag sets and flags of the vfs commands.
+const (
+	vfsFlagSetPrefix    = model.IPCCommandVFS + model.Space
+	vfsExecFlagSet      = vfsFlagSetPrefix + model.IPCVFSExec
+	vfsFlagRestore      = "restore"
+	vfsUsageAlternation = "|"
+)
+
+// Answer of a completed explicit recovery.
+const (
+	vfsRecoveryKey      = "recovery"
+	vfsRecoveryComplete = "complete"
+)
+
+// Refusal guidance the vfs command renders from the prompts registry.
+const (
+	vfsPromptClaimMutationOrchestratorOnly = "refusal.vfs.claim_mutation_orchestrator_only"
+	vfsPromptGCCycleOnOrdinaryTransport    = "refusal.vfs.gc_cycle_on_ordinary_transport"
+	vfsPromptRepairApprovalObsolete        = "refusal.vfs.repair_approval_obsolete"
+	vfsPromptRepairRequiresOrchestrator    = "refusal.vfs.repair_requires_orchestrator"
 )
 
 // runVFS exposes offline evidence, confined shell execution, recovery, and mutation IPC.
@@ -38,24 +61,24 @@ func runVFS(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usageVFS)
 	}
-	if args[0] == "exec" {
+	if args[0] == model.IPCVFSExec {
 		return runVFSExec(args[1:], stdin, stdout, stderr)
 	}
-	if args[0] == "journal" || args[0] == "history" || args[0] == "recover" {
+	if args[0] == model.IPCVFSJournal || args[0] == model.IPCVFSHistory || args[0] == model.IPCVFSRecover {
 		return runVFSOffline(args, stdout, stderr)
 	}
 	return runVFSOperation(args, stdin, stdout, stderr)
 }
 
 func runVFSExec(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("vfs exec", flag.ContinueOnError)
+	flags := flag.NewFlagSet(vfsExecFlagSet, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	spec := flags.String("spec", "", "sandbox policy spec file path")
+	spec := flags.String(model.IPCFlagSpec, model.Empty, texts.VFSSpecFlagUsage)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || *spec == "" {
-		return errors.New("vfs exec: specify --spec <file>")
+	if flags.NArg() != 0 || *spec == model.Empty {
+		return errors.New(texts.VFSExecSpecRequired)
 	}
 	ctx, cancel := interruptContext()
 	defer cancel()
@@ -74,12 +97,20 @@ func runVFSExec(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 }
 
 // vfsCommands lists every request-driven vfs command.
-var vfsCommands = []string{"claims", "assign", "release", "bind", "adopt-gates", "op", "verify", "consolidate", "discard",
-	"shell-prepare", "shell-complete", "shell-continue", "shell-release", "edit-guard", "native-inspection-start", "native-inspection-end", "native-inspections"}
+var vfsCommands = []action{model.IPCVFSClaims, model.IPCVFSAssign, model.IPCVFSRelease, model.IPCVFSBind, model.IPCVFSAdoptGates, model.IPCVFSOp, model.IPCVFSVerify, model.IPCVFSConsolidate, model.IPCVFSDiscard,
+	model.IPCVFSShellPrepare, model.IPCVFSShellComplete, model.IPCVFSShellContinue, model.IPCVFSShellRelease, model.IPCVFSPathGuard, model.IPCVFSInspectionStart, model.IPCVFSInspectionEnd, model.IPCVFSInspections}
 
 // usageVFS lists valid vfs commands so callers can recover after a mistake.
-var usageVFS = "usage: takt-ai vfs exec --spec <file> | journal|history|recover --workspace <dir> [--state <private-dir>] [--restore] | " +
-	strings.Join(vfsCommands, "|") + " --workspace <dir> [--state <private-dir>] < request.json"
+var usageVFS = texts.VFSUsagePrefix + joinActions(vfsCommands) + texts.VFSUsageSuffix
+
+// joinActions lists actions the way a usage line shows them.
+func joinActions(list []action) string {
+	names := make([]string, len(list))
+	for i, a := range list {
+		names[i] = string(a)
+	}
+	return strings.Join(names, vfsUsageAlternation)
+}
 
 const defaultVFSPageSize = 100
 
@@ -93,15 +124,15 @@ type vfsOffline struct {
 // parseVFSOffline reads and validates the flags of an offline command.
 func parseVFSOffline(args []string, stderr io.Writer) (vfsOffline, error) {
 	o := vfsOffline{command: args[0]}
-	flags := flag.NewFlagSet("vfs "+o.command, flag.ContinueOnError)
+	flags := flag.NewFlagSet(vfsFlagSetPrefix+o.command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&o.workspace, "workspace", "", "workspace governed by the store")
-	flags.StringVar(&o.state, "state", "", stateFlagUsage)
-	flags.StringVar(&o.sessionID, "session", "", "journal session filter")
-	flags.StringVar(&o.unitID, "unit", "", "journal work-unit filter")
-	flags.IntVar(&o.after, "after", -1, "exclusive journal cursor")
-	flags.IntVar(&o.limit, "limit", defaultVFSPageSize, fmt.Sprintf("page size (1..%d)", vfs.MaxJournalPageSize))
-	flags.BoolVar(&o.restore, "restore", false, "explicitly restore the incomplete flush's pre-flush state")
+	flags.StringVar(&o.workspace, model.FlagWorkspace, model.Empty, texts.FlagWorkspaceStoreUsage)
+	flags.StringVar(&o.state, model.IPCFlagState, model.Empty, stateFlagUsage)
+	flags.StringVar(&o.sessionID, model.IPCFlagSession, model.Empty, texts.VFSSessionFlagUsage)
+	flags.StringVar(&o.unitID, model.IPCFlagUnit, model.Empty, texts.VFSUnitFlagUsage)
+	flags.IntVar(&o.after, model.IPCFlagAfter, -1, texts.VFSAfterFlagUsage)
+	flags.IntVar(&o.limit, model.IPCFlagLimit, defaultVFSPageSize, fmt.Sprintf(texts.VFSLimitFlagUsageFmt, vfs.MaxJournalPageSize))
+	flags.BoolVar(&o.restore, vfsFlagRestore, false, texts.VFSRestoreFlagUsage)
 	if err := flags.Parse(args[1:]); err != nil {
 		return o, err
 	}
@@ -115,21 +146,21 @@ func parseVFSOffline(args []string, stderr io.Writer) (vfsOffline, error) {
 }
 
 func validateVFSOffline(o vfsOffline, positional int) error {
-	if positional != 0 || o.workspace == "" {
-		return errors.New("vfs: --workspace is required; no positional arguments")
+	if positional != 0 || o.workspace == model.Empty {
+		return errors.New(texts.VFSWorkspaceRequired)
 	}
 	if o.after < -1 || o.limit < 1 || o.limit > vfs.MaxJournalPageSize {
-		return fmt.Errorf("vfs: --after must be at least -1 and --limit between 1 and %d", vfs.MaxJournalPageSize)
+		return fmt.Errorf(texts.VFSOfflinePagingFmt, vfs.MaxJournalPageSize)
 	}
 	return validateVFSRecoveryFlags(o.command, o.restore)
 }
 
 func validateVFSRecoveryFlags(command string, restore bool) error {
-	if command == "recover" && !restore {
-		return errors.New("vfs: recovery requires explicit --restore; incompatible external changes will not be overwritten")
+	if command == model.IPCVFSRecover && !restore {
+		return errors.New(texts.VFSRecoverNeedsRestore)
 	}
-	if command != "recover" && restore {
-		return errors.New("vfs: --restore applies only to recover")
+	if command != model.IPCVFSRecover && restore {
+		return errors.New(texts.VFSRestoreOnlyRecover)
 	}
 	return nil
 }
@@ -142,18 +173,18 @@ func runVFSOffline(args []string, stdout, stderr io.Writer) (err error) {
 		return err
 	}
 	// Offline inspection must not initialize a new empty store on a typo.
-	if _, err := os.Stat(filepath.Join(o.state, "vfs.sqlite")); err != nil {
-		return fmt.Errorf("vfs: existing store required: %w", err)
+	if _, err := os.Stat(filepath.Join(o.state, vfs.StateDBFile)); err != nil {
+		return fmt.Errorf(texts.VFSStoreRequiredFmt, err)
 	}
 	enc := json.NewEncoder(stdout)
 	switch o.command {
-	case "journal":
+	case model.IPCVFSJournal:
 		page, err := vfs.ReadJournal(o.state, o.sessionID, o.unitID, o.after, o.limit)
 		if err != nil {
 			return err
 		}
 		return enc.Encode(page)
-	case "history":
+	case model.IPCVFSHistory:
 		page, err := history.ReadPage(o.state, o.sessionID, o.unitID, o.after, o.limit)
 		if err != nil {
 			return err
@@ -168,104 +199,100 @@ func runVFSOffline(args []string, stdout, stderr io.Writer) (err error) {
 	if err = fs.Recover(); err != nil {
 		return err
 	}
-	return enc.Encode(map[string]string{"recovery": "complete"})
+	return enc.Encode(map[string]string{vfsRecoveryKey: vfsRecoveryComplete})
 }
 
-// IPCVersion is the wire contract version every mutation request must carry.
-const IPCVersion = 5
-
-// request wraps every mutation IPC call.
-type request struct {
-	// IPCVersion the caller was built against; must match IPCVersion.
-	IPCVersion int                 `json:"ipc_version"`
-	Repair     *vfs.RepairApproval `json:"repair,omitempty"`
-	// Caller block, delivered by the harness on every command, never by a
-	// model: the root session, the host session running the tool, the
-	// host-delivered agent and the unit that session executes. A claim command
-	// names its target unit in WorkUnitID instead.
-	SessionID      string `json:"session_id"`
-	CallerSession  string `json:"caller_session"`
-	CallerAgent    string `json:"caller_agent"`
-	CallerDispatch string `json:"caller_dispatch,omitempty"`
-	CallerAttempt  string `json:"caller_attempt,omitempty"`
-	WorkUnitID     string `json:"work_unit_id"`
-	// AgentID and Specialist name a claim command's target.
-	AgentID    string `json:"agent_id"`
-	Specialist string `json:"specialist"`
-	// Invariants declares the governing invariants on a bind or an assignment,
-	// in precedence order: memory references (vfs.MemoryInvariant) and
-	// workspace paths. A bind that joins an open attempt inherits that
-	// attempt's set.
-	Invariants vfs.InvariantSet `json:"invariants,omitempty"`
-	// Optional maintenance attribution; absent outside maintenance dispatches.
-	CycleID      string   `json:"cycle_id,omitempty"`
-	MandateClass string   `json:"mandate_class,omitempty"`
-	Scope        []string `json:"scope,omitempty"`
-	// Reads are the selectors an assignment states for what its target may read
-	// beyond its own claim.
-	Reads []string `json:"reads,omitempty"`
-	// op, verify, shell-prepare, shell-complete
-	CallID     string   `json:"call_id,omitempty"`
-	Resources  []string `json:"resources,omitempty"`
-	Tool       string   `json:"tool,omitempty"`
-	ToolCallID string   `json:"tool_call_id,omitempty"`
-	Phase      string   `json:"phase,omitempty"`
-	Action     string   `json:"action,omitempty"`
-	Path       string   `json:"path,omitempty"`
-	Content    string   `json:"content,omitempty"`
-	// AuthorKey names the binding an op acts through, the author a judge reads
-	// or verifies, the work consolidate or discard acts on, or the work an
-	// assignment continues.
-	AuthorKey string `json:"author_key,omitempty"`
-	// AcceptFailing carries the user's explicit acceptance to consolidate work
-	// a current verdict failed, for exactly the staged state AcceptedRevision
-	// and AcceptedHash name: the one the failing-verdict refusal returned.
-	AcceptFailing    bool   `json:"accept_failing,omitempty"`
-	AcceptedRevision uint64 `json:"accepted_revision,omitempty"`
-	AcceptedHash     string `json:"accepted_hash,omitempty"`
-	Pass             bool   `json:"pass,omitempty"`
-	Finding          string `json:"finding,omitempty"`
-	// shell-prepare: the exact command the plan and any approval identify.
-	Command    string `json:"command,omitempty"`
-	Checkpoint string `json:"checkpoint,omitempty"`
-	// release: the claim.
-	ClaimKey string `json:"key,omitempty"`
-}
-
-// response is the JSON shape every mutation subcommand but adopt-gates returns.
 type laneTermination struct {
 	Cycle string     `json:"cycle"`
 	Lanes []laneStop `json:"lanes"`
 }
 
-type response struct {
-	StopCycle *laneTermination `json:"stop_cycle,omitempty"`
-	Repair    *vfs.Repair      `json:"repair,omitempty"`
-	OK        bool             `json:"ok"`
-	Key       string           `json:"key,omitempty"`
-	Content   string           `json:"content,omitempty"`
-	// Revision is set only by operations on a staged view, where 0 is a real
-	// revision, and by a failing-verdict refusal; every other answer omits it.
-	Revision  *uint64 `json:"revision,omitempty"`
-	DeltaHash string  `json:"delta_hash,omitempty"`
-	// OutdatedPaths lists, on a gate read, the paths read under an earlier
-	// state of the author's staged work.
-	OutdatedPaths []string `json:"outdated_paths,omitempty"`
-	// Reverted lists, on a shell completion, the out-of-scope changes reverted.
-	Reverted  []string `json:"reverted,omitempty"`
-	Seq       int      `json:"seq,omitempty"`
-	Error     string   `json:"error,omitempty"`
-	ErrorCode string   `json:"error_code,omitempty"`
-	// AttemptID and InvariantsVersion report what a bind belongs to: the
-	// attempt the execution history admitted and the version of the invariant
-	// set that governs it.
-	AttemptID         string `json:"attempt_id,omitempty"`
-	InvariantsVersion string `json:"invariants_version,omitempty"`
-	// Shell carries the sandbox plan for one shell command: its decision and the
-	// projection paths the coordinator resolved from the binding's own scope.
-	Shell     *vfs.ShellPlan       `json:"shell,omitempty"`
-	Claims    []vfs.OwnershipClaim `json:"claims,omitempty"`
-	Collision *vfs.CollisionError  `json:"collision,omitempty"`
+// refusal answers any command that declines: ok is false and error says why.
+// The other fields carry what a given refusal names: its code, the repair
+// pending, the lanes a GC abort waits on, the claim collision, and, for a
+// failing-verdict refusal, the staged state it refused.
+type refusal struct {
+	OK        bool                `json:"ok"`
+	Error     string              `json:"error"`
+	ErrorCode string              `json:"error_code,omitempty"`
+	Repair    *vfs.Repair         `json:"repair,omitempty"`
+	StopCycle *laneTermination    `json:"stop_cycle,omitempty"`
+	Collision *vfs.CollisionError `json:"collision,omitempty"`
+	Revision  *uint64             `json:"revision,omitempty"`
+	DeltaHash string              `json:"delta_hash,omitempty"`
+}
+
+// ackResponse answers release, verify, discard, path-guard, shell-release and
+// the native-inspection start and end: success carries nothing else.
+type ackResponse struct {
+	OK bool `json:"ok"`
+}
+
+// claimsResponse answers claims; claims is always present.
+type claimsResponse struct {
+	OK     bool                 `json:"ok"`
+	Claims []vfs.OwnershipClaim `json:"claims"`
+}
+
+// assignResponse answers an accepted assign with the claim's key.
+type assignResponse struct {
+	OK  bool   `json:"ok"`
+	Key string `json:"key"`
+}
+
+// bindResponse answers bind with the key, the attempt the execution history
+// admitted and the version of the invariant set that governs it. A bind that
+// adopts work already staged under the key continues from its revision; a fresh
+// bind has none.
+type bindResponse struct {
+	OK                bool    `json:"ok"`
+	Key               string  `json:"key"`
+	AttemptID         string  `json:"attempt_id"`
+	InvariantsVersion string  `json:"invariants_version"`
+	Revision          *uint64 `json:"revision,omitempty"`
+	DeltaHash         string  `json:"delta_hash,omitempty"`
+}
+
+// operationResponse answers op with the content read, the revision (zero is a
+// real one) and delta hash the staged view reached, and, on a gate read, the
+// paths read under an earlier state of the author's staged work.
+type operationResponse struct {
+	OK            bool     `json:"ok"`
+	Content       string   `json:"content"`
+	Revision      uint64   `json:"revision"`
+	DeltaHash     string   `json:"delta_hash"`
+	OutdatedPaths []string `json:"outdated_paths"`
+}
+
+// shellPlanResponse answers shell-prepare and shell-continue with the sandbox
+// plan for one shell command: its decision and the projection paths the
+// coordinator resolved from the binding's own scope.
+type shellPlanResponse struct {
+	OK    bool          `json:"ok"`
+	Shell vfs.ShellPlan `json:"shell"`
+}
+
+// shellCompleteResponse answers shell-complete with a bound author's resulting
+// revision, even when the command exited unsuccessfully, and the out-of-scope
+// changes reverted. An unbound caller has no staged state, so it has no delta
+// hash.
+type shellCompleteResponse struct {
+	OK        bool     `json:"ok"`
+	Revision  uint64   `json:"revision"`
+	DeltaHash string   `json:"delta_hash,omitempty"`
+	Reverted  []string `json:"reverted"`
+}
+
+// consolidateResponse answers an accepted consolidate with its journal sequence.
+type consolidateResponse struct {
+	OK  bool `json:"ok"`
+	Seq int  `json:"seq"`
+}
+
+// inspectionsResponse answers native-inspections; inspections is always present.
+type inspectionsResponse struct {
+	OK          bool                       `json:"ok"`
+	Inspections []vfs.NativeInspectionCall `json:"inspections"`
 }
 
 // gatesResponse answers adopt-gates; gates is always present.
@@ -274,72 +301,81 @@ type gatesResponse struct {
 	Gates []vfs.AdoptedGate `json:"gates"`
 }
 
+// parseVFSOperation reads the command and the flags of a request-driven vfs
+// command and resolves the private state.
+func parseVFSOperation(args []string, stderr io.Writer) (command action, workspace, state string, err error) {
+	command = action(args[0])
+	if !validVFSCommand(command) {
+		return model.Empty, model.Empty, model.Empty, fmt.Errorf(texts.VFSUnknownCommandFmt, command, usageVFS)
+	}
+	flags := flag.NewFlagSet(vfsFlagSetPrefix+string(command), flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	workspaceFlag := flags.String(model.FlagWorkspace, model.Empty, texts.FlagWorkspaceStoreUsage)
+	stateFlag := flags.String(model.IPCFlagState, model.Empty, stateFlagUsage)
+	if err = flags.Parse(args[1:]); err != nil {
+		return model.Empty, model.Empty, model.Empty, err
+	}
+	if err = validateVFSFlags(flags.NArg(), *workspaceFlag); err != nil {
+		return model.Empty, model.Empty, model.Empty, err
+	}
+	state, err = resolveStateDir(*workspaceFlag, *stateFlag)
+	return command, *workspaceFlag, state, err
+}
+
+// runVFSNativeInspections answers the native inspections the store recorded.
+func runVFSNativeInspections(workspace, state string, stdout io.Writer) (err error) {
+	fs, err := vfs.Open(workspace, state)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, fs.Close()) }()
+	return json.NewEncoder(stdout).Encode(inspectionsResponse{OK: true, Inspections: fs.NativeInspections()})
+}
+
 // runVFSOperation serves every mutation command. Every decision is taken after
 // the store, and with it the workspace lock, is open.
 func runVFSOperation(args []string, stdin io.Reader, stdout, stderr io.Writer) (err error) {
-	command := args[0]
-	if !validVFSCommand(command) {
-		return fmt.Errorf("unknown vfs command %q; %s", command, usageVFS)
-	}
-	flags := flag.NewFlagSet("vfs "+command, flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	workspace := flags.String("workspace", "", "workspace governed by the store")
-	state := flags.String("state", "", stateFlagUsage)
-	if err := flags.Parse(args[1:]); err != nil {
+	command, workspace, state, err := parseVFSOperation(args, stderr)
+	if err != nil {
 		return err
 	}
-	if err := validateVFSFlags(flags.NArg(), *workspace); err != nil {
+	var raw json.RawMessage
+	if err := json.NewDecoder(stdin).Decode(&raw); err != nil {
+		return fmt.Errorf(texts.VFSInvalidRequestFmt, err)
+	}
+	header, err := decodeRequest[vfsHeader](raw)
+	if err != nil {
+		return fmt.Errorf(texts.VFSInvalidRequestFmt, err)
+	}
+	if command == model.IPCVFSInspections {
+		return runVFSNativeInspections(workspace, state, stdout)
+	}
+	if err := validateVFSRequest(header); err != nil {
 		return err
-	}
-	if *state, err = resolveStateDir(*workspace, *state); err != nil {
-		return err
-	}
-	var req request
-	if err := json.NewDecoder(stdin).Decode(&req); err != nil {
-		return fmt.Errorf("vfs: invalid request: %w", err)
-	}
-	if command == "native-inspections" && req.IPCVersion == IPCVersion {
-		fs, openErr := vfs.Open(*workspace, *state)
-		if openErr != nil {
-			return openErr
-		}
-		defer func() { err = errors.Join(err, fs.Close()) }()
-		return json.NewEncoder(stdout).Encode(map[string]any{"ok": true, "inspections": fs.NativeInspections()})
-	}
-	if err := validateVFSRequest(req); err != nil {
-		return err
-	}
-	if req.CycleID != "" || req.MandateClass != "" {
-		return errors.New(prompts.Default().MustRender("refusal.vfs.gc_cycle_on_ordinary_transport", nil))
 	}
 	if _, claim := claimCommandCapability[command]; claim {
-		return runVFSClaimControl(*workspace, *state, command, req, stdout)
+		return runVFSClaimControl(workspace, state, command, header, raw, stdout)
 	}
 	// A bind for an identity outside the catalog is refused before any store is
 	// opened or created; the store would reject it anyway.
-	if err := validateBindRequest(command, req); err != nil {
+	if err := validateBindRequest(command, header, raw); err != nil {
 		return err
 	}
 	// The store lock serializes concurrent plugin invocations; NewDurable either
 	// resumes persisted state or initializes a new private store, wired to this
 	// session's bus so every mutation the plugin drives lands on the journal in
 	// order (see takt/session).
-	sess, err := session.NewDurable(*workspace, *state, req.SessionID)
+	sess, err := session.NewDurable(workspace, state, header.SessionID)
 	if err != nil {
 		return err
 	}
 	// Session.Close releases only the event store; the FS is closed here.
 	defer func() { err = errors.Join(err, sess.Close(), sess.FS.Close()) }()
-	if req.Repair != nil {
-		req.AcceptFailing = false
-		req.AcceptedRevision = 0
-		req.AcceptedHash = ""
-	}
-	if handled, err := admitRepair(stdout, sess.FS, &req.Repair, req.CallerAgent == vfs.OrchestratorInstance && req.CallerSession == req.SessionID); handled {
+	repair := header.Repair
+	if handled, err := admitRepair(stdout, sess.FS, &repair, header.fromOrchestrator()); handled {
 		return err
 	}
-	caller := callerOf(req)
-	out, err := runVFSMutate(sess.FS, command, *state, req, caller)
+	out, err := runVFSMutate(vfsCall{fs: sess.FS, state: state, header: header, caller: header.caller(), raw: raw}, command)
 	if err != nil {
 		if handled, encodeErr := refuseForRecovery(stdout, sess.FS); handled {
 			return encodeErr
@@ -349,41 +385,40 @@ func runVFSOperation(args []string, stdin io.Reader, stdout, stderr io.Writer) (
 	return json.NewEncoder(stdout).Encode(out)
 }
 
-// callerOf is the caller block of req.
-func callerOf(req request) vfs.Caller {
-	return vfs.Caller{Dispatch: req.CallerDispatch, AttemptID: req.CallerAttempt, SessionID: req.SessionID, HostSession: req.CallerSession, Agent: vfs.AgentID(req.CallerAgent), WorkUnitID: req.WorkUnitID}
-}
-
-func validateBindRequest(command string, req request) error {
-	if command != "bind" {
+func validateBindRequest(command action, header vfsHeader, raw []byte) error {
+	if command != model.IPCVFSBind {
 		return nil
 	}
-	_, err := vfs.SpecialistRole(req.CallerAgent)
+	_, err := vfs.SpecialistRole(header.CallerAgent)
 	if err != nil {
 		return err
 	}
-	if err := vfs.RequireVFSCapability(req.CallerAgent, model.VFSCapabilityBind); err != nil {
+	if err := vfs.RequireVFSCapability(header.CallerAgent, model.VFSCapabilityBind); err != nil {
 		return err
 	}
+	req, err := decodeRequest[bindRequest](raw)
+	if err != nil {
+		return fmt.Errorf(texts.VFSInvalidRequestFmt, err)
+	}
 	if len(req.Scope) > 0 {
-		return vfs.RequireVFSCapability(req.CallerAgent, model.VFSCapabilityWrite)
+		return vfs.RequireVFSCapability(header.CallerAgent, model.VFSCapabilityWrite)
 	}
 	return nil
 }
 
 // claimCommandCapability maps each orchestrator claim command to the catalog
 // grant that authorizes it.
-var claimCommandCapability = map[string]model.VFSCapability{
-	"claims":  model.VFSCapabilityClaimList,
-	"assign":  model.VFSCapabilityClaimAssign,
-	"release": model.VFSCapabilityClaimRelease,
+var claimCommandCapability = map[action]model.VFSCapability{
+	model.IPCVFSClaims:  model.VFSCapabilityClaimList,
+	model.IPCVFSAssign:  model.VFSCapabilityClaimAssign,
+	model.IPCVFSRelease: model.VFSCapabilityClaimRelease,
 }
 
-func validVFSCommand(command string) bool { return slices.Contains(vfsCommands, command) }
+func validVFSCommand(command action) bool { return slices.Contains(vfsCommands, command) }
 
-func runVFSClaimControl(workspace, state, command string, req request, stdout io.Writer) (err error) {
-	if command != "claims" && (req.CallerAgent != vfs.OrchestratorInstance || req.CallerSession != req.SessionID) {
-		return errors.New(prompts.Default().MustRender("refusal.vfs.claim_mutation_orchestrator_only", nil))
+func runVFSClaimControl(workspace, state string, command action, header vfsHeader, raw []byte, stdout io.Writer) (err error) {
+	if command != model.IPCVFSClaims && !header.fromOrchestrator() {
+		return errors.New(prompts.Default().MustRender(vfsPromptClaimMutationOrchestratorOnly, nil))
 	}
 	if err := vfs.RequireVFSCapability(vfs.OrchestratorInstance, claimCommandCapability[command]); err != nil {
 		return err
@@ -393,138 +428,167 @@ func runVFSClaimControl(workspace, state, command string, req request, stdout io
 		return err
 	}
 	defer func() { err = errors.Join(err, fs.Close()) }()
-	if handled, err := admitRepair(stdout, fs, &req.Repair, req.CallerAgent == vfs.OrchestratorInstance && req.CallerSession == req.SessionID); handled {
+	repair := header.Repair
+	if handled, err := admitRepair(stdout, fs, &repair, header.fromOrchestrator()); handled {
 		return err
 	}
-	switch command {
-	case "claims":
-		return json.NewEncoder(stdout).Encode(response{OK: true, Claims: fs.OwnershipClaims(req.SessionID)})
-	case "assign":
-		return assignClaim(fs, req, stdout)
-	default: // release
-		// fs holds the workspace lock until Close, so this history read and
-		// the release decision happen under the same lock.
-		h, openErr := history.Open(state)
-		if openErr != nil {
-			return openErr
-		}
-		defer func() { err = errors.Join(err, h.Close()) }()
-		inFlight := func(b vfs.Identity) (string, bool) {
-			u, _ := h.Project().Unit(b.SessionID, b.WorkUnitID)
-			return u.Dispatch, u.State == history.StateInFlight
-		}
-		if err := fs.ReleaseClaim(req.SessionID, vfs.AgentID(req.ClaimKey), inFlight); err != nil {
-			return err
-		}
-		return json.NewEncoder(stdout).Encode(response{OK: true})
+	out, err := vfsClaimControls[command](vfsCall{fs: fs, state: state, header: header, caller: header.caller(), raw: raw})
+	if err != nil {
+		return err
 	}
+	return json.NewEncoder(stdout).Encode(out)
+}
+
+// vfsClaimControls are the orchestrator's claim commands, each answering with
+// its response. fs holds the workspace lock until the command returns.
+var vfsClaimControls = map[action]func(vfsCall) (any, error){
+	model.IPCVFSClaims: func(c vfsCall) (any, error) {
+		return claimsResponse{OK: true, Claims: c.fs.OwnershipClaims(c.header.SessionID)}, nil
+	},
+	model.IPCVFSAssign:  handle(assignClaim),
+	model.IPCVFSRelease: handle(releaseClaim),
+}
+
+// releaseClaim releases the claim; the history read and the release decision
+// happen under the workspace lock c.fs holds.
+func releaseClaim(c vfsCall, req releaseRequest) (_ any, err error) {
+	h, err := history.Open(c.state)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, h.Close()) }()
+	inFlight := func(b vfs.Identity) (string, bool) {
+		u, _ := h.Project().Unit(b.SessionID, b.WorkUnitID)
+		return u.Dispatch, u.State == history.StateInFlight
+	}
+	if err := c.fs.ReleaseClaim(c.header.SessionID, req.ClaimKey, inFlight); err != nil {
+		return nil, err
+	}
+	return ackResponse{OK: true}, nil
 }
 
 // assignClaim reserves a scope for its target, or, given an author key,
 // hands that existing work to the target with a new scope. The unit's inputs
 // stay with the history; its launch pins them, so assignment needs none yet.
-func assignClaim(fs *vfs.FS, req request, stdout io.Writer) error {
+func assignClaim(c vfsCall, req assignRequest) (any, error) {
 	// The target's identity is the harness's; it carries no attempt until the
 	// execution history issues one when the target binds.
-	identity := vfs.Identity{SessionID: req.SessionID, WorkUnitID: history.NormalizeUnitName(req.WorkUnitID), AgentID: vfs.AgentID(req.AgentID), Specialist: req.Specialist, Reads: req.Reads}
-	key := vfs.AgentID(req.AuthorKey)
+	identity := vfs.Identity{SessionID: c.header.SessionID, WorkUnitID: history.NormalizeUnitName(c.header.WorkUnitID), AgentID: vfs.AgentID(req.AgentID), Specialist: req.Specialist, Reads: req.Reads}
+	key := req.AuthorKey
 	var assignErr error
-	if key != "" {
-		key, assignErr = fs.ReassignScope(identity, key, req.Scope)
+	if key != model.Empty {
+		key, assignErr = c.fs.ReassignScope(identity, key, req.Scope)
 	} else {
-		key, assignErr = fs.AssignScope(identity, req.Scope)
+		key, assignErr = c.fs.AssignScope(identity, req.Scope)
 	}
 	if assignErr != nil {
 		var collision *vfs.CollisionError
 		if errors.As(assignErr, &collision) {
-			return json.NewEncoder(stdout).Encode(response{OK: false, Error: assignErr.Error(), Collision: collision})
+			return refusal{Error: assignErr.Error(), Collision: collision}, nil
 		}
-		return assignErr
+		return nil, assignErr
 	}
-	return json.NewEncoder(stdout).Encode(response{OK: true, Key: string(key)})
+	return assignResponse{OK: true, Key: string(key)}, nil
 }
 
 func validateVFSFlags(positional int, workspace string) error {
-	if positional != 0 || workspace == "" {
-		return errors.New("vfs: --workspace is required; no positional arguments")
+	if positional != 0 || workspace == model.Empty {
+		return errors.New(texts.VFSWorkspaceRequired)
 	}
 	return nil
 }
 
 // stateFlagUsage describes the --state flag of the commands the plugins run.
-const stateFlagUsage = "private state directory (default: the workspace's, outside its tree)"
+const stateFlagUsage = texts.VFSStateFlagUsage
 
 // resolveStateDir returns the private state directory a command uses for
 // workspace: the --state value when the caller manages its own, else the one
 // history.StateDir defines.
 func resolveStateDir(workspace, state string) (string, error) {
-	if state != "" {
+	if state != model.Empty {
 		return state, nil
 	}
 	return history.StateDir(workspace)
 }
 
-func validateVFSRequest(req request) error {
-	if req.IPCVersion != IPCVersion {
-		return fmt.Errorf("vfs: ipc_version %d unsupported (want %d); run takt-ai setup sync to re-deploy the plugin", req.IPCVersion, IPCVersion)
+func validateVFSRequest(header vfsHeader) error {
+	if header.SessionID == model.Empty || header.CallerSession == model.Empty || header.CallerAgent == model.Empty {
+		return errors.New(texts.VFSHeaderIncomplete)
 	}
-	if req.SessionID == "" || req.CallerSession == "" || req.CallerAgent == "" {
-		return errors.New("vfs: session_id, caller_session and caller_agent are required; run takt-ai setup sync to re-deploy the plugin")
+	if header.CycleID != model.Empty || header.MandateClass != model.Empty {
+		return errors.New(prompts.Default().MustRender(vfsPromptGCCycleOnOrdinaryTransport, nil))
 	}
 	return nil
 }
 
-// runVFSMutate dispatches one mutation for caller.
-func runVFSMutate(fs *vfs.FS, command, state string, req request, caller vfs.Caller) (any, error) {
-	switch command {
-	case "bind":
-		return mutateBind(fs, req, caller)
-	case "adopt-gates":
-		gates, err := fs.AdoptGates(caller)
+// vfsMutations are the mutations a caller drives, each decoding its own request
+// type and answering with its response.
+var vfsMutations = map[action]func(vfsCall) (any, error){
+	model.IPCVFSBind: handle(mutateBind),
+	model.IPCVFSAdoptGates: func(c vfsCall) (any, error) {
+		gates, err := c.fs.AdoptGates(c.caller)
 		return gatesResponse{OK: err == nil, Gates: gates}, err
-	case "op":
-		return mutateOperation(fs, req, caller)
-	case "verify":
-		return response{OK: true}, fs.VerifyAs(caller, req.CallID, vfs.AgentID(req.AuthorKey), req.Pass, req.Finding)
-	case "consolidate":
-		return mutateConsolidate(fs, req, caller)
-	case "discard":
-		return response{OK: true}, fs.DiscardAs(caller, vfs.AgentID(req.AuthorKey))
-	case "edit-guard":
-		return response{OK: true}, fs.GuardNativeEditFor(caller, req.Resources)
-	case "native-inspection-start":
-		return response{OK: true}, fs.StartNativeInspection(caller, req.CallID, req.Tool, req.Path)
-	case "native-inspection-end":
-		return response{OK: true}, fs.EndNativeInspection(caller, req.CallID)
-	case "shell-continue":
-		plan, err := fs.ContinueShell(caller, req.CallID, req.Phase)
-		return response{OK: true, Shell: &plan}, err
-	case "shell-release":
-		return response{OK: true}, fs.ReleaseShell(caller, req.CallID)
-	case "shell-prepare":
-		// A policy denial returns OK true with Shell.Decision deny.
-		plan, err := fs.PrepareShell(caller, req.CallID, req.Command, req.ToolCallID)
-		return response{OK: true, Shell: &plan}, err
-	case "shell-complete":
-		// Success reports a bound author's resulting revision and delta hash
-		// even when the command exited unsuccessfully; an unbound caller has
-		// no staged state, so its delta hash is empty.
-		result, err := fs.CompleteShell(caller, req.CallID)
-		return response{OK: true, Revision: &result.Revision, DeltaHash: result.DeltaHash, Reverted: result.Reverted}, err
-	}
-	return nil, fmt.Errorf("vfs: unsupported command %q", command)
+	},
+	model.IPCVFSOp:          handle(mutateOperation),
+	model.IPCVFSConsolidate: handle(mutateConsolidate),
+	model.IPCVFSVerify: handle(func(c vfsCall, r verifyRequest) (any, error) {
+		return ackResponse{OK: true}, c.fs.VerifyAs(c.caller, r.CallID, r.AuthorKey, r.Pass, r.Finding)
+	}),
+	model.IPCVFSDiscard: handle(func(c vfsCall, r discardRequest) (any, error) {
+		return ackResponse{OK: true}, c.fs.DiscardAs(c.caller, r.AuthorKey)
+	}),
+	model.IPCVFSPathGuard: handle(mutatePathGuard),
+	model.IPCVFSInspectionStart: handle(func(c vfsCall, r inspectionStartRequest) (any, error) {
+		return ackResponse{OK: true}, c.fs.StartNativeInspection(c.caller, r.CallID, r.Tool, r.Path)
+	}),
+	model.IPCVFSInspectionEnd: handle(func(c vfsCall, r callRequest) (any, error) {
+		return ackResponse{OK: true}, c.fs.EndNativeInspection(c.caller, r.CallID)
+	}),
+	model.IPCVFSShellContinue: handle(func(c vfsCall, r shellContinueRequest) (any, error) {
+		plan, err := c.fs.ContinueShell(c.caller, r.CallID, r.Phase)
+		return shellPlanResponse{OK: true, Shell: plan}, err
+	}),
+	model.IPCVFSShellRelease: handle(func(c vfsCall, r callRequest) (any, error) {
+		return ackResponse{OK: true}, c.fs.ReleaseShell(c.caller, r.CallID)
+	}),
+	model.IPCVFSShellPrepare: handle(func(c vfsCall, r shellPrepareRequest) (any, error) {
+		plan, err := c.fs.PrepareShell(c.caller, r.CallID, r.Command, r.ToolCallID)
+		return shellPlanResponse{OK: true, Shell: plan}, err
+	}),
+	model.IPCVFSShellComplete: handle(func(c vfsCall, r callRequest) (any, error) {
+		result, err := c.fs.CompleteShell(c.caller, r.CallID)
+		return shellCompleteResponse{OK: true, Revision: result.Revision, DeltaHash: result.DeltaHash, Reverted: append([]string{}, result.Reverted...)}, err
+	}),
 }
 
-func mutateBind(fs *vfs.FS, req request, caller vfs.Caller) (response, error) {
-	bound, err := fs.BindAs(caller, req.Scope, req.Invariants)
+// runVFSMutate dispatches one mutation.
+func runVFSMutate(c vfsCall, command action) (any, error) {
+	mutate, ok := vfsMutations[command]
+	if !ok {
+		return nil, fmt.Errorf(texts.VFSUnsupportedCommandFmt, command)
+	}
+	return mutate(c)
+}
+
+// mutatePathGuard checks that caller may touch the resources; the
+// orchestrator's refused read or edit of a sensitive path is answered, not
+// failed, so the plugin asks the user (PR-HAR-39).
+func mutatePathGuard(c vfsCall, req pathGuardRequest) (any, error) {
+	err := c.fs.GuardPath(c.caller, req.Action, req.Resources)
+	if c.header.fromOrchestrator() && errors.Is(err, vfs.ErrScopeDenied) {
+		return refusal{Error: err.Error(), ErrorCode: model.IPCErrorSensitivePath}, nil
+	}
+	return ackResponse{OK: true}, err
+}
+
+func mutateBind(c vfsCall, req bindRequest) (any, error) {
+	bound, err := c.fs.BindAs(c.caller, req.Scope, req.Invariants)
 	if err != nil {
-		return response{}, err
+		return nil, err
 	}
 	// The caller learns its attempt and the pinned invariant set from the result,
 	// which is the only place either is issued.
-	out := response{OK: true, Key: string(bound.Key), AttemptID: bound.AttemptID, InvariantsVersion: bound.InvariantsVersion}
-	// A bind that adopts work already staged under the key continues from its
-	// revision; a fresh bind keeps the fixed contract without one.
+	out := bindResponse{OK: true, Key: string(bound.Key), AttemptID: bound.AttemptID, InvariantsVersion: bound.InvariantsVersion}
 	if bound.Staged {
 		out.Revision, out.DeltaHash = &bound.Revision, bound.DeltaHash
 	}
@@ -534,63 +598,65 @@ func mutateBind(fs *vfs.FS, req request, caller vfs.Caller) (response, error) {
 // mutateOperation reads or changes staged work through the binding the caller
 // holds. Success returns any read content, the resulting revision (including
 // zero), the delta hash and, for a gate read, the outdated paths.
-func mutateOperation(fs *vfs.FS, req request, caller vfs.Caller) (response, error) {
+func mutateOperation(c vfsCall, req operationRequest) (any, error) {
 	action, err := parseAction(req.Action)
 	if err != nil {
-		return response{}, err
+		return nil, err
 	}
-	result, err := fs.Operate(caller, vfs.CallerOperation{CallID: req.CallID, Action: action, Path: req.Path,
-		Content: []byte(req.Content), AuthorKey: vfs.AgentID(req.AuthorKey)})
+	result, err := c.fs.Operate(c.caller, vfs.CallerOperation{CallID: req.CallID, Action: action, Path: req.Path,
+		Content: []byte(req.Content), AuthorKey: req.AuthorKey})
 	if err != nil {
-		return response{}, err
+		return nil, err
 	}
-	return response{OK: true, Content: string(result.Content), Revision: &result.Revision, DeltaHash: result.DeltaHash, OutdatedPaths: result.OutdatedPaths}, nil
+	return operationResponse{OK: true, Content: string(result.Content), Revision: result.Revision, DeltaHash: result.DeltaHash, OutdatedPaths: append([]string{}, result.OutdatedPaths...)}, nil
 }
 
 // mutateConsolidate consolidates for the orchestrator. A failing-verdict
 // refusal answers with the staged state it refused, which a retry's
 // acceptance must name.
-func mutateConsolidate(fs *vfs.FS, req request, caller vfs.Caller) (response, error) {
+func mutateConsolidate(c vfsCall, req consolidateRequest) (any, error) {
+	fs := c.fs
 	var accepted *vfs.StagedState
-	if req.AcceptFailing {
+	// A repair approval is consent to the repair alone, never to a failing verdict.
+	if req.AcceptFailing && c.header.Repair == nil {
 		accepted = &vfs.StagedState{Revision: req.AcceptedRevision, DeltaHash: req.AcceptedHash}
 	}
-	seq, err := fs.ConsolidateAs(caller, vfs.AgentID(req.AuthorKey), req.Checkpoint, accepted)
+	seq, err := fs.ConsolidateAs(c.caller, req.AuthorKey, req.Checkpoint, accepted)
 	var failing *vfs.FailingVerdictError
 	if errors.As(err, &failing) {
-		return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorFailingVerdict, Revision: &failing.Revision, DeltaHash: failing.DeltaHash}, nil
+		return refusal{Error: err.Error(), ErrorCode: model.IPCErrorFailingVerdict, Revision: &failing.Revision, DeltaHash: failing.DeltaHash}, nil
 	}
 	if errors.Is(err, vfs.ErrBaseChanged) {
 		if pending, diagErr := fs.RecoveryRepair(); diagErr == nil && pending != nil {
-			return response{}, err
+			return nil, err
 		}
-		return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorBaseChanged}, nil
+		return refusal{Error: err.Error(), ErrorCode: model.IPCErrorBaseChanged}, nil
 	}
 	if errors.Is(err, vfs.ErrRecoveryRequired) {
 		if pending, diagErr := fs.RecoveryRepair(); diagErr == nil && pending != nil {
-			return response{}, err
+			return nil, err
 		}
-		return response{OK: false, Error: err.Error(), ErrorCode: model.IPCErrorRecoveryRequired}, nil
+		return refusal{Error: err.Error(), ErrorCode: model.IPCErrorRecoveryRequired}, nil
 	}
 	if err != nil {
-		return response{}, err
+		return nil, err
 	}
-	return response{OK: true, Seq: seq}, nil
+	return consolidateResponse{OK: true, Seq: seq}, nil
 }
 
 // parseAction converts the wire action name to its VFS operation type.
 func parseAction(action string) (vfs.OperationType, error) {
 	switch action {
-	case "read":
+	case string(vfs.OpRead):
 		return vfs.OpRead, nil
-	case "create":
+	case string(vfs.OpCreate):
 		return vfs.OpCreate, nil
-	case "patch":
+	case string(vfs.OpPatch):
 		return vfs.OpPatch, nil
-	case "delete":
+	case string(vfs.OpDelete):
 		return vfs.OpDelete, nil
 	}
-	return "", fmt.Errorf("vfs: unsupported action %q", action)
+	return model.Empty, fmt.Errorf(texts.VFSUnsupportedActionFmt, action)
 }
 
 // admitRepair runs before a normal operation: it applies the manifest repair
@@ -603,14 +669,14 @@ func admitRepair(stdout io.Writer, fs *vfs.FS, approval **vfs.RepairApproval, or
 		return true, err
 	}
 	a := *approval
-	if a == nil || a.Kind != "manifest" {
+	if a == nil || a.Kind != vfs.RepairKindManifest {
 		return refuseForRepair(stdout, pending)
 	}
 	if pending == nil {
-		return true, errors.New(prompts.Default().MustRender("refusal.vfs.repair_approval_obsolete", nil))
+		return true, errors.New(prompts.Default().MustRender(vfsPromptRepairApprovalObsolete, nil))
 	}
 	if !orchestrator {
-		return true, errors.New(prompts.Default().MustRender("refusal.vfs.repair_requires_orchestrator", nil))
+		return true, errors.New(prompts.Default().MustRender(vfsPromptRepairRequiresOrchestrator, nil))
 	}
 	if err := fs.RepairRecovery(*a); err != nil {
 		return true, err
@@ -634,5 +700,5 @@ func refuseForRepair(stdout io.Writer, pending *vfs.Repair) (handled bool, err e
 	if pending == nil {
 		return false, nil
 	}
-	return true, json.NewEncoder(stdout).Encode(response{OK: false, Error: pending.Reason, Repair: pending})
+	return true, json.NewEncoder(stdout).Encode(refusal{Error: pending.Reason, Repair: pending})
 }

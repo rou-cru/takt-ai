@@ -134,29 +134,6 @@ func TestNewRuntimeWiresProductionSeams(t *testing.T) {
 	}
 }
 
-func TestInstallCodegraphInjectsIntoRoot(t *testing.T) {
-	root := t.TempDir()
-	// InstallCodegraph only writes the MCP entry; it needs the OpenCode
-	// config file to already exist as an install would have deployed it.
-	configPath := filepath.Join(root, ".config", "opencode", "opencode.json")
-	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
-	}
-	if err := os.WriteFile(configPath, []byte("{}\n"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	if err := lifecycle.InstallCodegraph(context.Background(), root); err != nil {
-		t.Fatalf("InstallCodegraph() error = %v", err)
-	}
-	content, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	if len(content) == 0 {
-		t.Error("InstallCodegraph() left opencode.json unchanged, want the codegraph MCP entry injected")
-	}
-}
-
 func TestRunInstallHandshakeFailurePropagates(t *testing.T) {
 	root := t.TempDir()
 	runtime := lifecycle.Runtime{OpenCodeHandshake: func(context.Context) error { return errors.New("preflight refused") }}
@@ -205,7 +182,7 @@ func TestRunRejectsUnsupportedAction(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `unsupported action "remove"`) {
 		t.Fatalf("Run() error = %v, want unsupported action", err)
 	}
-	if len(result.Changed)+len(result.Unchanged)+len(result.Removed)+len(result.Preserved) != 0 {
+	if len(result.Changed)+len(result.Unchanged)+len(result.Uninstall.Removed)+len(result.Uninstall.Preserved) != 0 {
 		t.Fatalf("Run() result = %+v, want zero value", result)
 	}
 }
@@ -251,8 +228,8 @@ func TestRunUninstallRestoresPreExistingMergedConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("uninstall error = %v", err)
 	}
-	if !slices.Contains(result.Restored, ".config/opencode/opencode.json") {
-		t.Fatalf("restored = %v, want opencode.json", result.Restored)
+	if !slices.Contains(result.Uninstall.Restored, ".config/opencode/opencode.json") {
+		t.Fatalf("restored = %v, want opencode.json", result.Uninstall.Restored)
 	}
 	if got, _ := os.ReadFile(configPath); string(got) != string(original) {
 		t.Fatalf("opencode.json = %s, want the pre-install content", got)
@@ -275,7 +252,7 @@ func editServers(t *testing.T, root string, edit func(servers map[string]any)) s
 	if err := json.Unmarshal(raw, &config); err != nil {
 		t.Fatal(err)
 	}
-	edit(config["mcp"].(map[string]any)["servers"].(map[string]any))
+	edit(setuputil.Object(t, config, "mcp", "servers"))
 	if raw, err = json.Marshal(config); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +285,7 @@ func uninstalledServers(t *testing.T, root, configPath string) map[string]any {
 func TestRunUninstallRemovesAnInjectedServerWithTheUserKeysInIt(t *testing.T) {
 	root := t.TempDir()
 	configPath := editServers(t, root, func(servers map[string]any) {
-		servers[memory.ServerKey].(map[string]any)["timeout"] = 5
+		setuputil.Object(t, servers, memory.ServerKey)["timeout"] = 5
 		servers["mine"] = map[string]any{"type": "local", "command": []any{"mine"}}
 	})
 	servers := uninstalledServers(t, root, configPath)
@@ -320,7 +297,7 @@ func TestRunUninstallRemovesAnInjectedServerWithTheUserKeysInIt(t *testing.T) {
 func TestRunUninstallKeepsAnInjectedServerTheUserRepointed(t *testing.T) {
 	root := t.TempDir()
 	configPath := editServers(t, root, func(servers map[string]any) {
-		servers[memory.ServerKey].(map[string]any)["command"] = []any{"my-memory"}
+		setuputil.Object(t, servers, memory.ServerKey)["command"] = []any{"my-memory"}
 	})
 	servers := uninstalledServers(t, root, configPath)
 	if server, kept := servers[memory.ServerKey].(map[string]any); !kept || !reflect.DeepEqual(server["command"], []any{"my-memory"}) {
@@ -328,34 +305,11 @@ func TestRunUninstallKeepsAnInjectedServerTheUserRepointed(t *testing.T) {
 	}
 }
 
-func TestRunUninstallRemovesTheServersOfAnInstallationWithoutTheirRecord(t *testing.T) {
-	root := t.TempDir()
-	configPath := editServers(t, root, func(servers map[string]any) {
-		servers["mine"] = map[string]any{"type": "local", "command": []any{"mine"}}
-	})
-	manifest, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := ".config/opencode/opencode.json"
-	entry := manifest.Entries[config]
-	delete(entry.Applied, memory.ServerKey)
-	delete(entry.Applied, codegraph.ServerKey)
-	manifest.Entries[config] = entry
-	if err := manifest.Save(root); err != nil {
-		t.Fatal(err)
-	}
-	servers := uninstalledServers(t, root, configPath)
-	if servers[memory.ServerKey] != nil || servers[codegraph.ServerKey] != nil || servers["mine"] == nil {
-		t.Fatalf("servers = %v, want only the user's own server left", servers)
-	}
-}
-
 func TestRunSyncKeepsTheUsersEditsOfAnInjectedServer(t *testing.T) {
 	root := t.TempDir()
 	configPath := editServers(t, root, func(servers map[string]any) {
-		servers[memory.ServerKey].(map[string]any)["disabled"] = true
-		servers[codegraph.ServerKey].(map[string]any)["command"] = []any{"my-codegraph"}
+		setuputil.Object(t, servers, memory.ServerKey)["disabled"] = true
+		setuputil.Object(t, servers, codegraph.ServerKey)["command"] = []any{"my-codegraph"}
 	})
 	if _, err := installRuntime(t).Run(context.Background(), "sync", root, setuputil.TestPlanRequest()); err != nil {
 		t.Fatalf("sync error = %v", err)
@@ -419,7 +373,7 @@ func TestRestoreMemoryAndCodegraphOverwriteDriftWhileSyncPreservesIt(t *testing.
 	root := t.TempDir()
 	configPath := editServers(t, root, func(servers map[string]any) {
 		for _, key := range []string{memory.ServerKey, codegraph.ServerKey} {
-			entry := servers[key].(map[string]any)
+			entry := setuputil.Object(t, servers, key)
 			entry["disabled"] = true
 			entry["command"] = []any{"custom-" + key}
 			entry["timeout"] = 5
@@ -430,8 +384,12 @@ func TestRestoreMemoryAndCodegraphOverwriteDriftWhileSyncPreservesIt(t *testing.
 	if err := lifecycle.InjectMemory(root); err != nil {
 		t.Fatalf("InjectMemory() error = %v", err)
 	}
-	if err := lifecycle.InstallCodegraph(context.Background(), root); err != nil {
-		t.Fatalf("InstallCodegraph() error = %v", err)
+	resolvedCodegraph, err := exec.LookPath("codegraph")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lifecycle.InjectCodegraph(root, resolvedCodegraph); err != nil {
+		t.Fatalf("InjectCodegraph() error = %v", err)
 	}
 	servers := readServers(t, configPath)
 	if servers[memory.ServerKey]["disabled"] != true || servers[codegraph.ServerKey]["disabled"] != true {
@@ -453,10 +411,6 @@ func TestRestoreMemoryAndCodegraphOverwriteDriftWhileSyncPreservesIt(t *testing.
 		t.Fatalf("second RestoreMemory() = (%v, %v), want (false, nil)", changedAgain, err)
 	}
 
-	resolvedCodegraph, err := exec.LookPath("codegraph")
-	if err != nil {
-		t.Fatal(err)
-	}
 	changed, err = lifecycle.RestoreCodegraph(context.Background(), root)
 	if err != nil || !changed {
 		t.Fatalf("RestoreCodegraph() = (%v, %v), want (true, nil)", changed, err)
@@ -476,90 +430,71 @@ func TestRestoreMemoryAndCodegraphOverwriteDriftWhileSyncPreservesIt(t *testing.
 	}
 }
 
-func TestLegacyUninstallCancellationRetryAndReAddedServer(t *testing.T) {
+// A user's own MCP server under a name Takt registers shows in the plan. Keeping the conflict keeps only
+// that server, through the install and every later sync: Takt's fields and its other server still deploy.
+func TestInstallKeepingTheAdoptionKeepsOnlyTheUsersServer(t *testing.T) {
 	root := t.TempDir()
-	configPath := editServers(t, root, func(servers map[string]any) {
-		servers["mine"] = map[string]any{"type": "local", "command": []any{"mine"}}
-	})
-	manifest, err := setup.LoadOwnershipManifest(root)
+	config := model.OpenCodeConfigRelativePath
+	configPath := filepath.Join(root, config)
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, []byte(`{"mcp":{"servers":{"codegraph":{"command":["mine"]}}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	request := setuputil.TestPlanRequest()
+	preview, err := lifecycle.PreviewLifecycle("install", root, request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfgRel := ".config/opencode/opencode.json"
-	entry := manifest.Entries[cfgRel]
-	entry.Applied = nil
-	manifest.Entries[cfgRel] = entry
-	if err := manifest.Save(root); err != nil {
-		t.Fatal(err)
+	installPreview, ok := preview.(lifecycle.InstallPreview)
+	if !ok {
+		t.Fatalf("preview is %T, want lifecycle.InstallPreview", preview)
 	}
-
-	var triggerPath string
-	for path := range manifest.Entries {
-		if path != cfgRel && path != model.ArchifyManagedMarkerKey {
-			triggerPath = path
-			break
+	conflicts := installPreview.Conflicts
+	if !slices.ContainsFunc(conflicts, func(c setup.ConflictEntry) bool {
+		return c.Path == config && slices.Equal(c.Fields, []string{"/mcp/servers/codegraph"})
+	}) {
+		t.Fatalf("conflicts = %+v, want the adopted codegraph server", conflicts)
+	}
+	if _, err := installRuntime(t).Run(context.Background(), "install", root, request, config); err != nil {
+		t.Fatalf("Run(install) error = %v", err)
+	}
+	check := func(action string) {
+		t.Helper()
+		raw, err := os.ReadFile(configPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var deployed map[string]any
+		if err := json.Unmarshal(raw, &deployed); err != nil {
+			t.Fatalf("config is not JSON: %v", err)
+		}
+		if deployed["agents"] == nil {
+			t.Errorf("after %s, config = %s, want Takt's agents deployed", action, raw)
+		}
+		servers := readServers(t, configPath)
+		if !reflect.DeepEqual(servers[codegraph.ServerKey], map[string]any{"command": []any{"mine"}}) || servers[memory.ServerKey] == nil {
+			t.Errorf("after %s, servers = %v, want the user's codegraph kept and takt_memory injected", action, servers)
 		}
 	}
-	if triggerPath == "" {
-		t.Fatal("expected at least one non-config managed artifact")
+	check("install")
+	if _, err := installRuntime(t).Run(context.Background(), "sync", root, request); err != nil {
+		t.Fatalf("Run(sync) error = %v", err)
 	}
+	check("sync")
+}
 
-	ctx := cancelOnceGone{Context: context.Background(), path: filepath.Join(root, filepath.FromSlash(triggerPath))}
-	cancelled, err := (lifecycle.Runtime{}).Run(ctx, "uninstall", root, setuputil.TestPlanRequest())
-	if err != nil {
-		t.Fatalf("cancelled Run(uninstall) error = %v, want nil", err)
+// Keeping a managed config's unrelated conflict still refreshes Takt's MCP servers.
+func TestInstallKeepingAManagedConfigStillInjectsTheServers(t *testing.T) {
+	root := t.TempDir()
+	configPath := editServers(t, root, func(servers map[string]any) {
+		delete(servers, memory.ServerKey)
+	})
+	if _, err := installRuntime(t).Run(context.Background(), "install", root, setuputil.TestPlanRequest(), model.OpenCodeConfigRelativePath); err != nil {
+		t.Fatalf("Run(install) error = %v", err)
 	}
-	if cancelled.Outcome != lifecycle.OutcomeCancelledPartial || !slices.Contains(cancelled.NotApplied, cfgRel) {
-		t.Fatalf("cancelled outcome = %v, NotApplied = %v; want partial with %s pending", cancelled.Outcome, cancelled.NotApplied, cfgRel)
-	}
-	if !setup.IsInstalled(root) {
-		t.Fatal("cancelled uninstall forgot the installation")
-	}
-	servers := readServers(t, configPath)
-	if servers[memory.ServerKey] == nil || servers[codegraph.ServerKey] == nil || servers["mine"] == nil {
-		t.Fatalf("servers after cancelled uninstall = %v, want takt_memory, codegraph, and mine still present", servers)
-	}
-
-	retried, err := (lifecycle.Runtime{}).Run(context.Background(), "uninstall", root, setuputil.TestPlanRequest())
-	if err != nil {
-		t.Fatalf("retry Run(uninstall) error = %v", err)
-	}
-	if retried.Outcome != lifecycle.OutcomeCompleted || !slices.Contains(retried.Changed, cfgRel) {
-		t.Fatalf("retry outcome = %v, Changed = %v; want completed with %s changed", retried.Outcome, retried.Changed, cfgRel)
-	}
-	if setup.IsInstalled(root) {
-		t.Fatal("installation still recorded after retry completed")
-	}
-	servers = readServers(t, configPath)
-	if servers[memory.ServerKey] != nil || servers[codegraph.ServerKey] != nil || servers["mine"] == nil {
-		t.Fatalf("servers after retry = %v, want only mine left", servers)
-	}
-
-	// Re-adding a server with the same key after uninstall must stay untouched on a subsequent uninstall.
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal(raw, &cfg); err != nil {
-		t.Fatal(err)
-	}
-	cfg["mcp"].(map[string]any)["servers"].(map[string]any)[memory.ServerKey] = map[string]any{
-		"type":    "local",
-		"command": []any{"user-memory"},
-	}
-	updated, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(configPath, updated, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := (lifecycle.Runtime{}).Run(context.Background(), "uninstall", root, setuputil.TestPlanRequest()); err != nil {
-		t.Fatalf("subsequent Run(uninstall) error = %v", err)
-	}
-	servers = readServers(t, configPath)
-	if servers[memory.ServerKey] == nil || servers["mine"] == nil {
-		t.Fatalf("servers after re-add uninstall = %v, want user-added %s and mine untouched", servers, memory.ServerKey)
+	if servers := readServers(t, configPath); servers[memory.ServerKey] == nil {
+		t.Fatalf("servers = %v, want takt_memory injected into the kept config", servers)
 	}
 }

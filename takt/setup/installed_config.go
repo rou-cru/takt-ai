@@ -22,23 +22,27 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/rou-cru/takt-ai/takt/internal/semver"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
-	"golang.org/x/mod/semver"
 )
 
 // InstalledConfigFilename records the PlanRequest last applied, so later operations reapply real custom choices.
 const InstalledConfigFilename = ".takt-installed-config.json"
 
+// DevVersion is the version a build without a release version records.
+const DevVersion = "dev"
+
 // BuildVersion is the version this build records on installation, so upgrade
 // and drift decisions compare against the build that actually ran.
-var BuildVersion = "dev"
+var BuildVersion = DevVersion
 
 // installedRecord is the on-disk shape: the applied PlanRequest plus the
 // version that produced it, so a later operation can reapply the real custom
 // choices and know which build made them.
 type installedRecord struct {
 	PlanRequest
-	TaktVersion string `json:"takt_version,omitempty"`
+	TaktVersion string `json:"takt_version"`
 }
 
 // SaveInstalledConfig persists request as the installed snapshot, keeping the recorded version.
@@ -56,7 +60,7 @@ func RecordInstallation(rootDir string, request PlanRequest) error {
 
 // saveInstalledRecord writes one installed record atomically so partial reads never occur.
 func saveInstalledRecord(rootDir string, record installedRecord) error {
-	return saveRecord(rootDir, InstalledConfigFilename, "installed config", record)
+	return saveRecord(rootDir, InstalledConfigFilename, texts.SetupInstalledConfigLabel, record)
 }
 
 // LoadInstalledConfig reads the installed snapshot; a missing file wraps os.ErrNotExist for fallback logic.
@@ -70,17 +74,20 @@ func LoadInstalledConfig(rootDir string) (PlanRequest, error) {
 func loadInstalledRecord(rootDir string) (installedRecord, error) {
 	raw, err := os.ReadFile(filepath.Join(rootDir, InstalledConfigFilename))
 	if err != nil {
-		return installedRecord{}, fmt.Errorf("load installed config: %w", err)
+		return installedRecord{}, fmt.Errorf(texts.SetupInstalledConfigLoadFmt, err)
 	}
 	var record installedRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return installedRecord{}, fmt.Errorf("parse installed config: %w", err)
+		return installedRecord{}, fmt.Errorf(texts.SetupInstalledConfigParseFmt, err)
+	}
+	if record.TaktVersion == model.Empty {
+		return installedRecord{}, errors.New(texts.SetupInstalledConfigNoVersion)
 	}
 	return record, nil
 }
 
-// InstalledVersion returns rootDir's recorded Takt version; empty means no
-// recorded version, so upgrade logic reads it as predating tracking.
+// InstalledVersion returns rootDir's recorded Takt version, empty when no
+// installation is recorded.
 func InstalledVersion(rootDir string) string {
 	record, _ := loadInstalledRecord(rootDir)
 	return record.TaktVersion
@@ -93,15 +100,13 @@ func IsCurrentVersion(installed string) bool {
 }
 
 // UpgradeAvailable reports whether this build is newer than installed, so an
-// upgrade never downgrades. An unrecorded installed version predates version
-// tracking, and one that is not semver (a dev build) cannot be ordered: both
-// count as older. A non-release build is never an upgrade.
+// upgrade never downgrades. An installed version that cannot be ordered is
+// never upgraded. A non-release build is never an upgrade.
 func UpgradeAvailable(installed string) bool {
-	build := "v" + BuildVersion
-	if !semver.IsValid(build) {
+	if !semver.Valid(BuildVersion) {
 		return false
 	}
-	return installed == "" || semver.Compare(build, "v"+installed) > 0
+	return semver.Valid(installed) && !semver.AtLeast(installed, BuildVersion)
 }
 
 // ForgetInstallation drops the installed record and the risk acceptances
@@ -110,7 +115,7 @@ func UpgradeAvailable(installed string) bool {
 func ForgetInstallation(rootDir string) error {
 	for _, name := range []string{InstalledConfigFilename, RiskAcceptanceFilename} {
 		if err := os.Remove(filepath.Join(rootDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove installed config: %w", err)
+			return fmt.Errorf(texts.SetupInstalledConfigRemoveFmt, err)
 		}
 	}
 	return nil

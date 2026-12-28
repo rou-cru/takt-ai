@@ -13,7 +13,7 @@ metadata:
 
 - Standard results: architecture, boundaries, interfaces and integration contracts.
 - `decision` (`workspace`): boundaries, data flow, integration points, and frozen interface contracts the user approved, with their rationale.
-- `proposal` (`workspace`): rejected alternatives and why they were rejected, in the past tense.
+- `proposal` (`workspace`): rejected alternatives and why they were rejected.
 - A user decision outside architecture that surfaced in your session (for example a framework choice): record it as a `decision` and mention it in your result.
 
 ## Recognized documents

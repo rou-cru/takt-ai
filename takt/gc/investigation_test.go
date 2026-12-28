@@ -26,17 +26,16 @@ import (
 )
 
 // newRateTestBus retains measurements in the session's durable event store.
-func newRateTestBus(t *testing.T) (*obs.Store, *obs.Bus, *obs.Clock) {
+func newRateTestBus(t *testing.T) (*obs.Store, *obs.Bus) {
 	t.Helper()
 	store, err := obs.OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	clock := obs.NewClock()
-	bus := obs.NewBus("session-rate-test", clock)
+	bus := obs.NewBus("session-rate-test")
 	bus.AttachStore(store)
-	return store, bus, clock
+	return store, bus
 }
 
 func registeredWork(mandate gc.MandateClass, n int) []vfs.JournalEntry {
@@ -62,10 +61,10 @@ func eligibleFixture(mandate gc.MandateClass) gc.Finding {
 var confirmedFixture = []gc.Investigation{{FindingID: "f1", Outcome: "confirmed", Evidence: "traced the call site"}}
 
 func TestEvaluateMandateReversionRate_BelowThresholdDoesNotDemote(t *testing.T) {
-	_, bus, clock := newRateTestBus(t)
+	_, bus := newRateTestBus(t)
 	entries := withReedits(registeredWork(gc.MandateDeadCode, 20), gc.MandateDeadCode, 2)
 
-	d, err := gc.EvaluateMandateReversionRate(entries, bus, clock, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDeadCode, WorkUnitID: "wu-1"})
+	d, err := gc.EvaluateMandateReversionRate(entries, bus, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDeadCode, WorkUnitID: "wu-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,10 +80,10 @@ func TestEvaluateMandateReversionRate_BelowThresholdDoesNotDemote(t *testing.T) 
 }
 
 func TestEvaluateMandateReversionRate_AboveThresholdDemotesAndPropagates(t *testing.T) {
-	_, bus, clock := newRateTestBus(t)
+	_, bus := newRateTestBus(t)
 	entries := withReedits(registeredWork(gc.MandateDuplication, 10), gc.MandateDuplication, 5)
 
-	d, err := gc.EvaluateMandateReversionRate(entries, bus, clock, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDuplication, WorkUnitID: "wu-1"})
+	d, err := gc.EvaluateMandateReversionRate(entries, bus, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDuplication, WorkUnitID: "wu-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,10 +97,10 @@ func TestEvaluateMandateReversionRate_AboveThresholdDemotesAndPropagates(t *test
 }
 
 func TestEvaluateMandateReversionRate_SmallDenominatorNeverDemotes(t *testing.T) {
-	_, bus, clock := newRateTestBus(t)
+	_, bus := newRateTestBus(t)
 	entries := withReedits(registeredWork(gc.MandateDocumentation, 2), gc.MandateDocumentation, 2)
 
-	d, err := gc.EvaluateMandateReversionRate(entries, bus, clock, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDocumentation, WorkUnitID: "wu-1"})
+	d, err := gc.EvaluateMandateReversionRate(entries, bus, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDocumentation, WorkUnitID: "wu-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,10 +110,10 @@ func TestEvaluateMandateReversionRate_SmallDenominatorNeverDemotes(t *testing.T)
 }
 
 func TestEvaluateMandateReversionRate_PublishesControlEffectEvent(t *testing.T) {
-	store, bus, clock := newRateTestBus(t)
+	store, bus := newRateTestBus(t)
 	entries := withReedits(registeredWork(gc.MandateComplexity, 10), gc.MandateComplexity, 5)
 
-	if _, err := gc.EvaluateMandateReversionRate(entries, bus, clock, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateComplexity, WorkUnitID: "wu-1"}); err != nil {
+	if _, err := gc.EvaluateMandateReversionRate(entries, bus, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateComplexity, WorkUnitID: "wu-1"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,15 +127,15 @@ func TestEvaluateMandateReversionRate_PublishesControlEffectEvent(t *testing.T) 
 }
 
 func TestEvaluateMandateReversionRate_AlwaysPublishesRawCountsAndDenominator(t *testing.T) {
-	store, bus, clock := newRateTestBus(t)
+	store, bus := newRateTestBus(t)
 	entries := withReedits(registeredWork(gc.MandateDeadCode, 20), gc.MandateDeadCode, 2)
 	// Events that are not work leave the denominator alone.
-	if err := obs.PublishCollisionEvent(bus, clock, "agent-a", "agent-b", "a.go", "wu-1"); err != nil {
+	if err := obs.PublishCollisionEvent(bus, "agent-a", "agent-b", "a.go", "wu-1"); err != nil {
 		t.Fatal(err)
 	}
 
 	for range 2 {
-		if _, err := gc.EvaluateMandateReversionRate(entries, bus, clock, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDeadCode, WorkUnitID: "wu-1"}); err != nil {
+		if _, err := gc.EvaluateMandateReversionRate(entries, bus, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateDeadCode, WorkUnitID: "wu-1"}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,8 +162,8 @@ func TestEvaluateMandateReversionRate_AlwaysPublishesRawCountsAndDenominator(t *
 }
 
 func TestEvaluateMandateReversionRate_NoRegisteredWorkPublishesNoRate(t *testing.T) {
-	store, bus, clock := newRateTestBus(t)
-	if _, err := gc.EvaluateMandateReversionRate(nil, bus, clock, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateComplexity, WorkUnitID: "wu-1"}); err != nil {
+	store, bus := newRateTestBus(t)
+	if _, err := gc.EvaluateMandateReversionRate(nil, bus, gc.MandateReversionRateInput{Agent: "agent-a", SessionID: "session-rate-test", Mandate: gc.MandateComplexity, WorkUnitID: "wu-1"}); err != nil {
 		t.Fatal(err)
 	}
 	rates, err := store.Events("session-rate-test", obs.EventProblemRate, 0, 0, 0)
@@ -174,10 +173,10 @@ func TestEvaluateMandateReversionRate_NoRegisteredWorkPublishesNoRate(t *testing
 }
 
 func TestMandateRateIgnoresUnrelatedWorkAndPreservesMeasurementDuringInactivity(t *testing.T) {
-	store, bus, clock := newRateTestBus(t)
+	store, bus := newRateTestBus(t)
 	in := gc.MandateReversionRateInput{Agent: "harness", SessionID: bus.SessionID(), Mandate: gc.MandateDeadCode}
 	entries := withReedits(registeredWork(in.Mandate, 20), in.Mandate, 2)
-	first, err := gc.EvaluateMandateReversionRate(entries, bus, clock, in)
+	first, err := gc.EvaluateMandateReversionRate(entries, bus, in)
 	if err != nil || first.Rate != 0.1 {
 		t.Fatalf("initial measurement: %+v %v", first, err)
 	}
@@ -194,11 +193,11 @@ func TestMandateRateIgnoresUnrelatedWorkAndPreservesMeasurementDuringInactivity(
 	read := entries[len(entries)-1]
 	read.Seq, read.Operation = len(entries), vfs.OpRead
 	entries = append(entries, read)
-	again, err := gc.EvaluateMandateReversionRate(entries, bus, clock, in)
+	again, err := gc.EvaluateMandateReversionRate(entries, bus, in)
 	if err != nil || again != first {
 		t.Fatalf("unrelated work changed measurement: %+v -> %+v, %v", first, again, err)
 	}
-	if empty, err := gc.EvaluateMandateReversionRate(nil, bus, clock, in); err != nil || empty.RegisteredWork != 0 || empty.Demoted {
+	if empty, err := gc.EvaluateMandateReversionRate(nil, bus, in); err != nil || empty.RegisteredWork != 0 || empty.Demoted {
 		t.Fatalf("no registered work: %+v %v", empty, err)
 	}
 	rates, err := store.Events(bus.SessionID(), obs.EventProblemRate, 0, 0, 0)
@@ -210,7 +209,7 @@ func TestMandateRateIgnoresUnrelatedWorkAndPreservesMeasurementDuringInactivity(
 func TestMandateRateUsesDurableConsolidationAndReeditJournal(t *testing.T) {
 	for _, discarded := range []bool{false, true} {
 		t.Run(fmt.Sprintf("discarded=%v", discarded), func(t *testing.T) {
-			_, bus, clock := newRateTestBus(t)
+			_, bus := newRateTestBus(t)
 			root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
 			f, err := vfs.Open(root, state)
 			if err != nil {
@@ -235,7 +234,7 @@ func TestMandateRateUsesDurableConsolidationAndReeditJournal(t *testing.T) {
 			}
 			measure := func(work, reversions int64) {
 				t.Helper()
-				d, err := gc.EvaluateMandateReversionRate(f.JournalPage(bus.SessionID(), "", -1, vfs.MaxJournalPageSize), bus, clock, gc.MandateReversionRateInput{Agent: "harness", SessionID: bus.SessionID(), Mandate: gc.MandateDeadCode})
+				d, err := gc.EvaluateMandateReversionRate(f.JournalPage(bus.SessionID(), "", -1, vfs.MaxJournalPageSize), bus, gc.MandateReversionRateInput{Agent: "harness", SessionID: bus.SessionID(), Mandate: gc.MandateDeadCode})
 				if err != nil || d.RegisteredWork != work || d.Reversions != reversions {
 					t.Fatalf("durable VFS attribution: %+v %v, want work=%d reversions=%d", d, err, work, reversions)
 				}

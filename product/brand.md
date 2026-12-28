@@ -211,7 +211,7 @@ Surface profiles reference this document's tokens and patterns rather than dupli
 | V01 | The surface declares its task and maps to an `Lxx` pattern. | Surface specification and main walkthrough. |
 | V02 | Users identify object, state, and next action without external explanation. | Target-user task walkthrough recording doubts and detours. |
 | V03 | No local colors or tokens conflict with the shared palette. | Token and style review. |
-| V04 | Text, controls, and focus meet contrast requirements in all states. | Palette check and rendered contrast verification. |
+| V04 | Text, controls, and focus meet contrast requirements in all states. | Theme contrast tests (`takt/tui/theme/theme_test.go`) and rendered contrast verification. |
 | V05 | Focus, selection, error, and progress read clearly without color. | Monochrome captures and colorless walkthrough. |
 | V06 | All flows complete with primary keyboard input and assistive linear routes. | Keyboard and assistive evaluation. |
 | V07 | Decisive content remains legible at minimum sizes and with long strings. | Minimum-dimension and long-text captures. |

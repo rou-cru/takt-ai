@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 const (
@@ -49,6 +51,11 @@ const (
 	// Files inference reads from the model directory.
 	tokenizerFile = "tokenizer.json"
 	weightsFile   = "model.safetensors"
+	// SHA-256 digests that pin the content of each shipped file.
+	tokenizerSHA256 = "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50"
+	weightsSHA256   = "f65d0f325faadc1e121c319e2faa41170d3fa07d8c89abd48ca5358d9a223de2"
+	// modelsDirName holds every model under the state directory, one subdirectory per repository and revision.
+	modelsDirName = "models"
 )
 
 // File is one manifest entry: a name with the digest and size that pin its
@@ -73,15 +80,15 @@ func Pinned() Manifest {
 	return Manifest{
 		BaseURL: modelBaseURL,
 		Files: []File{
-			{Name: tokenizerFile, SHA256: "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50", Size: 683666},
-			{Name: weightsFile, SHA256: "f65d0f325faadc1e121c319e2faa41170d3fa07d8c89abd48ca5358d9a223de2", Size: 30236760},
+			{Name: tokenizerFile, SHA256: tokenizerSHA256, Size: 683666},
+			{Name: weightsFile, SHA256: weightsSHA256, Size: 30236760},
 		},
 	}
 }
 
 // ModelDir is the single definition of where the model lives under home.
 func ModelDir(home string) string {
-	return filepath.Join(home, ".takt-ai", "models", filepath.FromSlash(modelRepo), modelRevision)
+	return filepath.Join(home, model.StateDirName, modelsDirName, filepath.FromSlash(modelRepo), modelRevision)
 }
 
 // Acquire installs every manifest file into dir. A file already there that matches its manifest size
@@ -93,7 +100,7 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, dir string) 
 		if present, err := os.ReadFile(destination); err == nil && file.verify(present) == nil {
 			continue
 		}
-		body, err := download(ctx, client, m.BaseURL+"/"+file.Name, file.Size)
+		body, err := download(ctx, client, m.BaseURL+model.Slash+file.Name, file.Size)
 		if err != nil {
 			return err
 		}
@@ -101,7 +108,7 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, dir string) 
 			return err
 		}
 		if err := writeAtomic(destination, body); err != nil {
-			return fmt.Errorf("install model file %s: %w", file.Name, err)
+			return fmt.Errorf(texts.MemoryModelInstallFmt, file.Name, err)
 		}
 	}
 	return nil
@@ -111,11 +118,11 @@ func (m Manifest) Acquire(ctx context.Context, client *http.Client, dir string) 
 // or substituted download never reaches the model directory.
 func (f File) verify(content []byte) error {
 	if int64(len(content)) != f.Size {
-		return fmt.Errorf("model file %s has %d bytes, want %d", f.Name, len(content), f.Size)
+		return fmt.Errorf(texts.MemoryModelSizeFmt, f.Name, len(content), f.Size)
 	}
 	digest := sha256.Sum256(content)
 	if got := hex.EncodeToString(digest[:]); got != f.SHA256 {
-		return fmt.Errorf("model file %s checksum mismatch: got %s, want %s", f.Name, got, f.SHA256)
+		return fmt.Errorf(texts.MemoryModelChecksumFmt, f.Name, got, f.SHA256)
 	}
 	return nil
 }
@@ -127,22 +134,22 @@ func download(ctx context.Context, client *http.Client, url string, limit int64)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("download model file: %w", err)
+		return nil, fmt.Errorf(texts.MemoryModelDownloadFmt, err)
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("download model file: %w", err)
+		return nil, fmt.Errorf(texts.MemoryModelDownloadFmt, err)
 	}
 	defer func() { err = errors.Join(err, response.Body.Close()) }()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download model file %s: HTTP %d", url, response.StatusCode)
+		return nil, fmt.Errorf(texts.MemoryModelDownloadHTTPFmt, url, response.StatusCode)
 	}
 	body, err = io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("download model file: %w", err)
+		return nil, fmt.Errorf(texts.MemoryModelDownloadFmt, err)
 	}
 	if int64(len(body)) > limit {
-		return nil, fmt.Errorf("download model file %s: body exceeds %d bytes", url, limit)
+		return nil, fmt.Errorf(texts.MemoryModelDownloadTooLargeFmt, url, limit)
 	}
 	return body, nil
 }
@@ -154,7 +161,7 @@ func writeAtomic(destination string, content []byte) error {
 	if err := os.MkdirAll(dir, modelDirectoryMode); err != nil {
 		return err
 	}
-	staged, err := filemerge.StageTempFile(dir, ".takt-ai-*.tmp", content, modelFileMode)
+	staged, err := filemerge.StageTempFile(dir, filemerge.TempFilePattern, content, modelFileMode)
 	if err != nil {
 		return err
 	}

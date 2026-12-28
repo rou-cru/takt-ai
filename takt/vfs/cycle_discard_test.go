@@ -28,7 +28,7 @@ import (
 
 // consolidatedCycle stages the rig's delta under agent and consolidates it, so
 // a.txt is rewritten, b.txt deleted and c.txt created on disk.
-func consolidatedCycle(g *gcRig, agent string) vfs.AgentID {
+func consolidatedCycle(g *gcRig, agent string) vfs.BindingKey {
 	g.t.Helper()
 	key := g.bind(agent, gcSpecialist, "a.txt", "b.txt", "c.txt")
 	r := g.stage(key)

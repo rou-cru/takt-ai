@@ -9,8 +9,8 @@ metadata:
 
 # Takt Git Commit
 
-**Write a Conventional Commit.** `type(scope): subject`, using this repo's existing types
-(`feat`, `fix`, `refactor`, `chore`, `docs`, `test`, `ci`, `build`, `style`, `perf`, `revert`).
+**Write a Conventional Commit.** `type(scope): subject`, using the Conventional Commits
+types (`feat`, `fix`, `refactor`, `chore`, `docs`, `test`, `ci`, `build`, `style`, `perf`, `revert`).
 
 **Keep it short.** One line. Add a body only when the subject can't carry it.
 

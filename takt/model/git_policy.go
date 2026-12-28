@@ -15,13 +15,24 @@
 
 package model
 
-import "slices"
-
 // Native shell permission effects projected from role-based Git policy.
 const (
 	GitEffectAllow = "allow"
 	GitEffectAsk   = "ask"
 	GitEffectDeny  = "deny"
+)
+
+// Shell permission pattern pieces the Git policy composes its rules from.
+const (
+	gitPatternPrefix              = "git "
+	gitPatternBehindOptionsPrefix = "git * "
+	gitPatternArgsSuffix          = " " + GlobAny
+	gitPatternAny                 = gitPatternPrefix + GlobAny
+	// GitPatternAmend matches a commit amend, which the Git policy gates behind the user.
+	GitPatternAmend               = "git commit *--amend*"
+	gitPatternAmendBehindOptions  = "git * commit *--amend*"
+	gitPatternHardReset           = "git reset *--hard*"
+	gitPatternHardResetBehindOpts = "git *reset *--hard*"
 )
 
 // GitPermissionRule expresses one Git policy decision in a host's native
@@ -54,42 +65,45 @@ var gitWritingOptions = map[string][]string{
 	"grep": {"-O", "--open-files-in-pager"},
 }
 
+// gitSubcommandRules builds the four patterns matching sub both directly and
+// behind leading options such as -C or --no-pager.
+func gitSubcommandRules(sub, effect string) []GitPermissionRule {
+	return []GitPermissionRule{
+		{Pattern: gitPatternPrefix + sub, Effect: effect},
+		{Pattern: gitPatternPrefix + sub + gitPatternArgsSuffix, Effect: effect},
+		{Pattern: gitPatternBehindOptionsPrefix + sub, Effect: effect},
+		{Pattern: gitPatternBehindOptionsPrefix + sub + gitPatternArgsSuffix, Effect: effect},
+	}
+}
+
 // GitPermissionRules is role's Git policy as native shell permission patterns,
-// ordered for a host where the last matching rule wins. Every role but the
-// orchestrator denies git and re-allows read-only subcommands, except those
-// carrying a writing option; forms the patterns cannot tell from a mutation
-// keep the deny. The orchestrator allows git and asks only for
-// orchestratorGatedGit, an amended commit and a hard reset (PR-VFS-GIT-5).
+// ordered for a host where the last matching rule wins. Mutating Git belongs
+// to the orchestrator (PR-HAR-3):
+//   - the orchestrator allows Git and asks only for orchestratorGatedGit, an
+//     amended commit and a hard reset (PR-VFS-GIT-5);
+//   - every other role denies Git and re-allows each read-only subcommand in
+//     its direct form, so no leading option (-c, --config-env, -C) can turn an
+//     allowed command into another, and an option that makes one write keeps
+//     the deny. The policy holds whether or not the role's shell is confined.
 func GitPermissionRules(role RoleClass) []GitPermissionRule {
 	if role == RoleOrchestrator {
-		rules := []GitPermissionRule{{"git *", GitEffectAllow}}
+		rules := []GitPermissionRule{{Pattern: gitPatternAny, Effect: GitEffectAllow}}
 		for _, sub := range orchestratorGatedGit {
-			// "git * <sub>" also catches the subcommand behind leading options
-			// such as -C or --no-pager.
-			rules = append(rules, GitPermissionRule{"git " + sub, GitEffectAsk}, GitPermissionRule{"git " + sub + " *", GitEffectAsk},
-				GitPermissionRule{"git * " + sub, GitEffectAsk}, GitPermissionRule{"git * " + sub + " *", GitEffectAsk})
+			rules = append(rules, gitSubcommandRules(sub, GitEffectAsk)...)
 		}
-		return append(rules, GitPermissionRule{"git commit *--amend*", GitEffectAsk}, GitPermissionRule{"git * commit *--amend*", GitEffectAsk},
-			GitPermissionRule{"git reset *--hard*", GitEffectAsk}, GitPermissionRule{"git *reset *--hard*", GitEffectAsk})
+		return append(rules,
+			GitPermissionRule{Pattern: GitPatternAmend, Effect: GitEffectAsk},
+			GitPermissionRule{Pattern: gitPatternAmendBehindOptions, Effect: GitEffectAsk},
+			GitPermissionRule{Pattern: gitPatternHardReset, Effect: GitEffectAsk},
+			GitPermissionRule{Pattern: gitPatternHardResetBehindOpts, Effect: GitEffectAsk},
+		)
 	}
-	rules := []GitPermissionRule{{"git *", GitEffectDeny}}
+	rules := []GitPermissionRule{{Pattern: gitPatternAny, Effect: GitEffectDeny}}
 	for _, sub := range readOnlyGitSubcommands {
-		rules = append(rules, GitPermissionRule{"git " + sub, GitEffectAllow}, GitPermissionRule{"git " + sub + " *", GitEffectAllow})
-	}
-	for _, sub := range readOnlyGitSubcommands {
+		rules = append(rules, GitPermissionRule{Pattern: gitPatternPrefix + sub, Effect: GitEffectAllow}, GitPermissionRule{Pattern: gitPatternPrefix + sub + gitPatternArgsSuffix, Effect: GitEffectAllow})
 		for _, option := range gitWritingOptions[sub] {
-			rules = append(rules, GitPermissionRule{"git " + sub + " *" + option + "*", GitEffectDeny})
+			rules = append(rules, GitPermissionRule{Pattern: gitPatternPrefix + sub + gitPatternArgsSuffix + option + GlobAny, Effect: GitEffectDeny})
 		}
 	}
 	return rules
-}
-
-// ReadOnlyGitSubcommands returns the read-only git subcommands.
-func ReadOnlyGitSubcommands() []string {
-	return slices.Clone(readOnlyGitSubcommands)
-}
-
-// GitWritingOptions returns the writing options for a read-only git subcommand.
-func GitWritingOptions(subcommand string) []string {
-	return slices.Clone(gitWritingOptions[subcommand])
 }

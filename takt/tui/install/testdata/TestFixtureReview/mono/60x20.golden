@@ -1,7 +1,7 @@
   Takt AI                                           Review  
                                                             
   ┌──────────────────────────────────────────────────────┐  
-  │ Warning: OpenCode was not found on PATH — Takt AI    │  
+  │ Warning: OpenCode was not found on PATH. Takt AI     │  
   │ installs its configuration anyway.                   │  
   │                                                      │  
   │ Install into ~/.config/opencode                      │  
@@ -10,7 +10,7 @@
   │ WHAT YOU GET                                         │  
   │ 18 agents        1 orchestrator · 17 specialists     │  
   │                  on OpenCode's default model         │  
-  │ 43 skills                                            │  
+  │ 44 skills                                            │  
   │  3 MCP servers   codegraph · context7 · takt_memory  │  
   │  4 integrations  DAG panel · memory · VFS · Archify  │  
   │                                                      │  

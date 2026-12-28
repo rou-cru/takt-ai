@@ -1,8 +1,11 @@
 package gc
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Default execution timeouts used when gc.json omits them, so a hung check,
@@ -18,29 +21,34 @@ const (
 	DefaultASTTimeout = 30 * time.Second
 )
 
-func validateTimeouts(cfg ProjectConfig) error {
-	for _, value := range []string{cfg.CheckTimeout, cfg.AnalyzerTimeout} {
-		if value == "" {
-			continue
-		}
-		d, err := time.ParseDuration(value)
-		if err != nil || d <= 0 {
-			return fmt.Errorf("gc: invalid execution timeout %q; use a positive duration", value)
-		}
+// Timeout is an execution time limit written in Go duration syntax (e.g.
+// "20m"). Decoding accepts only positive durations, so a consumer never
+// receives an invalid one; zero is an omitted field and takes the default.
+type Timeout time.Duration
+
+// UnmarshalJSON decodes and validates the duration where the configuration is acquired.
+func (t *Timeout) UnmarshalJSON(b []byte) error {
+	var value string
+	if err := json.Unmarshal(b, &value); err != nil {
+		return err
 	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		return fmt.Errorf(texts.GCInvalidTimeoutFmt, value)
+	}
+	*t = Timeout(d)
 	return nil
 }
 
-// durationOrDefault falls back when the value is empty; malformed values use
-// the fallback too because callers validate config first.
-func durationOrDefault(value string, fallback time.Duration) time.Duration {
-	if value == "" {
-		return fallback
-	}
-	d, _ := time.ParseDuration(value)
-	return d
+// MarshalJSON writes the duration back in Go syntax.
+func (t Timeout) MarshalJSON() ([]byte, error) {
+	return json.Marshal(time.Duration(t).String())
 }
 
-func analyzerTimeout(cfg ProjectConfig) time.Duration {
-	return durationOrDefault(cfg.AnalyzerTimeout, DefaultAnalyzerTimeout)
+// orDefault is the limit to apply: the configured one, or fallback when omitted.
+func (t Timeout) orDefault(fallback time.Duration) time.Duration {
+	if t == 0 {
+		return fallback
+	}
+	return time.Duration(t)
 }

@@ -26,10 +26,10 @@ jobs:
           cache: true
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.29.0
+          package_json_file: takt/agents/opencode/assets/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.15.0'
+          node-version-file: .node-version
           cache: pnpm
           cache-dependency-path: takt/agents/opencode/assets/pnpm-lock.yaml
       - name: Go format
@@ -39,9 +39,7 @@ jobs:
           go build ./...
           go vet ./...
       - name: Lint Go
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
-        with:
-          version: v2.15.0
+        run: make lint
       - name: Typecheck plugins
         run: |
           pnpm --dir takt/agents/opencode/assets install --frozen-lockfile --ignore-scripts
@@ -49,7 +47,7 @@ jobs:
           pnpm --dir takt/agents/opencode/assets run lint
       - name: Validate shell and workflows
         run: |
-          shellcheck -x development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh deploy/images/*.sh
+          shellcheck -x install.sh development/testing/*.sh development/testing/e2e/setup_test.sh development/release/*.sh deploy/images/*.sh
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
 
   test-go-host:
@@ -70,6 +68,7 @@ jobs:
           name: coverage-go-host
           path: coverage.out
           if-no-files-found: error
+          retention-days: 1
 
   # Seatbelt confinement only exists on macOS. The confined-shell tests carry
   # no build tags, so they run here against the real Seatbelt profile. The
@@ -94,7 +93,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The key hashes every input of the test image, so a hit reuses all its
+      # layers and a miss rebuilds and saves them again.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-image-cache
+          key: test-image-${{ hashFiles('development/testing/Dockerfile', 'go.mod', 'go.sum', '.node-version', 'takt/codegraph/acquire.go', 'takt/agents/opencode/assets/package.json', 'takt/agents/opencode/assets/pnpm-lock.yaml', 'takt/agents/opencode/assets/pnpm-workspace.yaml') }}
       - name: Isolated Go tests and coverage
+        env:
+          TAKT_TEST_IMAGE_CACHE: ${{ runner.temp }}/test-image-cache
         run: ./development/testing/test-containerized.sh -race -coverprofile=coverage-containerized.out
       - name: Upload container coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -102,6 +110,7 @@ jobs:
           name: coverage-go-container
           path: coverage-containerized.out
           if-no-files-found: error
+          retention-days: 1
 
   test-js:
     runs-on: ubuntu-24.04
@@ -111,10 +120,10 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 12.29.0
+          package_json_file: takt/agents/opencode/assets/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26.15.0'
+          node-version-file: .node-version
           cache: pnpm
           cache-dependency-path: |
             takt/agents/opencode/assets/pnpm-lock.yaml
@@ -149,6 +158,7 @@ jobs:
             takt/agents/opencode/assets/coverage/lcov.info
             coverage-archify.lcov
           if-no-files-found: error
+          retention-days: 1
 
   e2e-container:
     runs-on: ubuntu-latest
@@ -157,12 +167,19 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: toolchain
+        run: |
+          echo "go=$(awk '$1=="go"{print $2}' go.mod)" >> "$GITHUB_OUTPUT"
+          echo "node=$(cat .node-version)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_RECORD_UPLOAD: 'false'
         with:
           context: .
           file: development/testing/e2e/Dockerfile
+          build-args: |
+            GO_VERSION=${{ steps.toolchain.outputs.go }}
+            NODE_VERSION=${{ steps.toolchain.outputs.node }}
           load: true
           tags: takt-e2e:${{ github.sha }}
           cache-from: type=gha,scope=e2e-runtime
@@ -195,9 +212,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: TruffleHog
-        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+        uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47 # v3.101.0
         with:
-          version: 3.100.1
+          version: 3.101.0
           extra_args: --only-verified
 
   # SBOM of the source tree (every Go module and pnpm lockfile), then a gate on
@@ -230,7 +247,7 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: sarif
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: ${{ !cancelled() && steps.grype.outputs.sarif != '' }}
         with:
           sarif_file: ${{ steps.grype.outputs.sarif }}
@@ -238,13 +255,17 @@ jobs:
 
   iac:
     runs-on: ubuntu-latest
+    env:
+      CHECKOV_IMAGE: bridgecrew/checkov:3.4.11@sha256:68da9ede242807850ab346b533dc1e4d2b00e15a9e6b4b595654d39c7f2e2566
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Load pinned tool versions
+        run: cat .github/tool-versions.env >> "$GITHUB_ENV"
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: ${{ env.HELM_VERSION }}
       - name: Validate and render chart
         run: |
           # Placeholder digest exercises the digest-pinned image path; a
@@ -255,7 +276,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rendered"
           # Render the full values matrix. Checkov below scans every rendered
           # manifest, so the clone and provider paths are gated as well.
-          for matrix_case in default gateway clone-authsecret providers-static providers-aws cilium cilium-only extra-objects identity-eks-irsa identity-eks-podidentity identity-gke identity-oidc all-features; do
+          for matrix_case in default approvals-guided gateway clone-authsecret providers-static providers-aws cilium cilium-only extra-objects identity-eks-irsa identity-eks-podidentity identity-gke identity-oidc all-features; do
             helm lint charts/takt-ai --namespace takt-workspace -f "development/testing/chart/matrix/${matrix_case}.yaml"
             helm template takt-ai charts/takt-ai --namespace takt-workspace \
               -f "development/testing/chart/matrix/${matrix_case}.yaml" > "$RUNNER_TEMP/rendered/${matrix_case}.yaml"
@@ -273,6 +294,7 @@ jobs:
             exit 1
           fi
           grep -A1 -Fx '            - name: ADMIN_ADDR' "$RUNNER_TEMP/rendered/gateway.yaml" | grep -Fqx '              value: "off"'
+          grep -A1 -Fx '            - name: TAKT_APPROVALS' "$RUNNER_TEMP/rendered/approvals-guided.yaml" | grep -Fqx '              value: "guided"'
           expect_fail() {
             local expected="$1"
             shift
@@ -535,7 +557,7 @@ jobs:
               # substitution with a dummy value instead of failing on missing env.
               docker run --rm --env ANTHROPIC_API_KEY=dummy \
                 --volume "$RUNNER_TEMP/gateway-configs/${case_name}.yaml:/config.yaml:ro" \
-                cr.agentgateway.dev/agentgateway:v1.7.0 --validate-only -f /config.yaml
+                "$(yq '.gateway.image.repository + ":" + .gateway.image.tag' charts/takt-ai/values.yaml)" --validate-only -f /config.yaml
             else
               rm -f "$RUNNER_TEMP/gateway-configs/${case_name}.yaml"
             fi
@@ -551,7 +573,7 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/workspace:ro" \
             --volume "$RUNNER_TEMP/rendered:/rendered:ro" \
             --workdir /workspace \
-            bridgecrew/checkov:3.4.11 \
+            "$CHECKOV_IMAGE" \
             --config-file /workspace/.checkov.yaml \
             --directory /workspace \
             --directory /rendered \
@@ -565,7 +587,7 @@ jobs:
           docker run --rm \
             --volume "$RUNNER_TEMP/rendered:/rendered:ro" \
             --workdir /rendered \
-            bridgecrew/checkov:3.4.11 \
+            "$CHECKOV_IMAGE" \
             --config-file /dev/null \
             --file /rendered/clone-authsecret.yaml \
             --framework kubernetes \
@@ -586,15 +608,30 @@ jobs:
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
       - name: Next version
         run: ./development/release/next-version.sh HEAD
+      - name: Load pinned tool versions
+        run: cat .github/tool-versions.env >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.20.3
+          version: ${{ env.GORELEASER_VERSION }}
           args: release --snapshot --clean --skip=publish,sign
       - name: Check snapshot artifacts
         run: |
           ls dist
           for pattern in '*.tar.gz' '*.deb' '*.rpm' '*.apk' '*.pkg.tar.zst' '*.sbom.json' checksums.txt; do
             compgen -G "dist/$pattern" >/dev/null || { echo "::error::missing dist/$pattern"; exit 1; }
+          done
+      # install.sh downloads the archive named by its own template and looks it
+      # up in checksums.txt: every platform it can select must be listed there.
+      - name: Check install.sh asset names against checksums.txt
+        run: |
+          version="$(jq -r .version dist/metadata.json)"
+          source install.sh
+          for GORELEASER_OS in darwin linux; do
+            for ARCH in amd64 arm64; do
+              name="$(get_archive_name "$version")"
+              awk -v f="$name" '$2 == f { found = 1 } END { exit !found }' dist/checksums.txt \
+                || { echo "::error::install.sh expects $name, absent from checksums.txt"; exit 1; }
+            done
           done
 
   coverage:
@@ -637,7 +674,7 @@ jobs:
       - name: Check required reports
         run: test -s coverage.out && test -s coverage-containerized.out && test -s takt/agents/opencode/assets/coverage/lcov.info && test -s coverage-archify.lcov
       - name: SonarQube scan
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 

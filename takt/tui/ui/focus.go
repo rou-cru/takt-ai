@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
@@ -39,13 +40,14 @@ type FooterAction struct {
 	Danger      bool
 }
 
-// Actions builds available actions from labels so callers skip the struct boilerplate.
-func Actions(labels ...string) []FooterAction {
-	actions := make([]FooterAction, len(labels))
-	for index, label := range labels {
-		actions[index] = FooterAction{Label: label}
+// ActionsOf builds the footer actions of a screen's typed actions, each labeled
+// from labels: the screen decides by the typed value and only renders the label.
+func ActionsOf[A comparable](labels map[A]string, actions ...A) []FooterAction {
+	out := make([]FooterAction, len(actions))
+	for index, action := range actions {
+		out[index] = FooterAction{Label: labels[action]}
 	}
-	return actions
+	return out
 }
 
 // Button geometry: label padding on each side and the gap between buttons.
@@ -66,20 +68,20 @@ func FooterActions(actions []FooterAction, cursor int, focused bool) string {
 	var reasons []string
 	for index, action := range actions {
 		parts[index] = buttonStyle(action, index == cursor).Render(buttonLabel(action.Label, index == cursor))
-		if action.Unavailable != "" {
+		if action.Unavailable != model.Empty {
 			reasons = append(reasons, texts.UnavailableIntro+action.Unavailable)
 		}
 	}
-	row := strings.Join(parts, strings.Repeat(" ", buttonGap))
+	row := strings.Join(parts, strings.Repeat(model.Space, buttonGap))
 	if len(reasons) == 0 {
 		return row
 	}
-	return row + "\n" + theme.Caption.Render(strings.Join(reasons, texts.ListSeparator))
+	return row + model.Newline + theme.Caption.Render(strings.Join(reasons, theme.Icon.Separator))
 }
 
 func buttonStyle(action FooterAction, focused bool) lipgloss.Style {
 	switch {
-	case action.Unavailable != "":
+	case action.Unavailable != model.Empty:
 		return theme.ButtonDisabled
 	case action.Danger && focused:
 		return theme.ButtonDangerFocus
@@ -94,9 +96,9 @@ func buttonStyle(action FooterAction, focused bool) lipgloss.Style {
 // buttonLabel pads the label so a button keeps its width whether or not it is
 // filled. Monochrome has no fill, so brackets mark the focused button.
 func buttonLabel(label string, focused bool) string {
-	pad := strings.Repeat(" ", buttonPadding)
+	pad := strings.Repeat(model.Space, buttonPadding)
 	if focused && theme.Mono() {
-		return "[" + pad[1:] + label + pad[1:] + "]"
+		return theme.BracketOpen + pad[1:] + label + pad[1:] + theme.BracketClose
 	}
 	return pad + label + pad
 }

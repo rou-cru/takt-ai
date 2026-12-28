@@ -11,7 +11,6 @@ Package archify acquires, verifies, and locates the pinned Archify skill release
 ## Index
 
 - [Constants](<#constants>)
-- [func Acquire\(ctx context.Context, root string\) \(binPath string, installed bool, err error\)](<#Acquire>)
 - [func InstalledVersion\(root string\) \(string, error\)](<#InstalledVersion>)
 - [func Intact\(root string\) bool](<#Intact>)
 - [func Removable\(root, receiptDigest string\) \(bool, error\)](<#Removable>)
@@ -31,24 +30,15 @@ Package archify acquires, verifies, and locates the pinned Archify skill release
 ```go
 const (
     // Version is the pinned Archify release Takt installs and expects.
-    Version = "3.3.5"
+    Version = "3.5.0"
     // ArchiveURL is the immutable upstream release archive for Version.
-    ArchiveURL = "https://github.com/tt-a1i/archify/releases/download/v3.3.5/archify.zip"
+    ArchiveURL = "https://github.com/tt-a1i/archify/releases/download/v3.5.0/archify.zip"
     // ArchiveSHA256 is the expected SHA-256 digest of ArchiveURL.
-    ArchiveSHA256 = "9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277"
+    ArchiveSHA256 = "beaf5f36a6d929fcc8bde223c71ead1480236e4d7345e633d905bf366fa7d1cc"
     // ArchiveSize is the exact byte length of ArchiveURL.
-    ArchiveSize int64 = 5844944
+    ArchiveSize int64 = 6665606
 )
 ```
-
-<a name="Acquire"></a>
-## func Acquire
-
-```go
-func Acquire(ctx context.Context, root string) (binPath string, installed bool, err error)
-```
-
-Acquire returns an existing compatible Archify installation under root, or downloads, verifies, and extracts the pinned archive into \<root\>/.opencode/skills/archify. installed is true only when Acquire wrote the directory itself.
 
 <a name="InstalledVersion"></a>
 ## func InstalledVersion

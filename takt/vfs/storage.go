@@ -30,6 +30,9 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/internal/flock"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
+
 	// modernc.org/sqlite registers the "sqlite" database/sql driver via init.
 	_ "modernc.org/sqlite"
 )
@@ -39,8 +42,8 @@ const (
 	stateDirectoryMode os.FileMode = 0700
 	// stateFileMode prevents group and other users from reading the VFS database.
 	stateFileMode os.FileMode = 0600
-	// stateDBFile is the VFS database's name inside the private state directory.
-	stateDBFile = "vfs.sqlite"
+	// StateDBFile is the VFS database's name inside the private state directory.
+	StateDBFile = "vfs.sqlite"
 )
 
 // MaxJournalPageSize bounds one journal page and aliases history's limit, so
@@ -51,30 +54,22 @@ type storedDelta struct {
 	Files        map[string][]byte
 	Bases        map[string]baseFile
 	PendingBases map[string]baseFile `json:",omitempty"`
-	// Verdict is the single verdict older stores kept; it loads under its verifier.
-	Verdict  *VerificationVerdict `json:",omitempty"`
-	Verdicts map[AgentID]*VerificationVerdict
-	Revision uint64
+	Verdicts     map[AgentID]*VerificationVerdict
+	Revision     uint64
 }
 
 type storedState struct {
 	Maintenance  json.RawMessage `json:",omitempty"`
 	JournalCount int
-	Version      int
 	Workspace    string
-	Deltas       map[AgentID]storedDelta
-	Owners       map[string]AgentID
-	Collisions   []CollisionEvent
-	Bindings     map[AgentID]Identity
+	Deltas       map[BindingKey]storedDelta
+	Owners       map[string]BindingKey
+	Bindings     map[BindingKey]Identity
 	Calls        map[string]bool
 	Recovery     *recoveryManifest
 	Interrupted  map[string]interruptedEvidence `json:",omitempty"`
-	// Cycles is absent in stores written before maintenance cycles retained
-	// what they overwrote; such a store simply has nothing to discard.
-	Cycles map[string]*cycleSnapshot
-	// ShellCalls is absent in stores written before shell preparation recorded
-	// its binding; such a store has no command awaiting import.
-	ShellCalls map[string]shellCall `json:",omitempty"`
+	Cycles       map[string]*cycleSnapshot
+	ShellCalls   map[string]shellCall `json:",omitempty"`
 }
 
 // workspaceLockWait bounds how long Open waits for another process holding the
@@ -84,7 +79,7 @@ var workspaceLockWait = 30 * time.Second
 
 // ErrWorkspaceBusy is returned when another process held the workspace lock
 // for longer than the bounded wait.
-var ErrWorkspaceBusy = errors.New("workspace busy")
+var ErrWorkspaceBusy = errors.New(texts.VFSWorkspaceBusy)
 
 // Open opens durable staging under an advisory lock on the workspace directory,
 // waiting a bounded time for another process holding it.
@@ -122,7 +117,7 @@ func (f *FS) lockWorkspace() (err error) {
 		return err
 	}
 	f.rootDir = canonical
-	if f.workspaceLock, err = f.root.Open("."); err != nil {
+	if f.workspaceLock, err = f.root.Open(model.CurrentDir); err != nil {
 		return err
 	}
 	return lockWithin(f.workspaceLock)
@@ -134,7 +129,7 @@ func lockWithin(held *os.File) error {
 	err := flock.Exclusive(context.Background(), held, workspaceLockWait)
 	if errors.Is(err, flock.ErrTimeout) {
 		seconds := strconv.FormatFloat(workspaceLockWait.Seconds(), 'f', -1, 64)
-		return fmt.Errorf("%w: another harness command held the lock for longer than %s s; retry the same call", ErrWorkspaceBusy, seconds)
+		return fmt.Errorf(texts.VFSLockHeldTooLongFmt, ErrWorkspaceBusy, seconds)
 	}
 	return err
 }
@@ -145,42 +140,42 @@ func lockWithin(held *os.File) error {
 func resolveStateDir(stateDir, workspace string) (string, error) {
 	abs, err := filepath.Abs(stateDir)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	// Resolve the existing ancestor before creating anything, so a state path
 	// through a symlink into the workspace cannot mutate it during setup.
 	ancestor, err := nearestExistingAncestor(abs)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	resolved, err := filepath.EvalSymlinks(ancestor)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	suffix, err := filepath.Rel(ancestor, abs)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	dir := filepath.Join(resolved, suffix)
 	if err := ensureOutsideWorkspace(workspace, dir); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err = os.MkdirAll(dir, stateDirectoryMode); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if info.Mode().Perm()&0077 != 0 {
-		return "", fmt.Errorf("vfs: state directory must be private (0700)")
+		return model.Empty, fmt.Errorf(texts.VFSStateDirNotPrivate)
 	}
 	return dir, nil
 }
 
 func ensureOutsideWorkspace(workspace, dir string) error {
-	if rel, err := filepath.Rel(workspace, dir); err == nil && (rel == "." || filepath.IsLocal(rel)) {
-		return fmt.Errorf("vfs: state directory must be outside workspace")
+	if rel, err := filepath.Rel(workspace, dir); err == nil && (rel == model.CurrentDir || filepath.IsLocal(rel)) {
+		return fmt.Errorf(texts.VFSStateDirInsideWorkspace)
 	}
 	return nil
 }
@@ -192,15 +187,23 @@ func nearestExistingAncestor(p string) (string, error) {
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return "", ErrInvalidPath
+			return model.Empty, ErrInvalidPath
 		}
 		p = parent
 	}
 }
 
+// SQLite driver, DSN scheme and statements of the VFS store.
+const (
+	selectStateSQL   = "SELECT data FROM state WHERE id=1"
+	selectJournalSQL = "SELECT data FROM journal ORDER BY seq"
+	upsertStateSQL   = "INSERT INTO state(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data"
+	insertJournalSQL = "INSERT INTO journal(seq,data) VALUES(?,?)"
+)
+
 // busy_timeout comes first so a write waits, bounded, for another process's
 // reader to release the file instead of failing the store.
-const stateSchema = `PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;
+const stateSchema = `PRAGMA ` + model.StateStoreBusyPragma + `; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;
  CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS journal (seq INTEGER PRIMARY KEY, data BLOB NOT NULL);
  CREATE TRIGGER IF NOT EXISTS journal_no_update BEFORE UPDATE ON journal BEGIN SELECT RAISE(ABORT,'append-only journal'); END;
@@ -209,11 +212,11 @@ const stateSchema = `PRAGMA busy_timeout=5000; PRAGMA journal_mode=DELETE; PRAGM
 // openStateDB opens the private SQLite store on one connection with the
 // schema installed, so every writer serializes on the same handle.
 func (f *FS) openStateDB(stateDir string) (err error) {
-	dbPath := filepath.Join(stateDir, stateDBFile)
+	dbPath := filepath.Join(stateDir, StateDBFile)
 	if err = ensurePrivateFile(dbPath); err != nil {
 		return err
 	}
-	if f.db, err = sql.Open("sqlite", (&url.URL{Scheme: "file", Path: dbPath}).String()); err != nil {
+	if f.db, err = sql.Open(model.SQLiteDriver, (&url.URL{Scheme: model.SQLiteDSNScheme, Path: dbPath}).String()); err != nil {
 		return err
 	}
 	f.db.SetMaxOpenConns(1)
@@ -242,11 +245,10 @@ func ensurePrivateFile(path string) error {
 }
 
 // loadState adopts the stored state and journal, refusing a store of another
-// version or workspace, so a VFS never adopts state that describes different
-// files.
+// workspace, so a VFS never adopts state that describes different files.
 func (f *FS) loadState() error {
 	var data []byte
-	err := f.db.QueryRow("SELECT data FROM state WHERE id=1").Scan(&data)
+	err := f.db.QueryRow(selectStateSQL).Scan(&data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return f.persistLocked()
 	}
@@ -257,23 +259,14 @@ func (f *FS) loadState() error {
 	if err = json.Unmarshal(data, &s); err != nil {
 		return err
 	}
-	if s.Version != 1 || s.Workspace != f.rootDir {
-		return fmt.Errorf("vfs: incompatible store or workspace")
+	if s.Workspace != f.rootDir {
+		return fmt.Errorf(texts.VFSStoreOtherWorkspace)
 	}
-	f.staged = make(map[AgentID]*agentDelta)
+	f.staged = make(map[BindingKey]*agentDelta)
 	for key, d := range s.Deltas {
-		verdicts := d.Verdicts
-		if d.Verdict != nil {
-			if verdicts == nil {
-				verdicts = make(map[AgentID]*VerificationVerdict)
-			}
-			verdicts[d.Verdict.VerifierID] = d.Verdict
-		}
-		f.staged[key] = &agentDelta{files: d.Files, bases: d.Bases, pendingBases: d.PendingBases, verdicts: verdicts, revision: d.Revision}
+		f.staged[key] = &agentDelta{files: d.Files, bases: d.Bases, pendingBases: d.PendingBases, verdicts: d.Verdicts, revision: d.Revision}
 	}
 	f.owners = s.Owners
-	// Saved collisions are observations, not pending work or notifications.
-	f.collisions = nil
 	f.bindings = s.Bindings
 	f.maintenance = s.Maintenance
 	f.shellCalls = s.ShellCalls
@@ -287,20 +280,16 @@ func (f *FS) loadState() error {
 		f.interrupted = make(map[string]interruptedEvidence)
 	}
 	f.cycles = s.Cycles
-	if f.cycles == nil {
-		f.cycles = make(map[string]*cycleSnapshot)
-	}
 	if err = f.replayJournal(s.JournalCount); err != nil {
 		return err
 	}
 	f.persisted = len(f.journal)
-	f.notifiedCollisions = 0
 	return nil
 }
 
 // replayJournal reads the append-only journal.
 func (f *FS) replayJournal(count int) (err error) {
-	rows, err := f.db.Query("SELECT data FROM journal ORDER BY seq")
+	rows, err := f.db.Query(selectJournalSQL)
 	if err != nil {
 		return err
 	}
@@ -315,7 +304,7 @@ func (f *FS) replayJournal(count int) (err error) {
 			return err
 		}
 		if e.Seq != len(f.journal) {
-			return fmt.Errorf("vfs: journal sequence corrupt")
+			return fmt.Errorf(texts.VFSJournalSequenceCorrupt)
 		}
 		f.journal = append(f.journal, e)
 	}
@@ -324,13 +313,13 @@ func (f *FS) replayJournal(count int) (err error) {
 	}
 	// A negative count is a read-only reader, which has no recorded count to check.
 	if count >= 0 && len(f.journal) != count {
-		return fmt.Errorf("vfs: journal incomplete")
+		return fmt.Errorf(texts.VFSJournalIncomplete)
 	}
 	return nil
 }
 
 func (f *FS) persistLocked() (err error) {
-	s := storedState{JournalCount: len(f.journal), Version: 1, Workspace: f.rootDir, Deltas: make(map[AgentID]storedDelta), Owners: f.owners, Collisions: f.collisions, Bindings: f.bindings, Calls: f.calls, Recovery: f.recovery, Interrupted: f.interrupted, Cycles: f.cycles, ShellCalls: f.shellCalls, Maintenance: f.maintenance}
+	s := storedState{JournalCount: len(f.journal), Workspace: f.rootDir, Deltas: make(map[BindingKey]storedDelta), Owners: f.owners, Bindings: f.bindings, Calls: f.calls, Recovery: f.recovery, Interrupted: f.interrupted, Cycles: f.cycles, ShellCalls: f.shellCalls, Maintenance: f.maintenance}
 	for key, d := range f.staged {
 		s.Deltas[key] = storedDelta{Files: d.files, Bases: d.bases, PendingBases: d.pendingBases, Verdicts: d.verdicts, Revision: d.revision}
 	}
@@ -347,7 +336,7 @@ func (f *FS) persistLocked() (err error) {
 			err = errors.Join(err, tx.Rollback())
 		}
 	}()
-	if _, err = tx.Exec("INSERT INTO state(id,data) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data", data); err != nil {
+	if _, err = tx.Exec(upsertStateSQL, data); err != nil {
 		return err
 	}
 	for _, e := range f.journal[f.persisted:] {
@@ -355,7 +344,7 @@ func (f *FS) persistLocked() (err error) {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec("INSERT INTO journal(seq,data) VALUES(?,?)", e.Seq, raw); err != nil {
+		if _, err = tx.Exec(insertJournalSQL, e.Seq, raw); err != nil {
 			return err
 		}
 	}
@@ -364,7 +353,7 @@ func (f *FS) persistLocked() (err error) {
 
 func (f *FS) readyLocked() error {
 	if f.fault != nil {
-		return fmt.Errorf("%w: %v", ErrStoreFailed, f.fault)
+		return fmt.Errorf(texts.ErrorWrapFmt, ErrStoreFailed, f.fault)
 	}
 	if f.recovery != nil {
 		return ErrRecoveryRequired
@@ -388,13 +377,12 @@ func (f *FS) finishLocked(result *error) {
 		}
 	}
 	if f.collisionHandler != nil {
-		for _, e := range f.collisions[min(f.notifiedCollisions, len(f.collisions)):] {
+		for _, e := range f.collisions {
 			f.collisionHandler(e)
 		}
 	}
 	f.persisted = len(f.journal)
 	f.collisions = nil
-	f.notifiedCollisions = 0
 }
 
 // Close releases all handles. It never discards staged state or recovery data.
@@ -437,7 +425,7 @@ func journalPage(entries []JournalEntry, sessionID, unitID string, after, limit 
 	// rescanning the entries before it.
 	start := sort.Search(len(entries), func(i int) bool { return entries[i].Seq > after })
 	for _, e := range entries[start:] {
-		if e.Seq > after && (sessionID == "" || e.SessionID == sessionID) && (unitID == "" || e.WorkUnitID == unitID) {
+		if e.Seq > after && (sessionID == model.Empty || e.SessionID == sessionID) && (unitID == model.Empty || e.WorkUnitID == unitID) {
 			result = append(result, e)
 			if len(result) == limit {
 				break
@@ -451,7 +439,7 @@ func journalPage(entries []JournalEntry, sessionID, unitID string, after, limit 
 // workspace lock or creating a store, so a reader never blocks or writes. An
 // absent store has no entries; a malformed existing journal is an error.
 func ReadJournal(stateDir, sessionID, unitID string, after, limit int) (_ []JournalEntry, err error) {
-	path, err := filepath.Abs(filepath.Join(stateDir, stateDBFile))
+	path, err := filepath.Abs(filepath.Join(stateDir, StateDBFile))
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +448,7 @@ func ReadJournal(stateDir, sessionID, unitID string, after, limit int) (_ []Jour
 	} else if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String())
+	db, err := sql.Open(model.SQLiteDriver, model.ReadOnlyStoreDSN(path))
 	if err != nil {
 		return nil, err
 	}

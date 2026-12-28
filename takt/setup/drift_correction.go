@@ -33,7 +33,7 @@ type DriftCorrectionResult struct {
 // CorrectDriftContext reapplies only the selected paths and preserves every
 // other managed path, so correcting drift never reverts work the user did not
 // select. Cancellation returns the restored work with ctx.Err().
-func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan, selectedPaths []string, runtime ProviderRuntime) (DriftCorrectionResult, error) {
+func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan, selectedPaths []string) (DriftCorrectionResult, error) {
 	managedPaths, _, _, err := flattenPlans(plans)
 	if err != nil {
 		return DriftCorrectionResult{}, err
@@ -66,7 +66,7 @@ func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan
 		}
 	}
 
-	result, err := applyPipeline(ctx, rootDir, plans, skip, nil, runtime, nil, wins)
+	result, err := applyPipeline(ctx, rootDir, plans, skip, nil, nil, wins)
 	if err != nil {
 		if ctx.Err() != nil {
 			return DriftCorrectionResult{DeploymentResult: result, Unresolved: unresolved}, err

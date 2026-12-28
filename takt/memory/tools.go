@@ -3,15 +3,12 @@ package memory
 import (
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // ServerKey is the MCP server key clients register the service under; it is distinctive so it never
 // replaces or collides with a user's server under a generic key such as "memory".
 const ServerKey = model.MemoryServerKey
-
-// PrefixedToolName names a memory tool as OpenCode presents it, delegating to
-// model so the prefix has one owner.
-func PrefixedToolName(tool string) string { return model.MemoryPrefixedToolName(tool) }
 
 // Names of the six tools served identically on /crew and /external, the single source of tool names.
 const (
@@ -51,11 +48,11 @@ var Tools = loadMemoryTools()
 
 func loadMemoryTools() []Tool {
 	reg := prompts.Default()
-	rootOnly := reg.MustRender("tool.memory.root_only", nil)
+	rootOnly := reg.MustRender(promptRootOnly, nil)
 	mustDesc := func(name string, vars map[string]string) string {
 		desc, err := reg.RenderToolDescription(name, vars)
 		if err != nil {
-			panic("render memory tool description " + name + ": " + err.Error())
+			panic(texts.MemoryRenderToolPrefix + name + texts.DetailSep + err.Error())
 		}
 		return desc
 	}
@@ -64,7 +61,7 @@ func loadMemoryTools() []Tool {
 		{Name: ToolSearch, Description: mustDesc(ToolSearch, nil)},
 		{Name: ToolRead, Description: mustDesc(ToolRead, nil)},
 		{Name: ToolSessions, Description: mustDesc(ToolSessions, nil)},
-		{Name: ToolContinueSession, Description: mustDesc(ToolContinueSession, map[string]string{"root_only": rootOnly})},
-		{Name: ToolCloseSession, Description: mustDesc(ToolCloseSession, map[string]string{"root_only": rootOnly})},
+		{Name: ToolContinueSession, Description: mustDesc(ToolContinueSession, map[string]string{prompts.VarRootOnly: rootOnly})},
+		{Name: ToolCloseSession, Description: mustDesc(ToolCloseSession, map[string]string{prompts.VarRootOnly: rootOnly})},
 	}
 }

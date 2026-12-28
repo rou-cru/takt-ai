@@ -11,11 +11,11 @@ import (
 
 func TestSyncContextRedeploysChangedContent(t *testing.T) {
 	root := t.TempDir()
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello")); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 
-	result, err := setup.SyncContextProgress(context.Background(), root, simplePlan("updated content"), setup.ProviderRuntime{}, nil)
+	result, err := setup.SyncContextProgress(context.Background(), root, simplePlan("updated content"), nil)
 	if err != nil {
 		t.Fatalf("SyncContextProgress() error = %v", err)
 	}
@@ -30,14 +30,14 @@ func TestSyncContextRedeploysChangedContent(t *testing.T) {
 
 func TestSyncContextPreservesLocallyEditedFile(t *testing.T) {
 	root := t.TempDir()
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello")); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("user edited this locally"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	result, err := setup.SyncContextProgress(context.Background(), root, simplePlan("updated content"), setup.ProviderRuntime{}, nil)
+	result, err := setup.SyncContextProgress(context.Background(), root, simplePlan("updated content"), nil)
 	if err != nil {
 		t.Fatalf("SyncContextProgress() error = %v", err)
 	}
@@ -52,14 +52,14 @@ func TestSyncContextPreservesLocallyEditedFile(t *testing.T) {
 
 func TestSyncContextRedeploysDeletedFile(t *testing.T) {
 	root := t.TempDir()
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello")); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 	if err := os.Remove(filepath.Join(root, "a.txt")); err != nil {
 		t.Fatalf("Remove() error = %v", err)
 	}
 
-	result, err := setup.SyncContextProgress(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}, nil)
+	result, err := setup.SyncContextProgress(context.Background(), root, simplePlan("hello"), nil)
 	if err != nil {
 		t.Fatalf("SyncContextProgress() error = %v", err)
 	}
@@ -69,7 +69,7 @@ func TestSyncContextRedeploysDeletedFile(t *testing.T) {
 }
 
 func TestSyncContextRequiresRootDir(t *testing.T) {
-	if _, err := setup.SyncContextProgress(context.Background(), "", simplePlan("hello"), setup.ProviderRuntime{}, nil); err == nil {
+	if _, err := setup.SyncContextProgress(context.Background(), "", simplePlan("hello"), nil); err == nil {
 		t.Fatal("SyncContextProgress() with an empty root error = nil, want an error")
 	}
 }

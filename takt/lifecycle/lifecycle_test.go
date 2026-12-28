@@ -24,7 +24,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/archify"
 	"github.com/rou-cru/takt-ai/takt/codegraph"
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
@@ -270,7 +269,7 @@ func TestUninstallNeverTouchesReusedCodegraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, owned := manifest.Entries[codegraph.ManagedMarkerKey()]; owned {
+	if _, owned := manifest.Entries[codegraph.ManagedMarkerKey]; owned {
 		t.Fatal("a reused user binary was recorded as Takt-owned")
 	}
 	if _, err := (lifecycle.Runtime{}).Run(context.Background(), "uninstall", root, request); err != nil {
@@ -422,14 +421,10 @@ func recordViaService(ctx context.Context, dir, title string) error {
 // holding count entries.
 func installedWithMemory(t *testing.T, count int) (root, dir string) {
 	t.Helper()
-	dir = testutil.MemoryDir(t)
-	root = t.TempDir()
-	if _, err := installRuntime(t).Run(context.Background(), "install", root, setuputil.TestPlanRequest()); err != nil {
-		t.Fatalf("Run(install) error = %v", err)
-	}
-	if _, err := memory.Start(context.Background(), dir, true); err != nil {
-		t.Fatalf("memory.Start: %v", err)
-	}
+	root, dir = testutil.InstalledWithMemory(t, func(root string) error {
+		_, err := installRuntime(t).Run(context.Background(), "install", root, setuputil.TestPlanRequest())
+		return err
+	})
 	for i := range count {
 		if err := recordViaService(context.Background(), dir, fmt.Sprintf("entry %d", i)); err != nil {
 			t.Fatal(err)
@@ -447,6 +442,7 @@ func setAsideDirs(t *testing.T, dir string) []string {
 	}
 	t.Cleanup(func() {
 		for _, path := range found {
+			testutil.StopMemoryOwner(path)
 			_ = os.RemoveAll(path)
 		}
 	})
@@ -484,8 +480,8 @@ func requireMemoryGone(t *testing.T, root, dir string, result lifecycle.Lifecycl
 	if raw, _ := os.ReadFile(model.OpenCodeConfigPath(root)); strings.Contains(string(raw), memory.ServerKey) {
 		t.Errorf("%s is still registered in %s", memory.ServerKey, model.OpenCodeConfigPath(root))
 	}
-	if len(result.Incomplete) != 0 {
-		t.Errorf("Incomplete = %v, want none", result.Incomplete)
+	if len(result.Uninstall.Incomplete) != 0 {
+		t.Errorf("Incomplete = %v, want none", result.Uninstall.Incomplete)
 	}
 }
 
@@ -535,8 +531,8 @@ func TestUninstallKeepsTheMemoryWhenTheBackupFails(t *testing.T) {
 	if len(kept) != 1 {
 		t.Fatalf("set-aside directories = %v, want exactly one kept", kept)
 	}
-	if len(result.Incomplete) != 1 || !strings.Contains(result.Incomplete[0], kept[0]) {
-		t.Fatalf("Incomplete = %v, want one entry naming %s", result.Incomplete, kept[0])
+	if len(result.Uninstall.Incomplete) != 1 || !strings.Contains(result.Uninstall.Incomplete[0].String(), kept[0]) {
+		t.Fatalf("Incomplete = %v, want one entry naming %s", result.Uninstall.Incomplete, kept[0])
 	}
 	if got := entryTotal(t, kept[0]); got != 1 {
 		t.Errorf("entries in the kept directory = %d, want 1", got)
@@ -578,8 +574,8 @@ func TestUninstallResumesAMemoryRetirementThatDidNotFinish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Run(uninstall) error = %v", err)
 	}
-	if len(result.Incomplete) != 0 {
-		t.Fatalf("Incomplete = %v, want the resumed retirement to finish", result.Incomplete)
+	if len(result.Uninstall.Incomplete) != 0 {
+		t.Fatalf("Incomplete = %v, want the resumed retirement to finish", result.Uninstall.Incomplete)
 	}
 	if left := setAsideDirs(t, dir); len(left) != 0 {
 		t.Errorf("set-aside directories = %v after the resumed retirement, want none", left)
@@ -678,7 +674,7 @@ func TestUninstallRetainsNothingFromAMemoryWithoutAStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(uninstall) error = %v", err)
 	}
-	if len(result.Incomplete) != 0 || result.RetainedMemory != "" || result.RetainedDir != "" {
+	if len(result.Uninstall.Incomplete) != 0 || result.RetainedMemory != "" || result.RetainedDir != "" {
 		t.Fatalf("result = %+v, want nothing retained and nothing incomplete", result)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
@@ -701,7 +697,7 @@ func TestUninstallRetainsEveryPendingMemory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(uninstall) error = %v", err)
 	}
-	if len(result.Incomplete) != 0 || result.RetainedMemory == "" {
+	if len(result.Uninstall.Incomplete) != 0 || result.RetainedMemory == "" {
 		t.Fatalf("result = %+v, want every memory retained", result)
 	}
 	if !slices.ContainsFunc(result.Actions, func(action string) bool { return strings.HasPrefix(action, "retained memory backup: ") }) {
@@ -717,7 +713,7 @@ func TestUninstallRetainsEveryPendingMemory(t *testing.T) {
 func TestUninstallWithAMemoryDirectoryWithoutParentHasNothingToRetire(t *testing.T) {
 	t.Setenv(memory.EnvDir, filepath.Join(t.TempDir(), "absent", "memory"))
 	result, err := (lifecycle.Runtime{}).Run(context.Background(), "uninstall", t.TempDir(), setuputil.TestPlanRequest())
-	if err != nil || len(result.Incomplete) != 0 {
+	if err != nil || len(result.Uninstall.Incomplete) != 0 {
 		t.Fatalf("Run(uninstall) = %+v, %v; want a completed uninstall", result, err)
 	}
 }
@@ -740,8 +736,8 @@ func TestUninstallTreatsTheMemoryPathLiterally(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(uninstall) error = %v", err)
 	}
-	if len(result.Incomplete) != 0 {
-		t.Fatalf("Incomplete = %v, want none", result.Incomplete)
+	if len(result.Uninstall.Incomplete) != 0 {
+		t.Fatalf("Incomplete = %v, want none", result.Uninstall.Incomplete)
 	}
 	if _, err := os.Stat(unrelated); err != nil {
 		t.Fatalf("unrelated directory %s: %v, want it untouched", unrelated, err)
@@ -792,8 +788,8 @@ func TestUninstallKeepsAMemoryWhoseOwnerHoldsTheLockWithoutASocket(t *testing.T)
 	if len(kept) != 1 {
 		t.Fatalf("set-aside directories = %v, want the store kept", kept)
 	}
-	if len(result.Incomplete) != 1 || !strings.Contains(result.Incomplete[0], kept[0]) {
-		t.Fatalf("Incomplete = %v, want one entry naming %s", result.Incomplete, kept[0])
+	if len(result.Uninstall.Incomplete) != 1 || !strings.Contains(result.Uninstall.Incomplete[0].String(), kept[0]) {
+		t.Fatalf("Incomplete = %v, want one entry naming %s", result.Uninstall.Incomplete, kept[0])
 	}
 	if !setup.IsInstalled(root) {
 		t.Error("the installation was forgotten while its memory stayed set aside")
@@ -825,8 +821,8 @@ func TestUninstallKeepsTheMemoryInPlaceWhenTheSetAsidePathIsTooLong(t *testing.T
 	if left := setAsideDirs(t, dir); len(left) != 0 {
 		t.Errorf("set-aside directories = %v, want none", left)
 	}
-	if len(result.Incomplete) != 1 || !strings.Contains(result.Incomplete[0], "stays in place") {
-		t.Fatalf("Incomplete = %v, want one entry stating the directory stays in place", result.Incomplete)
+	if len(result.Uninstall.Incomplete) != 1 || !strings.Contains(result.Uninstall.Incomplete[0].String(), "stays in place") {
+		t.Fatalf("Incomplete = %v, want one entry stating the directory stays in place", result.Uninstall.Incomplete)
 	}
 }
 
@@ -854,15 +850,10 @@ func TestArchifyLifecycleInstallSyncDeselectAndPreservedUnmanaged(t *testing.T) 
 		if _, owned := manifest.Entries[model.ArchifyManagedMarkerKey]; !owned {
 			t.Fatalf("manifest missing %s", model.ArchifyManagedMarkerKey)
 		}
-		bridgeDirs := []string{
-			filepath.Join(root, model.OpenCodeSkillsDir, "takt-archify"),
-			filepath.Join(root, filepath.FromSlash(opencode.DeployPath("skills/takt-archify"))),
-		}
-		for _, dir := range bridgeDirs {
-			for _, file := range []string{"SKILL.md", "scripts/archify.mjs"} {
-				if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(file))); err != nil {
-					t.Fatalf("bridge skill file %s missing after install: %v", file, err)
-				}
+		bridgeDir := filepath.Join(root, model.OpenCodeSkillsDir, "takt-archify")
+		for _, file := range []string{"SKILL.md", "scripts/archify.mjs"} {
+			if _, err := os.Stat(filepath.Join(bridgeDir, filepath.FromSlash(file))); err != nil {
+				t.Fatalf("bridge skill file %s missing after install: %v", file, err)
 			}
 		}
 
@@ -874,10 +865,8 @@ func TestArchifyLifecycleInstallSyncDeselectAndPreservedUnmanaged(t *testing.T) 
 		if _, err := os.Stat(model.ArchifySkillDir(root)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("archify dir after deselection stat = %v, want removed", err)
 		}
-		for _, dir := range bridgeDirs {
-			if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("takt-archify bridge skill %s after deselection stat = %v, want removed with its launcher", dir, err)
-			}
+		if _, err := os.Stat(bridgeDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("takt-archify bridge skill %s after deselection stat = %v, want removed with its launcher", bridgeDir, err)
 		}
 		manifestAfter, err := setup.LoadOwnershipManifest(root)
 		if err != nil {
@@ -1029,9 +1018,8 @@ func TestArchifyLifecycleInstallSyncDeselectAndPreservedUnmanaged(t *testing.T) 
 			t.Fatalf("Run(install) error = %v", err)
 		}
 		damaged := []byte("#!/usr/bin/env node\nthrow new Error('damaged')\n")
-		if err := os.WriteFile(model.ArchifyBinaryPath(root), damaged, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		archifyBin := model.ArchifyBinaryPath(root)
+		testutil.WriteFakeTool(t, filepath.Dir(archifyBin), filepath.Base(archifyBin), string(damaged))
 		// A missing managed file gives deployment work to cancel.
 		bridge := filepath.Join(root, model.OpenCodeSkillsDir, "takt-archify", "SKILL.md")
 		if err := os.Remove(bridge); err != nil {
@@ -1126,8 +1114,8 @@ func TestArchifyLifecycleInstallSyncDeselectAndPreservedUnmanaged(t *testing.T) 
 			t.Fatalf("bridge skill after deselection = (%q, %v), want the user's original restored", got, err)
 		}
 		rel := model.OpenCodeSkillsDir + "/takt-archify/SKILL.md"
-		if !slices.Contains(res.Restored, rel) {
-			t.Fatalf("Restored = %v, want %s", res.Restored, rel)
+		if !slices.Contains(res.Uninstall.Restored, rel) {
+			t.Fatalf("Restored = %v, want %s", res.Uninstall.Restored, rel)
 		}
 		launcher := filepath.Join(root, filepath.FromSlash(model.ArchifyLauncherRelPath))
 		if _, err := os.Stat(launcher); !errors.Is(err, os.ErrNotExist) {
@@ -1239,8 +1227,8 @@ func TestArchifyOwnershipFollowsTheReceipt(t *testing.T) {
 		if _, err := os.Stat(edited); err != nil {
 			t.Fatalf("uninstall removed a changed managed Archify tree: %v", err)
 		}
-		if !slices.Contains(res.Preserved, model.ArchifySkillRelDir) {
-			t.Fatalf("Preserved = %v, want %s", res.Preserved, model.ArchifySkillRelDir)
+		if !slices.Contains(res.Uninstall.Preserved, model.ArchifySkillRelDir) {
+			t.Fatalf("Preserved = %v, want %s", res.Uninstall.Preserved, model.ArchifySkillRelDir)
 		}
 	})
 
@@ -1446,8 +1434,8 @@ func TestArchifyOwnershipFollowsTheReceipt(t *testing.T) {
 		if _, err := os.Stat(notes); err != nil {
 			t.Fatalf("uninstall removed a tree this installation did not record: %v", err)
 		}
-		if !slices.Contains(res.Preserved, model.ArchifySkillRelDir) {
-			t.Fatalf("Preserved = %v, want %s", res.Preserved, model.ArchifySkillRelDir)
+		if !slices.Contains(res.Uninstall.Preserved, model.ArchifySkillRelDir) {
+			t.Fatalf("Preserved = %v, want %s", res.Uninstall.Preserved, model.ArchifySkillRelDir)
 		}
 	})
 
@@ -1516,8 +1504,8 @@ func TestArchifyOwnershipFollowsTheReceipt(t *testing.T) {
 		if _, err := os.Lstat(model.ArchifySkillDir(root)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("archify dir stat = %v, want removed before the cancellation", err)
 		}
-		if res.Outcome != lifecycle.OutcomeCancelledPartial || !slices.Contains(res.Removed, model.ArchifySkillRelDir) {
-			t.Fatalf("Outcome = %v, Removed = %v; want a partial cancellation that reports %s", res.Outcome, res.Removed, model.ArchifySkillRelDir)
+		if res.Outcome != lifecycle.OutcomeCancelledPartial || !slices.Contains(res.Uninstall.Removed, model.ArchifySkillRelDir) {
+			t.Fatalf("Outcome = %v, Removed = %v; want a partial cancellation that reports %s", res.Outcome, res.Uninstall.Removed, model.ArchifySkillRelDir)
 		}
 		if !setup.IsInstalled(root) {
 			t.Fatal("a cancelled uninstall forgot the installation")
@@ -1553,9 +1541,7 @@ func TestArchifyOwnershipFollowsTheReceipt(t *testing.T) {
 		}
 		// The copy still resolves, yet no longer matches the extracted tree.
 		bin := model.ArchifyBinaryPath(root)
-		if err := os.WriteFile(bin, []byte("#!/usr/bin/env node\nthrow new Error('damaged')\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testutil.WriteFakeTool(t, filepath.Dir(bin), filepath.Base(bin), "#!/usr/bin/env node\nthrow new Error('damaged')\n")
 		if _, found := archify.Resolve(root); !found {
 			t.Fatal("damaged copy no longer resolves; the scenario needs one that does")
 		}

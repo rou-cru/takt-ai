@@ -16,17 +16,11 @@
 // Package model keeps one shared vocabulary for agents, components, and assignments so adapters never drift apart.
 package model
 
-// AgentOpenCode names the OpenCode adapter, the identifier install, inject and
-// verify agree on.
-const AgentOpenCode = "opencode"
-
 // ComponentID names an installable piece so setup and lifecycle can select parts without string guessing.
 type ComponentID string
 
 // Component IDs are the closed set of independently installable pieces.
 const (
-	// ComponentSkills names the skills piece so installs can toggle skills independently.
-	ComponentSkills ComponentID = "skills"
 	// ComponentContext7 names the docs-lookup integration so installs can toggle it independently.
 	ComponentContext7 ComponentID = "context7"
 	// ComponentCodegraph names the codebase-exploration MCP integration, mandatory core.

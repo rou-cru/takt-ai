@@ -22,6 +22,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/archify"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 func buildArchifyZip(t *testing.T, entries map[string]string, mode os.FileMode) []byte {
@@ -81,13 +82,6 @@ func manifestFor(t *testing.T, payload []byte, version string) (archify.Manifest
 		Size:    int64(len(payload)),
 		Version: version,
 	}, &hits
-}
-
-func TestPinnedConstants(t *testing.T) {
-	p := archify.Pinned()
-	if p.Version != archify.Version || p.URL == "" || len(p.SHA256) != 64 || p.Size <= 0 {
-		t.Fatalf("unexpected Pinned manifest: %+v", p)
-	}
 }
 
 func TestAcquireAndIdempotency(t *testing.T) {
@@ -157,7 +151,7 @@ func TestInstalledVersionValidation(t *testing.T) {
 	})
 }
 
-func TestAcquireReuseViaTopLevelAcquire(t *testing.T) {
+func TestPinnedAcquireReusesACompatibleTree(t *testing.T) {
 	root := t.TempDir()
 	payload := buildArchifyZipWithDirs(t, []string{"archify/", "archify/bin/"}, map[string]string{
 		"archify/SKILL.md":        "---\nname: archify\ndescription: diagrams\n---\n",
@@ -170,9 +164,9 @@ func TestAcquireReuseViaTopLevelAcquire(t *testing.T) {
 		t.Fatalf("seed Acquire() = (%q, %v, %v) hits=%d", wantBin, installed, err, hits.Load())
 	}
 
-	gotBin, reusedInstalled, err := archify.Acquire(context.Background(), root)
+	gotBin, reusedInstalled, err := archify.Pinned().Acquire(context.Background(), http.DefaultClient, root)
 	if err != nil || reusedInstalled || gotBin != wantBin {
-		t.Fatalf("archify.Acquire() = (%q, %v, %v), want (%q, false, nil)", gotBin, reusedInstalled, err, wantBin)
+		t.Fatalf("Pinned().Acquire() = (%q, %v, %v), want (%q, false, nil)", gotBin, reusedInstalled, err, wantBin)
 	}
 }
 
@@ -331,9 +325,7 @@ func TestVerifyRunsNodeDoctor(t *testing.T) {
 		}
 		fakeBin := t.TempDir()
 		nodeScript := "#!/bin/sh\nif [ \"$2\" = \"doctor\" ]; then echo \"Archify ready\"; exit 0; fi\nexit 1\n"
-		if err := os.WriteFile(filepath.Join(fakeBin, "node"), []byte(nodeScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		testutil.WriteFakeTool(t, fakeBin, "node", nodeScript)
 		t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 		ver, err := archify.Verify(context.Background(), root)
@@ -372,9 +364,7 @@ func TestVerifyRunsNodeDoctor(t *testing.T) {
 				t.Fatal(err)
 			}
 			fakeBin := t.TempDir()
-			if err := os.WriteFile(filepath.Join(fakeBin, "node"), []byte(tc.nodeScript), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			testutil.WriteFakeTool(t, fakeBin, "node", tc.nodeScript)
 			t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 			_, err := archify.Verify(context.Background(), root)
@@ -517,9 +507,7 @@ func TestVerifyBoundsTheDoctorProbe(t *testing.T) {
 	}
 	fakeBin := t.TempDir()
 	// The probe leaves a descendant holding its output open after it is killed.
-	if err := os.WriteFile(filepath.Join(fakeBin, "node"), []byte("#!/bin/sh\nsleep 30 &\nsleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	testutil.WriteFakeTool(t, fakeBin, "node", "#!/bin/sh\nsleep 30 &\nsleep 30\n")
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()

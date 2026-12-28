@@ -25,7 +25,7 @@ func TestApplyContextInstallsAndReapplyIsUnchanged(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("hello")
 
-	result, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{})
+	result, err := setup.ApplyContext(context.Background(), root, plans)
 	if err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
@@ -40,7 +40,7 @@ func TestApplyContextInstallsAndReapplyIsUnchanged(t *testing.T) {
 		t.Fatalf("LoadOwnershipManifest() error = %v, want the manifest to exist after install", err)
 	}
 
-	result, err = setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{})
+	result, err = setup.ApplyContext(context.Background(), root, plans)
 	if err != nil {
 		t.Fatalf("second ApplyContext() error = %v", err)
 	}
@@ -59,7 +59,7 @@ func TestApplyContextRejectsUnsupportedTarget(t *testing.T) {
 		ManagedPaths: []string{"a.txt"},
 		Artifacts:    []setup.Artifact{{Path: "a.txt", Content: []byte("x")}},
 	}}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err == nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err == nil {
 		t.Fatal("ApplyContext() error = nil, want an error for an unsupported target")
 	}
 }
@@ -67,11 +67,11 @@ func TestApplyContextRejectsUnsupportedTarget(t *testing.T) {
 func TestUninstallContextRemovesOwnedFiles(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("hello")
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil {
 		t.Fatalf("UninstallContext() error = %v", err)
 	}
@@ -88,7 +88,7 @@ func TestUninstallContextRemovesOwnedFiles(t *testing.T) {
 
 func TestUninstallContextNothingInstalled(t *testing.T) {
 	root := t.TempDir()
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil {
 		t.Fatalf("UninstallContext() on an empty root error = %v", err)
 	}
@@ -97,14 +97,8 @@ func TestUninstallContextNothingInstalled(t *testing.T) {
 	}
 }
 
-func TestUninstallContextRequiresAtLeastOneTarget(t *testing.T) {
-	if _, err := setup.UninstallContext(context.Background(), t.TempDir()); err == nil {
-		t.Fatal("UninstallContext() with no targets error = nil, want an error")
-	}
-}
-
 func TestUninstallContextRequiresRootDir(t *testing.T) {
-	if _, err := setup.UninstallContext(context.Background(), "", setup.TargetOpenCode); err == nil {
+	if _, err := setup.UninstallContext(context.Background(), ""); err == nil {
 		t.Fatal("UninstallContext() with an empty root error = nil, want an error")
 	}
 }
@@ -112,11 +106,11 @@ func TestUninstallContextRequiresRootDir(t *testing.T) {
 func TestPreviewUninstallDoesNotTouchDisk(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("hello")
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 
-	preview, err := setup.PreviewUninstall(root, setup.TargetOpenCode)
+	preview, err := setup.PreviewUninstall(root)
 	if err != nil {
 		t.Fatalf("PreviewUninstall() error = %v", err)
 	}
@@ -134,14 +128,14 @@ func TestPreviewUninstallDoesNotTouchDisk(t *testing.T) {
 func TestUninstallContextPreservesUserEditedFile(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("hello")
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("user edited this"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil {
 		t.Fatalf("UninstallContext() error = %v", err)
 	}
@@ -194,42 +188,6 @@ func TestDetectConflictsNoConflictWhenContentMatches(t *testing.T) {
 	}
 }
 
-func TestUninstallContextKeepsSharedFileWhileOtherOwnerRemains(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "shared.txt"), []byte("shared content"), 0o644); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	manifest := setup.NewOwnershipManifest()
-	entry, err := setup.NewOwnershipEntry("shared.txt", []byte("shared content"), 0o644, false, "", "", setup.TargetOpenCode, setup.TargetSkills)
-	if err != nil {
-		t.Fatalf("NewOwnershipEntry() error = %v", err)
-	}
-	if err := manifest.Add(entry); err != nil {
-		t.Fatalf("manifest.Add() error = %v", err)
-	}
-	if err := manifest.Save(root); err != nil {
-		t.Fatalf("manifest.Save() error = %v", err)
-	}
-
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetSkills)
-	if err != nil {
-		t.Fatalf("UninstallContext(TargetSkills) error = %v", err)
-	}
-	if len(result.Removed) != 0 {
-		t.Errorf("UninstallContext(TargetSkills) Removed = %v, want none: OpenCode still owns the file", result.Removed)
-	}
-	if _, statErr := os.Stat(filepath.Join(root, "shared.txt")); statErr != nil {
-		t.Errorf("shared.txt missing after a partial uninstall: %v", statErr)
-	}
-	reloaded, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatalf("LoadOwnershipManifest() error = %v", err)
-	}
-	if len(reloaded.Entries["shared.txt"].Targets) != 2 {
-		t.Errorf("shared.txt targets = %v, want both owners still recorded", reloaded.Entries["shared.txt"].Targets)
-	}
-}
-
 func TestUninstallContextRestoresPreExistingTakenOverFile(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("original user content"), 0o644); err != nil {
@@ -237,7 +195,7 @@ func TestUninstallContextRestoresPreExistingTakenOverFile(t *testing.T) {
 	}
 	// Takt takes over the pre-existing file: it backs up the original
 	// content before overwriting it with the deployed artifact.
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello")); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 	content, err := os.ReadFile(filepath.Join(root, "a.txt"))
@@ -246,7 +204,7 @@ func TestUninstallContextRestoresPreExistingTakenOverFile(t *testing.T) {
 	}
 
 	// Uninstalling an unedited takeover restores the original content.
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil {
 		t.Fatalf("UninstallContext() error = %v", err)
 	}
@@ -264,11 +222,11 @@ func TestPreviewUninstallReportsRestorableForPreExistingFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("original user content"), 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello"), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, simplePlan("hello")); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 
-	preview, err := setup.PreviewUninstall(root, setup.TargetOpenCode)
+	preview, err := setup.PreviewUninstall(root)
 	if err != nil {
 		t.Fatalf("PreviewUninstall() error = %v", err)
 	}
@@ -283,7 +241,7 @@ func TestPreviewUninstallReportsRestorableForPreExistingFile(t *testing.T) {
 func TestDetectConflictsUserEditedManagedFile(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("hello")
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("edited"), 0o644); err != nil {
@@ -315,7 +273,7 @@ func TestTakeoverNeverFollowsPlantedSymlinks(t *testing.T) {
 		if err := os.Symlink(outside, filepath.Join(root, "a.txt")); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err == nil {
+		if _, err := setup.ApplyContext(context.Background(), root, plans); err == nil {
 			t.Fatal("deploy over a symlinked artifact succeeded")
 		}
 		if _, err := os.Lstat(backup(root, "a.txt")); !os.IsNotExist(err) {
@@ -335,7 +293,7 @@ func TestTakeoverNeverFollowsPlantedSymlinks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+		if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 			t.Fatal(err)
 		}
 		if got := readTestFile(t, outside); got != "untouched" {
@@ -347,7 +305,7 @@ func TestTakeoverNeverFollowsPlantedSymlinks(t *testing.T) {
 		writeTestFile(t, filepath.Join(root, "a.txt"), "original", 0o644)
 		writeTestFile(t, backup(root, "a.txt"), "first", 0o644)
 		writeTestFile(t, backup(root, suffixed("original")), "second", 0o644)
-		if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err == nil {
+		if _, err := setup.ApplyContext(context.Background(), root, plans); err == nil {
 			t.Fatal("deploy replaced an existing backup")
 		}
 		if got := readTestFile(t, backup(root, suffixed("original"))); got != "second" {
@@ -357,7 +315,7 @@ func TestTakeoverNeverFollowsPlantedSymlinks(t *testing.T) {
 	t.Run("owner-only original keeps its mode", func(t *testing.T) {
 		root := t.TempDir()
 		writeTestFile(t, filepath.Join(root, "a.txt"), "original", 0o600)
-		if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+		if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 			t.Fatal(err)
 		}
 		info, err := os.Stat(backup(root, "a.txt"))
@@ -367,11 +325,11 @@ func TestTakeoverNeverFollowsPlantedSymlinks(t *testing.T) {
 	})
 	t.Run("edited managed file keeps its current mode", func(t *testing.T) {
 		root := t.TempDir()
-		if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+		if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 			t.Fatal(err)
 		}
 		writeTestFile(t, filepath.Join(root, "a.txt"), "private edit", 0o600)
-		if _, err := setup.ApplyContext(context.Background(), root, simplePlan("takt v2"), setup.ProviderRuntime{}); err != nil {
+		if _, err := setup.ApplyContext(context.Background(), root, simplePlan("takt v2")); err != nil {
 			t.Fatal(err)
 		}
 		info, err := os.Stat(backup(root, "a.txt"))
@@ -407,7 +365,7 @@ func readTestFile(t *testing.T, path string) string {
 
 func TestApplyRejectsUnreadableOrInvalidArtifacts(t *testing.T) {
 	apply := func(root, content string) error {
-		_, err := setup.ApplyContext(context.Background(), root, simplePlan(content), setup.ProviderRuntime{})
+		_, err := setup.ApplyContext(context.Background(), root, simplePlan(content))
 		return err
 	}
 	t.Run("directory in place of a file", func(t *testing.T) {
@@ -476,7 +434,7 @@ func TestReleasePathsHandsBackFilesLikeUninstall(t *testing.T) {
 			{Path: "taken.txt", Content: []byte("takt")},
 		},
 	}}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatal(err)
 	}
 	write("edited.txt", "user edit")

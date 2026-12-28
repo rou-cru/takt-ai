@@ -4,21 +4,19 @@ This is the single editable source for agent and skill content. Go loaders live
 outside this directory. `agent.yaml` declares identity, instances, role, native
 settings, context files, and on-demand skill links; it must not contain prompt prose.
 
-OpenCode installs this tree once at `~/.config/opencode/takt/`. Its native JSON
+OpenCode installs this tree, except `skills/`, once at `~/.config/opencode/takt/`. Its native JSON
 registers each instance with direct file references in this order:
 BASELINE → PERSONA → SOUL → OPERATIONS, followed by a memory clause stating that consumed entries are read as inputs and naming the
 Takt memory contract and, for recording, the agent's Takt memory skill. Only undeclared optional files are omitted.
 This order does not introduce an authority hierarchy. PERSONA and SOUL carry identity and voice only: every working procedure, contract, and judgment criterion a role needs lives in BASELINE, OPERATIONS, or skills, so a substitute composed without them can hold an unavailable seat (`PR-CRW-13`). Both judge instances share
-one package. Skills are also deployed to `~/.opencode/skills/`, where OpenCode
+one package. Skills are deployed to `~/.config/opencode/skills/`, where OpenCode
 discovers them; they are not injected into initial prompts. `shared/GUIDELINES.md` is registered in `instructions`, so every session loads it. Resource bytes are
 copied unchanged, except that a double-brace `policy.<name>` marker in Markdown prose is
 replaced at install with the matching value of `takt/catalog/admission_policy.yaml`;
 an unknown marker fails the install.
 
 Skill directories match their frontmatter `name`. References between skills are
-relative to the containing skill directory. Declare executable scripts as a list
-under frontmatter `metadata.executables` (for example `scripts/check.sh`); these
-install as 0755. All other files install as 0644. Paths must stay inside packages.
+relative to the containing skill directory. Paths must stay inside packages.
 
 The native registry is published after package dependencies. Editing an installed
 Markdown file takes effect on a new OpenCode load, not necessarily an active

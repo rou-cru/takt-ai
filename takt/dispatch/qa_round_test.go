@@ -29,7 +29,7 @@ func TestStrengtheningBudgetSurvivesReplanningAndReopen(t *testing.T) {
 		next := fmt.Sprintf("v%d", round)
 		author, sibling := fmt.Sprintf("test-%d-a", round), fmt.Sprintf("test-%d-b", round)
 		units := []dispatch.PlanUnit{{Unit: author, Contract: "strengthen oracle"}, {Unit: sibling, Contract: "strengthen another row"}}
-		if err := dispatch.Declare(h, "", "root", next, version, units, nil, &history.QARound{Objective: objective, Units: []string{author, sibling}}); err != nil {
+		if err := dispatch.Declare(h, "", "root", next, version, units, nil, "", "", &history.QARound{Objective: objective, Units: []string{author, sibling}}); err != nil {
 			t.Fatal(err)
 		}
 		version = next
@@ -66,7 +66,7 @@ func TestStrengtheningBudgetSurvivesReplanningAndReopen(t *testing.T) {
 		}
 		// A later non-QA plan revision leaves the admitted round's membership intact.
 		later := next + "-gate"
-		if err := dispatch.Declare(h, "", "root", later, version, []dispatch.PlanUnit{{Unit: next + "/gate", Contract: "judge staged delta"}, {Unit: next + "/mutation", Contract: "affected rows"}}, nil); err != nil {
+		if err := dispatch.Declare(h, "", "root", later, version, []dispatch.PlanUnit{{Unit: next + "/gate", Contract: "judge staged delta"}, {Unit: next + "/mutation", Contract: "affected rows"}}, nil, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		version = later
@@ -87,7 +87,7 @@ func TestStrengtheningBudgetSurvivesReplanningAndReopen(t *testing.T) {
 		}
 	}
 	// Close is not a member, and is still admitted at exhaustion.
-	if err := dispatch.Declare(h, "", "root", "close-plan", version, []dispatch.PlanUnit{{Unit: "close", Contract: "report residual risk"}}, nil); err != nil {
+	if err := dispatch.Declare(h, "", "root", "close-plan", version, []dispatch.PlanUnit{{Unit: "close", Contract: "report residual risk"}}, nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Session: "root", Event: "close", Agent: "verify", Dispatch: "close"}); err != nil {
@@ -96,15 +96,15 @@ func TestStrengtheningBudgetSurvivesReplanningAndReopen(t *testing.T) {
 	if err := dispatch.Finish(h, "", "close", "root"); err != nil {
 		t.Fatal(err)
 	}
-	if err := dispatch.Except(h, "", "", "root", history.BoundQARounds, "", 1); err == nil {
+	if err := dispatch.Except(h, "", "root", history.BoundQARounds, "", 1); err == nil {
 		t.Fatal("unscoped exception admitted")
 	}
 	for _, allowance := range []int{0, -1} {
-		if err := dispatch.Except(h, "", "", "root", history.BoundQARounds, objective, allowance); err == nil {
+		if err := dispatch.Except(h, "", "root", history.BoundQARounds, objective, allowance); err == nil {
 			t.Fatal("non-finite-positive allowance accepted")
 		}
 	}
-	if err := dispatch.Except(h, "", "", "root", history.BoundQARounds, objective, 1); err != nil {
+	if err := dispatch.Except(h, "", "root", history.BoundQARounds, objective, 1); err != nil {
 		t.Fatal(err)
 	}
 	// The exception admits exactly one round past the policy limit.
@@ -118,7 +118,7 @@ func TestStrengtheningBudgetSurvivesReplanningAndReopen(t *testing.T) {
 	}
 	nextRound := p.Budgets.QARounds + 2
 	nextUnit := fmt.Sprintf("test-%d", nextRound)
-	if err := dispatch.Declare(h, "", "root", fmt.Sprintf("v%d", nextRound), "close-plan", []dispatch.PlanUnit{{Unit: nextUnit, Contract: "round past the exception"}}, nil, &history.QARound{Objective: objective, Units: []string{nextUnit}}); err != nil {
+	if err := dispatch.Declare(h, "", "root", fmt.Sprintf("v%d", nextRound), "close-plan", []dispatch.PlanUnit{{Unit: nextUnit, Contract: "round past the exception"}}, nil, "", "", &history.QARound{Objective: objective, Units: []string{nextUnit}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Session: "root", Event: nextUnit, Agent: "test", Dispatch: "round-past-exception"}); err == nil {
@@ -136,7 +136,7 @@ func TestStrengtheningBudgetSurvivesReplanningAndReopen(t *testing.T) {
 func TestQARoundDeclarationRejectsPartialEffectsAndMigration(t *testing.T) {
 	h := newHistory(t)
 	plan := []dispatch.PlanUnit{{Unit: "author", Contract: "test"}, {Unit: "sibling", Contract: "test"}}
-	if err := dispatch.Declare(h, "", "root", "v1", "", plan, nil, &history.QARound{Objective: "acceptance", Units: []string{"author", "sibling"}}); err != nil {
+	if err := dispatch.Declare(h, "", "root", "v1", "", plan, nil, "", "", &history.QARound{Objective: "acceptance", Units: []string{"author", "sibling"}}); err != nil {
 		t.Fatal(err)
 	}
 	p := loadPolicy(t)
@@ -157,7 +157,7 @@ func TestQARoundDeclarationRejectsPartialEffectsAndMigration(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := dispatch.Declare(h, "", "root", "v2", "v1", tc.units, nil, tc.round); err == nil {
+			if err := dispatch.Declare(h, "", "root", "v2", "v1", tc.units, nil, "", "", tc.round); err == nil {
 				t.Fatal("invalid round admitted")
 			}
 			if _, ok := h.Project().Unit("root", "extra"); ok {
@@ -169,27 +169,8 @@ func TestQARoundDeclarationRejectsPartialEffectsAndMigration(t *testing.T) {
 			}
 		})
 	}
-	if err := dispatch.Declare(h, "", "root", "v1", "v1", []dispatch.PlanUnit{{Unit: "extra", Contract: "test"}}, nil, &history.QARound{Objective: "acceptance", Units: []string{"extra"}}); err == nil {
+	if err := dispatch.Declare(h, "", "root", "v1", "v1", []dispatch.PlanUnit{{Unit: "extra", Contract: "test"}}, nil, "", "", &history.QARound{Objective: "acceptance", Units: []string{"extra"}}); err == nil {
 		t.Fatal("round version reused")
-	}
-}
-
-func TestLegacyPlansDoNotInferQARounds(t *testing.T) {
-	h := newHistory(t)
-	if err := dispatch.Declare(h, "", "root", "old", "", []dispatch.PlanUnit{{Unit: "strengthen-1", Contract: "test"}}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := dispatch.Admit(h, loadPolicy(t), "", dispatch.AdmissionRequest{Session: "root", Event: "strengthen-1", Agent: "test", Dispatch: "old"}); err != nil {
-		t.Fatal(err)
-	}
-	if len(h.Project().Budgets("root").QARounds) != 0 {
-		t.Fatal("inferred a round from a legacy name")
-	}
-	// Validation of a later batch entry cannot persist an earlier plan effect.
-	before := len(h.Entries())
-	valid := history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root", WorkUnitID: "partial", AttemptID: "1", Cause: history.CauseNone, PlanVersion: "partial", Contract: "test"}
-	if err := h.AppendBatch([]history.Entry{valid, {}}); err == nil || len(h.Entries()) != before {
-		t.Fatal("batch failed non-atomically")
 	}
 }
 
@@ -205,5 +186,10 @@ func TestQARoundCommitmentIsAllOrNothing(t *testing.T) {
 	}
 	if len(h.Entries()) != 0 {
 		t.Fatalf("refused commitments recorded %d entries", len(h.Entries()))
+	}
+	// Validation of a later batch entry cannot persist an earlier plan effect.
+	valid := history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root", WorkUnitID: "partial", AttemptID: "1", Cause: history.CauseNone, PlanVersion: "partial", Contract: "test"}
+	if err := h.AppendBatch([]history.Entry{valid, {}}); err == nil || len(h.Entries()) != 0 {
+		t.Fatal("batch failed non-atomically")
 	}
 }

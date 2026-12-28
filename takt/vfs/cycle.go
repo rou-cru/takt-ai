@@ -22,6 +22,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"golang.org/x/sys/unix"
 )
 
@@ -37,7 +39,7 @@ type cycleSnapshot struct {
 	MandateClass string
 	// Agent is the last agent that consolidated for the cycle, so the restore
 	// carries the cycle's own attribution (PR-MNT-31).
-	Agent AgentID
+	Agent BindingKey
 	// Items map each path to what the cycle found (Before) and left (After).
 	// Before is the state before the cycle's *first* consolidation: a cycle
 	// consolidates more than one delta (PR-MNT-25) and discard targets all of it.
@@ -54,9 +56,9 @@ type cycleSnapshot struct {
 }
 
 // retainCycleLocked keeps what a maintenance cycle just overwrote so the cycle stays discardable.
-func (f *FS) retainCycleLocked(agent AgentID, m *recoveryManifest) {
+func (f *FS) retainCycleLocked(agent BindingKey, m *recoveryManifest) {
 	id, bound := f.bindings[agent]
-	if !bound || id.CycleID == "" {
+	if !bound || id.CycleID == model.Empty {
 		return
 	}
 	snap, ok := f.cycles[id.CycleID]
@@ -115,8 +117,7 @@ func (f *FS) consolidatedByLocked(path string) (cycleID, mandateClass string, ok
 			continue
 		}
 		// Several cycles may have consolidated the path: the latest one is its
-		// author. A store written before positions were kept ties at zero and
-		// falls back to the cycle identities' order, never to map order.
+		// author.
 		if at := snap.Last[path]; at >= latest {
 			latest, cycleID, mandateClass, ok = at, id, snap.MandateClass, true
 		}
@@ -135,7 +136,7 @@ func (f *FS) DiscardCycle(cycleID string) (restored []string, err error) {
 	defer f.finishLocked(&err)
 	snap, ok := f.cycles[cycleID]
 	if !ok || snap.Completed {
-		return nil, fmt.Errorf("%w: %q", ErrUnknownCycle, cycleID)
+		return nil, fmt.Errorf(texts.ErrorQuotedFmt, ErrUnknownCycle, cycleID)
 	}
 	m, restored, err := f.planDiscard(snap)
 	if err != nil {
@@ -150,11 +151,11 @@ func (f *FS) DiscardCycle(cycleID string) (restored []string, err error) {
 
 func (f *FS) applyDiscard(snap *cycleSnapshot, cycleID string, m *recoveryManifest) error {
 	return f.applyFlush(m, flushHooks{
-		preparedLabel: "discard/prepared",
-		verifiedLabel: "discard/verified",
+		preparedLabel: discardLabelPrefix + flushPreparedLabel,
+		verifiedLabel: discardLabelPrefix + flushVerifiedLabel,
 		journalEntry: func(item recoveryItem) JournalEntry {
 			return JournalEntry{
-				Agent: snap.Agent, Path: item.Path, Operation: OpFlush, Outcome: discardedOutcome,
+				Key: snap.Agent, Path: item.Path, Operation: OpFlush, Outcome: discardedOutcome,
 				CycleID: cycleID, MandateClass: snap.MandateClass,
 				BeforeHash: hashOf(item.Before.Content, item.Before.Present),
 				AfterHash:  hashOf(item.After.Content, item.After.Present),

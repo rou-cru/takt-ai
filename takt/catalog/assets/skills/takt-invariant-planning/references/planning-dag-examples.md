@@ -1,13 +1,11 @@
 # Planning DAG Examples
 
-Each scenario shows the assessment, the DAG it produces, and why each edge exists. The
-assessment drives the shape: the same lanes connect differently when different
-invariants are already settled.
+Each scenario shows the assessment, the DAG it produces, and why each edge exists.
 
 ## 1. Greenfield, raw intent
 
 Assessment: stories, intent, facts, experience, structure, and behavior all to generate.
-Empty workspace; the user's request, general and still ambiguous, is the only input.
+Empty workspace; the user's request, general and still ambiguous, is the only input and relies on nothing unknown.
 
 ```
                 ┌──────────────┐
@@ -34,13 +32,10 @@ Empty workspace; the user's request, general and still ambiguous, is the only in
                └────────────┘
 ```
 
-- `U → P`: business documents formalize final stories, so `P` starts only once no story
-  question remains open, and it is a different pm delegation from `U`.
 - `P → A`: the analyst investigates what the intent needs (the runtime for *this* product),
   not the environment in general.
 - `A → D`, `A → R`: experience and structure decide against verified facts (available
   runtime, constraints), not assumed ones.
-- `D → S`, `R → S`: behavior is specified against the settled experience and structure.
 
 ## 2. Settled intent, known environment
 
@@ -81,8 +76,7 @@ architecture (offline-first, realtime collaboration).
 ```
 
 - `D → R`: here the edge is real, because the architect's state lifecycle depends on the
-  designer's interaction rules. Without that dependency, D and R stay concurrent as in
-  scenario 2.
+  designer's interaction rules.
 
 ## 4. A fact blocks a structural decision
 
@@ -104,9 +98,6 @@ Assessment: intent and experience settled; the structure hinges on an unverified
                └────────────┘
 ```
 
-- The analyst runs first only because it has a concrete question taken from the settled
-  invariants; an analyst with no question has no place in the DAG.
-
 ## 5. Refinement of one invariant
 
 Assessment: everything settled except behavior, which a new requirement changes.
@@ -117,7 +108,7 @@ Assessment: everything settled except behavior, which a new requirement changes.
                └────────────┘
 ```
 
-- One lane: bounded work, no planning DAG. The lane consumes the existing spec ID it refines.
+- The lane consumes the existing spec ID it refines.
 
 ## 6. Contradiction between lanes
 
@@ -172,13 +163,8 @@ detail. Structure to generate; behavior to generate.
 
 - `P → Dv, Dm, Dx`: each designer instance owns one focus area pm named, so their briefs are
   disjoint and none guesses another's scope.
-- `Dv, Dm, Dx → D`: the consolidating designer consumes the three partial results and removes
-  contradictions, aligns details and fills gaps; the final experience invariant is its result.
 - `P → R`: the architect consumes only pm's requirements; it runs in round 3 because the
   ceiling is full in round 2, not because of an edge.
-- `D → S`, `R → S`: behavior is specified against the consolidated experience and the structure.
-- Without a consolidator, the partial results go straight to their consumers (`Dv, Dx → R`)
-  when those consumers can reconcile them within their own lane.
 
 ## 8. QA planned
 
@@ -199,4 +185,3 @@ must-not-fail item and acceptance spans several units; no test policy in the wor
   acceptance; Q also consumes the frozen contracts and the PRD's must-not-fail priorities,
   and generates the test policy.
 - Planning ends with S and Q; both feed TPM.
-- With the specification already settled and no test plan, Q is the only lane.

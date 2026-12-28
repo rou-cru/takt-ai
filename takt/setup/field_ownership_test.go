@@ -27,9 +27,6 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
-	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
-	"github.com/rou-cru/takt-ai/takt/memory"
-	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
 )
@@ -45,7 +42,7 @@ func configPlan(content string) []setup.TargetPlan {
 
 func installConfig(t *testing.T, root, content string, preserve ...string) setup.DeploymentResult {
 	t.Helper()
-	result, err := setup.ApplyContext(context.Background(), root, configPlan(content), setup.ProviderRuntime{}, preserve...)
+	result, err := setup.ApplyContext(context.Background(), root, configPlan(content), preserve...)
 	if err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
@@ -80,13 +77,13 @@ func writeConfig(t *testing.T, root string, config map[string]any) {
 func addForeignServer(t *testing.T, root string) {
 	t.Helper()
 	config := readConfig(t, root)
-	config["mcp"].(map[string]any)["servers"].(map[string]any)["mine"] = map[string]any{"type": "local"}
+	setuputil.Object(t, config, "mcp", "servers")["mine"] = map[string]any{"type": "local"}
 	writeConfig(t, root, config)
 }
 
 func assertForeignServerKept(t *testing.T, config map[string]any) {
 	t.Helper()
-	servers := config["mcp"].(map[string]any)["servers"].(map[string]any)
+	servers := setuputil.Object(t, config, "mcp", "servers")
 	if !reflect.DeepEqual(servers["mine"], map[string]any{"type": "local"}) {
 		t.Fatalf("the user's server was not kept: %v", servers)
 	}
@@ -129,95 +126,6 @@ func TestForeignConfigAloneIsNoPlannedChange(t *testing.T) {
 	}
 }
 
-// forgetFields drops the fields recorded for path, as an install made before
-// Takt recorded them left its entry.
-func forgetFields(t *testing.T, root, path string) {
-	t.Helper()
-	manifest, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry := manifest.Entries[path]
-	entry.Applied = nil
-	manifest.Entries[path] = entry
-	if err := manifest.Save(root); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestEntryRecordedBeforeFieldOwnershipIsDecidedWholeOnceEdited(t *testing.T) {
-	root := t.TempDir()
-	installConfig(t, root, configV1)
-	forgetFields(t, root, opencode.ConfigPath())
-	addForeignServer(t, root)
-	edited, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(opencode.ConfigPath())))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	conflicts, err := setup.DetectConflicts(root, configPlan(configV2))
-	if err != nil || len(conflicts) != 1 || conflicts[0].Reason != "user-edited" || len(conflicts[0].Fields) != 0 {
-		t.Fatalf("DetectConflicts() = %+v, %v; want one whole-file decision", conflicts, err)
-	}
-	installConfig(t, root, configV2, opencode.ConfigPath())
-	if kept, _ := os.ReadFile(filepath.Join(root, filepath.FromSlash(opencode.ConfigPath()))); string(kept) != string(edited) {
-		t.Fatalf("a kept file Takt cannot read by field changed: %s", kept)
-	}
-
-	installConfig(t, root, configV2)
-	config := readConfig(t, root)
-	assertForeignServerKept(t, config)
-	if !reflect.DeepEqual(config["permissions"], []any{1.0, 2.0}) {
-		t.Fatalf("permissions = %v, want Takt's restored", config["permissions"])
-	}
-	if conflicts, err := setup.DetectConflicts(root, configPlan(configV2)); err != nil || len(conflicts) != 0 {
-		t.Fatalf("DetectConflicts() after the restore = %+v, %v; want the fields recorded", conflicts, err)
-	}
-}
-
-func TestEntryRecordedBeforeFieldOwnershipIsAdoptedWhileUntouched(t *testing.T) {
-	all, err := setup.AllComponents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var withContext7, without []string
-	for _, component := range all {
-		withContext7 = append(withContext7, string(component))
-		if component != model.ComponentContext7 {
-			without = append(without, string(component))
-		}
-	}
-	root := t.TempDir()
-	request := setuputil.TestPlanRequest()
-	request.Components = withContext7
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := setup.SaveInstalledConfig(root, request); err != nil {
-		t.Fatal(err)
-	}
-	forgetFields(t, root, opencode.ConfigPath())
-
-	request.Components = without
-	if plans, _, err = setup.BuildTargetPlans(request); err != nil {
-		t.Fatal(err)
-	}
-	if conflicts, err := setup.DetectConflicts(root, plans); err != nil || len(conflicts) != 0 {
-		t.Fatalf("DetectConflicts() = %+v, %v; want none for a file still as Takt wrote it", conflicts, err)
-	}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
-		t.Fatal(err)
-	}
-	mcp, _ := readConfig(t, root)["mcp"].(map[string]any)
-	if servers, _ := mcp["servers"].(map[string]any); servers["context7"] != nil {
-		t.Fatalf("a deselected server Takt wrote before it recorded fields survived: %v", servers)
-	}
-}
-
 func TestConflictNamesTheFieldBothSidesChanged(t *testing.T) {
 	v1 := `{"agents":{"qa":{"model":"m1"}},"snapshots":false}`
 	v2 := `{"agents":{"qa":{"model":"m2"}},"snapshots":true}`
@@ -225,7 +133,7 @@ func TestConflictNamesTheFieldBothSidesChanged(t *testing.T) {
 		root := t.TempDir()
 		installConfig(t, root, v1)
 		config := readConfig(t, root)
-		config["agents"].(map[string]any)["qa"].(map[string]any)["model"] = "mine"
+		setuputil.Object(t, config, "agents", "qa")["model"] = "mine"
 		writeConfig(t, root, config)
 		return root
 	}
@@ -243,7 +151,7 @@ func TestConflictNamesTheFieldBothSidesChanged(t *testing.T) {
 		root := prepare(t)
 		result := installConfig(t, root, v2, opencode.ConfigPath())
 		config := readConfig(t, root)
-		if config["agents"].(map[string]any)["qa"].(map[string]any)["model"] != "mine" || config["snapshots"] != true {
+		if setuputil.Object(t, config, "agents", "qa")["model"] != "mine" || config["snapshots"] != true {
 			t.Fatalf("config = %v", config)
 		}
 		if !slices.Contains(result.Retained, opencode.ConfigPath()) {
@@ -257,7 +165,7 @@ func TestConflictNamesTheFieldBothSidesChanged(t *testing.T) {
 	t.Run("restore applies Takt's value", func(t *testing.T) {
 		root := prepare(t)
 		installConfig(t, root, v2)
-		if got := readConfig(t, root)["agents"].(map[string]any)["qa"].(map[string]any)["model"]; got != "m2" {
+		if got := setuputil.Object(t, readConfig(t, root), "agents", "qa")["model"]; got != "m2" {
 			t.Fatalf("model = %v, want m2", got)
 		}
 	})
@@ -269,13 +177,13 @@ func TestSyncNeverOverridesAUserChangeToATaktField(t *testing.T) {
 	root := t.TempDir()
 	installConfig(t, root, v1)
 	config := readConfig(t, root)
-	config["agents"].(map[string]any)["qa"].(map[string]any)["model"] = "mine"
+	setuputil.Object(t, config, "agents", "qa")["model"] = "mine"
 	writeConfig(t, root, config)
-	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(v2), setup.ProviderRuntime{}, nil); err != nil {
+	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(v2), nil); err != nil {
 		t.Fatalf("SyncContextProgress() error = %v", err)
 	}
 	config = readConfig(t, root)
-	if config["agents"].(map[string]any)["qa"].(map[string]any)["model"] != "mine" || config["snapshots"] != true {
+	if setuputil.Object(t, config, "agents", "qa")["model"] != "mine" || config["snapshots"] != true {
 		t.Fatalf("config = %v, want the user's model kept and the rest synced", config)
 	}
 }
@@ -284,7 +192,7 @@ func TestUninstallReleasesOnlyTaktFields(t *testing.T) {
 	root := t.TempDir()
 	installConfig(t, root, configV1)
 	addForeignServer(t, root)
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil || !slices.Contains(result.Preserved, opencode.ConfigPath()) {
 		t.Fatalf("UninstallContext() = %+v, %v", result, err)
 	}
@@ -297,7 +205,7 @@ func TestUninstallReleasesOnlyTaktFields(t *testing.T) {
 func TestUninstallRemovesAConfigHoldingOnlyTaktFields(t *testing.T) {
 	root := t.TempDir()
 	installConfig(t, root, configV1)
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil || !slices.Contains(result.Removed, opencode.ConfigPath()) {
 		t.Fatalf("UninstallContext() = %+v, %v", result, err)
 	}
@@ -312,7 +220,7 @@ func TestRestoringAConflictKeepsUnrelatedUserChanges(t *testing.T) {
 	root := t.TempDir()
 	installConfig(t, root, v1)
 	config := readConfig(t, root)
-	config["agents"].(map[string]any)["qa"].(map[string]any)["model"] = "mine"
+	setuputil.Object(t, config, "agents", "qa")["model"] = "mine"
 	config["snapshots"] = true
 	writeConfig(t, root, config)
 
@@ -322,7 +230,7 @@ func TestRestoringAConflictKeepsUnrelatedUserChanges(t *testing.T) {
 	}
 	installConfig(t, root, v2)
 	config = readConfig(t, root)
-	if config["agents"].(map[string]any)["qa"].(map[string]any)["model"] != "m2" || config["snapshots"] != true {
+	if setuputil.Object(t, config, "agents", "qa")["model"] != "m2" || config["snapshots"] != true {
 		t.Fatalf("config = %v, want the model restored and the unrelated setting kept", config)
 	}
 }
@@ -336,7 +244,7 @@ func TestDriftCorrectionLeavesUnselectedConfigsAlone(t *testing.T) {
 		return plan
 	}
 	root := t.TempDir()
-	if _, err := setup.ApplyContext(context.Background(), root, plans(configV1), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans(configV1)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, skill), []byte("mine\n"), 0o644); err != nil {
@@ -347,7 +255,7 @@ func TestDriftCorrectionLeavesUnselectedConfigsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.CorrectDriftContext(context.Background(), root, plans(configV2), []string{skill}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.CorrectDriftContext(context.Background(), root, plans(configV2), []string{skill}); err != nil {
 		t.Fatalf("CorrectDriftContext() error = %v", err)
 	}
 	if after, _ := os.ReadFile(configFile); string(after) != string(before) {
@@ -364,7 +272,7 @@ func TestDriftCorrectionRestoresEveryFieldOfASelectedConfig(t *testing.T) {
 	config := readConfig(t, root)
 	config["permissions"] = []any{"mine"}
 	writeConfig(t, root, config)
-	if _, err := setup.CorrectDriftContext(context.Background(), root, configPlan(configV1), []string{opencode.ConfigPath()}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.CorrectDriftContext(context.Background(), root, configPlan(configV1), []string{opencode.ConfigPath()}); err != nil {
 		t.Fatalf("CorrectDriftContext() error = %v", err)
 	}
 	if got := readConfig(t, root)["permissions"]; !reflect.DeepEqual(got, []any{1.0}) {
@@ -378,7 +286,7 @@ func TestSyncRestoresADeletedConfig(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, filepath.FromSlash(opencode.ConfigPath()))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(configV1), setup.ProviderRuntime{}, nil); err != nil {
+	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(configV1), nil); err != nil {
 		t.Fatalf("SyncContextProgress() error = %v", err)
 	}
 	if got := readConfig(t, root)["permissions"]; !reflect.DeepEqual(got, []any{1.0}) {
@@ -391,7 +299,7 @@ func TestPlannedChangesFollowsTheDeploymentPolicy(t *testing.T) {
 	root := t.TempDir()
 	installConfig(t, root, v1)
 	config := readConfig(t, root)
-	config["agents"].(map[string]any)["qa"].(map[string]any)["model"] = "mine"
+	setuputil.Object(t, config, "agents", "qa")["model"] = "mine"
 	writeConfig(t, root, config)
 
 	if _, modify, _, err := setup.PlannedChanges(root, configPlan(v1), true); err != nil || len(modify) != 0 {
@@ -421,14 +329,14 @@ func TestUninstallKeepsWhatASyncKeptInAPreExistingConfig(t *testing.T) {
 	root := t.TempDir()
 	installPreExisting(t, root, `{"theme":"x"}`)
 	addForeignServer(t, root)
-	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(configV1), setup.ProviderRuntime{}, nil); err != nil {
+	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(configV1), nil); err != nil {
 		t.Fatal(err)
 	}
-	preview, err := setup.PreviewUninstall(root, setup.TargetOpenCode)
+	preview, err := setup.PreviewUninstall(root)
 	if err != nil || preview.PreservedReasons[opencode.ConfigPath()] != "pre-existing" {
 		t.Fatalf("PreviewUninstall() = %+v, %v; want the config preserved", preview, err)
 	}
-	if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
+	if _, err := setup.UninstallContext(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]any{"theme": "x", "mcp": map[string]any{"servers": map[string]any{"mine": map[string]any{"type": "local"}}}}
@@ -441,11 +349,11 @@ func TestUninstallRestoresAnUntouchedPreExistingConfigByteForByte(t *testing.T) 
 	root := t.TempDir()
 	existing := "{\n  // mine\n  \"theme\": \"x\",\n  \"permissions\": [9],\n}\n"
 	installPreExisting(t, root, existing)
-	preview, err := setup.PreviewUninstall(root, setup.TargetOpenCode)
+	preview, err := setup.PreviewUninstall(root)
 	if err != nil || !slices.Equal(preview.Restored, []string{opencode.ConfigPath()}) {
 		t.Fatalf("PreviewUninstall() = %+v, %v; want the config restored", preview, err)
 	}
-	result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+	result, err := setup.UninstallContext(context.Background(), root)
 	if err != nil || !slices.Equal(result.Restored, []string{opencode.ConfigPath()}) {
 		t.Fatalf("UninstallContext() = %+v, %v", result, err)
 	}
@@ -458,7 +366,7 @@ func TestRestoreRefusesToDiscardWhatTheUserAddedToAConfig(t *testing.T) {
 	root := t.TempDir()
 	installPreExisting(t, root, `{"theme":"x"}`)
 	addForeignServer(t, root)
-	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(configV1), setup.ProviderRuntime{}, nil); err != nil {
+	if _, err := setup.SyncContextProgress(context.Background(), root, configPlan(configV1), nil); err != nil {
 		t.Fatal(err)
 	}
 	manifest, err := setup.LoadOwnershipManifest(root)
@@ -478,7 +386,7 @@ func TestUninstallAndRestorePutBackABackupThatIsNoJSONObject(t *testing.T) {
 			path := filepath.Join(filepath.FromSlash(opencode.ConfigPath()))
 			uninstalled := t.TempDir()
 			installPreExisting(t, uninstalled, existing)
-			result, err := setup.UninstallContext(context.Background(), uninstalled, setup.TargetOpenCode)
+			result, err := setup.UninstallContext(context.Background(), uninstalled)
 			if err != nil || !slices.Equal(result.Restored, []string{opencode.ConfigPath()}) {
 				t.Fatalf("UninstallContext() = %+v, %v; want the config restored", result, err)
 			}
@@ -506,7 +414,7 @@ func TestUninstallKeepsWhatTheUserAddedOverABackupThatIsNoJSONObject(t *testing.
 	root := t.TempDir()
 	installPreExisting(t, root, `[]`)
 	addForeignServer(t, root)
-	if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
+	if _, err := setup.UninstallContext(context.Background(), root); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]any{"mcp": map[string]any{"servers": map[string]any{"mine": map[string]any{"type": "local"}}}}
@@ -546,7 +454,7 @@ func installTwoConfigs(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	if _, err := setup.ApplyContext(context.Background(), root, twoConfigPlan(), setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, twoConfigPlan()); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"a.json", "b.json"} {
@@ -570,7 +478,7 @@ func TestUninstallRollsBackEveryReleaseWhenOneFails(t *testing.T) {
 	if err := os.Mkdir(backup, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err == nil {
+	if _, err := setup.UninstallContext(context.Background(), root); err == nil {
 		t.Fatal("UninstallContext() error = nil, want the unreadable backup reported")
 	}
 	if got, _ := os.ReadFile(filepath.Join(root, "a.json")); string(got) != `{"mine":2,"takt":1}` {
@@ -598,7 +506,7 @@ func (c *cancelAfter) Err() error {
 func TestUninstallCancelledBetweenReleasesKeepsTheRestRecorded(t *testing.T) {
 	for calls := range 8 {
 		root := installTwoConfigs(t)
-		result, err := setup.UninstallContext(&cancelAfter{Context: context.Background(), calls: calls}, root, setup.TargetOpenCode)
+		result, err := setup.UninstallContext(&cancelAfter{Context: context.Background(), calls: calls}, root)
 		if (len(result.NotApplied) > 0) != errors.Is(err, context.Canceled) {
 			t.Fatalf("after %d checks: NotApplied=%v, err=%v; want NotApplied non-empty iff context.Canceled", calls, result.NotApplied, err)
 		}
@@ -671,7 +579,7 @@ func TestUninstallPostRenameManifestSyncFailureKeepsCommittedWork(t *testing.T) 
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(subConfig)), []byte(`{"mine":1}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := setup.ApplyContext(context.Background(), root, plan, setup.ProviderRuntime{}); err != nil {
+		if _, err := setup.ApplyContext(context.Background(), root, plan); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(subConfig)), []byte(`{"mine":2,"takt":1}`), 0o644); err != nil {
@@ -687,7 +595,7 @@ func TestUninstallPostRenameManifestSyncFailureKeepsCommittedWork(t *testing.T) 
 		}
 		t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 
-		result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+		result, err := setup.UninstallContext(context.Background(), root)
 		if err == nil {
 			t.Fatal("UninstallContext() error = nil, want root syncDir failure")
 		}
@@ -721,10 +629,12 @@ func TestUninstallPostRenameManifestSyncFailureKeepsCommittedWork(t *testing.T) 
 		if err := os.WriteFile(filepath.Join(root, "sub", "skill.md"), []byte("s"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := manifest.Add(skill); err != nil {
+		manifest.Add(skill)
+		if err := manifest.Save(root); err != nil {
 			t.Fatal(err)
 		}
-		if err := manifest.Save(root); err != nil {
+		// The user's edit keeps the skill entry recorded, so the manifest is rewritten.
+		if err := os.WriteFile(filepath.Join(root, "sub", "skill.md"), []byte("edited"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chmod(root, 0o300); err != nil {
@@ -732,7 +642,7 @@ func TestUninstallPostRenameManifestSyncFailureKeepsCommittedWork(t *testing.T) 
 		}
 		t.Cleanup(func() { _ = os.Chmod(root, 0o755) })
 
-		result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+		result, err := setup.UninstallContext(context.Background(), root)
 		if err == nil {
 			t.Fatal("UninstallContext() error = nil, want root syncDir failure")
 		}
@@ -771,7 +681,7 @@ func TestUninstallPlacedFileWriteProtectionAcrossRollbackAndCommit(t *testing.T)
 				_ = os.Mkdir(bPath, 0o755)
 			},
 		}
-		if _, err := setup.UninstallContext(ctx, root, setup.TargetOpenCode); err == nil {
+		if _, err := setup.UninstallContext(ctx, root); err == nil {
 			t.Fatal("UninstallContext() error = nil, want failure from b.json directory")
 		}
 		if !errors.Is(openErr, os.ErrPermission) {
@@ -790,7 +700,7 @@ func TestUninstallPlacedFileWriteProtectionAcrossRollbackAndCommit(t *testing.T)
 
 	t.Run("committed placed file restores writable permissions", func(t *testing.T) {
 		root := installTwoConfigs(t)
-		if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
+		if _, err := setup.UninstallContext(context.Background(), root); err != nil {
 			t.Fatal(err)
 		}
 		f, err := os.OpenFile(filepath.Join(root, "a.json"), os.O_WRONLY, 0)
@@ -825,7 +735,7 @@ func TestUninstallRollbackReportsMoveAsideFailureAndKeepsStagingDir(t *testing.T
 			{Path: "sub/a.txt", Content: []byte("takt")},
 		},
 	}}
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "b.json"), []byte(`{"mine":2,"takt":1}`), 0o644); err != nil {
@@ -850,7 +760,7 @@ func TestUninstallRollbackReportsMoveAsideFailureAndKeepsStagingDir(t *testing.T
 			_ = os.Mkdir(bPath, 0o755)
 		},
 	}
-	_, err := setup.UninstallContext(failCtx, root, setup.TargetOpenCode)
+	_, err := setup.UninstallContext(failCtx, root)
 	if err == nil || !strings.Contains(err.Error(), "could not be moved aside") || !strings.Contains(err.Error(), "a.txt") {
 		t.Fatalf("UninstallContext() error = %v, want moveAside failure naming a.txt", err)
 	}
@@ -963,10 +873,10 @@ func TestUninstallAndRestorePreserveEmptyContainerBackupsByteForByte(t *testing.
 			if err := os.WriteFile(cfg, []byte(existing), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := setup.ApplyContext(context.Background(), uninstalled, plan, setup.ProviderRuntime{}); err != nil {
+			if _, err := setup.ApplyContext(context.Background(), uninstalled, plan); err != nil {
 				t.Fatal(err)
 			}
-			res, err := setup.UninstallContext(context.Background(), uninstalled, setup.TargetOpenCode)
+			res, err := setup.UninstallContext(context.Background(), uninstalled)
 			if err != nil || !slices.Equal(res.Restored, []string{opencode.ConfigPath()}) {
 				t.Fatalf("UninstallContext() = %+v, %v; want restored", res, err)
 			}
@@ -982,7 +892,7 @@ func TestUninstallAndRestorePreserveEmptyContainerBackupsByteForByte(t *testing.
 			if err := os.WriteFile(cfg2, []byte(existing), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := setup.ApplyContext(context.Background(), restored, plan, setup.ProviderRuntime{}); err != nil {
+			if _, err := setup.ApplyContext(context.Background(), restored, plan); err != nil {
 				t.Fatal(err)
 			}
 			manifest, err := setup.LoadOwnershipManifest(restored)
@@ -1014,7 +924,7 @@ func TestJSONCCommentAddedOverEmptyArrayBackupSurvivesUninstallAndTriggersRestor
 	if err := os.WriteFile(cfg1, append([]byte(comment), live1...), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, err := setup.UninstallContext(context.Background(), root1, setup.TargetOpenCode)
+	res, err := setup.UninstallContext(context.Background(), root1)
 	if err != nil || !slices.Contains(res.Preserved, cfgRel) || len(res.Restored) != 0 {
 		t.Fatalf("UninstallContext() = %+v, %v; want preserved", res, err)
 	}
@@ -1043,92 +953,6 @@ func TestJSONCCommentAddedOverEmptyArrayBackupSurvivesUninstallAndTriggersRestor
 	}
 }
 
-func TestLegacyUnrecordedOpenCodeConfigReleasesInjectedServersSafely(t *testing.T) {
-	cfgRel := opencode.ConfigPath()
-	installLegacy := func(t *testing.T, withForeign bool) string {
-		t.Helper()
-		root := t.TempDir()
-		plans := []setup.TargetPlan{{
-			Target:       "opencode",
-			ManagedPaths: []string{"a.txt", cfgRel},
-			Artifacts: []setup.Artifact{
-				{Path: "a.txt", Content: []byte("a")},
-				{Path: cfgRel, Content: []byte("{}")},
-			},
-		}}
-		if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
-			t.Fatal(err)
-		}
-		cfgPath := filepath.Join(root, filepath.FromSlash(cfgRel))
-		for name, cmd := range map[string][]string{
-			memory.ServerKey:                 {"takt-ai", "memory", "mcp"},
-			string(model.ComponentCodegraph): {"codegraph", "serve"},
-		} {
-			if _, err := filemerge.InjectMCPServer(cfgPath, name, cmd, nil); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if withForeign {
-			addForeignServer(t, root)
-		}
-		forgetFields(t, root, cfgRel)
-		return root
-	}
-
-	t.Run("preview and uninstall release both legacy servers and support cancellation retry", func(t *testing.T) {
-		root := installLegacy(t, true)
-		preview, err := setup.PreviewUninstall(root, setup.TargetOpenCode)
-		if err != nil || preview.PreservedReasons[cfgRel] != "user-content" {
-			t.Fatalf("PreviewUninstall() = %+v, %v; want preserved user-content", preview, err)
-		}
-		// Cancel after a.txt (".config/..." sorts before "a.txt": call 0=cfgRel, 1=a.txt, 2=deferred cfgRel).
-		cancelled, err := setup.UninstallContext(&cancelAfter{Context: context.Background(), calls: 2}, root, setup.TargetOpenCode)
-		if !errors.Is(err, context.Canceled) || !slices.Equal(cancelled.NotApplied, []string{cfgRel}) {
-			t.Fatalf("cancelled UninstallContext() = %+v, %v; want NotApplied=[%s]", cancelled, err, cfgRel)
-		}
-		// Retry releases both takt_memory and codegraph while keeping "mine".
-		res, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
-		if err != nil || !slices.Equal(res.Released, []string{cfgRel}) {
-			t.Fatalf("retry UninstallContext() = %+v, %v", res, err)
-		}
-		want := map[string]any{"mcp": map[string]any{"servers": map[string]any{"mine": map[string]any{"type": "local"}}}}
-		if got := readConfig(t, root); !reflect.DeepEqual(got, want) {
-			t.Fatalf("config after release = %v, want only user server", got)
-		}
-		// Adding takt_memory back after release is never removed on subsequent uninstall.
-		cfgPath := filepath.Join(root, filepath.FromSlash(cfgRel))
-		if _, err := filemerge.InjectMCPServer(cfgPath, memory.ServerKey, []string{"user-owned"}, nil); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
-			t.Fatal(err)
-		}
-		servers := readConfig(t, root)["mcp"].(map[string]any)["servers"].(map[string]any)
-		if servers[memory.ServerKey] == nil {
-			t.Fatal("user-added takt_memory after release was removed")
-		}
-	})
-
-	t.Run("pre-existing user server under legacy name is restored from backup", func(t *testing.T) {
-		root := t.TempDir()
-		installPreExisting(t, root, `{"mcp":{"servers":{"`+memory.ServerKey+`":{"type":"local","command":["user-owned"]}}}}`)
-		addForeignServer(t, root)
-		forgetFields(t, root, cfgRel)
-		if _, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode); err != nil {
-			t.Fatal(err)
-		}
-		servers := readConfig(t, root)["mcp"].(map[string]any)["servers"].(map[string]any)
-		got, _ := servers[memory.ServerKey].(map[string]any)
-		if got == nil || !reflect.DeepEqual(got["command"], []any{"user-owned"}) {
-			t.Fatalf("takt_memory = %v, want pre-existing user server restored", servers[memory.ServerKey])
-		}
-		if servers["mine"] == nil {
-			t.Fatalf("servers = %v, want user's foreign server kept", servers)
-		}
-	})
-}
-
-// sameJSONText reports whether got holds the JSON value want spells.
 func sameJSONText(t *testing.T, got []byte, want string) bool {
 	t.Helper()
 	var gotValue, wantValue any

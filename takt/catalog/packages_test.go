@@ -21,8 +21,6 @@ import (
 const (
 	validSkillDescriptor = "---\nname: s\ndescription: d\n---\nbody\n"
 	validAgentYAML       = "id: x\nlabel: x\ngroup: building\ndisplay_names: {x: X}\ninstances: [x]\ndescription: d\nrole: execution\nvfs_capabilities: {x: [bind]}\ncontext: {operations: OPERATIONS.md}\n"
-	scriptFileMode       = fs.FileMode(0o755)
-	regularFileMode      = fs.FileMode(0o644)
 )
 
 // validTree is the smallest catalog LoadFS accepts: one skill, one agent.
@@ -48,38 +46,12 @@ func TestLoadFSAcceptsMinimalTree(t *testing.T) {
 	var paths []string
 	for _, f := range c.Files {
 		paths = append(paths, f.Path)
-		if f.Mode != regularFileMode {
-			t.Errorf("file %q mode = %v, want %v", f.Path, f.Mode, regularFileMode)
-		}
 	}
 	if !slices.IsSorted(paths) || len(paths) != 5 {
 		t.Fatalf("file order = %v, want the five files in lexical order", paths)
 	}
 	if got := c.Skills[0].Files; len(got) != 1 || got[0].Path != catalog.SkillFileName {
 		t.Fatalf("skill files = %+v, want SKILL.md with the skill prefix trimmed", got)
-	}
-}
-
-// TestLoadFSMarksDeclaredExecutables checks that only the scripts a skill declares are marked
-// executable.
-func TestLoadFSMarksDeclaredExecutables(t *testing.T) {
-	fsys := validTree()
-	fsys["skills/s/SKILL.md"] = &fstest.MapFile{Data: []byte("---\nname: s\ndescription: d\nmetadata:\n  executables: [scripts/run.sh]\n---\n")}
-	fsys["skills/s/scripts/run.sh"] = &fstest.MapFile{Data: []byte("#!/bin/sh\n")}
-	fsys["skills/s/scripts/other.sh"] = &fstest.MapFile{Data: []byte("#!/bin/sh\n")}
-	c, err := catalog.LoadFS(fsys)
-	if err != nil {
-		t.Fatalf("LoadFS() error = %v", err)
-	}
-	modes := map[string]fs.FileMode{}
-	for _, f := range c.Skills[0].Files {
-		modes[f.Path] = f.Mode
-	}
-	if modes["scripts/run.sh"] != scriptFileMode {
-		t.Errorf("declared script mode = %v, want %v", modes["scripts/run.sh"], scriptFileMode)
-	}
-	if modes["scripts/other.sh"] != regularFileMode {
-		t.Errorf("undeclared script mode = %v, want %v", modes["scripts/other.sh"], regularFileMode)
 	}
 }
 
@@ -107,14 +79,6 @@ func TestLoadFSRejectsInvalidTrees(t *testing.T) {
 		"broken frontmatter":       {skillWith("---\nname: [unclosed\n---\n"), "yaml"},
 		"blank skill name":         {skillWith("---\nname: ' '\ndescription: d\n---\n"), "invalid skill identity"},
 		"blank skill desc":         {skillWith("---\nname: s\n---\n"), "invalid skill identity"},
-		"executable outside scripts": {
-			skillWith("---\nname: s\ndescription: d\nmetadata:\n  executables: [bin/run.sh]\n---\n"), "invalid executable"},
-		"executable escapes": {
-			skillWith("---\nname: s\ndescription: d\nmetadata:\n  executables: [../evil]\n---\n"), "invalid executable"},
-		"executable missing": {
-			skillWith("---\nname: s\ndescription: d\nmetadata:\n  executables: [scripts/gone.sh]\n---\n"), "missing or empty catalog file"},
-		"executable bad chars": {
-			skillWith("---\nname: s\ndescription: d\nmetadata:\n  executables: ['scripts/a:b']\n---\n"), "invalid catalog path"},
 		"stray agent file":         {func(m fstest.MapFS) { m["agents/notes.md"] = &fstest.MapFile{Data: []byte("n")} }, "unexpected agent file"},
 		"agent no yaml":            {func(m fstest.MapFS) { delete(m, "agents/x/agent.yaml") }, "missing or empty catalog file"},
 		"agent unknown key":        {agentWith(validAgentYAML + "surprise: 1\n"), "agents/x/agent.yaml"},

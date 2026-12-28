@@ -1,12 +1,16 @@
-package models
+package models_test
 
 import (
-	tea "charm.land/bubbletea/v2"
-	"github.com/rou-cru/takt-ai/takt/setup"
+	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
+	"github.com/rou-cru/takt-ai/takt/tui/models"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 func TestOpenCodeTargetLoadsModelsAndSurfacesFailures(t *testing.T) {
@@ -18,45 +22,36 @@ func TestOpenCodeTargetLoadsModelsAndSurfacesFailures(t *testing.T) {
 }
 
 // assertOpenCodeDiscoveryOutcome stubs the opencode binary to either report
-// its models or fail, then drives the discovery model through init, load and
-// selection, checking the loading/error state and final view match fail.
+// its models or fail, then drives the screen through init, load and selection,
+// checking the loading state and final view match fail.
 func assertOpenCodeDiscoveryOutcome(t *testing.T, fail bool) {
 	t.Helper()
-	root := t.TempDir()
+	root := testutil.InstalledRoot(t, setup.PlanRequest{})
 	bin := t.TempDir()
-	script := `#!/bin/sh
-case "$*" in
-  'api GET /api/model') printf '%s' '{"location":{},"data":[{"providerID":"opencode","id":"big-pickle","modelID":"big-pickle","limit":{"context":1000,"output":100}},{"providerID":"provider","id":"jk-model","modelID":"jk-model","limit":{"context":2000,"output":200}}]}' ;;
-  *) echo "unexpected OpenCode invocation: $*" >&2; exit 1 ;;
-esac
-`
+	script := testutil.FakeOpenCodeModelsScript
 	if fail {
 		script = "#!/bin/sh\necho unavailable >&2\nexit 1\n"
 	}
-	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(script), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	if err := setup.SaveInstalledConfig(root, setup.PlanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	m := New(root)
+	testutil.WriteFakeTool(t, bin, "opencode", script)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	m := models.New(root)
 	cmd := m.Init()
-	if cmd == nil || !m.picker.Loading {
+	if cmd == nil {
 		t.Fatal("discovery was not started")
 	}
-	next, _ := m.Update(cmd())
-	m = next.(Model)
-	if m.picker.Loading || (m.picker.LoadErr != nil) != fail {
-		t.Fatalf("wrong discovery result: loading=%v error=%v, want failure=%v", m.picker.Loading, m.picker.LoadErr, fail)
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = testutil.As[models.Model](t, next)
+	if got := plain(m); !strings.Contains(got, fmt.Sprintf(texts.PickerLoadingFmt, texts.OpenCodeLabel)) {
+		t.Fatalf("View() before discovery finished = %q, want the loading notice", got)
 	}
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = next.(Model)
-	want := "opencode/big-pickle"
+	next, _ = m.Update(cmd())
+	m = testutil.As[models.Model](t, next)
+	want := "big-pickle"
 	if fail {
 		want = "unavailable"
 	}
-	if !strings.Contains(m.View().Content, want) {
-		t.Fatal(m.View().Content)
+	got := plain(m)
+	if strings.Contains(got, fmt.Sprintf(texts.PickerLoadingFmt, texts.OpenCodeLabel)) || !strings.Contains(got, want) {
+		t.Fatalf("View() after discovery = %q, want %q and no loading notice", got, want)
 	}
 }

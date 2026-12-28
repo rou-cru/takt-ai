@@ -4,6 +4,7 @@
 /cli
 
 # Local agent/tooling state, never pushed
+/.archify/
 /.atl/
 /.codegraph/
 /.takt-ai/
@@ -41,7 +42,7 @@ dist/
 # Environment (local overrides — never committed)
 .env
 
-# Dev scratch (bind-mounted at /work in compose.yml)
+# Dev scratch (bind-mounted at /workspace in compose.yml)
 .dev/*
 !/.dev/.gitkeep
 

@@ -22,6 +22,14 @@ import (
 	"os"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
+)
+
+// Fields of an OpenCode MCP server entry Takt writes.
+const (
+	mcpCommandKey  = "command"
+	mcpTypeKey     = "type"
+	mcpDisabledKey = "disabled"
 )
 
 // InjectMCPServer registers a local stdio MCP server under name in the OpenCode
@@ -45,53 +53,24 @@ func RestoreMCPServer(path, name string, command []string, last []byte) (model.I
 
 func applyMCPServer(path, name string, command []string, last []byte, taktWins TaktWins) (model.InjectionResult, error) {
 	fields, err := json.Marshal(map[string]any{model.MCPKeyOpenCode: map[string]any{model.MCPServersKeyOpenCode: map[string]any{name: map[string]any{
-		"command":  command,
-		"type":     "local",
-		"disabled": false,
+		mcpCommandKey:  command,
+		mcpTypeKey:     model.MCPTypeLocal,
+		mcpDisabledKey: false,
 	}}}})
 	if err != nil {
 		return model.InjectionResult{}, err
 	}
 	live, err := ReadRegularFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return model.InjectionResult{}, fmt.Errorf("read opencode config %q: %w", path, err)
+		return model.InjectionResult{}, fmt.Errorf(texts.FileMergeReadOpenCodeConfigFmt, path, err)
 	}
 	merged, _, err := ApplyFields(live, last, fields, taktWins)
 	if err != nil {
-		return model.InjectionResult{}, fmt.Errorf("merge opencode %s mcp config: %w", name, err)
-	}
-	// An older Takt wrote the arguments apart, which OpenCode V2 rejects. An
-	// install carried over from OpenCode V1 still holds the flat mcp.<name>
-	// entry; left behind it would register the server twice, since V2
-	// normalizes the V1 shape alongside its own.
-	for _, obsolete := range [][]string{{model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, name, "args"}, {model.MCPKeyOpenCode, name}} {
-		if merged, _, err = withoutMember(merged, obsolete...); err != nil {
-			return model.InjectionResult{}, fmt.Errorf("drop the obsolete opencode %s mcp entry: %w", name, err)
-		}
+		return model.InjectionResult{}, fmt.Errorf(texts.FileMergeMCPConfigFmt, name, err)
 	}
 	write, err := EditFileAtomic(path, merged)
 	if err != nil {
-		return model.InjectionResult{}, fmt.Errorf("merge opencode %s mcp config: %w", name, err)
+		return model.InjectionResult{}, fmt.Errorf(texts.FileMergeMCPConfigFmt, name, err)
 	}
 	return model.InjectionResult{Changed: write.Changed, Files: []string{path}, Fields: fields}, nil
-}
-
-// RemoveMCPServer strips the name entry so uninstalls leave no orphan keys and
-// merged user keys are never touched.
-func RemoveMCPServer(path, name string) (model.InjectionResult, error) {
-	live, err := ReadRegularFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return model.InjectionResult{}, nil
-	}
-	if err != nil {
-		return model.InjectionResult{}, fmt.Errorf("remove %s from %s: %w", name, path, err)
-	}
-	released, removed, err := withoutMember(live, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, name)
-	if err != nil || !removed {
-		return model.InjectionResult{}, err
-	}
-	if _, err := EditFileAtomic(path, released); err != nil {
-		return model.InjectionResult{}, fmt.Errorf("remove %s from %s: %w", name, path, err)
-	}
-	return model.InjectionResult{Changed: true, Files: []string{path}}, nil
 }

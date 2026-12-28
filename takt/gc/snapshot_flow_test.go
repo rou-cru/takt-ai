@@ -1,63 +1,93 @@
-package gc
+package gc_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rou-cru/takt-ai/takt/gc"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 const (
 	// oversizedSnapshotBytes is one byte over the snapshot size cap (2 MiB).
 	oversizedSnapshotBytes = 2<<20 + 1
 	goSource               = "package p\n\nfunc Plain() {}\n\ntype T struct{}\n\nfunc (T) Value() {}\n\nfunc (t *T) Pointer() {}\n\nfunc unexported() {\n\t_ = 1\n}\n"
+	// protectedSource has Old on lines 3-5 and fresh on lines 7-9.
+	protectedSource = "package p\n\nfunc Old() {\n\t_ = 1\n}\n\nfunc fresh() {\n\t_ = 1\n}\n"
 )
 
-func TestSourceLanguageAndAnalysisConfig(t *testing.T) {
-	for path, want := range map[string]string{
-		"a.go": "go", "dir/b.ts": "typescript", "c.tsx": "typescript", "d.py": "python", "e.md": "", "noext": "",
-	} {
-		if got := sourceLanguage(path); got != want {
-			t.Errorf("sourceLanguage(%q) = %q, want %q", path, got, want)
-		}
+// snapshotOf prepares root and returns the sources Prepare froze.
+func snapshotOf(t *testing.T, root string) (map[string]gc.SourceSnapshot, error) {
+	t.Helper()
+	p, err := gc.Prepare(context.Background(), root, t.TempDir(), "s")
+	return p.Sources, err
+}
+
+func snapshotPaths(sources map[string]gc.SourceSnapshot) []string {
+	var paths []string
+	for p := range sources {
+		paths = append(paths, p)
 	}
-	for path, want := range map[string]bool{
-		".eslintrc.json": true, "sub/.golangci.yml": true, "knip.json": true, "ruff.toml": true, ".pylintrc": true,
-		".jscpd.json": true, ".vulture": true, "pyproject.toml": true, "package.json": true, "tsconfig.json": true,
-		"gc.json": true, "README.md": false, "main.go": false,
-	} {
-		if got := analysisConfig(path); got != want {
-			t.Errorf("analysisConfig(%q) = %v, want %v", path, got, want)
+	slices.Sort(paths)
+	return paths
+}
+
+func TestPrepareSnapshotsSourcesAndAnalysisConfigsByLanguage(t *testing.T) {
+	// Each language's symbols come from its own parser, so the symbol name tells which one ran.
+	nodeDir := t.TempDir()
+	testutil.WriteFakeTool(t, nodeDir, "node", "#!/bin/sh\necho '[{\"name\":\"ts\",\"line\":1,\"end\":1,\"exported\":true}]'\n")
+	t.Setenv("PATH", nodeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root := writeWorkspace(t, fixtureConfig())
+	testutil.WriteFakeTool(t, filepath.Join(root, ".venv/bin"), "python", "#!/bin/sh\necho '[{\"name\":\"py\",\"line\":1,\"end\":1,\"exported\":true}]'\n")
+	configs := []string{
+		".eslintrc.json", "sub/.golangci.yml", "knip.json", "ruff.toml", ".pylintrc", ".jscpd.json", ".vulture",
+		"pyproject.toml", "package.json", "tsconfig.json", "gc.json",
+	}
+	for _, name := range append([]string{"a.go", "dir/b.ts", "c.tsx", "d.py", "e.md", "noext", "README.md"}, configs...) {
+		writeFixture(t, root, name, "package p\n")
+	}
+	writeFixture(t, root, "a.go", "package p\n\nfunc F() {}\n")
+
+	got, err := snapshotOf(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{"a.go", "dir/b.ts", "c.tsx", "d.py", ".takt/gc.json"}, configs...)
+	slices.Sort(want)
+	if paths := snapshotPaths(got); !slices.Equal(paths, want) {
+		t.Fatalf("snapshot paths = %v, want %v", paths, want)
+	}
+	for path, symbol := range map[string]string{"a.go": "F", "dir/b.ts": "ts", "c.tsx": "ts", "d.py": "py"} {
+		if s := got[path].Symbols; len(s) != 1 || s[0].Name != symbol {
+			t.Errorf("%s symbols = %+v, want %q from its language's parser", path, s, symbol)
 		}
 	}
 }
 
-func TestSnapshotProjectSkipsVendoredTreesAndSymlinks(t *testing.T) {
-	root := t.TempDir()
-	putFile(t, root, "main.go", goSource, 0o644)
-	putFile(t, root, "main_test.go", "package p\n", 0o644)
-	putFile(t, root, "package.json", "{}", 0o644)
-	putFile(t, root, "notes.txt", "ignored", 0o644)
+func TestPrepareSnapshotSkipsVendoredTreesAndSymlinks(t *testing.T) {
+	root := writeWorkspace(t, fixtureConfig())
+	writeFixture(t, root, "main.go", goSource)
+	writeFixture(t, root, "main_test.go", "package p\n")
+	writeFixture(t, root, "package.json", "{}")
+	writeFixture(t, root, "notes.txt", "ignored")
 	for _, dir := range []string{".git", "node_modules", ".venv", "venv", "vendor", ".codegraph"} {
-		putFile(t, root, dir+"/hidden.go", "package p\nfunc Hidden() {}\n", 0o644)
+		writeFixture(t, root, dir+"/hidden.go", "package p\nfunc Hidden() {}\n")
 	}
 	if err := os.Symlink(filepath.Join(root, "main.go"), filepath.Join(root, "link.go")); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := snapshotProject(context.Background(), root)
+	got, err := snapshotOf(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var paths []string
-	for p := range got {
-		paths = append(paths, p)
-	}
-	slices.Sort(paths)
-	if want := []string{"main.go", "main_test.go", "package.json"}; !slices.Equal(paths, want) {
-		t.Fatalf("snapshot paths = %v, want %v", paths, want)
+	if want := []string{".takt/gc.json", "main.go", "main_test.go", "package.json"}; !slices.Equal(snapshotPaths(got), want) {
+		t.Fatalf("snapshot paths = %v, want %v", snapshotPaths(got), want)
 	}
 	if got["main_test.go"].Symbols != nil {
 		t.Errorf("test file symbols = %v, want none parsed", got["main_test.go"].Symbols)
@@ -67,51 +97,37 @@ func TestSnapshotProjectSkipsVendoredTreesAndSymlinks(t *testing.T) {
 	}
 }
 
-func TestSnapshotProjectRejectsOversizedAndBrokenFiles(t *testing.T) {
-	t.Run("oversized", func(t *testing.T) {
-		root := t.TempDir()
-		putFile(t, root, "package.json", strings.Repeat("x", oversizedSnapshotBytes), 0o644)
-		if _, err := snapshotProject(context.Background(), root); err == nil || !strings.Contains(err.Error(), "exceeds 2 MiB") {
-			t.Fatalf("error = %v, want the size rejection", err)
-		}
-	})
-	t.Run("unparsable Go", func(t *testing.T) {
-		root := t.TempDir()
-		putFile(t, root, "bad.go", "this is not go", 0o644)
-		if _, err := snapshotProject(context.Background(), root); err == nil || !strings.Contains(err.Error(), "AST snapshot bad.go") {
-			t.Fatalf("error = %v, want the AST failure naming the file", err)
-		}
-	})
-	t.Run("missing workspace", func(t *testing.T) {
-		if _, err := snapshotProject(context.Background(), filepath.Join(t.TempDir(), "absent")); err == nil {
-			t.Fatal("error = nil")
-		}
-	})
-	t.Run("python without project interpreter", func(t *testing.T) {
-		root := t.TempDir()
-		putFile(t, root, "mod.py", "def f(): pass\n", 0o644)
-		if _, err := snapshotProject(context.Background(), root); err == nil || !strings.Contains(err.Error(), "AST dependency absent") {
-			t.Fatalf("error = %v, want the absent-dependency rejection", err)
-		}
-	})
-	t.Run("typescript without project compiler", func(t *testing.T) {
-		root := t.TempDir()
-		putFile(t, root, "mod.ts", "export function f() {}\n", 0o644)
-		if _, err := snapshotProject(context.Background(), root); err == nil {
-			t.Fatal("error = nil, want the missing node_modules/typescript to fail closed")
-		}
-	})
+func TestPrepareRejectsOversizedAndBrokenSources(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, content, want string
+	}{
+		{"oversized", "package.json", strings.Repeat("x", oversizedSnapshotBytes), "exceeds 2 MiB"},
+		{"unparsable Go", "bad.go", "this is not go", "AST snapshot bad.go"},
+		{"python without project interpreter", "mod.py", "def f(): pass\n", "AST dependency absent"},
+		// The compiler is project-local, so a workspace without it fails closed.
+		{"typescript without project compiler", "mod.ts", "export function f() {}\n", "AST snapshot mod.ts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeWorkspace(t, fixtureConfig())
+			writeFixture(t, root, tc.file, tc.content)
+			if _, err := snapshotOf(t, root); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
 }
 
-func TestReadGoSymbolsNamesReceiversAndVisibility(t *testing.T) {
-	root := t.TempDir()
-	putFile(t, root, "p.go", goSource, 0o644)
-	symbols, err := readGoSymbols(root, "p.go")
+func TestPrepareSnapshotsGoSymbolsWithReceiversAndVisibility(t *testing.T) {
+	root := writeWorkspace(t, fixtureConfig())
+	writeFixture(t, root, "p.go", goSource)
+	// A generic receiver is not a plain identifier, so it stays off the name.
+	writeFixture(t, root, "g.go", "package p\n\ntype G[T any] struct{}\n\nfunc (G[T]) Method() {}\n")
+	sources, err := snapshotOf(t, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	byName := map[string]SymbolSnapshot{}
-	for _, s := range symbols {
+	byName := map[string]gc.SymbolSnapshot{}
+	for _, s := range sources["p.go"].Symbols {
 		byName[s.Name] = s
 	}
 	for name, exported := range map[string]bool{"Plain": true, "T.Value": true, "T.Pointer": true, "unexported": false} {
@@ -123,86 +139,89 @@ func TestReadGoSymbolsNamesReceiversAndVisibility(t *testing.T) {
 	if u := byName["unexported"]; u.Line != 11 || u.End != 13 {
 		t.Errorf("unexported spans lines %d-%d, want 11-13", u.Line, u.End)
 	}
-}
-
-func TestReceiverNameIgnoresNonIdentifierReceivers(t *testing.T) {
-	root := t.TempDir()
-	putFile(t, root, "g.go", "package p\n\ntype G[T any] struct{}\n\nfunc (G[T]) Method() {}\n", 0o644)
-	symbols, err := readGoSymbols(root, "g.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(symbols) != 1 || symbols[0].Name != "Method" {
-		t.Fatalf("symbols = %+v, want the generic receiver left off the name", symbols)
+	if g := sources["g.go"].Symbols; len(g) != 1 || g[0].Name != "Method" {
+		t.Fatalf("g.go symbols = %+v, want the generic receiver left off the name", g)
 	}
 }
 
-func TestProtectFindingClassifiesAgainstPriorSymbols(t *testing.T) {
-	current := []SymbolSnapshot{
-		{Name: "Old", Line: 1, End: 5, Exported: true},
-		{Name: "fresh", Line: 7, End: 9},
-	}
-	prior := []SymbolSnapshot{{Name: "Old"}}
+// location is where a fixture analyzer reports an issue.
+type location struct {
+	path string
+	line int
+}
 
-	cases := []struct {
-		name             string
-		finding          Finding
-		wantSymbol       string
-		wantIntroduced   bool
-		wantProposalOnly bool
-		wantExported     bool
+// golangciIssues is a golangci-lint run reporting one issue per location.
+func golangciIssues(locs ...location) string {
+	issues := make([]string, 0, len(locs))
+	for _, l := range locs {
+		issues = append(issues, fmt.Sprintf(`{"FromLinter":"l","Text":"t","Pos":{"Filename":%q,"Line":%d}}`, l.path, l.line))
+	}
+	return `echo '{"Issues":[` + strings.Join(issues, ",") + `]}'; exit 0`
+}
+
+// analyzeProtected analyzes p.go (and notes.md, which has no language) with
+// Old as the only symbol that predates the session.
+func analyzeProtected(t *testing.T, mandate gc.MandateClass, source string, locs ...location) (gc.Report, error) {
+	t.Helper()
+	root, plan, p := analyzerPreparation(t, mandate, "go", "golangci-lint", "p.go", golangciIssues(locs...))
+	writeFixture(t, root, "p.go", source)
+	plan.Closure = append(plan.Closure, "notes.md")
+	p.Sources = map[string]gc.SourceSnapshot{"p.go": {Symbols: []gc.SymbolSnapshot{{Name: "Old"}}}}
+	return gc.AnalyzePrepared(context.Background(), root, plan, p)
+}
+
+func findingAt(report gc.Report, at location) gc.Finding {
+	for _, f := range report.Findings {
+		if f.Path == at.path && f.Line == at.line {
+			return f
+		}
+	}
+	return gc.Finding{}
+}
+
+func TestAnalyzePreparedClassifiesFindingsAgainstPriorSymbols(t *testing.T) {
+	type want struct {
+		symbol                         string
+		introduced, proposal, exported bool
+	}
+	for _, tc := range []struct {
+		name    string
+		mandate gc.MandateClass
+		cases   map[location]want
 	}{
-		{"pre-existing symbol", Finding{Line: 3}, "Old", false, false, true},
-		{"symbol introduced this session", Finding{Line: 8}, "fresh", true, false, false},
-		{"line outside every symbol", Finding{Line: 6}, "", false, true, false},
-		{"old symbol, documentation mandate", Finding{Line: 2, Mandate: MandateDocumentation}, "Old", false, true, true},
-		{"new symbol, documentation mandate", Finding{Line: 8, Mandate: MandateDocumentation}, "fresh", false, false, false},
-		{"already exported finding stays exported", Finding{Line: 8, Exported: true}, "fresh", true, false, true},
-	}
-	for _, tc := range cases {
+		{"complexity", gc.MandateComplexity, map[location]want{
+			{"p.go", 4}:     {"Old", false, false, true},   // pre-existing symbol
+			{"p.go", 8}:     {"fresh", true, false, false}, // introduced this session
+			{"p.go", 6}:     {"", false, true, false},      // outside every symbol
+			{"notes.md", 1}: {"", false, false, false},     // no language: left untouched
+		}},
+		{"documentation", gc.MandateDocumentation, map[location]want{
+			{"p.go", 4}: {"Old", false, true, true},     // old symbol is proposal-only
+			{"p.go", 8}: {"fresh", false, false, false}, // new symbol is never "introduced"
+		}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := tc.finding
-			protectFinding(&f, current, prior)
-			if f.Symbol != tc.wantSymbol || f.Introduced != tc.wantIntroduced || f.ProposalOnly != tc.wantProposalOnly || f.Exported != tc.wantExported {
-				t.Errorf("protectFinding() = %+v", f)
+			var locs []location
+			for loc := range tc.cases {
+				locs = append(locs, loc)
+			}
+			report, err := analyzeProtected(t, tc.mandate, protectedSource, locs...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Findings) != len(tc.cases) {
+				t.Fatalf("findings = %+v, want %d", report.Findings, len(tc.cases))
+			}
+			for loc, w := range tc.cases {
+				f := findingAt(report, loc)
+				if got := (want{f.Symbol, f.Introduced, f.ProposalOnly, f.Exported}); got != w {
+					t.Errorf("finding %s:%d = %+v, want %+v", loc.path, loc.line, got, w)
+				}
 			}
 		})
 	}
-}
-
-func TestProtectSessionSymbolsAnnotatesFindingsFromCurrentAST(t *testing.T) {
-	root := t.TempDir()
-	putFile(t, root, "p.go", goSource, 0o644)
-	prepared := Preparation{Sources: map[string]SourceSnapshot{
-		"p.go": {Symbols: []SymbolSnapshot{{Name: "Plain"}}},
-	}}
-	report := Report{Findings: []Finding{
-		{ID: "a", Path: "p.go", Line: 3},  // Plain: existed before
-		{ID: "b", Path: "p.go", Line: 12}, // unexported: created this session
-		{ID: "c", Path: "p.go", Line: 1},  // package clause: no symbol
-		{ID: "d", Path: "notes.md", Line: 1},
-	}}
-	if err := protectSessionSymbols(context.Background(), root, prepared, &report); err != nil {
-		t.Fatal(err)
-	}
-	a, b, c, d := report.Findings[0], report.Findings[1], report.Findings[2], report.Findings[3]
-	if a.Symbol != "Plain" || a.Introduced {
-		t.Errorf("finding a = %+v, want the pre-existing symbol", a)
-	}
-	if b.Symbol != "unexported" || !b.Introduced {
-		t.Errorf("finding b = %+v, want the session-created symbol", b)
-	}
-	if c.Symbol != "" || !c.ProposalOnly {
-		t.Errorf("finding c = %+v, want proposal-only with no symbol", c)
-	}
-	if d.Symbol != "" || d.ProposalOnly {
-		t.Errorf("finding d = %+v, want a file without a language left untouched", d)
-	}
-
 	t.Run("unparsable source fails", func(t *testing.T) {
-		putFile(t, root, "p.go", "broken", 0o644)
-		bad := Report{Findings: []Finding{{ID: "x", Path: "p.go", Line: 1}}}
-		if err := protectSessionSymbols(context.Background(), root, prepared, &bad); err == nil {
+		if _, err := analyzeProtected(t, gc.MandateComplexity, "broken", location{"p.go", 1}); err == nil {
 			t.Fatal("error = nil")
 		}
 	})
@@ -211,10 +230,10 @@ func TestProtectSessionSymbolsAnnotatesFindingsFromCurrentAST(t *testing.T) {
 func TestIntegrityFindingsFlagsNewSuppressionsAndConfigEdits(t *testing.T) {
 	root := t.TempDir()
 	before := "package p\n\nfunc a() {} //nolint:unused\n\nfunc b() {}\n"
-	putFile(t, root, "p.go", before, 0o644)
-	putFile(t, root, "package.json", `{"a":1}`, 0o644)
-	putFile(t, root, "untouched.go", "package p\n", 0o644)
-	prepared := Preparation{Sources: map[string]SourceSnapshot{
+	writeFixture(t, root, "p.go", before)
+	writeFixture(t, root, "package.json", `{"a":1}`)
+	writeFixture(t, root, "untouched.go", "package p\n")
+	prepared := gc.Preparation{Sources: map[string]gc.SourceSnapshot{
 		"p.go":          {Content: before},
 		"package.json":  {Content: `{"a":1}`},
 		"untouched.go":  {Content: "package p\n"},
@@ -222,10 +241,10 @@ func TestIntegrityFindingsFlagsNewSuppressionsAndConfigEdits(t *testing.T) {
 		"unlisted.go":   {Content: "package p\n"},
 		"config-new.md": {},
 	}}
-	plan := Plan{Closure: []string{"p.go", "package.json", "untouched.go", "deleted.go", "missing-in-closure.go"}}
+	plan := gc.Plan{Closure: []string{"p.go", "package.json", "untouched.go", "deleted.go", "missing-in-closure.go"}}
 
 	// Nothing changed: an old suppression is never proposed for removal.
-	report, err := IntegrityFindings(context.Background(), root, plan, prepared)
+	report, err := gc.IntegrityFindings(context.Background(), root, plan, prepared)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,16 +253,16 @@ func TestIntegrityFindingsFlagsNewSuppressionsAndConfigEdits(t *testing.T) {
 	}
 
 	// A new suppression and an edited analysis config are flagged.
-	putFile(t, root, "p.go", before+"func c() {} // noqa\nfunc d() {} // Nolint\n", 0o644)
-	putFile(t, root, "package.json", `{"a":2}`, 0o644)
-	report, err = IntegrityFindings(context.Background(), root, plan, prepared)
+	writeFixture(t, root, "p.go", before+"func c() {} // noqa\nfunc d() {} // Nolint\n")
+	writeFixture(t, root, "package.json", `{"a":2}`)
+	report, err = gc.IntegrityFindings(context.Background(), root, plan, prepared)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var ids []string
 	for _, f := range report.Findings {
 		ids = append(ids, f.ID)
-		if !f.ProposalOnly || f.Mandate != MandateAnalyzerIntegrity || f.Rule != "new-analysis-override" || f.Status != "candidate" {
+		if !f.ProposalOnly || f.Mandate != gc.MandateAnalyzerIntegrity || f.Rule != "new-analysis-override" || f.Status != "candidate" {
 			t.Errorf("finding %+v is not a proposal-only integrity candidate", f)
 		}
 	}
@@ -254,47 +273,8 @@ func TestIntegrityFindingsFlagsNewSuppressionsAndConfigEdits(t *testing.T) {
 	}
 
 	t.Run("unsnapshotable workspace", func(t *testing.T) {
-		if _, err := IntegrityFindings(context.Background(), filepath.Join(t.TempDir(), "absent"), plan, prepared); err == nil {
+		if _, err := gc.IntegrityFindings(context.Background(), filepath.Join(t.TempDir(), "absent"), plan, prepared); err == nil {
 			t.Fatal("error = nil")
 		}
 	})
-}
-
-func TestRefutationStoreRoundTripAndFailures(t *testing.T) {
-	state := t.TempDir()
-	if refs, err := LoadRefutations(state, "c1"); err != nil || len(refs) != 0 {
-		t.Fatalf("LoadRefutations(fresh) = %v, %v; want none", refs, err)
-	}
-	first := []Refutation{{FindingID: "f1"}}
-	if err := SaveRefutations(state, "c1", first); err != nil {
-		t.Fatal(err)
-	}
-	if err := SaveRefutations(state, "c2", []Refutation{{FindingID: "f2"}}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadRefutations(state, "c1")
-	if err != nil || len(got) != 1 || got[0].FindingID != "f1" {
-		t.Fatalf("LoadRefutations(c1) = %+v, %v; want the cycle's own refutations", got, err)
-	}
-
-	putFile(t, state, refutationsFile, "{ nope", 0o600)
-	if _, err := LoadRefutations(state, "c1"); err == nil {
-		t.Error("LoadRefutations(corrupt) error = nil")
-	}
-	if err := SaveRefutations(state, "c1", first); err == nil {
-		t.Error("SaveRefutations over a corrupt store error = nil, want it refused rather than overwritten")
-	}
-
-	unreadable := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(unreadable, refutationsFile), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadRefutations(unreadable, "c1"); err == nil {
-		t.Error("LoadRefutations(directory in place of file) error = nil")
-	}
-	blocker := filepath.Join(t.TempDir(), "state-is-a-file")
-	putFile(t, filepath.Dir(blocker), filepath.Base(blocker), "x", 0o600)
-	if err := SaveRefutations(blocker, "c1", first); err == nil {
-		t.Error("SaveRefutations where the state path is a file error = nil")
-	}
 }

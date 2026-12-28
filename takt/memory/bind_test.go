@@ -33,7 +33,7 @@ func openStoreIn(t *testing.T) (*memory.Store, string) {
 
 func bind(t *testing.T, s *memory.Store, host, agent, root string, grants ...memory.RecordArgs) {
 	t.Helper()
-	if err := s.Bind(context.Background(), memory.BindArgs{HostSession: host, Agent: agent, ClaimedRoot: root, Workspace: "ws", Grants: grants}); err != nil {
+	if _, err := s.Bind(context.Background(), memory.BindArgs{HostSession: host, Agent: agent, ClaimedRoot: root, Workspace: "ws", Grants: grants}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -70,7 +70,8 @@ func TestBindRefusesAnEmptyArgument(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := whole
 			empty(&a)
-			wantRefusal(t, s.Bind(context.Background(), a), "bind needs")
+			_, err := s.Bind(context.Background(), a)
+			wantRefusal(t, err, "bind needs")
 		})
 	}
 }
@@ -184,7 +185,8 @@ func TestOperationsReportAMissingTable(t *testing.T) {
 			return err
 		}},
 		{"bind without bindings", "bindings", func(s *memory.Store) error {
-			return s.Bind(ctx, memory.BindArgs{HostSession: "n", Agent: "dev", ClaimedRoot: "root", Workspace: "ws"})
+			_, err := s.Bind(ctx, memory.BindArgs{HostSession: "n", Agent: "dev", ClaimedRoot: "root", Workspace: "ws"})
+			return err
 		}},
 		{"coverage without chunks", "chunks", func(s *memory.Store) error {
 			_, _, err := s.Coverage(ctx)

@@ -27,6 +27,26 @@ const logoPlacementID = 1
 // reaches the TUI's input.
 const quietReplies = 2
 
+// Kitty graphics protocol control keys and values: the action, the chunking,
+// the format, the image and placement ids, the size in cells, the cursor
+// policy and the reply level.
+const (
+	kittyTransmit         = "a=t"
+	kittyPlace            = "a=p"
+	kittyDelete           = "a=d"
+	kittyLastChunk        = "m=0"
+	kittyMoreChunks       = "m=1"
+	kittyFormatPNG        = "f=100"
+	kittyDeletePlacements = "d=i"
+	kittyDeleteImage      = "d=I"
+	kittyKeepCursor       = "C=1"
+	kittyImageID          = "i="
+	kittyPlacementID      = "p="
+	kittyColumns          = "c="
+	kittyRows             = "r="
+	kittyQuiet            = "q="
+)
+
 // TransmitLogo is the sequence storing the logo in the terminal, sent once
 // before it is placed.
 func TransmitLogo() string {
@@ -34,13 +54,13 @@ func TransmitLogo() string {
 	var b strings.Builder
 	for start := 0; start < len(payload); start += kitty.MaxChunkSize {
 		end := min(start+kitty.MaxChunkSize, len(payload))
-		more := "m=0"
+		more := kittyLastChunk
 		if end < len(payload) {
-			more = "m=1"
+			more = kittyMoreChunks
 		}
 		options := []string{more}
 		if start == 0 {
-			options = []string{"a=t", "f=100", "i=" + strconv.Itoa(logoImageID), "q=" + strconv.Itoa(quietReplies), more}
+			options = []string{kittyTransmit, kittyFormatPNG, kittyImageID + strconv.Itoa(logoImageID), kittyQuiet + strconv.Itoa(quietReplies), more}
 		}
 		b.WriteString(ansi.KittyGraphics([]byte(payload[start:end]), options...))
 	}
@@ -52,24 +72,24 @@ func TransmitLogo() string {
 // restored around it, so the renderer's idea of where it is stays true.
 func PlaceLogo(x, y, cols, rows int) string {
 	return ansi.SaveCursor + ansi.CursorPosition(x+1, y+1) + ansi.KittyGraphics(nil,
-		"a=p",
-		"i="+strconv.Itoa(logoImageID),
-		"p="+strconv.Itoa(logoPlacementID),
-		"c="+strconv.Itoa(cols),
-		"r="+strconv.Itoa(rows),
-		"C=1",
-		"q="+strconv.Itoa(quietReplies),
+		kittyPlace,
+		kittyImageID+strconv.Itoa(logoImageID),
+		kittyPlacementID+strconv.Itoa(logoPlacementID),
+		kittyColumns+strconv.Itoa(cols),
+		kittyRows+strconv.Itoa(rows),
+		kittyKeepCursor,
+		kittyQuiet+strconv.Itoa(quietReplies),
 	) + ansi.RestoreCursor
 }
 
 // HideLogo is the sequence removing the logo from the screen; the terminal
 // keeps it stored for the next placement.
 func HideLogo() string {
-	return ansi.KittyGraphics(nil, "a=d", "d=i", "i="+strconv.Itoa(logoImageID), "q="+strconv.Itoa(quietReplies))
+	return ansi.KittyGraphics(nil, kittyDelete, kittyDeletePlacements, kittyImageID+strconv.Itoa(logoImageID), kittyQuiet+strconv.Itoa(quietReplies))
 }
 
 // ForgetLogo is the sequence removing the logo from the screen and freeing
 // it from the terminal's memory, for when the TUI exits.
 func ForgetLogo() string {
-	return ansi.KittyGraphics(nil, "a=d", "d=I", "i="+strconv.Itoa(logoImageID), "q="+strconv.Itoa(quietReplies))
+	return ansi.KittyGraphics(nil, kittyDelete, kittyDeleteImage, kittyImageID+strconv.Itoa(logoImageID), kittyQuiet+strconv.Itoa(quietReplies))
 }

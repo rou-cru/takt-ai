@@ -13,58 +13,65 @@ Package dispatch is the generic admission and lifecycle protocol for any unit of
 - [Constants](<#constants>)
 - [Variables](<#variables>)
 - [func Abort\(h \*history.History, journalRef, root, childSession, reason, origin string\) error](<#Abort>)
-- [func Account\(h \*history.History, entries \[\]vfs.JournalEntry\) error](<#Account>)
-- [func Admit\(h \*history.History, p AdmissionPolicy, journalRef string, req AdmissionRequest\) error](<#Admit>)
+- [func Account\(h \*history.History, journalRef string, openBus func\(\) \(\*obs.Store, error\)\) \(err error\)](<#Account>)
+- [func Admit\(h \*history.History, p catalog.AdmissionPolicy, journalRef string, req AdmissionRequest\) error](<#Admit>)
 - [func CloseRecovery\(h \*history.History, journalRef, event, session, objective, evidence string, demonstrated bool\) error](<#CloseRecovery>)
 - [func Commit\(h \*history.History, journalRef, session, version string, units \[\]PlanUnit, qaRound ...\*history.QARound\) error](<#Commit>)
-- [func Contest\(h \*history.History, p AdmissionPolicy, journalRef, event, session, attempt string\) error](<#Contest>)
+- [func Contest\(h \*history.History, p catalog.AdmissionPolicy, journalRef, event, session, attempt string\) error](<#Contest>)
 - [func CurrentAgent\(h \*history.History, root string\) string](<#CurrentAgent>)
 - [func CurrentAttempt\(p history.Projection, session, event string\) string](<#CurrentAttempt>)
 - [func CurrentHolder\(h \*history.History, root string\) string](<#CurrentHolder>)
-- [func Declare\(h \*history.History, journalRef, session, version, baseVersion string, units \[\]PlanUnit, withdrawals \[\]string, qaRound ...\*history.QARound\) error](<#Declare>)
-- [func DeclareRecovery\(h \*history.History, p AdmissionPolicy, journalRef, event, session string, d RecoveryDeclaration\) error](<#DeclareRecovery>)
+- [func Declare\(h \*history.History, journalRef, session, version, baseVersion string, units \[\]PlanUnit, withdrawals \[\]string, rationale, origin string, qaRound ...\*history.QARound\) error](<#Declare>)
+- [func DeclareRecovery\(h \*history.History, p catalog.AdmissionPolicy, journalRef string, bus int64, event, session string, d RecoveryDeclaration\) error](<#DeclareRecovery>)
 - [func DeliveryRefusal\(cause error, retry string\) error](<#DeliveryRefusal>)
-- [func Except\(h \*history.History, journalRef, event, session, bound, objective string, allowance int\) error](<#Except>)
+- [func Except\(h \*history.History, journalRef, session, bound, objective string, allowance int\) error](<#Except>)
 - [func Finish\(h \*history.History, journalRef, event, session string\) error](<#Finish>)
-- [func FinishActivity\(h \*history.History, session, activityID string, nodeKind history.NodeKind, outcome history.Outcome\) error](<#FinishActivity>)
+- [func FinishActivity\(h \*history.History, session, activityID string, outcome history.Outcome\) error](<#FinishActivity>)
 - [func Handoff\(h \*history.History, journalRef, root, callerSession, result string\) error](<#Handoff>)
 - [func Launch\(h \*history.History, journalRef, event, session string\) error](<#Launch>)
 - [func MarkActivityUnmonitored\(h \*history.History, session, activityID string\) error](<#MarkActivityUnmonitored>)
 - [func Reconcile\(h \*history.History, journalRef, event, session string, running bool\) error](<#Reconcile>)
 - [func Record\(h \*history.History, journalRef, event, session string, kind history.Kind\) error](<#Record>)
-- [func ResolvePolicyPlaceholders\(content \[\]byte\) \(\[\]byte, error\)](<#ResolvePolicyPlaceholders>)
 - [func Restore\(h \*history.History, fs \*vfs.FS, journalRef, session, objective string\) error](<#Restore>)
-- [func Revise\(h \*history.History, journalRef, session, baseVersion, newVersion string, adds \[\]PlanUnit, withdrawals \[\]string, qaRound ...\*history.QARound\) error](<#Revise>)
+- [func Revise\(h \*history.History, journalRef, session, baseVersion, newVersion string, adds \[\]PlanUnit, withdrawals \[\]string, rationale, origin string, qaRound ...\*history.QARound\) error](<#Revise>)
 - [func SeatEntry\(root, unit, attempt string, s Seat\) history.Entry](<#SeatEntry>)
-- [func StartActivity\(h \*history.History, session, activityID string, nodeKind history.NodeKind, owner string\) error](<#StartActivity>)
+- [func StartActivity\(h \*history.History, session, activityID, owner string\) error](<#StartActivity>)
 - [func SubstituteIdentity\(agent string\) \(\[\]string, error\)](<#SubstituteIdentity>)
 - [func Switch\(h \*history.History, journalRef, root, childSession, targetAgent string, bind func\(\) error\) error](<#Switch>)
 - [func UncertainFlight\(f history.Flight\) bool](<#UncertainFlight>)
 - [func ValidateDelivery\(ctx context.Context, check MemoryCheck, session string, ids \[\]int64\) error](<#ValidateDelivery>)
+- [func ValidateExcept\(h \*history.History, session, bound, objective string\) error](<#ValidateExcept>)
 - [func ValidateHandoff\(ctx context.Context, h \*history.History, check MemoryCheck, root, callerSession string, outcome HandoffOutcome\) error](<#ValidateHandoff>)
 - [func ValidateSeat\(h \*history.History, root string, s Seat\) error](<#ValidateSeat>)
 - [func ValidateSwitch\(h \*history.History, root, targetAgent string\) error](<#ValidateSwitch>)
-- [func Withdraw\(h \*history.History, journalRef, event, session string\) error](<#Withdraw>)
-- [type AdmissionPolicy](<#AdmissionPolicy>)
-  - [func LoadAdmissionPolicy\(\) \(AdmissionPolicy, error\)](<#LoadAdmissionPolicy>)
 - [type AdmissionRequest](<#AdmissionRequest>)
+- [type AttentionUnit](<#AttentionUnit>)
+- [type BlockedUnit](<#BlockedUnit>)
 - [type Envelope](<#Envelope>)
   - [func BuildAbortEnvelope\(h \*history.History, journalRef, root, childSession, reason, origin string\) \(Envelope, string, error\)](<#BuildAbortEnvelope>)
   - [func BuildHandoffEnvelope\(ctx context.Context, h \*history.History, journalRef string, check MemoryCheck, root, callerSession string, outcome HandoffOutcome\) \(Envelope, error\)](<#BuildHandoffEnvelope>)
 - [type HandoffOutcome](<#HandoffOutcome>)
+- [type InFlightUnit](<#InFlightUnit>)
 - [type MemoryCheck](<#MemoryCheck>)
+- [type PlanStatus](<#PlanStatus>)
+  - [func Status\(p history.Projection, revision int, policy catalog.AdmissionPolicy, session string\) PlanStatus](<#Status>)
 - [type PlanUnit](<#PlanUnit>)
+- [type ReadyUnit](<#ReadyUnit>)
 - [type RecoveryDeclaration](<#RecoveryDeclaration>)
 - [type Seat](<#Seat>)
   - [func \(s Seat\) Restores\(\) bool](<#Seat.Restores>)
+- [type SlotBudget](<#SlotBudget>)
 
 
 ## Constants
 
-<a name="AdmissionPolicyRef"></a>AdmissionPolicyRef names the admission rule on every record, so an admission can always be traced to the policy that decided it.
+<a name="OriginUser"></a>Origins an interlocutor abort or a plan revision may declare: the user's order, which carries user authority, or the harness's own \(IR\-24, PR\-DAG\-MUT\-5\).
 
 ```go
-const AdmissionPolicyRef = catalog.AdmissionPolicyRef
+const (
+    OriginUser    = string(history.AuthorityUser)
+    OriginHarness = string(history.AuthorHarness)
+)
 ```
 
 <a name="CauseNoFailure"></a>CauseNoFailure denies a contest of work with no recorded terminal failure; the cause records why a contest was refused instead of dropping it silently.
@@ -118,16 +125,16 @@ Abort ends the temporary holder's turn for childSession without negotiation. ori
 ## func Account
 
 ```go
-func Account(h *history.History, entries []vfs.JournalEntry) error
+func Account(h *history.History, journalRef string, openBus func() (*obs.Store, error)) (err error)
 ```
 
-Account attributes recorded bus actions to the recovery scope that declared them and forces backtracking at exhaustion of either budget \(PR\-OBS\-PRG\-2, PR\-HAR\-6\).
+Account attributes the tool executions the control bus recorded to the recovery scope that declared them and forces backtracking at exhaustion of either budget \(PR\-OBS\-PRG\-2, PR\-HAR\-6\). Consumption that the bus cannot establish is recorded as uncertain and reconciled by the harness itself, never by a user decision. openBus opens the bus only when a recovery is open.
 
 <a name="Admit"></a>
 ## func Admit
 
 ```go
-func Admit(h *history.History, p AdmissionPolicy, journalRef string, req AdmissionRequest) error
+func Admit(h *history.History, p catalog.AdmissionPolicy, journalRef string, req AdmissionRequest) error
 ```
 
 Admit is called before the host task tool. It reserves one concurrency slot indivisibly against the projection \(PR\-HAR\-16\); a refusal is recorded and stays visible.
@@ -154,7 +161,7 @@ Commit records a plan commitment: the units it covers become planned, so a later
 ## func Contest
 
 ```go
-func Contest(h *history.History, p AdmissionPolicy, journalRef, event, session, attempt string) error
+func Contest(h *history.History, p catalog.AdmissionPolicy, journalRef, event, session, attempt string) error
 ```
 
 Contest records the contest of an attempt that ended without a result, admitting at most the policy's distinct contests per session, upheld ones included; judging the work belongs to the orchestrator's Verify delegation. A transport duplicate returns its recorded disposition without consuming again \(PR\-HAR\-17, PR\-HAR\-20\).
@@ -190,19 +197,19 @@ CurrentHolder returns the session holding root's interlocutor role, read from it
 ## func Declare
 
 ```go
-func Declare(h *history.History, journalRef, session, version, baseVersion string, units []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error
+func Declare(h *history.History, journalRef, session, version, baseVersion string, units []PlanUnit, withdrawals []string, rationale, origin string, qaRound ...*history.QARound) error
 ```
 
-Declare is the orchestrator's one plan declaration: the first one commits the baseline; once a plan stands, a declaration revises it and must name the version it revises, so a stale or silent rewrite of the plan is refused instead of recorded as a fresh commitment \(PR\-DAG\-MUT\-6\).
+Declare is the orchestrator's one plan declaration: the first one commits the baseline; once a plan stands, a declaration revises it and must name the version it revises, so a stale or silent rewrite of the plan is refused instead of recorded as a fresh commitment \(PR\-DAG\-MUT\-6\). A revision records the orchestrator's short rationale, which never changes its classification, and the user's authority when origin is "user" \(PR\-DAG\-MUT\-5\).
 
 <a name="DeclareRecovery"></a>
 ## func DeclareRecovery
 
 ```go
-func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, session string, d RecoveryDeclaration) error
+func DeclareRecovery(h *history.History, p catalog.AdmissionPolicy, journalRef string, bus int64, event, session string, d RecoveryDeclaration) error
 ```
 
-DeclareRecovery admits bounded recovery of an objective. Consecutive failed recoveries close autonomous recovery for it until an enabling user decision is recorded; the objective identity carries that history \(PR\-HAR\-21, PR\-HAR\-22\).
+DeclareRecovery admits bounded recovery of an objective. Consecutive failed recoveries close autonomous recovery for it until an enabling user decision is recorded; the objective identity carries that history \(PR\-HAR\-21, PR\-HAR\-22\). bus is the control\-bus position the declaration is recorded at: only the tool executions after it consume the recovery's actions.
 
 <a name="DeliveryRefusal"></a>
 ## func DeliveryRefusal
@@ -217,10 +224,10 @@ DeliveryRefusal words a refused delivery: the cause and the continuation that ma
 ## func Except
 
 ```go
-func Except(h *history.History, journalRef, event, session, bound, objective string, allowance int) error
+func Except(h *history.History, journalRef, session, bound, objective string, allowance int) error
 ```
 
-Except records a scoped user exception before it enables further work: the bound, the scope and a finite allowance, since consumption already recorded stands \(PR\-HAR\-22\). An exception that could enable nothing is refused with the one that would; event only labels the record, defaulting to the objective or the bound.
+Except records a scoped user exception before it enables further work: the bound, the scope and a finite allowance, since consumption already recorded stands \(PR\-HAR\-22\). An exception that could enable nothing is refused with the one that would. It belongs to the session, never to a work unit.
 
 <a name="Finish"></a>
 ## func Finish
@@ -235,7 +242,7 @@ Finish records the observed effective termination of a dispatched unit and relea
 ## func FinishActivity
 
 ```go
-func FinishActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, outcome history.Outcome) error
+func FinishActivity(h *history.History, session, activityID string, outcome history.Outcome) error
 ```
 
 FinishActivity settles a prior non\-work\-unit activity without creating a work\-unit identity or affecting delegated admission accounting.
@@ -285,15 +292,6 @@ func Record(h *history.History, journalRef, event, session string, kind history.
 
 Record appends an observed lifecycle fact or an orchestrator declaration that consumes no budget and needs no disposition: launch, uncertainty, suspension, a cancellation request, a withdrawal, a stop declaration, an escalation. It is the one path for facts that only need recording.
 
-<a name="ResolvePolicyPlaceholders"></a>
-## func ResolvePolicyPlaceholders
-
-```go
-func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
-```
-
-ResolvePolicyPlaceholders delegates to catalog.ResolvePolicyPlaceholders, so the marker contract has one owner and dispatch adds no second parser.
-
 <a name="Restore"></a>
 ## func Restore
 
@@ -307,10 +305,10 @@ Restore confirms restoration of an abandoned recovery scope's virtual state: it 
 ## func Revise
 
 ```go
-func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error
+func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, rationale, origin string, qaRound ...*history.QARound) error
 ```
 
-Revise records a plan revision against its expected prior valid version \(PR\-DAG\-MUT\-6\). A valid one is classified strategic or tactical by comparing the old and new plans \(PR\-DAG\-MUT\-4\) and applies whole; an invalid one records its reason and touches no per\-unit state.
+Revise records a plan revision against its expected prior valid version \(PR\-DAG\-MUT\-6\). A valid one is classified strategic or tactical by comparing the old and new plans \(PR\-DAG\-MUT\-4\) and applies whole; an invalid one records its reason and touches no per\-unit state. A revision the user directed \(origin "user"\) records user authority \(PR\-DAG\-MUT\-5\).
 
 <a name="SeatEntry"></a>
 ## func SeatEntry
@@ -325,7 +323,7 @@ SeatEntry is the execution\-history record of an admitted restoration; building 
 ## func StartActivity
 
 ```go
-func StartActivity(h *history.History, session, activityID string, nodeKind history.NodeKind, owner string) error
+func StartActivity(h *history.History, session, activityID, owner string) error
 ```
 
 StartActivity records non\-work\-unit orchestrator activity. Its identity lives in ActivityID, never WorkUnitID, because delegated work keeps the ordinary unit lifecycle. owner names the capturing harness instance so a takeover is visible; empty when none captures.
@@ -366,6 +364,15 @@ func ValidateDelivery(ctx context.Context, check MemoryCheck, session string, id
 
 ValidateDelivery checks the entry IDs a session delivers: written by that exact session and current. A completed delivery without IDs is refused.
 
+<a name="ValidateExcept"></a>
+## func ValidateExcept
+
+```go
+func ValidateExcept(h *history.History, session, bound, objective string) error
+```
+
+ValidateExcept runs, read\-only, the checks Except runs before it records, so the user is asked only about an exception that will be recorded \(PR\-HAR\-23\).
+
 <a name="ValidateHandoff"></a>
 ## func ValidateHandoff
 
@@ -393,37 +400,10 @@ func ValidateSwitch(h *history.History, root, targetAgent string) error
 
 ValidateSwitch runs, read\-only, the checks Switch runs before it binds and records: the role of targetAgent and the active holder of root \(PR\-HAR\-23\).
 
-<a name="Withdraw"></a>
-## func Withdraw
-
-```go
-func Withdraw(h *history.History, journalRef, event, session string) error
-```
-
-Withdraw revokes still\-planned work. Admitted work's contract and prerequisites are frozen, so it can no longer be withdrawn \(PR\-DAG\-TMP\-3\).
-
-<a name="AdmissionPolicy"></a>
-## type AdmissionPolicy
-
-AdmissionPolicy aliases catalog.AdmissionPolicy, which owns the policy data and its rationale.
-
-```go
-type AdmissionPolicy = catalog.AdmissionPolicy
-```
-
-<a name="LoadAdmissionPolicy"></a>
-### func LoadAdmissionPolicy
-
-```go
-func LoadAdmissionPolicy() (AdmissionPolicy, error)
-```
-
-LoadAdmissionPolicy returns the shared embedded policy; callers must not mutate the result.
-
 <a name="AdmissionRequest"></a>
 ## type AdmissionRequest
 
-AdmissionRequest identifies the unit an admission decision is made for: the work unit and session identities, the agent it would delegate to, and the dispatch identity to record against it.
+AdmissionRequest identifies the unit an admission decision is made for: the work unit and session identities, the agent it would delegate to, and the dispatch identity to record against it. Accompany, when set, returns the entries written in the same batch as the admission, given its attempt.
 
 ```go
 type AdmissionRequest struct {
@@ -431,6 +411,34 @@ type AdmissionRequest struct {
     Session  string
     Agent    string
     Dispatch string
+    // Rationale is the orchestrator's short reason for the dispatch, recorded
+    // on an admission and never on a denial (PR-DAG-MUT-5).
+    Rationale string
+    Accompany func(attempt string) []history.Entry
+}
+```
+
+<a name="AttentionUnit"></a>
+## type AttentionUnit
+
+AttentionUnit describes a settled unit whose outcome was not completed.
+
+```go
+type AttentionUnit struct {
+    Unit    string          `json:"unit"`
+    Outcome history.Outcome `json:"outcome"`
+}
+```
+
+<a name="BlockedUnit"></a>
+## type BlockedUnit
+
+BlockedUnit describes a planned unit waiting on one or more prerequisites.
+
+```go
+type BlockedUnit struct {
+    Unit      string   `json:"unit"`
+    WaitingOn []string `json:"waiting_on"`
 }
 ```
 
@@ -480,6 +488,19 @@ type HandoffOutcome struct {
 }
 ```
 
+<a name="InFlightUnit"></a>
+## type InFlightUnit
+
+InFlightUnit describes a unit currently holding an execution slot.
+
+```go
+type InFlightUnit struct {
+    Unit   string         `json:"unit"`
+    Agent  string         `json:"agent,omitempty"`
+    Flight history.Flight `json:"flight,omitempty"`
+}
+```
+
 <a name="MemoryCheck"></a>
 ## type MemoryCheck
 
@@ -488,6 +509,34 @@ MemoryCheck validates entry IDs against a rule through the memory service's one 
 ```go
 type MemoryCheck func(ctx context.Context, ids []int64, rule memory.Rule) (memory.DescribeResult, error)
 ```
+
+<a name="PlanStatus"></a>
+## type PlanStatus
+
+PlanStatus is the dispatch\-facing view of a session's standing plan, slot budget, ready queue, blocked work, in\-flight units, and non\-completed settlements.
+
+```go
+type PlanStatus struct {
+    PlanVersion string          `json:"plan_version,omitempty"`
+    Revision    int             `json:"revision"`
+    Slots       SlotBudget      `json:"slots"`
+    Counts      history.Counts  `json:"counts"`
+    Remaining   int             `json:"remaining"`
+    Ready       []ReadyUnit     `json:"ready"`
+    Blocked     []BlockedUnit   `json:"blocked,omitempty"`
+    InFlight    []InFlightUnit  `json:"in_flight,omitempty"`
+    Attention   []AttentionUnit `json:"attention,omitempty"`
+}
+```
+
+<a name="Status"></a>
+### func Status
+
+```go
+func Status(p history.Projection, revision int, policy catalog.AdmissionPolicy, session string) PlanStatus
+```
+
+Status computes a deterministic PlanStatus snapshot for session from the current history projection and admission policy.
 
 <a name="PlanUnit"></a>
 ## type PlanUnit
@@ -499,6 +548,19 @@ type PlanUnit struct {
     Unit          string   `json:"unit"`
     Contract      string   `json:"contract"`
     Prerequisites []string `json:"prerequisites"`
+}
+```
+
+<a name="ReadyUnit"></a>
+## type ReadyUnit
+
+ReadyUnit describes a planned unit whose prerequisites have all completed.
+
+```go
+type ReadyUnit struct {
+    Unit            string `json:"unit"`
+    Contract        string `json:"contract"`
+    DownstreamDepth int    `json:"downstream_depth"`
 }
 ```
 
@@ -542,5 +604,18 @@ func (s Seat) Restores() bool
 ```
 
 Restores reports whether the delegation restores the seat: another model than the effective one before the override, or a substitute.
+
+<a name="SlotBudget"></a>
+## type SlotBudget
+
+SlotBudget reports specialist concurrency usage against the session ceiling.
+
+```go
+type SlotBudget struct {
+    InFlight  int `json:"in_flight"`
+    Ceiling   int `json:"ceiling"`
+    Available int `json:"available"`
+}
+```
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

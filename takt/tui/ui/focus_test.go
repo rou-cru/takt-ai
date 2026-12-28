@@ -52,7 +52,7 @@ func TestSwitchSectionIgnoresNavigationKeys(t *testing.T) {
 }
 
 func TestFooterActionsMarksTheFocusedButtonOnlyWhenFocused(t *testing.T) {
-	labels := ui.Actions("Continue")
+	labels := []ui.FooterAction{{Label: "Continue"}}
 	focused := ui.FooterActions(labels, 0, true)
 	blurred := ui.FooterActions(labels, 0, false)
 	if !strings.Contains(focused, "Continue") || !strings.Contains(blurred, "Continue") {
@@ -75,5 +75,18 @@ func TestFooterActionsRenderUnavailableReasonAndDanger(t *testing.T) {
 	}
 	if reason != texts.UnavailableIntro+"select at least one file" {
 		t.Fatalf("reason line = %q", reason)
+	}
+}
+
+func TestActionsOfLabelsEachTypedAction(t *testing.T) {
+	type action int
+	const (
+		first action = iota
+		second
+	)
+	labels := map[action]string{first: "One", second: "Two"}
+	got := ui.ActionsOf(labels, second, first)
+	if len(got) != 2 || got[0].Label != "Two" || got[1].Label != "One" {
+		t.Fatalf("ActionsOf = %+v, want Two then One", got)
 	}
 }

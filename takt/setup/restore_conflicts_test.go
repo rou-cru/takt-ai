@@ -72,9 +72,7 @@ func restoreFixtureManifest(t *testing.T, entries ...setup.OwnershipEntry) *setu
 	t.Helper()
 	manifest := setup.NewOwnershipManifest()
 	for _, entry := range entries {
-		if err := manifest.Add(entry); err != nil {
-			t.Fatalf("manifest.Add(%q) error = %v", entry.Path, err)
-		}
+		manifest.Add(entry)
 	}
 	return manifest
 }

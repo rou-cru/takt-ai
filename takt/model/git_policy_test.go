@@ -16,7 +16,9 @@
 package model_test
 
 import (
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -27,38 +29,104 @@ func TestGitPermissionRules(t *testing.T) {
 	if len(orch) == 0 || orch[0] != (model.GitPermissionRule{Pattern: "git *", Effect: model.GitEffectAllow}) {
 		t.Fatalf("orchestrator first rule = %+v, want git * allow", orch)
 	}
-	if !slices.Contains(orch, model.GitPermissionRule{Pattern: "git push", Effect: model.GitEffectAsk}) {
-		t.Fatalf("orchestrator rules missing gated push: %+v", orch)
-	}
-
-	exec := model.GitPermissionRules(model.RoleExecution)
-	if len(exec) == 0 || exec[0] != (model.GitPermissionRule{Pattern: "git *", Effect: model.GitEffectDeny}) {
-		t.Fatalf("execution first rule = %+v, want git * deny", exec)
-	}
-	if !slices.Contains(exec, model.GitPermissionRule{Pattern: "git status", Effect: model.GitEffectAllow}) {
-		t.Fatalf("execution rules missing read-only status allow: %+v", exec)
-	}
-	if !slices.Contains(exec, model.GitPermissionRule{Pattern: "git diff *--output*", Effect: model.GitEffectDeny}) {
-		t.Fatalf("execution rules missing writing-option deny: %+v", exec)
+	for _, want := range []model.GitPermissionRule{
+		{Pattern: "git push", Effect: model.GitEffectAsk},
+		{Pattern: "git push *", Effect: model.GitEffectAsk},
+		{Pattern: "git * push", Effect: model.GitEffectAsk},
+		{Pattern: "git * push *", Effect: model.GitEffectAsk},
+		{Pattern: "git commit *--amend*", Effect: model.GitEffectAsk},
+		{Pattern: "git reset *--hard*", Effect: model.GitEffectAsk},
+	} {
+		if !slices.Contains(orch, want) {
+			t.Fatalf("orchestrator rules missing %+v: %+v", want, orch)
+		}
 	}
 }
 
-func TestReadOnlyGitSubcommandsAndWritingOptionsReturnsCopies(t *testing.T) {
-	subs := model.ReadOnlyGitSubcommands()
-	if !slices.Contains(subs, "status") {
-		t.Fatalf("ReadOnlyGitSubcommands missing status: %v", subs)
-	}
-	subs[0] = "mutated"
-	if model.ReadOnlyGitSubcommands()[0] == "mutated" {
-		t.Fatal("ReadOnlyGitSubcommands returned backing slice instead of a clone")
-	}
+// gitMutations hold representative Git invocations that mutate, publish, or
+// run a program, including forms a leading option turns into a push.
+var gitMutations = []string{
+	"git push",
+	"git push origin trunk",
+	"git -C sub push origin trunk",
+	"git --no-pager push --tags",
+	"git -c alias.publish=push publish git://receiver/repo HEAD:refs/heads/export",
+	"git --config-env=alias.publish=PUSH publish origin",
+	"git send-pack git://receiver/repo HEAD",
+	"git commit -m wip",
+	"git -C sub commit -m x",
+	"git -c core.pager=true log",
+	"git diff --output=patch.txt",
+	"git branch -D main",
+	"git reset --hard HEAD",
+	"git frobnicate",
+}
 
-	opts := model.GitWritingOptions("diff")
-	if !slices.Contains(opts, "--output") {
-		t.Fatalf("GitWritingOptions(diff) = %v, want --output", opts)
+// gitReadOnly are read-only inspections every role keeps, including ones
+// whose arguments merely name a mutating subcommand.
+var gitReadOnly = []string{
+	"git status",
+	"git diff --stat HEAD",
+	"git log --all --grep push",
+	"git log --all --grep push --oneline",
+}
+
+// gitSpecialists are every role class but the orchestrator, plus a caller
+// with no role.
+var gitSpecialists = []model.RoleClass{
+	"", model.RoleDirectInterlocutor, model.RolePlanningAuthor, model.RoleExecution,
+	model.RoleVerification, model.RoleQualityAssurance, model.RoleMaintenance,
+}
+
+// gitEffect evaluates rules with last-match-wins wildcard matching, as the
+// host's native permission does.
+func gitEffect(rules []model.GitPermissionRule, command string) string {
+	effect := ""
+	for _, rule := range rules {
+		pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(rule.Pattern), regexp.QuoteMeta("*"), ".*") + "$"
+		if regexp.MustCompile(pattern).MatchString(command) {
+			effect = rule.Effect
+		}
 	}
-	opts[0] = "mutated"
-	if model.GitWritingOptions("diff")[0] == "mutated" {
-		t.Fatal("GitWritingOptions returned backing slice instead of a clone")
+	return effect
+}
+
+// Every non-orchestrator role denies Git mutation in every form, whatever
+// its shell's confinement, and keeps read-only inspection.
+func TestNativeGitRulesProjectTheDecision(t *testing.T) {
+	for _, role := range gitSpecialists {
+		rules := model.GitPermissionRules(role)
+		for _, command := range gitMutations {
+			if got := gitEffect(rules, command); got != model.GitEffectDeny {
+				t.Errorf("role %q, %q: native effect = %q; want deny", role, command, got)
+			}
+		}
+		for _, command := range gitReadOnly {
+			if got := gitEffect(rules, command); got != model.GitEffectAllow {
+				t.Errorf("role %q, %q: native effect = %q; want allow", role, command, got)
+			}
+		}
+	}
+}
+
+// PR-VFS-GIT-5: the orchestrator's native rules ask only for publishing,
+// rewriting or discarding git, an amended commit and a hard reset included;
+// every other Git command, a plain local commit included, is conduct.
+func TestOrchestratorNativeRulesGateOnlyPublishRewriteDiscard(t *testing.T) {
+	rules := model.GitPermissionRules(model.RoleOrchestrator)
+	want := map[string]string{
+		"git add .": model.GitEffectAllow, "git reset HEAD~1": model.GitEffectAllow, "git status": model.GitEffectAllow,
+		"git commit": model.GitEffectAllow, "git commit -m wip": model.GitEffectAllow, "git commit --amend": model.GitEffectAsk,
+		"git commit -m x --amend": model.GitEffectAsk, "git -C . commit --amend --no-edit": model.GitEffectAsk,
+		"git push --force origin trunk": model.GitEffectAsk,
+		"git reset --hard HEAD":         model.GitEffectAsk, "git reset HEAD --hard": model.GitEffectAsk,
+		// A leading option must not hide the gated subcommand from the patterns.
+		"git -C . push": model.GitEffectAsk, "git --no-pager commit -m x": model.GitEffectAllow, "git -C . rebase -i": model.GitEffectAsk,
+		"git -C . reset --hard": model.GitEffectAsk, "git -C . status": model.GitEffectAllow,
+	}
+	for command, effect := range want {
+		if got := gitEffect(rules, command); got != effect {
+			t.Errorf("orchestrator, %q: native effect = %q; want %q", command, got, effect)
+		}
 	}
 }

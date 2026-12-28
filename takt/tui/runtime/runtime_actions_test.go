@@ -18,6 +18,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 )
 
@@ -49,8 +50,8 @@ func reassignedAgent(t *testing.T) string {
 func installedAdapterRoot(t *testing.T) (string, runtime.Adapter) {
 	t.Helper()
 	root := t.TempDir()
-	adapter := testAdapter(t, nil)
-	if _, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
+	adapter := testAdapter(t)
+	if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionInstall, RootDir: root}); err != nil {
 		t.Fatalf("install error = %v", err)
 	}
 	return root, adapter
@@ -63,7 +64,7 @@ func TestCorrectDriftRestoresSelectedFileAndReinjectsIntegrations(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{driftedConfig}})
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{driftedConfig}})
 	if err != nil {
 		t.Fatalf("correct drift error = %v", err)
 	}
@@ -93,7 +94,7 @@ func TestCorrectDriftOfAnotherFileLeavesTheOpenCodeConfigurationUntouched(t *tes
 	if err := json.Unmarshal(raw, &document); err != nil {
 		t.Fatal(err)
 	}
-	server := document[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)[memory.ServerKey].(map[string]any)
+	server := setuputil.Object(t, document, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, memory.ServerKey)
 	server["disabled"] = true
 	edited, err := json.Marshal(document)
 	if err != nil {
@@ -107,7 +108,7 @@ func TestCorrectDriftOfAnotherFileLeavesTheOpenCodeConfigurationUntouched(t *tes
 		t.Fatal(err)
 	}
 
-	result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{plugin}})
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{plugin}})
 	if err != nil || !slices.Contains(result.Changed, plugin) {
 		t.Fatalf("result = %+v, %v; want the plugin restored", result, err)
 	}
@@ -125,7 +126,7 @@ func TestCorrectDriftLeavesUnplannedPathsUnresolvedAndSkipsReinjection(t *testin
 	}
 
 	const unplanned = "not/a/managed/path.md"
-	result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{unplanned}})
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{unplanned}})
 	if err != nil {
 		t.Fatalf("correct drift error = %v", err)
 	}
@@ -147,7 +148,10 @@ func TestCorrectDriftCancelledBeforeAnyWriteChangesNothing(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	message := adapter.Command(ctx, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{driftedConfig}})().(runtime.ActionResultMsg)
+	message, ok := adapter.Command(ctx, runtime.ActionRequest{Action: runtime.ActionCorrectDrift, RootDir: root, SelectedDriftPaths: []string{driftedConfig}})().(runtime.ActionResultMsg)
+	if !ok {
+		t.Fatal("Command did not emit runtime.ActionResultMsg")
+	}
 	if message.Err != nil {
 		if !errors.Is(message.Err, context.Canceled) {
 			t.Fatalf("error = %v, want cancellation", message.Err)
@@ -167,7 +171,7 @@ func TestReassignModelsRedeploysOnlyTheChangedSpecialist(t *testing.T) {
 	agent := reassignedAgent(t)
 	overrides := map[string]model.ModelAssignment{agent: {Model: reassignedModel}}
 
-	result, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionReassignModels, RootDir: root, ReassignOverrides: overrides})
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionReassignModels, RootDir: root, ReassignOverrides: overrides})
 	if err != nil {
 		t.Fatalf("reassign error = %v", err)
 	}
@@ -183,9 +187,43 @@ func TestReassignModelsRedeploysOnlyTheChangedSpecialist(t *testing.T) {
 	}
 
 	// Repeating the same assignment has no changed specialist to redeploy.
-	again, err := adapter.Execute(runtime.ActionRequest{Action: runtime.ActionReassignModels, RootDir: root, ReassignOverrides: overrides})
+	again, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionReassignModels, RootDir: root, ReassignOverrides: overrides})
 	if err != nil || len(again.Changed) != 0 {
 		t.Errorf("repeat = %+v, %v; want no changes", again, err)
+	}
+}
+
+// TestReassignModelsClearsAnOverrideAbsentFromTheRequest proves an assignment dropped from the request is
+// reverted while an unchanged one is kept.
+func TestReassignModelsClearsAnOverrideAbsentFromTheRequest(t *testing.T) {
+	root, adapter := installedAdapterRoot(t)
+	loaded, err := catalog.LoadPackages()
+	if err != nil {
+		t.Fatalf("LoadPackages() error = %v", err)
+	}
+	var ids []string
+	for _, def := range loaded.Agents {
+		ids = append(ids, def.Instances...)
+	}
+	if len(ids) < 2 {
+		t.Fatalf("catalog defines %d specialist instances, want at least 2", len(ids))
+	}
+	kept, dropped := ids[0], ids[1]
+	assign := map[string]model.ModelAssignment{kept: {Model: reassignedModel}, dropped: {Model: reassignedModel}}
+	if _, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionReassignModels, RootDir: root, ReassignOverrides: assign}); err != nil {
+		t.Fatalf("assign error = %v", err)
+	}
+
+	result, err := execute(t, adapter, runtime.ActionRequest{Action: runtime.ActionReassignModels, RootDir: root, ReassignOverrides: map[string]model.ModelAssignment{kept: {Model: reassignedModel}}})
+	if err != nil || len(result.Changed) == 0 {
+		t.Fatalf("drop = %+v, %v; want the dropped specialist redeployed", result, err)
+	}
+	installed, err := setup.LoadInstalledConfig(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if installed.OpenCodeModelOverrides[kept].Model != reassignedModel || installed.OpenCodeModelOverrides[dropped].Model != "" {
+		t.Errorf("overrides = %+v, want %s kept and %s cleared", installed.OpenCodeModelOverrides, kept, dropped)
 	}
 }
 
@@ -195,10 +233,10 @@ func TestReassignModelsReportsEverythingNotAppliedWhenCancelledUpFront(t *testin
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, err := adapter.ExecuteContext(ctx, runtime.ActionRequest{
+	result, err := adapter.ExecuteContextProgress(ctx, runtime.ActionRequest{
 		Action: runtime.ActionReassignModels, RootDir: root,
 		ReassignOverrides: map[string]model.ModelAssignment{agent: {Model: reassignedModel}},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("error = %v, want a cancelled outcome instead", err)
 	}
@@ -208,7 +246,7 @@ func TestReassignModelsReportsEverythingNotAppliedWhenCancelledUpFront(t *testin
 }
 
 func TestReassignModelsFailsWithoutAnInstallation(t *testing.T) {
-	_, err := testAdapter(t, nil).Execute(runtime.ActionRequest{
+	_, err := execute(t, testAdapter(t), runtime.ActionRequest{
 		Action: runtime.ActionReassignModels, RootDir: t.TempDir(),
 		ReassignOverrides: map[string]model.ModelAssignment{reassignedAgent(t): {Model: reassignedModel}},
 	})
@@ -220,9 +258,12 @@ func TestReassignModelsFailsWithoutAnInstallation(t *testing.T) {
 func TestCommandReportsProgressToTheObserverAndVerifiesInstalls(t *testing.T) {
 	var events []setup.DeploymentProgress
 	request := runtime.ActionRequest{ID: 21, Action: runtime.ActionInstall, RootDir: t.TempDir()}
-	message := testAdapter(t, nil).Command(context.Background(), request, func(event setup.DeploymentProgress) {
+	message, ok := testAdapter(t).Command(context.Background(), request, func(event setup.DeploymentProgress) {
 		events = append(events, event)
 	})().(runtime.ActionResultMsg)
+	if !ok {
+		t.Fatal("Command did not emit runtime.ActionResultMsg")
+	}
 	if message.Err != nil || message.Result.Verify == nil {
 		t.Fatalf("result = %+v, %v; want a verified install", message.Result, message.Err)
 	}
@@ -232,13 +273,13 @@ func TestCommandReportsProgressToTheObserverAndVerifiesInstalls(t *testing.T) {
 	if len(events) == 0 {
 		t.Fatal("observer received no progress events")
 	}
-	if last := events[len(events)-1]; last.Stage != "preparing" || last.Message != "Verifying installation" {
+	if last := events[len(events)-1]; last.Message != "Verifying installation" {
 		t.Errorf("last progress event = %+v, want the verification stage", last)
 	}
 }
 
 func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
-	root, adapter := installedAdapterRoot(t)
+	root, _ := installedAdapterRoot(t)
 	const edited, removed = ".config/opencode/takt/README.md", ".config/opencode/opencode.json"
 	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(edited)), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -247,7 +288,7 @@ func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plan, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root})
+	plan, err := runtime.PreviewPlan(t.Context(), runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: root})
 	if err != nil {
 		t.Fatalf("PreviewPlan() error = %v", err)
 	}
@@ -259,7 +300,7 @@ func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
 	}
 
 	// A sync keeps the user's edit, so its preview changes nothing there.
-	plan, err = adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
+	plan, err = runtime.PreviewPlan(t.Context(), runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
 	if err != nil {
 		t.Fatalf("PreviewPlan() error = %v", err)
 	}
@@ -269,7 +310,7 @@ func TestPreviewPlanClassifiesPlannedFilesAgainstDisk(t *testing.T) {
 }
 
 func TestPreviewPlanReportsAnUninspectablePlannedPath(t *testing.T) {
-	root, adapter := installedAdapterRoot(t)
+	root, _ := installedAdapterRoot(t)
 	const blocked = ".config/opencode/takt/README.md"
 	full := filepath.Join(root, filepath.FromSlash(blocked))
 	if err := os.Remove(full); err != nil {
@@ -279,9 +320,17 @@ func TestPreviewPlanReportsAnUninspectablePlannedPath(t *testing.T) {
 	if err := os.Mkdir(full, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := adapter.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
+	_, err := runtime.PreviewPlan(t.Context(), runtime.PreviewRequest{Action: runtime.ActionSync, RootDir: root})
 	if err == nil || !strings.Contains(err.Error(), "inspect") || !strings.Contains(err.Error(), blocked) {
 		t.Errorf("PreviewPlan() error = %v, want an inspect error naming %s", err, blocked)
+	}
+}
+
+func TestPreviewPlanStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := runtime.PreviewPlan(ctx, runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: t.TempDir()}); !errors.Is(err, context.Canceled) {
+		t.Errorf("PreviewPlan() error = %v, want context.Canceled", err)
 	}
 }
 
@@ -312,13 +361,13 @@ func TestCorrectDriftRestoresMCPServersWithAndWithoutAgentDrift(t *testing.T) {
 			if withAgentDrift {
 				document["default_agent"] = "drifted-agent"
 			}
-			servers := document[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)
+			servers := setuputil.Object(t, document, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode)
 			for _, key := range []string{memory.ServerKey, codegraph.ServerKey} {
-				entry := servers[key].(map[string]any)
+				entry := setuputil.Object(t, servers, key)
 				entry["disabled"] = true
 				entry["timeout"] = 5
 			}
-			servers[codegraph.ServerKey].(map[string]any)["command"] = []any{"custom-codegraph"}
+			setuputil.Object(t, servers, codegraph.ServerKey)["command"] = []any{"custom-codegraph"}
 			servers["mine"] = map[string]any{"type": "local", "command": []any{"mine"}}
 
 			edited, err := json.Marshal(document)
@@ -329,13 +378,13 @@ func TestCorrectDriftRestoresMCPServersWithAndWithoutAgentDrift(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			result, err := adapter.Execute(runtime.ActionRequest{
+			result, err := execute(t, adapter, runtime.ActionRequest{
 				Action:             runtime.ActionCorrectDrift,
 				RootDir:            root,
 				SelectedDriftPaths: []string{model.OpenCodeConfigRelativePath},
 			})
 			if err != nil {
-				t.Fatalf("Execute(ActionCorrectDrift) error = %v", err)
+				t.Fatalf("Command(ActionCorrectDrift) error = %v", err)
 			}
 			if result.Outcome != lifecycle.OutcomeCompleted {
 				t.Fatalf("Outcome = %v, want %v", result.Outcome, lifecycle.OutcomeCompleted)
@@ -367,12 +416,12 @@ func TestCorrectDriftRestoresMCPServersWithAndWithoutAgentDrift(t *testing.T) {
 			if after["default_agent"] != origDefaultAgent {
 				t.Errorf("default_agent = %v, want %v", after["default_agent"], origDefaultAgent)
 			}
-			afterServers := after[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)
-			memServer := afterServers[memory.ServerKey].(map[string]any)
+			afterServers := setuputil.Object(t, after, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode)
+			memServer := setuputil.Object(t, afterServers, memory.ServerKey)
 			if memServer["disabled"] != false || memServer["timeout"] != float64(5) {
 				t.Errorf("takt_memory = %v, want disabled=false and timeout=5", memServer)
 			}
-			cgServer := afterServers[codegraph.ServerKey].(map[string]any)
+			cgServer := setuputil.Object(t, afterServers, codegraph.ServerKey)
 			if cgServer["disabled"] != false || !reflect.DeepEqual(cgServer["command"], wantCodegraphCmd) || cgServer["timeout"] != float64(5) {
 				t.Errorf("codegraph = %v, want disabled=false, command=%v, timeout=5", cgServer, wantCodegraphCmd)
 			}

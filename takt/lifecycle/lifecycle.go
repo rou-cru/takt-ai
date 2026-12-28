@@ -48,20 +48,12 @@ import (
 
 // LifecycleResult is the union of deploy and uninstall outcomes.
 type LifecycleResult struct {
-	Changed   []string
-	Unchanged []string
-	Removed   []string
-	Preserved []string
-	// Restored lists pre-existing files uninstall, or a sync deselecting
-	// Archify, put back to their pre-install content
-	// (setup.UninstallResult.Restored).
-	Restored []string
-	Actions  []string
+	setup.DeploymentResult
+	Uninstall setup.UninstallResult
+	Actions   []string
 	// Outcome says whether the operation completed or a cancellation stopped
-	// it at a stable point; NotApplied lists the planned work a
-	// cancellation left undone.
-	Outcome    Outcome
-	NotApplied []string
+	// it at a stable point.
+	Outcome Outcome
 	// RetainedDir is the retained directory reserved for the memory backup, and RetainedMemory the
 	// backup file inside it; both are empty when no memory was retained.
 	RetainedDir    string
@@ -69,20 +61,23 @@ type LifecycleResult struct {
 	// BackupDir is set when a cancelled operation replaced files whose
 	// copies were written to setup.BackupDir during this run.
 	BackupDir string
-	// Incomplete lists requested work that has no supported removal
-	// mechanism, reported honestly instead of failing the operation:
-	// the uninstall completed, this entry did not.
-	Incomplete []string
-	// Retained lists planned paths kept as they are (setup.DeploymentResult.Retained).
-	Retained []string
-	// BackedUp lists replaced paths with the copy of their earlier content
-	// under setup.BackupDir (setup.DeploymentResult.BackedUp).
-	BackedUp []setup.Backup
 	// ReloadAttempted and ReloadError describe the post-deployment OpenCode
 	// handoff separately from file deployment. A reload failure is functional
 	// evidence, not a rollback trigger: the files are already valid on disk.
 	ReloadAttempted bool
 	ReloadError     error
+}
+
+// HasIncomplete reports committed work left unfinished, whether the operation
+// deployed or uninstalled.
+func (result LifecycleResult) HasIncomplete() bool {
+	return len(result.Incomplete)+len(result.Uninstall.Incomplete) > 0
+}
+
+// NotAppliedPaths lists the planned work a cancellation left undone, whether
+// the operation deployed or uninstalled.
+func (result LifecycleResult) NotAppliedPaths() []string {
+	return slices.Concat(result.NotApplied, result.Uninstall.NotApplied)
 }
 
 // Outcome is the typed end state of a mutating operation.
@@ -118,11 +113,30 @@ func CancelledOutcome(applied int) Outcome {
 // nativeArtifactPending reports whether any OpenCode artifact stayed
 // unapplied, mirroring the renderer's directory (takt/agents/opencode).
 func nativeArtifactPending(notApplied []string) bool {
-	prefix := opencode.ConfigDir() + "/"
+	prefix := opencode.ConfigDir() + model.Slash
 	return slices.ContainsFunc(notApplied, func(path string) bool { return strings.HasPrefix(path, prefix) })
 }
 
+// Action names a lifecycle operation PreviewLifecycle and Run dispatch.
 const (
+	// ActionInstall deploys managed artifacts into a fresh root.
+	ActionInstall = "install"
+	// ActionSync redeploys changed artifacts while preserving local edits.
+	ActionSync = "sync"
+	// ActionUninstall removes managed configuration.
+	ActionUninstall = "uninstall"
+)
+
+// Post-deployment steps recorded in LifecycleResult.Actions.
+const (
+	stepCodegraphInstall = "codegraph-install"
+	stepArchifyInstall   = "archify-install"
+)
+
+const (
+	// setAsidePathFmt joins the memory directory, removedMemorySuffix and a nanosecond stamp.
+	setAsidePathFmt = "%s%s%d"
+
 	// removedMemorySuffix names the directory uninstall sets the memory directory aside into, so no
 	// ensure finds it at its configured path and no adapter can relaunch an owner.
 	removedMemorySuffix = ".removed-"
@@ -132,9 +146,8 @@ const (
 	managedFileMode os.FileMode = 0o755
 )
 
-// Runtime carries external provider-action execution seams.
+// Runtime carries the lifecycle's external seams.
 type Runtime struct {
-	ProviderActions setup.ProviderRuntime
 	// OpenCodeHandshake is an install preflight. Production constructors set it
 	// to the native V2 API; nil keeps low-level lifecycle tests deterministic.
 	OpenCodeHandshake func(context.Context) error
@@ -143,6 +156,9 @@ type Runtime struct {
 	// RetainMemory makes uninstall back the memory up into the retained directory before deleting
 	// it (PR-INS-35). The zero value discards it.
 	RetainMemory bool
+	// Retention is the user's keep/remove choices a completed uninstall carries out before it
+	// releases the operation lock. The zero value leaves every preserved file in place.
+	Retention setup.RetentionChoices
 	// Progress reports phase and artifact events to an interactive caller.
 	Progress func(setup.DeploymentProgress)
 	// StartMemory makes install and sync run the memory service and confirm it ready (PR-SET-37).
@@ -183,8 +199,8 @@ type InstallPreview struct {
 // changing the environment.
 func PreviewLifecycle(action string, rootDir string, request setup.PlanRequest) (any, error) {
 	switch action {
-	case "install", "sync":
-		plans, removals, err := installPlans(request)
+	case ActionInstall, ActionSync:
+		plans, removals, _, err := installPlans(request)
 		if err != nil {
 			return nil, err
 		}
@@ -193,61 +209,57 @@ func PreviewLifecycle(action string, rootDir string, request setup.PlanRequest) 
 			return nil, err
 		}
 		return InstallPreview{Plans: plans, Conflicts: conflicts, Removals: removals}, nil
-	case "uninstall":
-		return setup.PreviewUninstall(rootDir, uninstallTargets()...)
+	case ActionUninstall:
+		return setup.PreviewUninstall(rootDir)
 	default:
-		return nil, fmt.Errorf("unsupported action %q", action)
+		return nil, fmt.Errorf(texts.LifecycleUnsupportedActionFmt, action)
 	}
 }
 
 // installPlans is every plan install and sync deploy: the OpenCode plan plus
-// the active skills, with the removals dropped from the selection.
-func installPlans(request setup.PlanRequest) ([]setup.TargetPlan, []catalog.Removal, error) {
-	components, _, err := setup.ResolveComponents(request.Components)
+// the active skills, with the removals dropped from the selection, and the
+// components they were built for.
+func installPlans(request setup.PlanRequest) ([]setup.TargetPlan, []catalog.Removal, []model.ComponentID, error) {
+	components, removals, err := setup.ResolveComponents(request.Components)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	plans, removals, err := setup.BuildTargetPlans(request)
+	plans, err := setup.BuildTargetPlans(request, components)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	skillPlan, err := skills.BuildSkillPlan(components...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return append(plans, skillPlan), removals, nil
+	return append(plans, skillPlan), removals, components, nil
 }
 
-// uninstallTargets is what an uninstall removes: OpenCode plus the skills.
-func uninstallTargets() []setup.OwnershipTarget {
-	return []setup.OwnershipTarget{setup.TargetOpenCode, setup.TargetSkills}
-}
-
-// Run executes one lifecycle operation with this runtime's provider-action
-// seams. preserve names paths to exclude from deployment. A cancellation is a
-// typed Outcome with a nil error, never a failure.
+// Run executes one lifecycle operation with this runtime's seams. preserve
+// names paths to exclude from deployment. A cancellation is a typed Outcome
+// with a nil error, never a failure.
 func (runtime Runtime) Run(ctx context.Context, action string, rootDir string, request setup.PlanRequest, preserve ...string) (LifecycleResult, error) {
 	switch action {
-	case "install", "sync":
+	case ActionInstall, ActionSync:
 		return runtime.install(ctx, action, rootDir, request, preserve)
-	case "uninstall":
+	case ActionUninstall:
 		return runtime.uninstall(ctx, rootDir, request)
 	default:
-		return LifecycleResult{}, fmt.Errorf("unsupported action %q", action)
+		return LifecycleResult{}, fmt.Errorf(texts.LifecycleUnsupportedActionFmt, action)
 	}
 }
 
 func (runtime Runtime) install(ctx context.Context, action, rootDir string, request setup.PlanRequest, preserve []string) (LifecycleResult, error) {
 	started := time.Now()
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhasePreparingPlan})
+	runtime.report(setup.DeploymentProgress{Message: texts.PhasePreparingPlan})
 	// Removals were already surfaced to the user by PreviewLifecycle before
 	// this request was authorized; applying does not need to see them again.
-	plans, _, err := installPlans(request)
+	plans, _, components, err := installPlans(request)
 	if err != nil {
 		return LifecycleResult{}, err
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseCheckingOpenCode})
-	if err := runtime.handshake(ctx, request); err != nil {
+	runtime.report(setup.DeploymentProgress{Message: texts.PhaseCheckingOpenCode})
+	if err := runtime.handshake(ctx); err != nil {
 		return LifecycleResult{}, err
 	}
 	end, err := setup.BeginOperation(rootDir, action)
@@ -256,86 +268,30 @@ func (runtime Runtime) install(ctx context.Context, action, rootDir string, requ
 	}
 	defer end()
 	// Decided under the operation lock, before any prerequisite or file is written.
-	if err := setup.RejectKeptIncompatible(rootDir, plans, action == "sync", preserve...); err != nil {
+	if err := setup.RejectKeptIncompatible(rootDir, plans, action == ActionSync, preserve...); err != nil {
 		return LifecycleResult{}, err
 	}
-	// Acquiring a prerequisite replaces a stale managed copy, so that copy is
-	// set aside into the backups first and restored when nothing is applied.
-	var aside []setup.SetAsideEntry
-	var archifyInstalled bool
-	notApplied := func(result LifecycleResult, err error) (LifecycleResult, error) {
-		// An Archify tree this run extracted is discarded with nothing applied;
-		// a reused copy stays, and a replaced one returns through its set-aside entry.
-		if archifyInstalled {
-			err = errors.Join(err, removeManagedTree(rootDir, model.ArchifySkillRelDir, "archify"))
-		}
-		return result, errors.Join(err, restoreSetAside(aside))
-	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseAcquiringMemoryModel})
-	err = runtime.acquireModel(ctx, rootDir)
-	if Cancelled(ctx, err) {
-		return notApplied(LifecycleResult{Outcome: OutcomeCancelledNothingApplied, NotApplied: plannedPaths(plans)}, nil)
-	}
-	if err != nil {
-		return notApplied(LifecycleResult{}, fmt.Errorf(texts.MemoryModelUnavailableFmt, err))
-	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseCheckingCodeGraph})
-	if aside, err = setAsideStale(rootDir, codegraph.ManagedPrefixKey(), codegraph.Resolve, aside); err != nil {
-		return notApplied(LifecycleResult{}, err)
-	}
-	codegraphCommand, err := acquireCodegraph(ctx, rootDir)
-	if Cancelled(ctx, err) {
-		return notApplied(LifecycleResult{Outcome: OutcomeCancelledNothingApplied, NotApplied: plannedPaths(plans)}, nil)
-	}
-	if err != nil {
-		return notApplied(LifecycleResult{}, fmt.Errorf(texts.CodeGraphUnavailableFmt, codegraph.CodegraphVersion, err))
-	}
-	resolvedComponents, _, _ := setup.ResolveComponents(request.Components)
-	archifySelected := slices.Contains(resolvedComponents, model.ComponentArchify)
-	if archifySelected {
-		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseCheckingArchify})
-		manifest := runtime.archifyManifest()
-		if archifyMarkerOwned(rootDir) {
-			// A managed copy that no longer matches the tree Takt extracted, such
-			// as one missing an asset, is replaced like an incompatible one.
-			usable := func(root string) (string, bool) {
-				binPath, found := manifest.Resolve(root)
-				return binPath, found && archify.Intact(root)
-			}
-			if aside, err = setAsideStale(rootDir, model.ArchifySkillRelDir, usable, aside); err != nil {
-				return notApplied(LifecycleResult{}, err)
-			}
-		}
-		_, archifyInstalled, err = manifest.Acquire(ctx, http.DefaultClient, rootDir)
+	archifySelected := slices.Contains(components, model.ComponentArchify)
+	prerequisites := &installedPrerequisites{rootDir: rootDir}
+	if err := runtime.acquirePrerequisites(ctx, prerequisites, archifySelected); err != nil {
 		if Cancelled(ctx, err) {
-			return notApplied(LifecycleResult{Outcome: OutcomeCancelledNothingApplied, NotApplied: plannedPaths(plans)}, nil)
+			return prerequisites.undo(LifecycleResult{DeploymentResult: setup.DeploymentResult{NotApplied: plannedPaths(plans)}, Outcome: OutcomeCancelledNothingApplied}, nil)
 		}
-		if err != nil {
-			return notApplied(LifecycleResult{}, fmt.Errorf(texts.ArchifyUnavailableFmt, err))
-		}
+		return prerequisites.undo(LifecycleResult{}, err)
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhasePreparingManagedFiles, Total: len(plannedPaths(plans))})
-	result, err := deploy(ctx, action, rootDir, plans, runtime.ProviderActions, runtime.Progress, preserve...)
+	runtime.report(setup.DeploymentProgress{Message: texts.PhasePreparingManagedFiles, Total: len(plannedPaths(plans))})
+	result, err := deploy(ctx, action, rootDir, plans, runtime.Progress, preserve...)
 	// Files are written from here on: a later failure still reports them
 	// alongside the error, so callers can show partial work honestly.
-	deployed := LifecycleResult{
-		Changed:    result.Changed,
-		Unchanged:  result.Unchanged,
-		Actions:    result.Actions,
-		NotApplied: result.NotApplied,
-		Incomplete: result.Incomplete,
-		Retained:   result.Retained,
-		BackedUp:   result.BackedUp,
-		Outcome:    OutcomeCompleted,
-	}
+	deployed := LifecycleResult{DeploymentResult: result, Outcome: OutcomeCompleted}
 	cancelled := Cancelled(ctx, err)
 	if len(result.Changed) == 0 && (err != nil || cancelled) {
 		if cancelled {
-			return notApplied(recordCancelled(rootDir, request, deployed, started))
+			return prerequisites.undo(recordCancelled(rootDir, request, deployed, started))
 		}
-		return notApplied(deployed, err)
+		return prerequisites.undo(deployed, err)
 	}
-	for _, entry := range aside {
+	for _, entry := range prerequisites.aside {
 		deployed.BackedUp = append(deployed.BackedUp, entry.Backup())
 	}
 	if cancelled {
@@ -344,7 +300,85 @@ func (runtime Runtime) install(ctx context.Context, action, rootDir string, requ
 	if err != nil {
 		return deployed, err
 	}
-	return runtime.finishInstall(ctx, action, rootDir, request, codegraphCommand, archifySelected, archifyInstalled, deployed)
+	return runtime.finishInstall(ctx, action, rootDir, request, preserve, prerequisites.codegraphCommand, archifySelected, prerequisites.archifyInstalled, deployed)
+}
+
+// installedPrerequisites records what acquiring the install prerequisites
+// changed under rootDir, so a run that applies nothing can undo it.
+type installedPrerequisites struct {
+	rootDir          string
+	aside            []setup.SetAsideEntry
+	archifyInstalled bool
+	codegraphCommand string
+}
+
+// undo finishes a run that applied nothing. An Archify tree this run extracted
+// is discarded; a reused copy stays, and a replaced one returns through its
+// set-aside entry.
+func (p *installedPrerequisites) undo(result LifecycleResult, err error) (LifecycleResult, error) {
+	if p.archifyInstalled {
+		err = errors.Join(err, removeManagedTree(p.rootDir, model.ArchifySkillRelDir, model.ArchifySkillID))
+	}
+	return result, errors.Join(err, restoreSetAside(p.aside))
+}
+
+// acquirePrerequisites acquires the memory model, CodeGraph and, when selected,
+// Archify into p. Acquiring one replaces a stale managed copy, so that copy is
+// set aside into the backups first. A cancellation is returned as ctx's own
+// error, any other failure wrapped with the prerequisite's message.
+func (runtime Runtime) acquirePrerequisites(ctx context.Context, p *installedPrerequisites, archifySelected bool) error {
+	runtime.report(setup.DeploymentProgress{Message: texts.PhaseAcquiringMemoryModel})
+	if err := runtime.acquireModel(ctx, p.rootDir); err != nil {
+		if Cancelled(ctx, err) {
+			return err
+		}
+		return fmt.Errorf(texts.MemoryModelUnavailableFmt, err)
+	}
+	if err := runtime.acquireCodegraph(ctx, p); err != nil {
+		return err
+	}
+	if !archifySelected {
+		return nil
+	}
+	return runtime.acquireArchify(ctx, p)
+}
+
+// acquireCodegraph acquires the CodeGraph binary Takt registers as an MCP server.
+func (runtime Runtime) acquireCodegraph(ctx context.Context, p *installedPrerequisites) error {
+	runtime.report(setup.DeploymentProgress{Message: texts.PhaseCheckingCodeGraph})
+	var err error
+	if p.aside, err = setAsideStale(p.rootDir, codegraph.ManagedPrefixKey, codegraph.Resolve, p.aside); err != nil {
+		return err
+	}
+	p.codegraphCommand, err = acquireCodegraph(ctx, p.rootDir)
+	if err == nil || Cancelled(ctx, err) {
+		return err
+	}
+	return fmt.Errorf(texts.CodeGraphUnavailableFmt, codegraph.CodegraphVersion, err)
+}
+
+// acquireArchify acquires the Archify tree, first setting a stale managed copy aside.
+func (runtime Runtime) acquireArchify(ctx context.Context, p *installedPrerequisites) error {
+	runtime.report(setup.DeploymentProgress{Message: texts.PhaseCheckingArchify})
+	manifest := runtime.archifyManifest()
+	if archifyMarkerOwned(p.rootDir) {
+		// A managed copy that no longer matches the tree Takt extracted, such
+		// as one missing an asset, is replaced like an incompatible one.
+		usable := func(root string) (string, bool) {
+			binPath, found := manifest.Resolve(root)
+			return binPath, found && archify.Intact(root)
+		}
+		var err error
+		if p.aside, err = setAsideStale(p.rootDir, model.ArchifySkillRelDir, usable, p.aside); err != nil {
+			return err
+		}
+	}
+	var err error
+	_, p.archifyInstalled, err = manifest.Acquire(ctx, http.DefaultClient, p.rootDir)
+	if err == nil || Cancelled(ctx, err) {
+		return err
+	}
+	return fmt.Errorf(texts.ArchifyUnavailableFmt, err)
 }
 
 // acquireModel downloads and verifies the semantic model the memory service loads at start.
@@ -375,15 +409,15 @@ func archifyMarkerOwned(rootDir string) bool {
 }
 
 // startMemory runs the memory service and returns only once it reports ready. Install creates the
-// store; sync only ensures the owner. A running owner that reports another version than this build is
-// replaced, here only (PR-SET-37).
+// store; sync only ensures the owner. A running owner that reports another version than this build, or
+// an embedding error, is replaced, here only (PR-SET-37).
 func startMemory(ctx context.Context, action string) error {
 	dir, err := memory.ResolveDir()
 	if err != nil {
 		return err
 	}
-	status, err := memory.Start(ctx, dir, action == "install")
-	if err != nil || status.Version == setup.BuildVersion {
+	status, err := memory.Start(ctx, dir, action == ActionInstall)
+	if err != nil || status.Version == setup.BuildVersion && status.EmbeddingError == model.Empty {
 		return err
 	}
 	if err := memory.StopOwner(ctx, dir); err != nil {
@@ -421,7 +455,7 @@ func restoreSetAside(aside []setup.SetAsideEntry) error {
 	return errors.Join(errs...)
 }
 
-func (runtime Runtime) handshake(ctx context.Context, request setup.PlanRequest) error {
+func (runtime Runtime) handshake(ctx context.Context) error {
 	if runtime.OpenCodeHandshake == nil {
 		return nil
 	}
@@ -431,33 +465,43 @@ func (runtime Runtime) handshake(ctx context.Context, request setup.PlanRequest)
 	return nil
 }
 
-func deploy(ctx context.Context, action, rootDir string, plans []setup.TargetPlan, provider setup.ProviderRuntime, progress func(setup.DeploymentProgress), preserve ...string) (setup.DeploymentResult, error) {
-	if action == "install" {
-		return setup.ApplyContextProgress(ctx, rootDir, plans, provider, progress, preserve...)
+func deploy(ctx context.Context, action, rootDir string, plans []setup.TargetPlan, progress func(setup.DeploymentProgress), preserve ...string) (setup.DeploymentResult, error) {
+	if action == ActionInstall {
+		return setup.ApplyContextProgress(ctx, rootDir, plans, progress, preserve...)
 	}
-	return setup.SyncContextProgress(ctx, rootDir, plans, provider, progress, preserve...)
+	return setup.SyncContextProgress(ctx, rootDir, plans, progress, preserve...)
 }
 
 // finishInstall runs the post-deployment steps that need the files in place,
 // then records the installation and reloads OpenCode. A failing step is
 // surfaced to the caller, never a reason to roll the committed deployment
 // back.
-func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string, request setup.PlanRequest, codegraphCommand string, archifySelected, archifyInstalled bool, deployed LifecycleResult) (LifecycleResult, error) {
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseInstallingMemory})
-	if err := InjectMemory(rootDir); err != nil {
+func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string, request setup.PlanRequest, preserve []string, codegraphCommand string, archifySelected, archifyInstalled bool, deployed LifecycleResult) (LifecycleResult, error) {
+	kept, err := keptServers(action, rootDir, preserve)
+	if err != nil {
 		return deployed, err
 	}
+	runtime.report(setup.DeploymentProgress{Message: texts.PhaseInstallingMemory})
+	if !slices.Contains(kept, memory.ServerKey) {
+		if err := InjectMemory(rootDir); err != nil {
+			return deployed, err
+		}
+	}
 	if runtime.StartMemory {
-		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseStartingMemory})
+		runtime.report(setup.DeploymentProgress{Message: texts.PhaseStartingMemory})
 		if err := startMemory(ctx, action); err != nil {
 			return deployed, fmt.Errorf(texts.MemoryServiceStartFailedFmt, err)
 		}
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseInstallingCodeGraph})
-	if err := InjectCodegraph(rootDir, codegraphCommand); err != nil {
-		return deployed, fmt.Errorf("inject CodeGraph MCP server: %w", err)
+	runtime.report(setup.DeploymentProgress{Message: texts.PhaseInstallingCodeGraph})
+	installCodegraph := InjectCodegraph
+	if slices.Contains(kept, codegraph.ServerKey) {
+		installCodegraph = registerManagedCodegraph
 	}
-	deployed.Actions = append(deployed.Actions, "codegraph-install")
+	if err := installCodegraph(rootDir, codegraphCommand); err != nil {
+		return deployed, fmt.Errorf(texts.LifecycleInjectCodeGraphFmt, err)
+	}
+	deployed.Actions = append(deployed.Actions, stepCodegraphInstall)
 	if archifySelected {
 		// The receipt, not this run's acquisition, proves Takt wrote the tree:
 		// a retry after a later step failed still records the copy it wrote,
@@ -469,7 +513,7 @@ func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string
 			}
 		}
 		if archifyInstalled {
-			deployed.Actions = append(deployed.Actions, "archify-install")
+			deployed.Actions = append(deployed.Actions, stepArchifyInstall)
 		}
 	} else {
 		retained, restored, err := cleanupDeselectedArchify(ctx, rootDir)
@@ -477,18 +521,30 @@ func (runtime Runtime) finishInstall(ctx context.Context, action, rootDir string
 			return deployed, err
 		}
 		deployed.Retained = append(deployed.Retained, retained...)
-		deployed.Restored = append(deployed.Restored, restored...)
+		deployed.Uninstall.Restored = append(deployed.Uninstall.Restored, restored...)
 	}
-	runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseRecordingInstallation})
+	runtime.report(setup.DeploymentProgress{Message: texts.PhaseRecordingInstallation})
 	if err := setup.RecordInstallation(rootDir, request); err != nil {
 		return deployed, err
 	}
 	if runtime.Reload != nil {
-		runtime.report(setup.DeploymentProgress{Stage: "preparing", Message: texts.PhaseReloadingOpenCode})
+		runtime.report(setup.DeploymentProgress{Message: texts.PhaseReloadingOpenCode})
 		deployed.ReloadAttempted = true
 		deployed.ReloadError = runtime.Reload(ctx)
 	}
 	return deployed, nil
+}
+
+// keptServers names the injected servers a deployment leaves as the user holds
+// them: keeping the config's conflict, like a sync, keeps the user's own
+// servers under Takt's names unadopted. Every other server is injected, which
+// keeps the user's values in one Takt wrote before.
+func keptServers(action, rootDir string, preserve []string) ([]string, error) {
+	config, err := configRel(rootDir)
+	if err != nil || action != ActionSync && !slices.Contains(preserve, config) {
+		return nil, err
+	}
+	return setup.AdoptedServers(rootDir)
 }
 
 func (runtime Runtime) report(progress setup.DeploymentProgress) {
@@ -521,7 +577,7 @@ func recordCancelled(rootDir string, request setup.PlanRequest, deployed Lifecyc
 // uninstall removes the deployed files and the MCP servers Takt registered, then retires the memory.
 // The installation is forgotten only once the memory retirement finished.
 func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request setup.PlanRequest) (LifecycleResult, error) {
-	end, err := setup.BeginOperation(rootDir, "uninstall")
+	end, err := setup.BeginOperation(rootDir, ActionUninstall)
 	if err != nil {
 		return LifecycleResult{}, err
 	}
@@ -536,18 +592,22 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 			return LifecycleResult{}, err
 		}
 	}
-	result, err := setup.UninstallContext(ctx, rootDir, uninstallTargets()...)
-	removed := LifecycleResult{Changed: result.Released, Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied, Outcome: OutcomeCompleted}
+	result, err := setup.UninstallContext(ctx, rootDir)
+	removed := LifecycleResult{Uninstall: result, Outcome: OutcomeCompleted}
 	switch archifyRelease {
+	case archifyUntouched:
+		// Nothing of the managed tree to report.
 	case archifyRemoved:
-		removed.Removed = append(removed.Removed, model.ArchifySkillRelDir)
+		removed.Uninstall.Removed = append(removed.Uninstall.Removed, model.ArchifySkillRelDir)
 	case archifyKept:
-		removed.Preserved = append(removed.Preserved, model.ArchifySkillRelDir)
+		removed.Uninstall.Preserved = append(removed.Uninstall.Preserved, model.ArchifySkillRelDir)
 	}
 	if Cancelled(ctx, err) {
 		// Targets stay recorded as installed: part of them remains. A removed
 		// Archify tree counts as applied work.
-		removed.Outcome = CancelledOutcome(len(removed.Changed) + len(removed.Removed) + len(removed.Restored))
+		removed.Outcome = CancelledOutcome(len(removed.Uninstall.Released) + len(removed.Uninstall.Removed) + len(removed.Uninstall.Restored))
+		// The retention choices belong to a completed uninstall: none ran.
+		removed.Uninstall.NotApplied = slices.Concat(removed.Uninstall.NotApplied, runtime.Retention.Remove, runtime.Retention.Keep)
 		return removed, nil
 	}
 	if err != nil {
@@ -559,24 +619,16 @@ func (runtime Runtime) uninstall(ctx context.Context, rootDir string, request se
 	if !runtime.removeMemory(ctx, rootDir, &removed) {
 		// The memory may be kept set aside: the installation stays recorded, so the next uninstall
 		// resumes its retirement instead of losing track of the user's data.
-		return removed, nil
+		return runtime.applyRetention(ctx, rootDir, removed)
 	}
-	return removed, setup.ForgetInstallation(rootDir)
+	if err := setup.ForgetInstallation(rootDir); err != nil {
+		return removed, err
+	}
+	return runtime.applyRetention(ctx, rootDir, removed)
 }
 
 // acquireCodegraph is the CodeGraph prerequisite seam; tests replace it to avoid PATH and network.
 var acquireCodegraph = codegraph.Acquire
-
-// InstallCodegraph acquires the pinned CodeGraph tool and writes the MCP entry
-// with its resolved absolute path. CodeGraph is a required workspace capability;
-// acquisition or injection errors must be reported to the caller.
-func InstallCodegraph(ctx context.Context, rootDir string) error {
-	command, err := acquireCodegraph(ctx, rootDir)
-	if err != nil {
-		return err
-	}
-	return InjectCodegraph(rootDir, command)
-}
 
 // plannedPaths lists every artifact a plan set would write, for a run stopped before writing any.
 func plannedPaths(plans []setup.TargetPlan) []string {
@@ -609,7 +661,7 @@ func RestoreMemory(rootDir string) (bool, error) {
 func injectMemoryWith(rootDir string, apply func(string, string, []string, []byte) (model.InjectionResult, error)) (bool, error) {
 	binary, err := os.Executable()
 	if err != nil {
-		return false, fmt.Errorf("resolve takt-ai executable: %w", err)
+		return false, fmt.Errorf(texts.LifecycleResolveExecutableFmt, err)
 	}
 	last, err := serverFields(rootDir, memory.ServerKey)
 	if err != nil {
@@ -617,7 +669,7 @@ func injectMemoryWith(rootDir string, apply func(string, string, []string, []byt
 	}
 	injected, err := apply(model.OpenCodeConfigPath(rootDir), memory.ServerKey, append([]string{binary}, memoryCrewArgs...), last)
 	if err != nil {
-		return false, fmt.Errorf("inject %s: %w", memory.ServerKey, err)
+		return false, fmt.Errorf(texts.LifecycleInjectServerFmt, memory.ServerKey, err)
 	}
 	if err := refreshManagedOwnership(rootDir, memory.ServerKey, injected); err != nil {
 		return false, err
@@ -635,7 +687,7 @@ func injectServer(name, rootDir, command string,
 	}
 	injected, err := inject(rootDir, command, last)
 	if err != nil {
-		return false, fmt.Errorf("inject %s: %w", name, err)
+		return false, fmt.Errorf(texts.LifecycleInjectServerFmt, name, err)
 	}
 	if err := refreshManagedOwnership(rootDir, name, injected); err != nil {
 		return false, err
@@ -656,7 +708,7 @@ func registerManagedCodegraph(rootDir, codegraphCommand string) error {
 		return nil
 	}
 	return registerManagedPath(rootDir, codegraphCommand, managed,
-		filepath.Join(rootDir, filepath.FromSlash(codegraph.ManagedMarkerKey())))
+		filepath.Join(rootDir, filepath.FromSlash(codegraph.ManagedMarkerKey)))
 }
 
 // registerManagedPath records recorded in the ownership manifest when command
@@ -675,7 +727,7 @@ func registerOwnedFile(rootDir, file string, mode os.FileMode) error {
 		manifest, err = setup.NewOwnershipManifest(), nil
 	}
 	if err != nil {
-		return fmt.Errorf("load ownership manifest: %w", err)
+		return fmt.Errorf(texts.SetupOwnershipManifestLoadFmt, err)
 	}
 	relative, err := filepath.Rel(rootDir, file)
 	if err != nil {
@@ -688,15 +740,13 @@ func registerOwnedFile(rootDir, file string, mode os.FileMode) error {
 	}
 	content, err := os.ReadFile(file)
 	if err != nil {
-		return fmt.Errorf("record ownership of %q: %w", relative, err)
+		return fmt.Errorf(texts.LifecycleRecordOwnershipFmt, relative, err)
 	}
-	entry, err := setup.NewOwnershipEntry(relative, content, mode, false, "", "", owners...)
+	entry, err := setup.NewOwnershipEntry(relative, content, mode, false, model.Empty, model.Empty, owners...)
 	if err != nil {
 		return err
 	}
-	if err := manifest.Add(entry); err != nil {
-		return err
-	}
+	manifest.Add(entry)
 	return manifest.Save(rootDir)
 }
 
@@ -713,12 +763,12 @@ func refreshManagedOwnership(rootDir, writer string, injected model.InjectionRes
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("load ownership manifest: %w", err)
+		return fmt.Errorf(texts.SetupOwnershipManifestLoadFmt, err)
 	}
 	changed := false
 	for _, file := range files {
 		relative, relErr := filepath.Rel(rootDir, file)
-		if relErr != nil || strings.HasPrefix(relative, "..") {
+		if relErr != nil || strings.HasPrefix(relative, model.ParentDir) {
 			continue
 		}
 		entry, managed := manifest.Entries[relative]
@@ -727,11 +777,11 @@ func refreshManagedOwnership(rootDir, writer string, injected model.InjectionRes
 		}
 		current, readErr := os.ReadFile(file)
 		if readErr != nil {
-			return fmt.Errorf("refresh ownership for %q: %w", relative, readErr)
+			return fmt.Errorf(texts.LifecycleRefreshOwnershipFmt, relative, readErr)
 		}
 		digest := sha256.Sum256(current)
 		entry.SHA256 = hex.EncodeToString(digest[:])
-		if len(injected.Fields) > 0 && len(entry.Applied) > 0 {
+		if len(injected.Fields) > 0 {
 			entry.Applied = maps.Clone(entry.Applied)
 			entry.Applied[writer] = injected.Fields
 		}
@@ -751,20 +801,26 @@ func serverFields(rootDir, name string) ([]byte, error) {
 	return entry.Applied[name], err
 }
 
+// configRel is the OpenCode config's slash-relative path under rootDir, the
+// form the ownership manifest and the preserve list name it by.
+func configRel(rootDir string) (string, error) {
+	config, err := filepath.Rel(rootDir, model.OpenCodeConfigPath(rootDir))
+	return filepath.ToSlash(config), err
+}
+
 // configEntry reads the ownership manifest's entry for the OpenCode config,
 // root-relative at config, and whether the manifest manages that config.
 func configEntry(rootDir string) (string, setup.OwnershipEntry, bool, error) {
-	config, err := filepath.Rel(rootDir, model.OpenCodeConfigPath(rootDir))
+	config, err := configRel(rootDir)
 	if err != nil {
-		return "", setup.OwnershipEntry{}, false, err
+		return model.Empty, setup.OwnershipEntry{}, false, err
 	}
-	config = filepath.ToSlash(config)
 	manifest, err := setup.LoadOwnershipManifest(rootDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return config, setup.OwnershipEntry{}, false, nil
 	}
 	if err != nil {
-		return "", setup.OwnershipEntry{}, false, fmt.Errorf("load ownership manifest: %w", err)
+		return model.Empty, setup.OwnershipEntry{}, false, fmt.Errorf(texts.SetupOwnershipManifestLoadFmt, err)
 	}
 	entry, managed := manifest.Entries[config]
 	return config, entry, managed, nil
@@ -776,11 +832,11 @@ func configEntry(rootDir string) (string, setup.OwnershipEntry, bool, error) {
 func (runtime Runtime) removeMemory(ctx context.Context, rootDir string, result *LifecycleResult) bool {
 	retired := true
 	if err := runtime.retireMemory(ctx, rootDir, result); err != nil {
-		result.Incomplete = append(result.Incomplete, texts.IncompleteMemoryPrefix+err.Error())
+		result.Uninstall.Incomplete = append(result.Uninstall.Incomplete, setup.IncompleteItem{Subject: texts.IncompleteMemorySubject, Cause: err.Error()})
 		retired = false
 	}
 	if err := os.RemoveAll(embed.ModelDir(rootDir)); err != nil {
-		result.Incomplete = append(result.Incomplete, texts.IncompleteMemoryModelPrefix+err.Error())
+		result.Uninstall.Incomplete = append(result.Uninstall.Incomplete, setup.IncompleteItem{Subject: texts.IncompleteMemoryModelSubject, Cause: err.Error()})
 	}
 	return retired
 }
@@ -799,7 +855,7 @@ func (runtime Runtime) retireMemory(ctx context.Context, rootDir string, result 
 	}
 	now := time.Now()
 	if _, err := os.Stat(dir); err == nil {
-		setAside := fmt.Sprintf("%s%s%d", dir, removedMemorySuffix, now.UnixNano())
+		setAside := fmt.Sprintf(setAsidePathFmt, dir, removedMemorySuffix, now.UnixNano())
 		if _, err := memory.SocketPath(setAside); err != nil {
 			return fmt.Errorf(texts.MemoryNotSetAsideSocketFmt, dir, err)
 		}
@@ -834,19 +890,12 @@ func (runtime Runtime) finishRetirement(ctx context.Context, rootDir, setAside s
 }
 
 // stopMemoryOwner stops the owner serving dir, if any, and returns once it has released the directory.
+// It never queries the owner first: dir may already be set aside, and a query that reads the store
+// opens it at the owner's old path. An owner takes the lock file before anything else, so no lock file
+// means no owner; StopOwner treats a lock nobody holds as an owner already gone.
 func stopMemoryOwner(ctx context.Context, dir string) error {
-	probeCtx, cancel := context.WithTimeout(ctx, memory.ProbeTimeout)
-	defer cancel()
-	_, err := memory.Probe(probeCtx, dir)
-	if err != nil && !errors.Is(err, memory.ErrUnreachable) {
-		return err
-	}
-	if errors.Is(err, memory.ErrUnreachable) {
-		// An owner takes the lock before it binds its socket, so an unanswered socket proves no owner
-		// only when there is no lock file. StopOwner leaves a lock nobody holds alone.
-		if _, statErr := os.Stat(filepath.Join(dir, memory.LockFile)); errors.Is(statErr, os.ErrNotExist) {
-			return nil
-		}
+	if _, err := os.Stat(filepath.Join(dir, memory.LockFile)); errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
 	return memory.StopOwner(ctx, dir)
 }
@@ -912,7 +961,7 @@ func backupMemory(ctx context.Context, rootDir, setAside string, now time.Time, 
 	if err != nil {
 		return fmt.Errorf(texts.MemoryBackupStoreFailedFmt, err)
 	}
-	if result.RetainedMemory != "" {
+	if result.RetainedMemory != model.Empty {
 		// An earlier set-aside directory was backed up in this run too: its backup is still reported.
 		result.Actions = append(result.Actions, texts.RetainedMemoryBackupPrefix+result.RetainedMemory)
 	}
@@ -941,11 +990,11 @@ func RestoreCodegraph(ctx context.Context, rootDir string) (bool, error) {
 // removeCodegraphTree clears the managed CodeGraph install once the
 // manifest-driven uninstall dropped its marker file.
 func removeCodegraphTree(rootDir string) error {
-	marker := filepath.Join(rootDir, filepath.FromSlash(codegraph.ManagedMarkerKey()))
+	marker := filepath.Join(rootDir, filepath.FromSlash(codegraph.ManagedMarkerKey))
 	if _, err := os.Lstat(marker); !errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return removeManagedTree(rootDir, codegraph.ManagedPrefixKey(), "codegraph")
+	return removeManagedTree(rootDir, codegraph.ManagedPrefixKey, string(model.ComponentCodegraph))
 }
 
 // archifyRelease is what removeOwnedArchify did with the managed Archify tree.
@@ -974,7 +1023,7 @@ func removeOwnedArchify(rootDir string) (archifyRelease, error) {
 		return archifyUntouched, nil
 	}
 	if err != nil {
-		return archifyUntouched, fmt.Errorf("load ownership manifest: %w", err)
+		return archifyUntouched, fmt.Errorf(texts.SetupOwnershipManifestLoadFmt, err)
 	}
 	entry, owned := manifest.Entries[model.ArchifyManagedMarkerKey]
 	if !owned {
@@ -983,12 +1032,12 @@ func removeOwnedArchify(rootDir string) (archifyRelease, error) {
 	skillDir := model.ArchifySkillDir(rootDir)
 	removable, err := archify.Removable(rootDir, entry.SHA256)
 	if err != nil {
-		return archifyUntouched, fmt.Errorf("inspect managed archify: %w", err)
+		return archifyUntouched, fmt.Errorf(texts.LifecycleInspectArchifyFmt, err)
 	}
 	release := archifyUntouched
 	if removable {
 		if err := archify.RemoveExtracted(rootDir, entry.SHA256); err != nil {
-			return archifyUntouched, fmt.Errorf("remove managed archify: %w", err)
+			return archifyUntouched, fmt.Errorf(texts.LifecycleRemoveArchifyFmt, err)
 		}
 		release = archifyRemoved
 	} else {
@@ -996,12 +1045,12 @@ func removeOwnedArchify(rootDir string) (archifyRelease, error) {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 		case err != nil:
-			return archifyUntouched, fmt.Errorf("remove managed archify: %w", err)
+			return archifyUntouched, fmt.Errorf(texts.LifecycleRemoveArchifyFmt, err)
 		case len(entries) > 0:
 			release = archifyKept
 		default:
 			if err := os.Remove(skillDir); err != nil {
-				return archifyUntouched, fmt.Errorf("remove managed archify: %w", err)
+				return archifyUntouched, fmt.Errorf(texts.LifecycleRemoveArchifyFmt, err)
 			}
 		}
 	}
@@ -1016,16 +1065,13 @@ func removeOwnedArchify(rootDir string) (archifyRelease, error) {
 func removeManagedTree(rootDir, rel, label string) error {
 	prefix, err := setup.SafeJoin(rootDir, rel)
 	if err != nil {
-		return fmt.Errorf("remove managed %s: %w", label, err)
+		return fmt.Errorf(texts.LifecycleRemoveManagedFmt, label, err)
 	}
 	if err := os.RemoveAll(prefix); err != nil {
-		return fmt.Errorf("remove managed %s: %w", label, err)
+		return fmt.Errorf(texts.LifecycleRemoveManagedFmt, label, err)
 	}
 	return nil
 }
-
-// archifyBridgeSkill is the catalog skill that introduces Archify to agents.
-const archifyBridgeSkill = "takt-archify"
 
 // cleanupDeselectedArchify releases Takt's Archify artifacts when a sync
 // deselects ComponentArchify. A managed tree changed since extraction is
@@ -1041,26 +1087,22 @@ func cleanupDeselectedArchify(ctx context.Context, rootDir string) (retained, re
 	}
 	pack, err := catalog.LoadPackages()
 	if err != nil {
-		return retained, nil, fmt.Errorf("load catalog packages: %w", err)
+		return retained, nil, fmt.Errorf(texts.LoadCatalogPackagesFmt, err)
 	}
-	// The bridge skill is deployed under both skill roots.
-	bridgeRoots := []string{model.OpenCodeSkillsDir + "/" + archifyBridgeSkill, opencode.DeployPath("skills/" + archifyBridgeSkill)}
 	var paths []string
 	for _, skill := range pack.Skills {
-		if skill.ID != archifyBridgeSkill {
+		if skill.ID != opencode.ArchifyBridgeSkill {
 			continue
 		}
 		for _, f := range skill.Files {
-			for _, bridgeRoot := range bridgeRoots {
-				paths = append(paths, bridgeRoot+"/"+f.Path)
-			}
+			paths = append(paths, model.OpenCodeSkillsDir+model.Slash+opencode.ArchifyBridgeSkill+model.Slash+f.Path)
 		}
 	}
 	// The deployment this cleanup follows has already committed, so the
 	// cleanup finishes too, like the steps around it.
 	released, err := setup.ReleasePaths(context.WithoutCancel(ctx), rootDir, paths...)
 	if err != nil {
-		return retained, nil, fmt.Errorf("release archify bridge skill: %w", err)
+		return retained, nil, fmt.Errorf(texts.LifecycleReleaseBridgeSkillFmt, err)
 	}
 	return append(retained, released.Preserved...), released.Restored, nil
 }

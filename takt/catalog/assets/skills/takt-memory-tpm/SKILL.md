@@ -17,7 +17,7 @@ metadata:
 - When a traceability matrix exists: one column entry holding each row's owning assignment, titled
   with the matrix's exact title followed by `: Owning node`. Its first version `supplements`
   the matrix; each later one is the complete column and `supersedes` the column's current
-  version, whoever wrote it; the column is yours to revise, so this needs no approval.
+  version.
 - `observation` (`workspace`): a dependency fact established by the breakdown, with the shared
   path or entry `#id` as evidence.
 
@@ -34,4 +34,4 @@ metadata:
 
 - A checklist or the execution DAG: it belongs to Takt, not to Takt memory.
 - Assignment status, progress, or commentary about work outside this breakdown.
-- Your reasoning process. The final assignment list is the deliverable and is never optional.
+- Your reasoning process. Unless a blocker is delivered, the final assignment list is the deliverable and is never optional.

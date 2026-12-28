@@ -11,22 +11,27 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 ## Index
 
 - [Constants](<#constants>)
-- [Variables](<#variables>)
 - [func ArchifyBinaryPath\(root string\) string](<#ArchifyBinaryPath>)
 - [func ArchifySkillDir\(root string\) string](<#ArchifySkillDir>)
 - [func CodegraphManagedPrefix\(root string\) string](<#CodegraphManagedPrefix>)
-- [func GitWritingOptions\(subcommand string\) \[\]string](<#GitWritingOptions>)
-- [func HomeSecretGlobs\(\) \[\]string](<#HomeSecretGlobs>)
 - [func HomeSecretPaths\(\) \[\]string](<#HomeSecretPaths>)
-- [func MatchesHomeSecretGlob\(basename string\) bool](<#MatchesHomeSecretGlob>)
+- [func IPCVocabulary\(\) map\[string\]string](<#IPCVocabulary>)
+- [func IsAutonomousApprovals\(\) bool](<#IsAutonomousApprovals>)
+- [func IsSandboxBoundary\(\) bool](<#IsSandboxBoundary>)
+- [func MatchesCredentialStore\(p string, isDir bool\) bool](<#MatchesCredentialStore>)
+- [func MatchesSensitiveEntry\(p string, isDir bool\) bool](<#MatchesSensitiveEntry>)
+- [func MatchesSensitivePath\(p string\) bool](<#MatchesSensitivePath>)
+- [func MemoryCodeModeToolPath\(tool string\) string](<#MemoryCodeModeToolPath>)
 - [func MemoryPrefixedToolName\(tool string\) string](<#MemoryPrefixedToolName>)
+- [func NormalizeRelPath\(candidate string\) \(string, error\)](<#NormalizeRelPath>)
 - [func OpenCodeConfigPath\(home string\) string](<#OpenCodeConfigPath>)
 - [func OpenCodePluginPath\(home, file string\) string](<#OpenCodePluginPath>)
-- [func ReadOnlyGitSubcommands\(\) \[\]string](<#ReadOnlyGitSubcommands>)
+- [func ReadOnlyStoreDSN\(path string\) string](<#ReadOnlyStoreDSN>)
 - [func StateRoot\(\) \(string, error\)](<#StateRoot>)
 - [func VFSErrorCodes\(\) map\[string\]string](<#VFSErrorCodes>)
 - [func ValidateRoleClass\(subject string, r RoleClass\) error](<#ValidateRoleClass>)
 - [func WorkspacePathHash\(workspace string\) string](<#WorkspacePathHash>)
+- [func WorkspaceSensitiveFileGlobs\(\) \[\]string](<#WorkspaceSensitiveFileGlobs>)
 - [func WorkspaceStateRoot\(workspace string\) \(string, error\)](<#WorkspaceStateRoot>)
 - [type ComponentID](<#ComponentID>)
 - [type GitPermissionRule](<#GitPermissionRule>)
@@ -35,12 +40,27 @@ Package model keeps one shared vocabulary for agents, components, and assignment
 - [type ModelAssignment](<#ModelAssignment>)
 - [type RoleClass](<#RoleClass>)
   - [func \(r RoleClass\) HoldsInterface\(\) bool](<#RoleClass.HoldsInterface>)
+  - [func \(r RoleClass\) ReadOnly\(\) bool](<#RoleClass.ReadOnly>)
   - [func \(r RoleClass\) Valid\(\) bool](<#RoleClass.Valid>)
+- [type SensitivePathRule](<#SensitivePathRule>)
+  - [func SensitivePathRules\(\) \[\]SensitivePathRule](<#SensitivePathRules>)
 - [type VFSCapability](<#VFSCapability>)
+  - [func \(c VFSCapability\) ClaimBound\(\) bool](<#VFSCapability.ClaimBound>)
   - [func \(c VFSCapability\) Valid\(\) bool](<#VFSCapability.Valid>)
 
 
 ## Constants
+
+<a name="LaneRoleCollector"></a>GC maintenance lane roles: the collector proposes and applies a cycle's work, the verifier judges it.
+
+```go
+const (
+    // LaneRoleCollector names the lane that investigates findings and applies the authorized delta.
+    LaneRoleCollector = "collector"
+    // LaneRoleVerifier names the lane that runs the checks and judges the collector's delta.
+    LaneRoleVerifier = "verifier"
+)
+```
 
 <a name="GitEffectAllow"></a>Native shell permission effects projected from role\-based Git policy.
 
@@ -49,6 +69,188 @@ const (
     GitEffectAllow = "allow"
     GitEffectAsk   = "ask"
     GitEffectDeny  = "deny"
+)
+```
+
+<a name="GitBinary"></a>Git invocation tokens shared by memory and vfs.
+
+```go
+const (
+    GitBinary   = "git"
+    GitFlagDir  = "-C"
+    GitRevParse = "rev-parse"
+)
+```
+
+<a name="SQLiteDriver"></a>Private SQLite stores: the database/sql driver modernc.org/sqlite registers, and the URL scheme of a store's data source.
+
+```go
+const (
+    SQLiteDriver    = "sqlite"
+    SQLiteDSNScheme = "file"
+)
+```
+
+<a name="LaneAgentCollector"></a>Catalog agents of a maintenance cycle's lanes: the collector lane runs the simplify specialist, the verifier lane the verify specialist.
+
+```go
+const (
+    LaneAgentCollector = "simplify"
+    LaneAgentVerifier  = "verify"
+)
+```
+
+<a name="IPCCommandVFS"></a>The takt\-ai commands the OpenCode plugins run.
+
+```go
+const (
+    IPCCommandVFS       = "vfs"
+    IPCCommandDispatch  = "dispatch"
+    IPCCommandDag       = "dag"
+    IPCCommandObs       = "obs"
+    IPCCommandCodegraph = "codegraph"
+)
+```
+
+<a name="IPCVFSJournal"></a>Subcommands of \`takt\-ai vfs\`: the offline readers, the confined shell re\-exec and the request\-driven commands.
+
+```go
+const (
+    IPCVFSJournal         = "journal"
+    IPCVFSHistory         = "history"
+    IPCVFSRecover         = "recover"
+    IPCVFSExec            = "exec"
+    IPCVFSClaims          = "claims"
+    IPCVFSAssign          = "assign"
+    IPCVFSRelease         = "release"
+    IPCVFSBind            = "bind"
+    IPCVFSAdoptGates      = "adopt-gates"
+    IPCVFSOp              = "op"
+    IPCVFSVerify          = "verify"
+    IPCVFSConsolidate     = "consolidate"
+    IPCVFSDiscard         = "discard"
+    IPCVFSShellPrepare    = "shell-prepare"
+    IPCVFSShellComplete   = "shell-complete"
+    IPCVFSShellContinue   = "shell-continue"
+    IPCVFSShellRelease    = "shell-release"
+    IPCVFSPathGuard       = "path-guard"
+    IPCVFSInspectionStart = "native-inspection-start"
+    IPCVFSInspectionEnd   = "native-inspection-end"
+    IPCVFSInspections     = "native-inspections"
+)
+```
+
+<a name="IPCDagStatus"></a>Subcommands of \`takt\-ai dag\`, \`takt\-ai obs\` and \`takt\-ai codegraph\`.
+
+```go
+const (
+    IPCDagStatus            = "status"
+    IPCObsIngest            = "ingest"
+    IPCCodegraphEnsureIndex = "ensure-index"
+)
+```
+
+<a name="IPCFlagPrefix"></a>Flags of the plugin\-run commands besides FlagWorkspace, named without IPCFlagPrefix as the flag package declares them, and the one dag format.
+
+```go
+const (
+    IPCFlagPrefix  = "--"
+    IPCFlagState   = "state"
+    IPCFlagSession = "session"
+    IPCFlagRequest = "request"
+    IPCFlagSpec    = "spec"
+    IPCFlagUnit    = "unit"
+    IPCFlagAfter   = "after"
+    IPCFlagLimit   = "limit"
+    IPCFlagFormat  = "format"
+    IPCFormatJSON  = "json"
+)
+```
+
+<a name="IPCActionTick"></a>Dispatch actions: those \`takt\-ai dispatch\` runs and the history queries it answers. Untyped, so a handler that passes its action on as a plain string names the same constant.
+
+```go
+const (
+    IPCActionTick                = "tick"
+    IPCActionFinish              = "finish"
+    IPCActionPrepare             = "prepare"
+    IPCActionInputs              = "inputs"
+    IPCActionLease               = "lease"
+    IPCActionAttachChild         = "attach_child"
+    IPCActionDeliver             = "deliver"
+    IPCActionLaunch              = "launch"
+    IPCActionUncertain           = "uncertain"
+    IPCActionUnmonitored         = "unmonitored"
+    IPCActionReconcile           = "reconcile"
+    IPCActionSuspend             = "suspend"
+    IPCActionCancel              = "cancel"
+    IPCActionInterrupt           = "interrupt"
+    IPCActionStop                = "stop"
+    IPCActionEscalate            = "escalate"
+    IPCActionAbandon             = "abandon"
+    IPCActionCommit              = "commit"
+    IPCActionSwitch              = "switch"
+    IPCActionValidateResults     = "validate_results"
+    IPCActionHandoff             = "handoff"
+    IPCActionAbortSwitch         = "abort_switch"
+    IPCActionSessionDeleted      = "session_deleted"
+    IPCActionContest             = "contest"
+    IPCActionRecovery            = "recovery"
+    IPCActionRecovered           = "recovered"
+    IPCActionRestore             = "restore"
+    IPCActionException           = "exception"
+    IPCActionActivityStart       = "activity_start"
+    IPCActionActivityFinish      = "activity_finish"
+    IPCActionActivityUnmonitored = "activity_unmonitored"
+    IPCActionResolve             = "resolve"
+    IPCActionExecution           = "execution"
+    IPCActionExecutions          = "executions"
+    IPCActionPlanStatus          = "plan_status"
+    IPCActionInterlocutor        = "interlocutor"
+    IPCActionValidateHandoff     = "validate_handoff"
+    IPCActionValidateSwitch      = "validate_switch"
+    IPCActionValidateException   = "validate_exception"
+)
+```
+
+<a name="IPCOutcomeNonstart"></a>Native child outcomes a dispatch control request reports: the launch never started, the child went idle, or it is gone.
+
+```go
+const (
+    IPCOutcomeNonstart = "nonstart"
+    IPCOutcomeIdle     = "idle"
+    IPCOutcomeAbsent   = "absent"
+)
+```
+
+<a name="IPCHandoffStandard"></a>IR\-23 handoff results: the one that delivers the holder's work, the early\-closing ones, and the result an abort synthesizes \(IR\-24\).
+
+```go
+const (
+    IPCHandoffStandard     = "Standard"
+    IPCHandoffEarlyHandoff = "EarlyHandoff"
+    IPCHandoffTechFault    = "TechFault"
+    IPCHandoffOutraged     = "Outraged"
+    IPCHandoffAborted      = "Aborted"
+)
+```
+
+<a name="IPCOpRead"></a>Actions of a \`takt\-ai vfs op\` request.
+
+```go
+const (
+    IPCOpRead   = "read"
+    IPCOpCreate = "create"
+    IPCOpDelete = "delete"
+)
+```
+
+<a name="IPCShellPhaseStart"></a>Phases a prepared shell call continues through in \`takt\-ai vfs shell\-continue\`.
+
+```go
+const (
+    IPCShellPhaseStart    = "start"
+    IPCShellPhaseEvaluate = "evaluate"
 )
 ```
 
@@ -61,6 +263,7 @@ const (
     IPCErrorRecoveryRequired  = "recovery_required"
     IPCErrorSeatUnprovenModel = "seat_unproven_model"
     IPCErrorMissingClaim      = "missing_claim"
+    IPCErrorSensitivePath     = "sensitive_path"
 )
 ```
 
@@ -86,6 +289,55 @@ const (
 )
 ```
 
+<a name="EnvApprovals"></a>Execution mode environment variables and their recognized values.
+
+```go
+const (
+    // EnvApprovals selects whether approvals require an interactive user or run autonomously.
+    EnvApprovals = "TAKT_APPROVALS"
+    // ApprovalsGuided keeps interactive approval gates active.
+    ApprovalsGuided = "guided"
+    // ApprovalsAutonomous runs without an interactive user in the loop.
+    ApprovalsAutonomous = "autonomous"
+
+    // EnvBoundary selects whether execution runs on the host or inside a sandbox.
+    EnvBoundary = "TAKT_BOUNDARY"
+    // BoundaryHost runs directly on the host environment.
+    BoundaryHost = "host"
+    // BoundarySandbox runs inside an isolated sandbox boundary.
+    BoundarySandbox = "sandbox"
+)
+```
+
+<a name="SQLiteQuickCheck"></a>SQLite integrity check shared by the memory store and the event store, and the one row it answers for a sound file.
+
+```go
+const (
+    SQLiteQuickCheck   = "PRAGMA quick_check"
+    SQLiteQuickCheckOK = "ok"
+)
+```
+
+<a name="OpenCodeToolRead"></a>OpenCode native tools, which also name its permission actions.
+
+```go
+const (
+    OpenCodeToolRead = "read"
+    OpenCodeToolEdit = "edit"
+    OpenCodeToolGrep = "grep"
+    OpenCodeToolGlob = "glob"
+)
+```
+
+<a name="ToolDispatchHandoff"></a>Takt plugin tools.
+
+```go
+const (
+    ToolDispatchHandoff = "dispatch_handoff"
+    ToolDeliverResult   = "deliver_result"
+)
+```
+
 <a name="OpenCodeConfigDir"></a>OpenCode's home\-relative configuration paths and the plugin filenames Takt deploys into its plugin directory.
 
 ```go
@@ -100,8 +352,17 @@ const (
     OpenCodeCLIConfigFile = "cli.json"
     // OpenCodeCLIConfigRelativePath is the slash-separated manifest path of the terminal client configuration.
     OpenCodeCLIConfigRelativePath = OpenCodeConfigDir + "/" + OpenCodeCLIConfigFile
-    // OpenCodeSkillsDir is the home-relative directory OpenCode V2 loads skills from.
-    OpenCodeSkillsDir = ".opencode/skills"
+    // OpenCodeSkillsSubdir is the directory, relative to OpenCode's configuration
+    // directory, that its skill tool loads skills from.
+    OpenCodeSkillsSubdir = "skills"
+    // OpenCodeSkillsDir is the home-relative form of OpenCodeSkillsSubdir.
+    OpenCodeSkillsDir = OpenCodeConfigDir + "/" + OpenCodeSkillsSubdir
+    // OpenCodeToolOutputDir is the home-relative directory where OpenCode saves
+    // a truncated tool result's full output and points the agent to it.
+    OpenCodeToolOutputDir = ".local/share/opencode/tool-output"
+    // OpenCodeTempDirName is the directory under the system temporary directory
+    // that OpenCode advertises to every agent as its temporary directory.
+    OpenCodeTempDirName = "opencode"
 
     // ArchifySkillID is the upstream Archify skill directory name OpenCode discovers.
     ArchifySkillID = "archify"
@@ -135,10 +396,76 @@ const (
 )
 ```
 
-<a name="AgentOpenCode"></a>AgentOpenCode names the OpenCode adapter, the identifier install, inject and verify agree on.
+<a name="EnvAssign"></a>Environment entries: the name/value separator and the variables Takt reads or forwards.
 
 ```go
-const AgentOpenCode = "opencode"
+const (
+    // EnvAssign separates a variable name from its value in an environment entry.
+    EnvAssign = "="
+    // EnvHome names the user's home directory variable.
+    EnvHome = "HOME"
+    // EnvPath names the executable search path variable.
+    EnvPath = "PATH"
+)
+```
+
+<a name="Empty"></a>Shared text tokens: the empty value and the separators every package joins or splits text with.
+
+```go
+const (
+    // Empty is the empty string, the zero value callers compare against or return.
+    Empty = ""
+    // Slash separates slash-delimited segments: forward-slash paths, URLs, provider/model IDs.
+    Slash = "/"
+    // URLSchemeSeparator separates a URL's scheme from the rest of the URL.
+    URLSchemeSeparator = "://"
+    // CurrentDir names the current directory in a relative path.
+    CurrentDir = "."
+    // ParentDir names the parent directory in a relative path.
+    ParentDir = ".."
+    // Newline ends a line.
+    Newline = "\n"
+    // Space separates words.
+    Space = " "
+    // ListSeparator joins items of a human-readable list.
+    ListSeparator = ", "
+    // JSONIndent is the per-level indent of every JSON file Takt writes.
+    JSONIndent = "  "
+    // HomePrefix starts a home-relative path written for a shell or a harness to expand.
+    HomePrefix = "~/"
+)
+```
+
+<a name="GlobAny"></a>Glob syntax shared by path and permission patterns.
+
+```go
+const (
+    // GlobAny matches any run of characters.
+    GlobAny = "*"
+    // GlobDescendants suffixes a path glob to cover the whole tree below it.
+    GlobDescendants = "/**"
+)
+```
+
+<a name="JSONNull"></a>File formats: extensions, well\-known file names and literal values.
+
+```go
+const (
+    // JSONNull is the JSON null literal.
+    JSONNull = "null"
+    // MarkdownExt is the Markdown file extension.
+    MarkdownExt = ".md"
+    // JSONExt is the JSON file extension.
+    JSONExt = ".json"
+    // PackageJSONFile is the Node.js package manifest file name.
+    PackageJSONFile = "package.json"
+)
+```
+
+<a name="Backslash"></a>Backslash is the Windows separator a slash\-separated relative path must not carry.
+
+```go
+const Backslash = `\`
 ```
 
 <a name="CodegraphDirName"></a>CodegraphDirName names the workspace\-relative CodeGraph index directory.
@@ -177,6 +504,46 @@ const EnvXDGStateHome = "XDG_STATE_HOME"
 const EventStoreFileName = "events.db"
 ```
 
+<a name="FlagWorkspace"></a>CLI flags shared by takt\-ai commands.
+
+```go
+const (
+    // FlagWorkspace names the flag that selects the workspace a command acts on.
+    FlagWorkspace = "workspace"
+)
+```
+
+<a name="GCPhaseCollect"></a>GC coordinator vocabulary the VFS maintenance guard reads but cannot import from the gc package, which imports the VFS.
+
+```go
+const (
+    // GCPhaseCollect is the cycle phase in which the collector lane may mutate.
+    GCPhaseCollect = "collect"
+)
+```
+
+<a name="GitPatternAmend"></a>Shell permission pattern pieces the Git policy composes its rules from.
+
+```go
+const (
+
+    // GitPatternAmend matches a commit amend, which the Git policy gates behind the user.
+    GitPatternAmend = "git commit *--amend*"
+)
+```
+
+<a name="MCPTypeLocal"></a>MCPTypeLocal is the OpenCode MCP server type that runs a local command.
+
+```go
+const MCPTypeLocal = "local"
+```
+
+<a name="MemoryEntryRefMarker"></a>MemoryEntryRefMarker prefixes a memory entry ID \(\#\<id\>\), so a reference resolves as an entry instead of a path.
+
+```go
+const MemoryEntryRefMarker = "#"
+```
+
 <a name="MemoryPathAdmin"></a>MemoryPathAdmin names the admin route the service serves and clients call, so both sides share one string.
 
 ```go
@@ -187,6 +554,21 @@ const MemoryPathAdmin = "/admin"
 
 ```go
 const MemoryServerKey = "takt_memory"
+```
+
+<a name="NodeBinary"></a>External executables, looked up on PATH.
+
+```go
+const (
+    // NodeBinary is the Node.js runtime's executable name.
+    NodeBinary = "node"
+)
+```
+
+<a name="OpenCodeBinary"></a>OpenCodeBinary is the OpenCode CLI's executable name, looked up on PATH.
+
+```go
+const OpenCodeBinary = "opencode"
 ```
 
 <a name="OutboxDirName"></a>OutboxDirName is the single workspace\-relative directory where specialists may place generated assets the VFS cannot carry \(such as incompatible multimedia binaries\) awaiting orchestrator review and promotion.
@@ -201,47 +583,22 @@ const OutboxDirName = ".takt-outbox"
 const StateAppDirName = "takt-ai"
 ```
 
-<a name="StateDirName"></a>StateDirName names the workspace\-local state directory every component reads, so none invents a private location.
+<a name="StateDirName"></a>StateDirName names Takt's state directory every component reads, so none invents a private location. A workspace's private state never lives in the workspace: it lives under \<state\>/workspaces/\<hash\>/ \(WorkspaceStateRoot\).
 
 ```go
 const StateDirName = ".takt-ai"
+```
+
+<a name="StateStoreBusyPragma"></a>StateStoreBusyPragma is the SQLite pragma every connection to Takt's private state stores sets, so a writer or reader waits, bounded, for another process's lock instead of failing with SQLITE\_BUSY.
+
+```go
+const StateStoreBusyPragma = "busy_timeout(5000)"
 ```
 
 <a name="WorkspacesDirName"></a>WorkspacesDirName is the directory under the state root that holds each workspace's private state, keyed by WorkspacePathHash.
 
 ```go
 const WorkspacesDirName = "workspaces"
-```
-
-## Variables
-
-<a name="SensitivePathGlobs"></a>SensitivePathGlobs lists secret\-bearing paths every target must block from agent reads and writes.
-
-```go
-var SensitivePathGlobs = []string{
-    ".env",
-    ".env.*",
-    ".ssh/**",
-    ".credentials/**",
-    "Library/Keychains/**",
-    ".aws/**",
-    ".kube/**",
-    ".config/gcloud/**",
-    ".azure/**",
-    ".pulumi/**",
-    ".docker/config.json",
-    ".config/helm/registry/**",
-    ".config/helm/repositories.yaml",
-    "Library/Preferences/helm/registry/**",
-    "Library/Preferences/helm/repositories.yaml",
-    ".config/gh/hosts.yml",
-    ".git-credentials",
-    ".config/git/credentials",
-    "*.pem",
-    "*.key",
-    "secrets/**",
-    "credentials.json",
-}
 ```
 
 <a name="ArchifyBinaryPath"></a>
@@ -271,24 +628,6 @@ func CodegraphManagedPrefix(root string) string
 
 CodegraphManagedPrefix is where Takt installs its own CodeGraph copy: \<root\>/.takt\-ai/codegraph.
 
-<a name="GitWritingOptions"></a>
-## func GitWritingOptions
-
-```go
-func GitWritingOptions(subcommand string) []string
-```
-
-GitWritingOptions returns the writing options for a read\-only git subcommand.
-
-<a name="HomeSecretGlobs"></a>
-## func HomeSecretGlobs
-
-```go
-func HomeSecretGlobs() []string
-```
-
-HomeSecretGlobs returns sorted, deduplicated wildcard patterns from SensitivePathGlobs that protect credential files under a user's home directory.
-
 <a name="HomeSecretPaths"></a>
 ## func HomeSecretPaths
 
@@ -296,16 +635,70 @@ HomeSecretGlobs returns sorted, deduplicated wildcard patterns from SensitivePat
 func HomeSecretPaths() []string
 ```
 
-HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths derived from SensitivePathGlobs plus home\-only secret files.
+HomeSecretPaths returns sorted, deduplicated literal home\-relative credential paths: every credential store plus the home\-only secret files.
 
-<a name="MatchesHomeSecretGlob"></a>
-## func MatchesHomeSecretGlob
+<a name="IPCVocabulary"></a>
+## func IPCVocabulary
 
 ```go
-func MatchesHomeSecretGlob(basename string) bool
+func IPCVocabulary() map[string]string
 ```
 
-MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecretGlobs.
+IPCVocabulary returns the takt\-ai IPC vocabulary injected into the plugins at deploy time: commands, subcommands, flags, request actions and the outcomes and results a request carries.
+
+<a name="IsAutonomousApprovals"></a>
+## func IsAutonomousApprovals
+
+```go
+func IsAutonomousApprovals() bool
+```
+
+IsAutonomousApprovals reports whether TAKT\_APPROVALS is set to autonomous.
+
+<a name="IsSandboxBoundary"></a>
+## func IsSandboxBoundary
+
+```go
+func IsSandboxBoundary() bool
+```
+
+IsSandboxBoundary reports whether TAKT\_BOUNDARY is set to sandbox.
+
+<a name="MatchesCredentialStore"></a>
+## func MatchesCredentialStore
+
+```go
+func MatchesCredentialStore(p string, isDir bool) bool
+```
+
+MatchesCredentialStore classifies slash path p against credential\-store rules only, using the same matching semantics as MatchesSensitiveEntry.
+
+<a name="MatchesSensitiveEntry"></a>
+## func MatchesSensitiveEntry
+
+```go
+func MatchesSensitiveEntry(p string, isDir bool) bool
+```
+
+MatchesSensitiveEntry classifies slash path p as a directory or file: credential\-store trees \("/\*\*"\) classify both the store directory and every entry inside it, while filename rules classify files alone so an ordinary directory such as "docs/settings.env.d" stays traversable.
+
+<a name="MatchesSensitivePath"></a>
+## func MatchesSensitivePath
+
+```go
+func MatchesSensitivePath(p string) bool
+```
+
+MatchesSensitivePath reports whether slash path p \(relative or absolute\) is sensitive at any depth: SensitivePathRules evaluated with the host permission rules' "\*\*/\<glob\>" semantics, the last match deciding.
+
+<a name="MemoryCodeModeToolPath"></a>
+## func MemoryCodeModeToolPath
+
+```go
+func MemoryCodeModeToolPath(tool string) string
+```
+
+MemoryCodeModeToolPath derives the call an agent writes inside execute for a memory tool, so every text that names a memory tool to an agent gives the callable path.
 
 <a name="MemoryPrefixedToolName"></a>
 ## func MemoryPrefixedToolName
@@ -314,7 +707,16 @@ MatchesHomeSecretGlob reports whether basename matches any pattern in HomeSecret
 func MemoryPrefixedToolName(tool string) string
 ```
 
-MemoryPrefixedToolName derives the name OpenCode exposes from the server key that registers it, so callers never assemble the prefix themselves.
+MemoryPrefixedToolName derives the name OpenCode exposes from the server key that registers it, so callers never assemble the prefix themselves. It names the tool in permission rules and tool events; an agent calls it through MemoryCodeModeToolPath.
+
+<a name="NormalizeRelPath"></a>
+## func NormalizeRelPath
+
+```go
+func NormalizeRelPath(candidate string) (string, error)
+```
+
+NormalizeRelPath validates and cleans a slash\-separated relative path. It rejects empty paths, backslashes, parent\-directory components, and absolute paths.
 
 <a name="OpenCodeConfigPath"></a>
 ## func OpenCodeConfigPath
@@ -334,14 +736,14 @@ func OpenCodePluginPath(home, file string) string
 
 OpenCodePluginPath resolves a deployed plugin where OpenCode discovers it, so deployment and loading agree.
 
-<a name="ReadOnlyGitSubcommands"></a>
-## func ReadOnlyGitSubcommands
+<a name="ReadOnlyStoreDSN"></a>
+## func ReadOnlyStoreDSN
 
 ```go
-func ReadOnlyGitSubcommands() []string
+func ReadOnlyStoreDSN(path string) string
 ```
 
-ReadOnlyGitSubcommands returns the read\-only git subcommands.
+ReadOnlyStoreDSN is the read\-only data source of the SQLite store at path, with the bounded busy wait, so a reader never fails a concurrent writer.
 
 <a name="StateRoot"></a>
 ## func StateRoot
@@ -379,6 +781,15 @@ func WorkspacePathHash(workspace string) string
 
 WorkspacePathHash keys a workspace's private state by its canonical path, so the same workspace resolves to one directory however its path was written.
 
+<a name="WorkspaceSensitiveFileGlobs"></a>
+## func WorkspaceSensitiveFileGlobs
+
+```go
+func WorkspaceSensitiveFileGlobs() []string
+```
+
+WorkspaceSensitiveFileGlobs returns credential\-bearing file name globs protected inside and outside the workspace.
+
 <a name="WorkspaceStateRoot"></a>
 ## func WorkspaceStateRoot
 
@@ -397,12 +808,10 @@ ComponentID names an installable piece so setup and lifecycle can select parts w
 type ComponentID string
 ```
 
-<a name="ComponentSkills"></a>Component IDs are the closed set of independently installable pieces.
+<a name="ComponentContext7"></a>Component IDs are the closed set of independently installable pieces.
 
 ```go
 const (
-    // ComponentSkills names the skills piece so installs can toggle skills independently.
-    ComponentSkills ComponentID = "skills"
     // ComponentContext7 names the docs-lookup integration so installs can toggle it independently.
     ComponentContext7 ComponentID = "context7"
     // ComponentCodegraph names the codebase-exploration MCP integration, mandatory core.
@@ -431,7 +840,10 @@ type GitPermissionRule struct {
 func GitPermissionRules(role RoleClass) []GitPermissionRule
 ```
 
-GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Every role but the orchestrator denies git and re\-allows read\-only subcommands, except those carrying a writing option; forms the patterns cannot tell from a mutation keep the deny. The orchestrator allows git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\).
+GitPermissionRules is role's Git policy as native shell permission patterns, ordered for a host where the last matching rule wins. Mutating Git belongs to the orchestrator \(PR\-HAR\-3\):
+
+- the orchestrator allows Git and asks only for orchestratorGatedGit, an amended commit and a hard reset \(PR\-VFS\-GIT\-5\);
+- every other role denies Git and re\-allows each read\-only subcommand in its direct form, so no leading option \(\-c, \-\-config\-env, \-C\) can turn an allowed command into another, and an option that makes one write keeps the deny. The policy holds whether or not the role's shell is confined.
 
 <a name="InjectionResult"></a>
 ## type InjectionResult
@@ -505,6 +917,15 @@ func (r RoleClass) HoldsInterface() bool
 
 HoldsInterface marks who may speak with the user so only one role can hold the conversation.
 
+<a name="RoleClass.ReadOnly"></a>
+### func \(RoleClass\) ReadOnly
+
+```go
+func (r RoleClass) ReadOnly() bool
+```
+
+ReadOnly marks the roles that never write the project, so their verdicts stay independent of the code they judge.
+
 <a name="RoleClass.Valid"></a>
 ### func \(RoleClass\) Valid
 
@@ -513,6 +934,28 @@ func (r RoleClass) Valid() bool
 ```
 
 Valid guards dispatch by rejecting unknown classes early instead of failing mid\-run.
+
+<a name="SensitivePathRule"></a>
+## type SensitivePathRule
+
+SensitivePathRule is one sensitive\-path permission pattern, relative to any directory: Exempt marks a template that stays readable, and Store marks a credential store rule.
+
+```go
+type SensitivePathRule struct {
+    Glob   string
+    Exempt bool
+    Store  bool
+}
+```
+
+<a name="SensitivePathRules"></a>
+### func SensitivePathRules
+
+```go
+func SensitivePathRules() []SensitivePathRule
+```
+
+SensitivePathRules returns the sensitive\-path patterns ordered for a host where the last matching rule wins: credential\-bearing file names, then their exempt templates, then the credential stores, so a template name never reopens a file inside a store.
 
 <a name="VFSCapability"></a>
 ## type VFSCapability
@@ -552,6 +995,15 @@ const (
     VFSCapabilityInspect VFSCapability = "inspect"
 )
 ```
+
+<a name="VFSCapability.ClaimBound"></a>
+### func \(VFSCapability\) ClaimBound
+
+```go
+func (c VFSCapability) ClaimBound() bool
+```
+
+ClaimBound reports whether c names an operation that requires a claim.
 
 <a name="VFSCapability.Valid"></a>
 ### func \(VFSCapability\) Valid

@@ -1,0 +1,24 @@
+   Takt AI                                                                                                                                             Report   
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                ┌──────────────────────────────────────────────────────────────────────────────────────────────┐                                
+                                │ Warning: 3 managed files differ from their installed definition.                             │                                
+                                │                                                                                              │                                
+                                │ [missing/corrupt] .config/opencode/skills/takt-bounded-planning/SKILL.md, expected on disk   │                                
+                                │ but not found                                                                                │                                
+                                │ [modified] .config/opencode/skills/takt-bounded-workflow/SKILL.md, content no longer matches │                                
+                                │ what Takt AI deployed                                                                        │                                
+                                │ [pre-existing] .config/opencode/skills/takt-failure-handling/SKILL.md, unmanaged file Takt   │                                
+                                │ AI would otherwise overwrite                                                                 │                                
+                                └──────────────────────────────────────────────────────────────────────────────────────────────┘                                
+                                                                                                                                                                
+                                                         [ Select files to restore ]    Back to menu                                                            
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                
+                                                                                                                                                                

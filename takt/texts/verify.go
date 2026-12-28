@@ -53,11 +53,24 @@ const (
 	VerifyMCPStateFmt             = OpenCodeLabel + " API reports MCP state %q."
 
 	// Shared memory-service health descriptions used by both verify and doctor.
-	MemoryDirResolveFailedFmt   = "Cannot resolve the memory directory: %v"
-	MemoryServiceUnreachableFmt = "No memory service answers in %s."
-	MemoryServiceMalformedFmt   = "Memory service in %s answered with a malformed response: %v"
-	MemoryServiceNewerStoreFmt  = "Memory store is newer than this " + Brand + " build: %s"
-	MemoryServiceNotReadyFmt    = "Memory service %s is not ready (%s): %s"
-	MemoryServiceUncoveredFmt   = "Memory service %s is ready, but %d of %d entries have no semantic vector."
-	MemoryServiceReadyFmt       = "Memory service %s is ready: %d entries, all with semantic vectors."
+	MemoryDirResolveFailedFmt       = "Cannot resolve the memory directory: %v"
+	MemoryServiceUnreachableFmt     = "No memory service answers in %s."
+	MemoryServiceMalformedFmt       = "Memory service in %s answered with a malformed response: %v"
+	MemoryServiceNotReadyFmt        = "Memory service %s is not ready (%s): %s"
+	MemoryServiceUncoveredFmt       = "Memory service %s is ready, but %d of %d entries have no semantic vector."
+	MemoryServiceEmbeddingFailedFmt = "Memory service %s cannot embed entries: %s"
+	MemoryServiceReadyFmt           = "Memory service %s is ready: %d entries, all with semantic vectors."
+)
+
+// Installed OpenCode MCP configuration validation errors.
+const (
+	VerifyUnsupportedMCPTargetFmt = "unsupported MCP target %s"
+	VerifyMCPNotObjectFmt         = OpenCodeLabel + " mcp must be an object containing servers: %w"
+	VerifyMCPServersNullFmt       = OpenCodeLabel + " mcp.%s must be an object"
+	VerifyMCPServersNotObjectFmt  = OpenCodeLabel + " mcp.%s must be an object: %w"
+	VerifyMCPServerMissingTypeFmt = OpenCodeLabel + " MCP server %q is missing required type"
+	VerifyMCPCommandMissingFmt    = OpenCodeLabel + " local MCP server %q is missing required command array"
+	VerifyMCPCommandNotArrayFmt   = OpenCodeLabel + " local MCP server %q command must be an array: %w"
+	VerifyMCPCommandEmptyFmt      = OpenCodeLabel + " local MCP server %q command array must not be empty"
+	VerifyMCPCommandPartEmptyFmt  = OpenCodeLabel + " local MCP server %q command[%d] must not be empty"
 )

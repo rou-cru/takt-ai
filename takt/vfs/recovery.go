@@ -20,11 +20,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"maps"
 	"os"
 	"path"
 	"slices"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -42,7 +45,7 @@ type recoveryItem struct {
 	After  baseFile
 }
 type recoveryManifest struct {
-	Agent AgentID
+	Agent BindingKey
 	Items []recoveryItem
 	// Intent is durably advanced BEFORE each replacement. Recovery considers
 	// only this prefix; untouched paths must never be restored over user edits.
@@ -61,7 +64,7 @@ func (f *FS) checkpointLocked(point string) error {
 	return nil
 }
 
-func (f *FS) materializeLocked(agent AgentID, d *agentDelta) error {
+func (f *FS) materializeLocked(agent BindingKey, d *agentDelta) error {
 	// Frozen declared bases include files the unit did not ultimately edit.
 	for rel, base := range d.bases {
 		if err := f.checkBase(rel, base); err != nil {
@@ -75,12 +78,12 @@ func (f *FS) materializeLocked(agent AgentID, d *agentDelta) error {
 	return f.applyManifest(agent, m)
 }
 
-func (f *FS) applyManifest(agent AgentID, m *recoveryManifest) error {
+func (f *FS) applyManifest(agent BindingKey, m *recoveryManifest) error {
 	return f.applyFlush(m, flushHooks{
-		preparedLabel: "prepared",
-		verifiedLabel: "verified",
+		preparedLabel: flushPreparedLabel,
+		verifiedLabel: flushVerifiedLabel,
 		journalEntry: func(item recoveryItem) JournalEntry {
-			return JournalEntry{Agent: agent, Path: item.Path, Operation: OpFlush,
+			return JournalEntry{Key: agent, Path: item.Path, Operation: OpFlush,
 				BeforeHash: hashOf(item.Before.Content, item.Before.Present),
 				AfterHash:  hashOf(item.After.Content, item.After.Present)}
 		},
@@ -147,7 +150,7 @@ func partial(err error) error {
 func (f *FS) checkBase(rel string, want baseFile) error {
 	current, err := f.physical(rel)
 	if err != nil || !sameFile(current, want) {
-		return errors.Join(fmt.Errorf("%w on %s", ErrBaseChanged, rel), err)
+		return errors.Join(fmt.Errorf(texts.VFSWrapPathFmt, ErrBaseChanged, rel), err)
 	}
 	return nil
 }
@@ -156,19 +159,19 @@ func (f *FS) checkBase(rel string, want baseFile) error {
 // tempPrefix makes validatePath reject it, so staged content is never
 // addressable as a workspace path.
 func tempName(rel string) string {
-	return path.Join(path.Dir(rel), fmt.Sprintf("%s%x", tempPrefix, randomID()))
+	return path.Join(path.Dir(rel), fmt.Sprintf(tempNameFmt, tempPrefix, randomID()))
 }
 
 // planFlush records what each staged path holds before and after the flush.
-func (f *FS) planFlush(agent AgentID, d *agentDelta) (*recoveryManifest, error) {
+func (f *FS) planFlush(agent BindingKey, d *agentDelta) (*recoveryManifest, error) {
 	m := &recoveryManifest{Agent: agent}
 	for _, rel := range slices.Sorted(maps.Keys(d.files)) {
 		before, err := f.physical(rel)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrFlushPartial, err)
+			return nil, fmt.Errorf(texts.ErrorWrapFmt, ErrFlushPartial, err)
 		}
 		if original, ok := d.bases[rel]; ok && !sameFile(original, before) {
-			return nil, fmt.Errorf("%w on %s", ErrBaseChanged, rel)
+			return nil, fmt.Errorf(texts.VFSWrapPathFmt, ErrBaseChanged, rel)
 		}
 		after := baseFile{Content: d.files[rel], Present: d.files[rel] != nil, Mode: before.Mode}
 		if !before.Present {
@@ -188,7 +191,7 @@ func (f *FS) planFlush(agent AgentID, d *agentDelta) (*recoveryManifest, error) 
 
 // noteMissingDirs adds to m the ancestors of rel that do not exist yet.
 func (f *FS) noteMissingDirs(m *recoveryManifest, rel string) error {
-	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
+	for dir := path.Dir(rel); dir != model.CurrentDir; dir = path.Dir(dir) {
 		_, err := f.root.Stat(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			if !slices.Contains(m.Dirs, dir) {
@@ -221,13 +224,13 @@ func (f *FS) replaceItems(m *recoveryManifest) error {
 			return err
 		}
 		m.Intent = i + 1
-		if err := partial(f.checkpointLocked("before/" + item.Path)); err != nil {
+		if err := partial(f.checkpointLocked(checkpointBefore + item.Path)); err != nil {
 			return err
 		}
 		if err := partial(f.replaceLocked(item.Path, item.Temp, item.After)); err != nil {
 			return err
 		}
-		if err := partial(f.checkpointLocked("after/" + item.Path)); err != nil {
+		if err := partial(f.checkpointLocked(checkpointAfter + item.Path)); err != nil {
 			return err
 		}
 	}
@@ -236,9 +239,7 @@ func (f *FS) replaceItems(m *recoveryManifest) error {
 
 func randomID() []byte {
 	b := make([]byte, recoveryRandomIDBytes)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
+	_, _ = rand.Read(b)
 	return b
 }
 
@@ -315,7 +316,7 @@ func (f *FS) recoverLocked() (err error) {
 		return err
 	}
 	f.recovery = nil
-	f.appendJournalLocked(JournalEntry{Agent: m.Agent, Operation: OpRecovery, Outcome: "restored"})
+	f.appendJournalLocked(JournalEntry{Key: m.Agent, Operation: OpRecovery, Outcome: outcomeRestored})
 	f.finishLocked(&err)
 	return err
 }
@@ -352,7 +353,7 @@ func (f *FS) restoreItem(m *recoveryManifest, item recoveryItem) error {
 	if err != nil || !sameFile(restored, item.Before) {
 		return errors.Join(ErrRecoveryRequired, err)
 	}
-	return f.checkpointLocked("restored/" + item.Path)
+	return f.checkpointLocked(checkpointRestored + item.Path)
 }
 
 // rewriteOriginal writes item.Before through a fresh temporary.
@@ -366,7 +367,7 @@ func (f *FS) rewriteOriginal(m *recoveryManifest, item recoveryItem) error {
 			m.Items[i].Temp = temp
 		}
 	}
-	if err := f.checkpointLocked("restore-before/" + item.Path); err != nil {
+	if err := f.checkpointLocked(checkpointRestoring + item.Path); err != nil {
 		return err
 	}
 	return f.replaceLocked(item.Path, temp, item.Before)

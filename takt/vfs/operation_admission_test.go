@@ -72,7 +72,7 @@ func newStore(t *testing.T) (f *vfs.FS, root, state string) {
 
 // bind opens attempt 1 of a unit for agent. A verifier is preassigned to the
 // author of its unit, who is bound first when the unit has none.
-func bind(t *testing.T, f *vfs.FS, agent, unit, specialist string, scope ...string) vfs.AgentID {
+func bind(t *testing.T, f *vfs.FS, agent, unit, specialist string, scope ...string) vfs.BindingKey {
 	t.Helper()
 	identity := vfs.Identity{SessionID: testSession, WorkUnitID: unit, AttemptID: "1", AgentID: vfs.AgentID(agent), Specialist: specialist}
 	if vfs.RequireVFSCapability(specialist, model.VFSCapabilityVerify) == nil {
@@ -98,7 +98,7 @@ func bind(t *testing.T, f *vfs.FS, agent, unit, specialist string, scope ...stri
 }
 
 // authorOf is the key of the claim another agent of unit holds paths under.
-func authorOf(f *vfs.FS, unit string, judge vfs.AgentID) vfs.AgentID {
+func authorOf(f *vfs.FS, unit string, judge vfs.AgentID) vfs.BindingKey {
 	for _, claim := range f.OwnershipClaims(testSession) {
 		if claim.WorkUnitID == unit && claim.AgentID != judge && len(claim.Scope) > 0 {
 			return claim.Key
@@ -110,7 +110,7 @@ func authorOf(f *vfs.FS, unit string, judge vfs.AgentID) vfs.AgentID {
 // applyCase is one operation: the binding key, its call identity and expected
 // revision, the action, and the target path and content.
 type applyCase struct {
-	Key     vfs.AgentID
+	Key     vfs.BindingKey
 	CallID  string
 	Rev     uint64
 	Action  vfs.OperationType
@@ -127,7 +127,7 @@ func apply(t *testing.T, f *vfs.FS, c applyCase) vfs.OperationResult {
 	return r
 }
 
-func claimOf(f *vfs.FS, key vfs.AgentID) (vfs.OwnershipClaim, bool) {
+func claimOf(f *vfs.FS, key vfs.BindingKey) (vfs.OwnershipClaim, bool) {
 	for _, claim := range f.OwnershipClaims(testSession) {
 		if claim.Key == key {
 			return claim, true
@@ -137,7 +137,7 @@ func claimOf(f *vfs.FS, key vfs.AgentID) (vfs.OwnershipClaim, bool) {
 }
 
 // ownerOf is the key holding path, empty when nobody does.
-func ownerOf(f *vfs.FS, path string) vfs.AgentID {
+func ownerOf(f *vfs.FS, path string) vfs.BindingKey {
 	for _, claim := range f.OwnershipClaims(testSession) {
 		if slices.Contains(claim.Scope, path) {
 			return claim.Key
@@ -146,13 +146,13 @@ func ownerOf(f *vfs.FS, path string) vfs.AgentID {
 	return ""
 }
 
-func scopeOf(f *vfs.FS, key vfs.AgentID) []string {
+func scopeOf(f *vfs.FS, key vfs.BindingKey) []string {
 	claim, _ := claimOf(f, key)
 	return claim.Scope
 }
 
 // gateOf is the claim of the verifier gate preassigned to author.
-func gateOf(f *vfs.FS, author vfs.AgentID) (vfs.OwnershipClaim, bool) {
+func gateOf(f *vfs.FS, author vfs.BindingKey) (vfs.OwnershipClaim, bool) {
 	for _, claim := range f.OwnershipClaims(testSession) {
 		if claim.AuthorKey == author {
 			return claim, true
@@ -163,7 +163,7 @@ func gateOf(f *vfs.FS, author vfs.AgentID) (vfs.OwnershipClaim, bool) {
 
 // stagedContent is the content key has staged for path; false when it holds
 // nothing there or a deletion.
-func stagedContent(f *vfs.FS, key vfs.AgentID, path string) (string, bool) {
+func stagedContent(f *vfs.FS, key vfs.BindingKey, path string) (string, bool) {
 	content := f.InspectDelta(key).Files[path]
 	if content == nil {
 		return "", false
@@ -179,7 +179,7 @@ func refused(t *testing.T, what string, err, want error) {
 		t.Errorf("%s = %v; want %v", what, err, want)
 		return
 	}
-	if want == vfs.ErrIdentity && err.Error() == vfs.ErrIdentity.Error() {
+	if errors.Is(want, vfs.ErrIdentity) && err.Error() == vfs.ErrIdentity.Error() {
 		t.Errorf("%s = %v; an identity refusal states its cause", what, err)
 	}
 }
@@ -196,7 +196,7 @@ func refusedNaming(t *testing.T, what string, err, want error, calls ...string) 
 	}
 }
 
-func reassign(t *testing.T, f *vfs.FS, identity vfs.Identity, key vfs.AgentID, scope ...string) {
+func reassign(t *testing.T, f *vfs.FS, identity vfs.Identity, key vfs.BindingKey, scope ...string) {
 	t.Helper()
 	if _, err := f.ReassignScope(identity, key, scope); err != nil {
 		t.Fatalf("ReassignScope() = %v", err)
@@ -233,23 +233,32 @@ func TestBindRefusals(t *testing.T) {
 // the key it already holds; a different scope is a reassignment, which the
 // denial sends to the orchestrator.
 func TestRepeatedClaimReturnsTheHeldKeyOrNamesTheReassignment(t *testing.T) {
-	for name, claim := range map[string]func(*vfs.FS, []string) (vfs.AgentID, error){
-		"Bind": func(f *vfs.FS, scope []string) (vfs.AgentID, error) { return f.Bind(ident("a", "u", "dev"), scope) },
-		"AssignScope": func(f *vfs.FS, scope []string) (vfs.AgentID, error) {
-			return f.AssignScope(ident("a", "u", "dev"), scope)
+	for name, tc := range map[string]struct {
+		claim func(*vfs.FS, []string) (vfs.BindingKey, error)
+		want  []string
+	}{
+		"Bind": {
+			claim: func(f *vfs.FS, scope []string) (vfs.BindingKey, error) { return f.Bind(ident("a", "u", "dev"), scope) },
+			want:  []string{"vfs_bind", "a.go"},
+		},
+		"AssignScope": {
+			claim: func(f *vfs.FS, scope []string) (vfs.BindingKey, error) {
+				return f.AssignScope(ident("a", "u", "dev"), scope)
+			},
+			want: []string{reassignCall, authorKeyInput},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, _, _ := newStore(t)
-			key, err := claim(f, []string{"a.go"})
+			key, err := tc.claim(f, []string{"a.go"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if again, err := claim(f, []string{"a.go"}); err != nil || again != key {
+			if again, err := tc.claim(f, []string{"a.go"}); err != nil || again != key {
 				t.Fatalf("same scope again = %q, %v; want the held key %q", again, err, key)
 			}
-			_, err = claim(f, []string{"b.go"})
-			refusedNaming(t, "another scope", err, vfs.ErrScopeDenied, reassignCall, authorKeyInput)
+			_, err = tc.claim(f, []string{"b.go"})
+			refusedNaming(t, "another scope", err, vfs.ErrScopeDenied, tc.want...)
 			if claims := f.OwnershipClaims(testSession); len(claims) != 1 || !slices.Equal(claims[0].Scope, []string{"a.go"}) {
 				t.Fatalf("claims = %+v; want only the first scope", claims)
 			}
@@ -348,21 +357,21 @@ func TestAdoptionChecksTheGrantsTheAssignmentNeeds(t *testing.T) {
 
 	const authorCycle = "author-cycle"
 	for name, tc := range map[string]struct {
-		change func(t *testing.T, f *vfs.FS, author vfs.AgentID)
+		change func(t *testing.T, f *vfs.FS, author vfs.BindingKey)
 		want   error
 	}{
-		"gate judging itself": {func(t *testing.T, f *vfs.FS, author vfs.AgentID) {
+		"gate judging itself": {func(t *testing.T, f *vfs.FS, author vfs.BindingKey) {
 			reassign(t, f, ident("v", "elsewhere", "dev"), author, "auth.go")
 		}, vfs.ErrIdentity},
-		"gate whose author cannot write": {func(t *testing.T, f *vfs.FS, author vfs.AgentID) {
+		"gate whose author cannot write": {func(t *testing.T, f *vfs.FS, author vfs.BindingKey) {
 			reassign(t, f, ident("auth", "u", "verify"), author, "auth.go")
 		}, vfs.ErrScopeDenied},
-		"gate against another invariant set": {func(t *testing.T, f *vfs.FS, author vfs.AgentID) {
+		"gate against another invariant set": {func(t *testing.T, f *vfs.FS, author vfs.BindingKey) {
 			changed := ident("auth", "u", "dev")
 			changed.Invariants = vfs.InvariantSet{"invariants.md"}
 			reassign(t, f, changed, author, "auth.go")
 		}, vfs.ErrIdentity},
-		"gate whose author is gone": {func(t *testing.T, f *vfs.FS, _ vfs.AgentID) {
+		"gate whose author is gone": {func(t *testing.T, f *vfs.FS, _ vfs.BindingKey) {
 			if err := f.DropCycleStaging(authorCycle); err != nil {
 				t.Fatal(err)
 			}
@@ -392,22 +401,22 @@ func TestAdoptionChecksTheGrantsTheAssignmentNeeds(t *testing.T) {
 
 func TestAssignVerifierRefusals(t *testing.T) {
 	for name, tc := range map[string]struct {
-		identity func(author vfs.AgentID) (vfs.Identity, vfs.AgentID)
+		identity func(author vfs.BindingKey) (vfs.Identity, vfs.BindingKey)
 		want     error
 	}{
-		"incomplete identity": {func(a vfs.AgentID) (vfs.Identity, vfs.AgentID) {
+		"incomplete identity": {func(a vfs.BindingKey) (vfs.Identity, vfs.BindingKey) {
 			return vfs.Identity{SessionID: testSession, Specialist: "verify"}, a
 		}, vfs.ErrIdentity},
-		"no specialist": {func(a vfs.AgentID) (vfs.Identity, vfs.AgentID) { return ident("v", "u", ""), a }, vfs.ErrIdentity},
-		"no author key": {func(vfs.AgentID) (vfs.Identity, vfs.AgentID) { return ident("v", "u", "verify"), "" }, vfs.ErrIdentity},
-		"unknown specialist": {func(a vfs.AgentID) (vfs.Identity, vfs.AgentID) {
+		"no specialist": {func(a vfs.BindingKey) (vfs.Identity, vfs.BindingKey) { return ident("v", "u", ""), a }, vfs.ErrIdentity},
+		"no author key": {func(vfs.BindingKey) (vfs.Identity, vfs.BindingKey) { return ident("v", "u", "verify"), "" }, vfs.ErrIdentity},
+		"unknown specialist": {func(a vfs.BindingKey) (vfs.Identity, vfs.BindingKey) {
 			return ident("v", "u", unknownInstance), a
 		}, vfs.ErrIdentity},
-		"instance cannot verify": {func(a vfs.AgentID) (vfs.Identity, vfs.AgentID) { return ident("v", "u", "dev"), a }, vfs.ErrScopeDenied},
-		"author not bound": {func(vfs.AgentID) (vfs.Identity, vfs.AgentID) {
+		"instance cannot verify": {func(a vfs.BindingKey) (vfs.Identity, vfs.BindingKey) { return ident("v", "u", "dev"), a }, vfs.ErrScopeDenied},
+		"author not bound": {func(vfs.BindingKey) (vfs.Identity, vfs.BindingKey) {
 			return ident("v", "u", "verify"), "ghost"
 		}, vfs.ErrIdentity},
-		"author is the verifier": {func(a vfs.AgentID) (vfs.Identity, vfs.AgentID) {
+		"author is the verifier": {func(a vfs.BindingKey) (vfs.Identity, vfs.BindingKey) {
 			return ident("author", "u", "verify"), a
 		}, vfs.ErrIdentity},
 	} {
@@ -441,7 +450,7 @@ func TestAssignVerifierRefusals(t *testing.T) {
 // gate must be adoptable under the single attempt its delegation is admitted as.
 func TestEveryGateOfOneVerifierUnitAdoptsTheAdmittedAttempt(t *testing.T) {
 	f, _, _ := newStore(t)
-	authors := []vfs.AgentID{bind(t, f, "author1", "u1", "dev", "a.go"), bind(t, f, "author2", "u2", "dev", "b.go")}
+	authors := []vfs.BindingKey{bind(t, f, "author1", "u1", "dev", "a.go"), bind(t, f, "author2", "u2", "dev", "b.go")}
 	for _, author := range authors {
 		if _, err := f.AssignVerifier(ident("v", "vu", "verify"), author); err != nil {
 			t.Fatal(err)
@@ -491,7 +500,7 @@ func TestReassignScopeKeepsTheStagedDelta(t *testing.T) {
 	retry := vfs.Identity{SessionID: testSession, WorkUnitID: "u", AgentID: "author", Specialist: "dev"}
 	for name, tc := range map[string]struct {
 		identity vfs.Identity
-		key      vfs.AgentID
+		key      vfs.BindingKey
 		scope    []string
 		want     error
 	}{
@@ -536,12 +545,12 @@ func TestReassignScopeHandsOverPartOfTheStagedDelta(t *testing.T) {
 	if first == key || first == second {
 		t.Fatalf("keys = %q, %q from %q; want each part held under its own key", first, second, key)
 	}
-	for path, holder := range map[string]vfs.AgentID{"a.go": first, "b.go": second} {
+	for path, holder := range map[string]vfs.BindingKey{"a.go": first, "b.go": second} {
 		if content, _ := stagedContent(f, holder, path); ownerOf(f, path) != holder || content != strings.ToUpper(strings.TrimSuffix(path, ".go")) {
 			t.Fatalf("%s: owner %q content %q; want it held by %q with its staged content", path, ownerOf(f, path), content, holder)
 		}
 	}
-	for _, holder := range []vfs.AgentID{first, second} {
+	for _, holder := range []vfs.BindingKey{first, second} {
 		if err := f.ConsolidateCheckpoint(holder, "cp", f.InspectDelta(holder).Revision, false); err != nil {
 			t.Fatalf("ConsolidateCheckpoint(%q) = %v", holder, err)
 		}
@@ -669,8 +678,8 @@ func TestReassignScopeHandsTheWorkToAnotherSpecialist(t *testing.T) {
 	if err != nil || adopted != key {
 		t.Fatalf("Bind() = %v, %v; want the handed-over key %v", adopted, err, key)
 	}
-	if revision, _, ok := f.StagedState(key); !ok || revision != staged.Revision {
-		t.Fatalf("StagedState() = %d, %v; want the kept revision %d", revision, ok, staged.Revision)
+	if claim, _ := claimOf(f, key); !claim.Staged || f.InspectDelta(key).Revision != staged.Revision {
+		t.Fatalf("staged = %v at revision %d; want the kept revision %d", claim.Staged, f.InspectDelta(key).Revision, staged.Revision)
 	}
 	// A verifier assigned after the handover judges the new owner's work in its session.
 	gate := vfs.Identity{SessionID: "later", WorkUnitID: "verify-u", AttemptID: "1", AgentID: "verify", Specialist: "verify"}
@@ -698,9 +707,9 @@ func TestCatalogLookups(t *testing.T) {
 func TestUnknownKeyHasNoDelta(t *testing.T) {
 	f, _, _ := newStore(t)
 	idle := bind(t, f, "idle", "u", "dev", "a.go")
-	_, emptyHash, _ := f.StagedState(idle)
-	if revision, hash, staged := f.StagedState("ghost"); revision != 0 || staged || hash != emptyHash {
-		t.Fatalf("StagedState(ghost) = %d, %q, %v; want nothing staged and the hash of an empty delta %q", revision, hash, staged, emptyHash)
+	emptyHash := f.InspectDelta(idle).Hash
+	if _, held := claimOf(f, "ghost"); held {
+		t.Fatal("ghost holds a claim; want none")
 	}
 	if view := f.InspectDelta("ghost"); view.Revision != 0 || view.Hash != emptyHash || len(view.Files) != 0 {
 		t.Fatalf("InspectDelta(ghost) = %+v; want an empty view", view)
@@ -720,7 +729,7 @@ func TestApplyRefusals(t *testing.T) {
 		want  error
 		names []string
 	}{
-		"unknown key":          {vfs.Operation{Key: "ghost", CallID: "c1", Action: vfs.OpRead, Path: "a.go"}, vfs.ErrIdentity, []string{reassignCall}},
+		"unknown key":          {vfs.Operation{Key: "ghost", CallID: "c1", Action: vfs.OpRead, Path: "a.go"}, vfs.ErrIdentity, []string{"no active binding"}},
 		"empty call id":        {vfs.Operation{Key: key, Action: vfs.OpRead, Path: "a.go", ExpectedRevision: created.Revision}, vfs.ErrIdentity, nil},
 		"stale revision":       {vfs.Operation{Key: key, CallID: "c2", Action: vfs.OpRead, Path: "a.go", ExpectedRevision: created.Revision + 1}, vfs.ErrStaleRevision, nil},
 		"replayed call":        {vfs.Operation{Key: key, CallID: "create", Action: vfs.OpRead, Path: "a.go", ExpectedRevision: created.Revision}, vfs.ErrDuplicateCall, nil},
@@ -728,7 +737,7 @@ func TestApplyRefusals(t *testing.T) {
 		"write without grant":  {vfs.Operation{Key: handed, CallID: "c4", Action: vfs.OpCreate, Path: "handed.go"}, vfs.ErrScopeDenied, nil},
 		"delete without grant": {vfs.Operation{Key: handed, CallID: "c5", Action: vfs.OpDelete, Path: "handed.go"}, vfs.ErrScopeDenied, nil},
 		"path outside scope": {vfs.Operation{Key: key, CallID: "c6", Action: vfs.OpCreate, Path: "elsewhere.go", ExpectedRevision: created.Revision},
-			vfs.ErrScopeDenied, []string{reassignCall, authorKeyInput}},
+			vfs.ErrScopeDenied, []string{"assigned paths", "elsewhere.go"}},
 		"path escapes": {vfs.Operation{Key: key, CallID: "c7", Action: vfs.OpCreate, Path: escapingPath, ExpectedRevision: created.Revision}, vfs.ErrInvalidPath, nil},
 	} {
 		_, err := f.Apply(tc.op)
@@ -757,7 +766,7 @@ func TestReadAsRefusals(t *testing.T) {
 	created := apply(t, f, applyCase{author, "create", 0, vfs.OpCreate, "a.go", "staged"})
 	verifier := bind(t, f, "judge", "u", "verify")
 	stranger := bind(t, f, "stranger", "u2", "dev", "b.go")
-	read := func(key vfs.AgentID, call string) vfs.Operation {
+	read := func(key vfs.BindingKey, call string) vfs.Operation {
 		return vfs.Operation{Key: key, CallID: call, ExpectedRevision: created.Revision, Action: vfs.OpRead, Path: "a.go"}
 	}
 	_, err := f.ReadAs(vfs.Operation{Key: verifier, CallID: "w", Action: vfs.OpCreate, Path: "a.go"}, author)
@@ -839,8 +848,8 @@ func TestRefusedForeignAccessNeverBlocksConsolidation(t *testing.T) {
 type verdictRig struct {
 	f        *vfs.FS
 	root     string
-	author   vfs.AgentID
-	verifier vfs.AgentID
+	author   vfs.BindingKey
+	verifier vfs.BindingKey
 	staged   vfs.OperationResult
 }
 
@@ -1044,7 +1053,7 @@ func TestConsolidateCheckpointRefusals(t *testing.T) {
 	r := newVerdictRig(t)
 	rev := r.staged.Revision
 	for name, tc := range map[string]struct {
-		key        vfs.AgentID
+		key        vfs.BindingKey
 		checkpoint string
 		revision   uint64
 		want       error
@@ -1079,7 +1088,7 @@ func TestAssignScopeAcrossRoots(t *testing.T) {
 	// then reopens the store from disk.
 	type rig struct {
 		f               *vfs.FS
-		old, peer, same vfs.AgentID
+		old, peer, same vfs.BindingKey
 		next            vfs.Identity
 	}
 	crossRoot := func(t *testing.T) rig {
@@ -1113,7 +1122,7 @@ func TestAssignScopeAcrossRoots(t *testing.T) {
 			r := crossRoot(t)
 			_, err := r.f.AssignScope(r.next, []string{"index.html", tc.extra})
 			refused(t, "AssignScope()", err, tc.want)
-			if _, _, staged := r.f.StagedState(r.old); ownerOf(r.f, "index.html") != r.old || !staged || ownerOf(r.f, "extra.html") != r.old {
+			if claim, _ := claimOf(r.f, r.old); ownerOf(r.f, "index.html") != r.old || !claim.Staged || ownerOf(r.f, "extra.html") != r.old {
 				t.Fatal("refusal discarded old claim")
 			}
 		})
@@ -1292,7 +1301,7 @@ func TestVerifierGateInheritsTheAuthorsMemoryInvariants(t *testing.T) {
 
 // rejudge re-delegates judge over author as a later attempt of unit and adopts
 // the gate it is issued, as the plugin does when the verifier starts.
-func rejudge(t *testing.T, f *vfs.FS, judge, unit, attempt string, author vfs.AgentID) vfs.AgentID {
+func rejudge(t *testing.T, f *vfs.FS, judge, unit, attempt string, author vfs.BindingKey) vfs.BindingKey {
 	t.Helper()
 	identity := vfs.Identity{SessionID: testSession, WorkUnitID: unit, AttemptID: attempt, AgentID: vfs.AgentID(judge), Specialist: "verify"}
 	gate, err := f.AssignVerifier(identity, author)

@@ -20,6 +20,8 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/internal/flock"
 	"github.com/rou-cru/takt-ai/takt/memory"
+	"github.com/rou-cru/takt-ai/takt/memory/embed"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 // binaryDir holds the binary built for this test run; TestMain removes it.
@@ -448,6 +450,10 @@ func TestAssessClassifiesTheOwnerAndStartCreatesTheStore(t *testing.T) {
 	if _, health, err := memory.Assess(ctx, dir); health != memory.HealthUnreachable || !errors.Is(err, memory.ErrUnreachable) {
 		t.Fatalf("no owner: health %v, %v", health, err)
 	}
+	// A ready owner embeds its entries, so it loads a model.
+	home := t.TempDir()
+	testutil.WriteTinyModel(t, embed.ModelDir(home))
+	t.Setenv("HOME", home)
 	start(t, dir)
 	if status, health, err := memory.Assess(ctx, dir); err != nil || health != memory.HealthNotReady || status.State != memory.StateNoStore {
 		t.Fatalf("owner without a store: %+v, health %v, %v", status, health, err)
@@ -474,12 +480,6 @@ func TestResolveDirPrefersTheEnvironmentThenTheHome(t *testing.T) {
 	t.Setenv("HOME", home)
 	if dir, err := memory.ResolveDir(); err != nil || dir != filepath.Join(home, ".takt-ai", "memory") {
 		t.Fatalf("from the home: %q, %v", dir, err)
-	}
-}
-
-func TestPrefixedToolNameJoinsTheServerKeyAndTheTool(t *testing.T) {
-	if got := memory.PrefixedToolName(memory.ToolRecord); got != "takt_memory_record" {
-		t.Fatalf("got %q", got)
 	}
 }
 

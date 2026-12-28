@@ -28,12 +28,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // OperationType classifies a journal entry; the set is closed, so a reader
@@ -45,13 +45,13 @@ type OperationType string
 // VFS records has one name and no untyped entry reaches the journal.
 const (
 	// OpRead records a read against the merged VFS view.
-	OpRead OperationType = "read"
+	OpRead OperationType = model.IPCOpRead
 	// OpCreate records a new file creation in staging.
-	OpCreate OperationType = "create"
+	OpCreate OperationType = model.IPCOpCreate
 	// OpPatch records an in-place content update in staging.
 	OpPatch OperationType = "patch"
 	// OpDelete records a staged deletion.
-	OpDelete OperationType = "delete"
+	OpDelete OperationType = model.IPCOpDelete
 	// OpFlush records the physical consolidation of staged state.
 	OpFlush OperationType = "flush"
 	// OpRollback records the discard of a virtual transaction delta.
@@ -64,48 +64,49 @@ const (
 	OpRecovery OperationType = "recovery"
 )
 
-// AgentID identifies the actor behind a VFS operation; bindings, ownership
-// and the journal are keyed by it, so every effect is attributable to one
-// agent.
+// AgentID identifies the actor behind a VFS operation, as the host delivers it.
+// It names who acts; it never keys a binding (see BindingKey).
 type AgentID string
+
+// BindingKey identifies one binding: a claim, an author's staged work or a
+// verifier gate. FS mints it when the binding is created; bindings, ownership,
+// staged deltas and the journal's correlation are keyed by it, and a claim's
+// author key is the BindingKey of the author's binding.
+type BindingKey string
 
 // Sentinel errors of FS operations; callers distinguish refusals with
 // errors.Is, so each error states one cause they can act on.
 var (
-	// ErrGitMutationDenied is returned when a non-orchestrator role attempts a
-	// mutating Git command.
-	ErrGitMutationDenied = errors.New("vfs: mutating git command denied for this role class")
-
 	// ErrCollision is returned when an agent touches a file owned by another
 	// concurrently active agent. It refuses only that operation.
-	ErrCollision = errors.New("vfs: another agent is working on this file")
+	ErrCollision = errors.New(texts.VFSCollision)
 
 	// ErrVerificationRequired is returned when consolidation is attempted without
 	// a passing verification verdict.
-	ErrVerificationRequired = errors.New("vfs: consolidation requires a passing verification verdict")
+	ErrVerificationRequired = errors.New(texts.VFSVerificationRequired)
 
 	// ErrFailingVerdict is returned when consolidation is attempted over a
 	// current failing verdict without the user's explicit acceptance. Verdicts
 	// inform; this refusal only asks for that acceptance, and the staged work is
 	// kept.
-	ErrFailingVerdict = errors.New("vfs: a current verification verdict failed; consolidating needs the user's explicit acceptance")
+	ErrFailingVerdict = errors.New(texts.VFSFailingVerdict)
 
 	// ErrSelfVerification is returned when the authoring agent attempts to
 	// verify its own delta.
-	ErrSelfVerification = errors.New("vfs: an agent cannot verify its own delta")
+	ErrSelfVerification = errors.New(texts.VFSSelfVerification)
 
 	// ErrFlushPartial is returned when consolidation fails mid-write. The staged
 	// state is preserved for recovery.
-	ErrFlushPartial = errors.New("vfs: consolidation flush failed — staged state preserved for recovery")
+	ErrFlushPartial = errors.New(texts.VFSFlushPartial)
 
 	// ErrUnknownCycle is returned when a cycle has no consolidated state
 	// retained: it consolidated nothing, or it was already completed or
 	// discarded.
-	ErrUnknownCycle = errors.New("vfs: no consolidated state retained for this cycle")
+	ErrUnknownCycle = errors.New(texts.VFSUnknownCycle)
 
 	// ErrCycleDiverged is returned when a path no longer holds what the cycle
 	// consolidated, so restoring it would overwrite a later write.
-	ErrCycleDiverged = errors.New("vfs: workspace diverged from what the cycle consolidated — not restored")
+	ErrCycleDiverged = errors.New(texts.VFSCycleDiverged)
 )
 
 // JournalEntry records a single VFS operation.
@@ -115,8 +116,7 @@ type JournalEntry struct {
 	WorkUnitID string          `json:"work_unit_id,omitempty"`
 	AttemptID  string          `json:"attempt_id,omitempty"`
 	// CycleID and MandateClass name the maintenance cycle and the mandate class
-	// it declared; empty for entries outside maintenance and for entries
-	// recorded before these fields existed.
+	// it declared; empty for entries outside maintenance.
 	CycleID      string `json:"cycle_id,omitempty"`
 	MandateClass string `json:"mandate_class,omitempty"`
 	CallID       string `json:"call_id,omitempty"`
@@ -127,8 +127,12 @@ type JournalEntry struct {
 	Seq int `json:"seq"`
 	// Timestamp is the wall-clock time the operation was recorded.
 	Timestamp time.Time `json:"timestamp"`
-	// Agent is the authoring agent identifier/role.
+	// Agent is the authoring agent identifier/role, stamped from the binding
+	// Key names when the entry is appended.
 	Agent AgentID `json:"agent"`
+	// Key is the binding the operation ran through. It is input to the append
+	// and is never recorded.
+	Key BindingKey `json:"-"`
 	// Path is the target file path, relative to workspace root, slash-separated.
 	Path string `json:"path"`
 	// Operation is the operation type.
@@ -150,7 +154,7 @@ type JournalEntry struct {
 }
 
 // Ref returns the entry's stable reference for telemetry.
-func (e JournalEntry) Ref() string { return "journal/" + strconv.Itoa(e.Seq) }
+func (e JournalEntry) Ref() string { return journalRefPrefix + strconv.Itoa(e.Seq) }
 
 // VerificationVerdict is one gate's verdict on an exact staged state. It
 // carries the revision, delta hash, invariant set and the author's unit and
@@ -213,15 +217,15 @@ type CollisionError struct {
 // calls that free the path, so the caller can correct the claim instead of
 // guessing.
 func (e *CollisionError) Error() string {
-	return fmt.Sprintf("%v: %s", ErrCollision, prompts.Default().MustRender("refusal.vfs.collision", map[string]string{
-		"path":            strconv.Quote(e.RequestedPath),
-		"target_agent":    strconv.Quote(string(e.TargetAgent)),
-		"target_instance": strconv.Quote(e.TargetInstance),
-		"target_session":  strconv.Quote(e.TargetSession),
-		"target_unit":     strconv.Quote(e.TargetUnit),
-		"owner_agent":     strconv.Quote(string(e.OwnerAgent)),
-		"owner_session":   strconv.Quote(e.OwnerSession),
-		"owner_unit":      strconv.Quote(e.OwnerUnit),
+	return fmt.Sprintf(texts.VFSCollisionFmt, ErrCollision, prompts.Default().MustRender(promptCollision, map[string]string{
+		prompts.VarPath:           strconv.Quote(e.RequestedPath),
+		prompts.VarTargetAgent:    strconv.Quote(string(e.TargetAgent)),
+		prompts.VarTargetInstance: strconv.Quote(e.TargetInstance),
+		prompts.VarTargetSession:  strconv.Quote(e.TargetSession),
+		prompts.VarTargetUnit:     strconv.Quote(e.TargetUnit),
+		prompts.VarOwnerAgent:     strconv.Quote(string(e.OwnerAgent)),
+		prompts.VarOwnerSession:   strconv.Quote(e.OwnerSession),
+		prompts.VarOwnerUnit:      strconv.Quote(e.OwnerUnit),
 	}))
 }
 
@@ -232,18 +236,18 @@ func (e *CollisionError) Unwrap() error { return ErrCollision }
 // orchestrator assigned it before the target bound; Active means it belongs to
 // the requested current session and has been adopted by the target.
 type OwnershipClaim struct {
-	Key            AgentID  `json:"key"`
-	AgentID        AgentID  `json:"agent_id"`
-	TargetInstance string   `json:"target_instance"`
-	RootSessionID  string   `json:"root_session_id"`
-	WorkUnitID     string   `json:"work_unit_id"`
-	Scope          []string `json:"scope"`
+	Key            BindingKey `json:"key"`
+	AgentID        AgentID    `json:"agent_id"`
+	TargetInstance string     `json:"target_instance"`
+	RootSessionID  string     `json:"root_session_id"`
+	WorkUnitID     string     `json:"work_unit_id"`
+	Scope          []string   `json:"scope"`
 	// Reads are the selectors the assignment stated beyond its scope.
 	Reads []string `json:"reads,omitempty"`
 	// AuthorKey names the staged work a verifier gate judges; empty for authors.
-	AuthorKey AgentID `json:"author_key,omitempty"`
-	Active    bool    `json:"active"`
-	Pending   bool    `json:"pending"`
+	AuthorKey BindingKey `json:"author_key,omitempty"`
+	Active    bool       `json:"active"`
+	Pending   bool       `json:"pending"`
 	// Staged is true while the claim holds staged work, which a release refuses.
 	Staged bool `json:"staged,omitempty"`
 	// Verdicts lists the current verdict of each judge of this staged work.
@@ -310,17 +314,16 @@ type FS struct {
 	mu sync.RWMutex
 
 	// rootDir is the physical workspace root (absolute).
-	rootDir            string
-	root               *os.Root
-	db                 *sql.DB
-	workspaceLock      *os.File
-	fault              error
-	persisted          int
-	notifiedCollisions int
-	bindings           map[AgentID]Identity
-	calls              map[string]bool
-	recovery           *recoveryManifest
-	interrupted        map[string]interruptedEvidence
+	rootDir       string
+	root          *os.Root
+	db            *sql.DB
+	workspaceLock *os.File
+	fault         error
+	persisted     int
+	bindings      map[BindingKey]Identity
+	calls         map[string]bool
+	recovery      *recoveryManifest
+	interrupted   map[string]interruptedEvidence
 	// cycles maps a maintenance cycle id to what its consolidations overwrote,
 	// so the cycle stays discardable until it closes.
 	cycles map[string]*cycleSnapshot
@@ -335,10 +338,10 @@ type FS struct {
 	shellCalls map[string]shellCall
 
 	// staged maps agentID → agentDelta.
-	staged map[AgentID]*agentDelta
+	staged map[BindingKey]*agentDelta
 
 	// owners maps slash-path → owning agent (exclusive write ownership).
-	owners map[string]AgentID
+	owners map[string]BindingKey
 
 	// collisions holds events until synchronous notification; they block nothing.
 	collisions []CollisionEvent
@@ -361,19 +364,19 @@ type FS struct {
 func newFS(rootDir string) (*FS, error) {
 	abs, err := filepath.Abs(rootDir)
 	if err != nil {
-		return nil, fmt.Errorf("vfs: resolve workspace root: %w", err)
+		return nil, fmt.Errorf(texts.VFSResolveRootFmt, err)
 	}
 	root, err := os.OpenRoot(abs)
 	if err != nil {
-		return nil, fmt.Errorf("vfs: workspace root does not exist: %w", err)
+		return nil, fmt.Errorf(texts.VFSRootMissingFmt, err)
 	}
 	return &FS{
 		rootDir:     abs,
 		root:        root,
-		bindings:    make(map[AgentID]Identity),
+		bindings:    make(map[BindingKey]Identity),
 		calls:       make(map[string]bool),
-		staged:      make(map[AgentID]*agentDelta),
-		owners:      make(map[string]AgentID),
+		staged:      make(map[BindingKey]*agentDelta),
+		owners:      make(map[string]BindingKey),
 		cycles:      make(map[string]*cycleSnapshot),
 		interrupted: make(map[string]interruptedEvidence),
 		shellCalls:  make(map[string]shellCall),
@@ -398,7 +401,7 @@ func (f *FS) OnJournal(fn func(JournalEntry)) {
 }
 
 // stageLocked stages content for path; nil content stages a deletion.
-func (f *FS) stageLocked(agent AgentID, path string, content []byte) error {
+func (f *FS) stageLocked(agent BindingKey, path string, content []byte) error {
 	identity, ok := f.bindings[agent]
 	if !ok {
 		return errNoBinding(agent)
@@ -434,7 +437,7 @@ func (f *FS) stageLocked(agent AgentID, path string, content []byte) error {
 	d.verdicts = nil
 
 	var staged []byte
-	op, after := OpDelete, ""
+	op, after := OpDelete, model.Empty
 	if content != nil {
 		staged = append([]byte{}, content...)
 		op, after = OpCreate, hashOf(staged, true)
@@ -445,7 +448,7 @@ func (f *FS) stageLocked(agent AgentID, path string, content []byte) error {
 	d.files[rel] = staged
 
 	f.appendJournalLocked(JournalEntry{
-		Agent:      agent,
+		Key:        agent,
 		Path:       rel,
 		Operation:  op,
 		BeforeHash: hashOf(before, existed),
@@ -456,10 +459,10 @@ func (f *FS) stageLocked(agent AgentID, path string, content []byte) error {
 
 // readLockedAs checks workspace ownership for ordinary reads. ReadAs reaches
 // this helper only after admitLocked has authorized the verifier's staged view.
-func (f *FS) readLockedAs(agent AgentID, path string, authorizedStagedView bool) ([]byte, error) {
+func (f *FS) readLockedAs(agent BindingKey, path string, authorizedStagedView bool) ([]byte, error) {
 	rel := filepath.ToSlash(path)
 	if err := f.validatePath(rel); err != nil {
-		f.appendJournalLocked(JournalEntry{Agent: agent, Path: rel, Operation: OpRead, Outcome: "failed"})
+		f.appendJournalLocked(JournalEntry{Key: agent, Path: rel, Operation: OpRead, Outcome: outcomeFailed})
 		return nil, err
 	}
 	source := agent
@@ -476,7 +479,7 @@ func (f *FS) readLockedAs(agent AgentID, path string, authorizedStagedView bool)
 		view, granted := f.readViewLocked(agent, rel)
 		if _, owned := f.owners[rel]; !granted && owned {
 			if err := f.checkOwnership(agent, rel); err != nil {
-				f.appendJournalLocked(JournalEntry{Agent: agent, Path: rel, Operation: OpRead, Outcome: "denied"})
+				f.appendJournalLocked(JournalEntry{Key: agent, Path: rel, Operation: OpRead, Outcome: outcomeDenied})
 				return nil, err
 			}
 		}
@@ -485,16 +488,16 @@ func (f *FS) readLockedAs(agent AgentID, path string, authorizedStagedView bool)
 
 	content, ok, err := f.readMergedLocked(source, rel)
 	if err != nil {
-		f.appendJournalLocked(JournalEntry{Agent: agent, Path: rel, Operation: OpRead, Outcome: "failed"})
+		f.appendJournalLocked(JournalEntry{Key: agent, Path: rel, Operation: OpRead, Outcome: outcomeFailed})
 		return nil, err
 	}
 	if !ok {
-		f.appendJournalLocked(JournalEntry{Agent: agent, Path: rel, Operation: OpRead, Outcome: "not_found"})
+		f.appendJournalLocked(JournalEntry{Key: agent, Path: rel, Operation: OpRead, Outcome: outcomeNotFound})
 		return nil, os.ErrNotExist
 	}
 
 	f.appendJournalLocked(JournalEntry{
-		Agent:     agent,
+		Key:       agent,
 		Path:      rel,
 		Operation: OpRead,
 		AfterHash: hashOf(content, true),
@@ -502,7 +505,7 @@ func (f *FS) readLockedAs(agent AgentID, path string, authorizedStagedView bool)
 	return slices.Clone(content), nil
 }
 
-func (f *FS) consolidateLocked(agent AgentID) error {
+func (f *FS) consolidateLocked(agent BindingKey) error {
 	d, ok := f.staged[agent]
 	if !ok {
 		return nil // nothing to consolidate — idempotent
@@ -534,17 +537,17 @@ func (f *FS) consolidateLocked(agent AgentID) error {
 // maintenanceGateLocked lets a maintenance cycle's work through only on
 // current verdicts that all pass. A verdict that no longer describes the work
 // or its invariant set is evidence of nothing: it neither passes nor refuses.
-func (f *FS) maintenanceGateLocked(agent AgentID) error {
+func (f *FS) maintenanceGateLocked(agent BindingKey) error {
 	current := f.currentVerdictsLocked(agent)
 	if len(current) == 0 {
 		if len(f.staged[agent].verdicts) > 0 {
-			return fmt.Errorf("%w: %s", ErrInvalidVerdict, prompts.Default().MustRender("refusal.vfs.stale_verdict", nil))
+			return fmt.Errorf(texts.ErrorDetailFmt, ErrInvalidVerdict, prompts.Default().MustRender(promptStaleVerdict, nil))
 		}
 		return ErrVerificationRequired
 	}
 	for _, v := range current {
 		if !v.Pass {
-			return fmt.Errorf("%w: finding: %s", ErrVerificationRequired, v.Finding)
+			return fmt.Errorf(texts.VFSFailingFindingFmt, ErrVerificationRequired, v.Finding)
 		}
 	}
 	return nil
@@ -553,37 +556,14 @@ func (f *FS) maintenanceGateLocked(agent AgentID) error {
 // verdictRequiredLocked reports whether agent's work must pass a verdict before
 // it consolidates: only a maintenance cycle's, which no orchestrator reviews.
 // Ordinary delegated work is gated by its delivery contract, not by VFS.
-func (f *FS) verdictRequiredLocked(agent AgentID) bool {
-	return f.bindings[agent].CycleID != ""
-}
-
-// ─── Git boundary guard ───────────────────────────────────────────────────────
-
-// GuardGitMutation enforces PR-VFS-GIT-1: non-orchestrator roles cannot
-// execute mutating git commands; only model.RoleOrchestrator is (PR-CRW-5).
-func GuardGitMutation(role model.RoleClass) error {
-	if role != model.RoleOrchestrator {
-		return fmt.Errorf("%w: %s", ErrGitMutationDenied, prompts.Default().MustRender("refusal.vfs.git_mutation_denied", map[string]string{
-			"role":        strconv.Quote(string(role)),
-			"subcommands": strings.Join(model.ReadOnlyGitSubcommands(), ", "),
-		}))
-	}
-	return nil
-}
-
-// GitPermissionRule aliases model.GitPermissionRule for VFS callers.
-type GitPermissionRule = model.GitPermissionRule
-
-// GitPermissionRules delegates to model, which owns the Git policy, so VFS
-// callers read the same rules the native permission set uses.
-func GitPermissionRules(role model.RoleClass) []GitPermissionRule {
-	return model.GitPermissionRules(role)
+func (f *FS) verdictRequiredLocked(agent BindingKey) bool {
+	return f.bindings[agent].CycleID != model.Empty
 }
 
 // ─── internal helpers ─────────────────────────────────────────────────────────
 
 // ensureDelta returns the agentDelta for agent, creating it if absent.
-func (f *FS) ensureDelta(agent AgentID) *agentDelta {
+func (f *FS) ensureDelta(agent BindingKey) *agentDelta {
 	d, ok := f.staged[agent]
 	if !ok {
 		d = &agentDelta{files: make(map[string][]byte), bases: make(map[string]baseFile)}
@@ -594,8 +574,8 @@ func (f *FS) ensureDelta(agent AgentID) *agentDelta {
 
 // releaseOwnershipLocked drops every ownership claim held by agent, so the
 // paths become claimable again the moment the agent's work ends.
-func (f *FS) releaseOwnershipLocked(agent AgentID) {
-	maps.DeleteFunc(f.owners, func(_ string, owner AgentID) bool {
+func (f *FS) releaseOwnershipLocked(agent BindingKey) {
+	maps.DeleteFunc(f.owners, func(_ string, owner BindingKey) bool {
 		return owner == agent
 	})
 }
@@ -613,10 +593,9 @@ func stamp(e *JournalEntry, id Identity) {
 
 // appendJournalLocked stamps entry with its sequence number and appends it to the journal.
 func (f *FS) appendJournalLocked(entry JournalEntry) {
-	if id, ok := f.bindings[entry.Agent]; ok {
-		key := entry.Agent
+	if id, ok := f.bindings[entry.Key]; ok {
 		stamp(&entry, id)
-		if d := f.staged[key]; d != nil {
+		if d := f.staged[entry.Key]; d != nil {
 			entry.Revision = d.revision
 		}
 	}
@@ -630,39 +609,31 @@ func (f *FS) appendJournalLocked(entry JournalEntry) {
 
 // checkOwnership returns ErrCollision if rel is owned by a different agent. The
 // collision is recorded for observation only; it never blocks later operations.
-func (f *FS) checkOwnership(agent AgentID, rel string) error {
+func (f *FS) checkOwnership(agent BindingKey, rel string) error {
 	existing, owned := f.owners[rel]
 	if !owned {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, prompts.Default().MustRender("refusal.vfs.path_outside_scope", map[string]string{
-			"path": strconv.Quote(rel),
+		return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptPathOutsideScope, map[string]string{
+			prompts.VarPath: strconv.Quote(rel),
 		}))
 	}
 	if existing == agent {
 		return nil
 	}
-	event := CollisionEvent{
-		AttemptingAgent: agent,
-		OwningAgent:     existing,
+	id := f.bindings[agent]
+	f.collisions = append(f.collisions, CollisionEvent{
+		SessionID: id.SessionID, AttemptID: id.AttemptID, WorkUnitID: id.WorkUnitID,
+		AttemptingAgent: id.AgentID,
+		OwningAgent:     f.bindings[existing].AgentID,
 		Path:            rel,
 		Timestamp:       time.Now(),
-	}
-	if id, ok := f.bindings[agent]; ok {
-		event.SessionID = id.SessionID
-		event.AttemptID = id.AttemptID
-		event.WorkUnitID = id.WorkUnitID
-		event.AttemptingAgent = id.AgentID
-	}
-	if id, ok := f.bindings[existing]; ok {
-		event.OwningAgent = id.AgentID
-	}
-	f.collisions = append(f.collisions, event)
-	return fmt.Errorf("%w: %q", ErrCollision, rel)
+	})
+	return fmt.Errorf(texts.ErrorQuotedFmt, ErrCollision, rel)
 }
 
 // readMergedLocked resolves rel as seen by agent: staging over physical disk.
 // A captured base serves reads only while agent still owns rel; a released path
 // reads as the physical file, and the base stays in the delta for recovery.
-func (f *FS) readMergedLocked(agent AgentID, rel string) ([]byte, bool, error) {
+func (f *FS) readMergedLocked(agent BindingKey, rel string) ([]byte, bool, error) {
 	if d, ok := f.staged[agent]; ok {
 		if content, staged := d.files[rel]; staged {
 			return content, content != nil, nil // nil = staged delete
@@ -683,7 +654,7 @@ func (f *FS) readMergedLocked(agent AgentID, rel string) ([]byte, bool, error) {
 // recovery comparisons.
 func hashOf(content []byte, present bool) string {
 	if !present {
-		return ""
+		return model.Empty
 	}
 	h := sha256.Sum256(content)
 	return hex.EncodeToString(h[:])

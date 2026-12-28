@@ -13,11 +13,11 @@
 #   curl -fsSL https://registry.npmjs.org/@opencode/cli-<target>/-/cli-<target>-<version>.tgz | sha256sum
 set -euo pipefail
 
-OPENCODE_VERSION=2.6.5
+OPENCODE_VERSION=2.6.7
 
 declare -A OPENCODE_SHA256=(
-  [linux-x64]=749efc401d353aa45a64b860ff287cbe3ab0185fd2cc19c6ad5100f8dd0a6618
-  [linux-arm64]=9599821c05db9c68b976cdafc3a92165ba2a311314fa8bce6e704296980e46c1
+  [linux-x64]=fdde270813c51927d3b1344f91465c253b92141c476639b72048be7a4448a1ab
+  [linux-arm64]=844e642c5e194f58e0fa30d975edf222ba16549f449a51b726377f034640d5c7
 )
 
 case "$(uname -s)-$(uname -m)" in

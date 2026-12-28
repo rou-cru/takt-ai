@@ -27,12 +27,15 @@ import (
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
+// unsupportedBackend names the confinement backend of an OS without one.
+const unsupportedBackend = "unsupported"
+
 func execConfined(_ context.Context, _ string, _ SandboxPolicy, _ io.Reader, _, _ io.Writer) (int, error) {
-	return ShellNotAdmitted, fmt.Errorf("%w: unsupported operating system", ErrSandboxUnavailable)
+	return ShellNotAdmitted, fmt.Errorf(texts.VFSUnsupportedOSFmt, ErrSandboxUnavailable)
 }
 
-func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte) (viewBaseline, error) {
-	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, func(src, dst, _ string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
+func syncWorkspaceView(rootDir, stageDir, baseDir string, excludes map[string]bool, scope []string, overlay map[string][]byte, classifier sensitiveClassifier) (viewBaseline, error) {
+	return syncViewTree(rootDir, stageDir, baseDir, excludes, scope, overlay, classifier, func(src, dst, _ string, mode fs.FileMode, modTime time.Time) (uint32, bool, error) {
 		crc, err := copyRegularFile(src, dst, mode, modTime)
 		return crc, err == nil, err
 	})
@@ -45,7 +48,7 @@ func statInoCtime(info fs.FileInfo) (uint64, int64) {
 func checkSandbox(_ string) SandboxHealth {
 	return SandboxHealth{
 		OK:      false,
-		Backend: "unsupported",
+		Backend: unsupportedBackend,
 		Detail:  texts.SandboxUnsupportedDetail,
 		Remedy:  texts.SandboxUnsupportedRemedy,
 	}

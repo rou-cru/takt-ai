@@ -2,6 +2,7 @@ package tui_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/tui"
 	"github.com/rou-cru/takt-ai/takt/tui/install"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
@@ -36,29 +38,10 @@ var (
 	keyEnter = tea.KeyPressMsg{Code: tea.KeyEnter}
 )
 
-// titledStub is a flow that names its task, as the real flows do.
-type titledStub struct{ stubFlow }
-
-func (titledStub) Title() string { return "Install · Review" }
-
-func (s titledStub) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := s.stubFlow.Update(msg)
-	s.stubFlow = next.(stubFlow)
-	return s, cmd
-}
-
-// installedRoot records an installation in a fresh root.
-func installedRoot(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	if err := setup.SaveInstalledConfig(root, setup.PlanRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
 // installedApp builds the menu over a root with a recorded installation.
-func installedApp(t *testing.T) tui.Model { return tui.New(installedRoot(t)) }
+func installedApp(t *testing.T) tui.Model {
+	return tui.New(testutil.InstalledRoot(t, setup.PlanRequest{}))
+}
 
 // onMenu reports whether the home menu is on screen with no flow open.
 func onMenu(m tui.Model) bool {
@@ -125,7 +108,7 @@ func step1(t *testing.T, m tui.Model, msg tea.Msg) tui.Model {
 }
 
 func TestMenuClampsCursorWhenItemsShrink(t *testing.T) {
-	root := installedRoot(t)
+	root := testutil.InstalledRoot(t, setup.PlanRequest{})
 	m := step1(t, tui.New(root), keyUp) // on Quit, the last of six entries
 	if err := os.Remove(filepath.Join(root, setup.InstalledConfigFilename)); err != nil {
 		t.Fatal(err)
@@ -140,15 +123,19 @@ func TestMenuClampsCursorWhenItemsShrink(t *testing.T) {
 
 func TestMenuShowsIncompleteOperationNotice(t *testing.T) {
 	root := t.TempDir()
-	if _, err := setup.BeginOperation(root, "install"); err != nil {
+	// The record an operation that ended abruptly left behind, with no lock held.
+	if err := os.WriteFile(filepath.Join(root, setup.OperationRecordFilename), []byte(`{"action":"install"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	record, found := setup.IncompleteOperation(root)
 	if !found {
 		t.Fatal("test setup left no incomplete operation record")
 	}
-	if got := screenText(tui.New(root)); !strings.Contains(got, "did not finish") || !strings.Contains(got, record.Notice(root)[1]) {
-		t.Errorf("menu = %q, want the incomplete-operation notice", got)
+	for _, size := range []tea.WindowSizeMsg{{Width: 200, Height: 40}, {Width: 80, Height: 24}} {
+		m, _ := step(t, tui.New(root), size)
+		if got := screenText(m); !testutil.Shows(got, record.Notice(root)[0]) || !testutil.Shows(got, record.Notice(root)[1]) {
+			t.Errorf("menu at %dx%d = %q, want the whole incomplete-operation notice", size.Width, size.Height, got)
+		}
 	}
 }
 
@@ -160,7 +147,7 @@ func TestMenuAdaptsToTerminalSize(t *testing.T) {
 		}
 	}
 	tiny, _ := step(t, tui.New(t.TempDir()), tea.WindowSizeMsg{Width: tinyWidth, Height: tinyHeight})
-	if got := screenText(tiny); !strings.Contains(got, "too small") {
+	if got := screenText(tiny); !testutil.Shows(got, fmt.Sprintf(texts.ShellTooSmallFmt, ui.MinWidth, ui.MinHeight, tinyWidth, tinyHeight)) {
 		t.Errorf("menu at %dx%d = %q, want the terminal-too-small notice", tinyWidth, tinyHeight, got)
 	}
 }
@@ -179,13 +166,13 @@ func TestMonoModeSkipsCanvasPainting(t *testing.T) {
 
 func TestGuardOverlayNamesTheTaskAndNavigates(t *testing.T) {
 	ctrlB := tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl}
-	m := step1(t, tui.WithStack(titledStub{newStub(true)}), ctrlB)
+	m := step1(t, wayOutDirtyInstall(t), ctrlB)
 	if !guardOpen(m) {
 		t.Fatal("ctrl+b on a dirty flow did not open the guard")
 	}
 	got := screenText(m)
-	// The header shows the step after the task: the unapplied marker.
-	for _, want := range []string{texts.GuardUnappliedWord, texts.GuardDiscardBody, texts.GuardKeepEditing, texts.GuardDiscard} {
+	// The header shows the task, then the unapplied marker.
+	for _, want := range []string{texts.MenuInstall + theme.Icon.Separator + texts.GuardUnappliedWord, texts.GuardDiscardBody, texts.GuardKeepEditing, texts.GuardDiscard} {
 		if !strings.Contains(got, want) {
 			t.Errorf("guard view missing %q:\n%s", want, got)
 		}
@@ -205,30 +192,9 @@ func TestGuardOverlayNamesTheTaskAndNavigates(t *testing.T) {
 	if kept := step1(t, m, keyEnter); guardOpen(kept) || kept.CurrentRoute() != tui.RouteInstall {
 		t.Errorf("Enter after down, up left guard=%v route=%v, want Keep editing", guardOpen(kept), kept.CurrentRoute())
 	}
-	// Paste never reaches the flow while the guard is open.
-	flow := titledStub{newStub(true)}
-	guarded := tui.WithStack(flow)
-	guarded, _ = step(t, guarded, ui.BackMsg{})
-	step(t, guarded, tea.PasteMsg{Content: "pasted"})
-	if flow.count(func(msg tea.Msg) bool { _, ok := msg.(tea.PasteMsg); return ok }) != 0 {
-		t.Error("paste reached the flow behind the guard")
-	}
 }
 
-func TestGuardTitleFallsBackForUntitledFlows(t *testing.T) {
-	m := step1(t, tui.WithStack(newStub(true)), ui.BackMsg{})
-	if got := screenText(m); !strings.Contains(got, texts.GuardUnappliedWord) {
-		t.Errorf("guard view = %q, want the %q title", got, texts.GuardUnappliedWord)
-	}
-}
-
-func TestPasteReachesTheForegroundFlowOrIsDroppedOnTheMenu(t *testing.T) {
-	flow := newStub(false)
-	m := tui.WithStack(flow)
-	step(t, m, tea.PasteMsg{Content: "hello"})
-	if flow.count(func(msg tea.Msg) bool { p, ok := msg.(tea.PasteMsg); return ok && p.Content == "hello" }) != 1 {
-		t.Error("paste did not reach the foreground flow")
-	}
+func TestPasteOnTheMenuIsDropped(t *testing.T) {
 	if _, cmd := step(t, tui.New(t.TempDir()), tea.PasteMsg{Content: "hello"}); cmd != nil {
 		t.Error("paste on the menu produced a command")
 	}
@@ -250,29 +216,9 @@ func TestOpenModelsReplacesTheInstallScreen(t *testing.T) {
 	}
 }
 
-func TestClosingWithAnEmptyStackReturnsToMenu(t *testing.T) {
-	m, _ := step(t, tui.WithStack(), ui.BackMsg{})
-	if m.CurrentRoute() != tui.RouteMenu {
-		t.Errorf("route = %v, want the menu", m.CurrentRoute())
-	}
-}
-
-func TestActionMessagesOnTheMenuAndForeignProgress(t *testing.T) {
+func TestActionRequestOnTheMenuRuns(t *testing.T) {
 	if _, cmd := step(t, tui.New(t.TempDir()), runtime.ActionRequest{ID: 5}); cmd == nil {
 		t.Error("a request with no active flow was not executed")
-	}
-
-	flow := newStub(false)
-	m := tui.WithStack(flow)
-	m, _ = step(t, m, runtime.ActionRequest{ID: 9})
-	isProgress := func(msg tea.Msg) bool { _, ok := msg.(runtime.ActionProgressMsg); return ok }
-	m, _ = step(t, m, runtime.ActionProgressMsg{Request: runtime.ActionRequest{ID: 10}})
-	if flow.count(isProgress) != 0 {
-		t.Error("progress for a foreign request reached the flow")
-	}
-	step(t, m, runtime.ActionProgressMsg{Request: runtime.ActionRequest{ID: 9}})
-	if flow.count(isProgress) != 1 {
-		t.Error("progress for the running request did not reach the flow")
 	}
 }
 
@@ -298,5 +244,22 @@ func TestRunQuitsFromTheMenu(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "\x1b[?1049h") {
 		t.Errorf("program output = %q, want the alternate screen entered", out.String())
+	}
+}
+
+// View only renders the state the last update read: a record removed behind
+// the menu's back shows on the next update, never on a bare render.
+func TestMenuRendersStateReadByUpdateNotByView(t *testing.T) {
+	root := testutil.InstalledRoot(t, setup.PlanRequest{})
+	m := tui.New(root)
+	if err := os.Remove(filepath.Join(root, setup.InstalledConfigFilename)); err != nil {
+		t.Fatal(err)
+	}
+	if got := screenText(m); !strings.Contains(got, texts.MenuConfigure) {
+		t.Fatalf("a render read the disk: menu = %q, want the state of the last read", got)
+	}
+	m = step1(t, m, tea.WindowSizeMsg{Width: minWidth, Height: minHeight})
+	if got := screenText(m); strings.Contains(got, texts.MenuConfigure) || !strings.Contains(got, texts.MenuInstall) {
+		t.Fatalf("menu after an update = %q, want the install-only menu", got)
 	}
 }

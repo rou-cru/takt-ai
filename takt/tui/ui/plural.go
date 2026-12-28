@@ -1,15 +1,12 @@
 package ui
 
-import (
-	"fmt"
+import "fmt"
 
-	"github.com/rou-cru/takt-ai/takt/texts"
-)
-
-// AgentsAssigned states how many agents got a new model, in proper number.
-func AgentsAssigned(count int) string {
-	if count == 1 {
-		return texts.ModelsAssignedOne
+// Plural states a count in proper number: one when n is 1, otherwise manyFmt
+// filled with n.
+func Plural(n int, one, manyFmt string) string {
+	if n == 1 {
+		return one
 	}
-	return fmt.Sprintf(texts.ModelsAssignedFmt, count)
+	return fmt.Sprintf(manyFmt, n)
 }

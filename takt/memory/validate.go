@@ -8,7 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Rule is what one harness path demands of the entries an argument names:
@@ -20,7 +22,7 @@ type Rule struct {
 
 // ErrMissingEntries marks a refusal of IDs that name no entry: only those IDs
 // need correcting; any other Current error leaves the IDs valid to retry.
-var ErrMissingEntries = errors.New("refused Takt memory entries")
+var ErrMissingEntries = errors.New(texts.MemoryMissingEntries)
 
 // Current carries each entry ID forward to the current version of its chain. heads is aligned
 // with ids; described holds each distinct head once, in first-seen order. Only an ID that does
@@ -35,8 +37,8 @@ func Current(ctx context.Context, a *Admin, ids []int64) (heads []int64, describ
 	var distinct []int64
 	for _, d := range res.Entries {
 		if !d.Exists {
-			missing = append(missing, reg.MustRender("refusal.memory.entry_missing", map[string]string{
-				"id": strconv.FormatInt(d.ID, 10),
+			missing = append(missing, reg.MustRender(promptEntryMissing, map[string]string{
+				prompts.VarID: strconv.FormatInt(d.ID, 10),
 			}))
 			continue
 		}
@@ -46,7 +48,7 @@ func Current(ctx context.Context, a *Admin, ids []int64) (heads []int64, describ
 		}
 	}
 	if len(missing) > 0 {
-		return nil, res, fmt.Errorf("%w: %s", ErrMissingEntries, strings.Join(missing, "; "))
+		return nil, res, fmt.Errorf(texts.ErrorDetailFmt, ErrMissingEntries, strings.Join(missing, texts.ProblemListSep))
 	}
 	if slices.Equal(distinct, ids) {
 		return heads, res, nil
@@ -56,8 +58,8 @@ func Current(ctx context.Context, a *Admin, ids []int64) (heads []int64, describ
 	}
 	for _, d := range described.Entries {
 		if d.CurrentVersion != d.ID {
-			return nil, described, errors.New(reg.MustRender("refusal.memory.entry_superseded_during_resolution", map[string]string{
-				"id": strconv.FormatInt(d.ID, 10),
+			return nil, described, errors.New(reg.MustRender(promptEntrySupersededDuringResolution, map[string]string{
+				prompts.VarID: strconv.FormatInt(d.ID, 10),
 			}))
 		}
 	}
@@ -77,23 +79,23 @@ func Validate(ctx context.Context, a *Admin, ids []int64, rule Rule) (DescribeRe
 	for _, d := range res.Entries {
 		switch {
 		case !d.Exists:
-			problems = append(problems, reg.MustRender("refusal.memory.entry_missing", map[string]string{
-				"id": strconv.FormatInt(d.ID, 10),
+			problems = append(problems, reg.MustRender(promptEntryMissing, map[string]string{
+				prompts.VarID: strconv.FormatInt(d.ID, 10),
 			}))
-		case rule.WrittenBy != "" && d.WriterHostSession != rule.WrittenBy:
-			problems = append(problems, reg.MustRender("refusal.memory.entry_wrong_session", map[string]string{
-				"id": strconv.FormatInt(d.ID, 10),
+		case rule.WrittenBy != model.Empty && d.WriterHostSession != rule.WrittenBy:
+			problems = append(problems, reg.MustRender(promptEntryWrongSession, map[string]string{
+				prompts.VarID: strconv.FormatInt(d.ID, 10),
 			}))
 		case d.CurrentVersion != d.ID:
-			problems = append(problems, reg.MustRender("refusal.memory.entry_superseded", map[string]string{
-				"id":         strconv.FormatInt(d.ID, 10),
-				"current_id": strconv.FormatInt(d.CurrentVersion, 10),
+			problems = append(problems, reg.MustRender(promptEntrySuperseded, map[string]string{
+				prompts.VarID:        strconv.FormatInt(d.ID, 10),
+				prompts.VarCurrentID: strconv.FormatInt(d.CurrentVersion, 10),
 			}))
 		}
 	}
 	if len(problems) > 0 {
-		return res, errors.New(reg.MustRender("refusal.memory.entries_refused", map[string]string{
-			"problems": strings.Join(problems, "; "),
+		return res, errors.New(reg.MustRender(promptEntriesRefused, map[string]string{
+			prompts.VarProblems: strings.Join(problems, texts.ProblemListSep),
 		}))
 	}
 	return res, nil

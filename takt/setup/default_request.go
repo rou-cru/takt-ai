@@ -7,14 +7,18 @@
 
 package setup
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
+)
 
 // DefaultPlanRequest selects every applicable component, so a fresh install
 // starts complete; component choice is still resolved in BuildTargetPlans.
 func DefaultPlanRequest() (PlanRequest, error) {
 	allComponents, err := AllComponents()
 	if err != nil {
-		return PlanRequest{}, fmt.Errorf("default setup request: %w", err)
+		return PlanRequest{}, fmt.Errorf(texts.SetupDefaultRequestFmt, err)
 	}
 	componentNames := make([]string, len(allComponents))
 	for i, component := range allComponents {

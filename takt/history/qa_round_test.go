@@ -10,8 +10,8 @@ import (
 
 // qaRoundEntry declares round membership for a plan version.
 func qaRoundEntry(version string, round *history.QARound) history.Entry {
-	return history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindQARound, SessionID: "root", WorkUnitID: "root",
-		AttemptID: history.FirstAttempt, Cause: history.CauseNone, PlanVersion: version, QARound: round}
+	return history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindQARound, SessionID: "root",
+		Cause: history.CauseNone, PlanVersion: version, QARound: round}
 }
 
 func TestQARoundDeclarationShape(t *testing.T) {

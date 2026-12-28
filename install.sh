@@ -154,21 +154,9 @@ get_archive_name() {
 check_prerequisites() {
     step "Checking prerequisites"
 
-    local missing=()
+    command -v curl &>/dev/null || fatal "Missing required tool: curl. Please install it and try again."
 
-    if ! command -v curl &>/dev/null; then
-        missing+=("curl")
-    fi
-
-    if ! command -v git &>/dev/null; then
-        missing+=("git")
-    fi
-
-    if [[ ${#missing[@]} -gt 0 ]]; then
-        fatal "Missing required tools: ${missing[*]}. Please install them and try again."
-    fi
-
-    success "curl and git are available"
+    success "curl is available"
 }
 
 # ============================================================================
@@ -240,7 +228,7 @@ install_brew() {
         local output
         if output="$(brew upgrade --cask "$BINARY_NAME" 2>&1)"; then
             success "Upgraded ${BINARY_NAME} via Homebrew"
-        elif printf '%s' "$output" | grep -Eiq 'already.*(up-to-date|installed)|not outdated'; then
+        elif grep -Eiq 'already.*(up-to-date|installed)|not outdated' <<<"$output"; then
             success "${BINARY_NAME} is already at the latest version"
         else
             printf '%s\n' "$output" >&2
@@ -256,6 +244,7 @@ install_brew() {
             fatal "Failed to install ${BINARY_NAME} via Homebrew"
         fi
     fi
+    INSTALLED_BIN="$(brew --prefix)/bin/${BINARY_NAME}"
 }
 
 # ============================================================================
@@ -297,6 +286,7 @@ install_go() {
         warn "Add this to your shell profile: export PATH=\"\$PATH:${gobin}\""
     fi
 
+    INSTALLED_BIN="${gobin}/${BINARY_NAME}"
     success "Installed ${BINARY_NAME} via go install"
 }
 
@@ -392,7 +382,7 @@ install_binary() {
     if curl -sfL --proto "$CURL_PROTO_HTTPS" -o "${tmpdir}/checksums.txt" "$checksums_url"; then
         verify_signature "$tmpdir"
         local expected_checksum
-        expected_checksum="$(grep "${archive_name}" "${tmpdir}/checksums.txt" 2>/dev/null | awk '{print $1}' || true)"
+        expected_checksum="$(awk -v f="${archive_name}" '$2==f{print $1}' "${tmpdir}/checksums.txt" 2>/dev/null || true)"
 
         if [[ -n "$expected_checksum" ]]; then
             local actual_checksum
@@ -454,17 +444,22 @@ install_binary() {
     # Create install dir if needed
     mkdir -p "$install_dir"
 
-    # Install binary
+    # Install binary: sudo only when the directory is not writable; any other
+    # cp failure surfaces its own error.
     info "Installing to ${install_dir}/${BINARY_NAME}..."
-    if cp "${tmpdir}/${BINARY_NAME}" "${install_dir}/${BINARY_NAME}" 2>/dev/null; then
+    if [[ -w "$install_dir" ]]; then
+        cp "${tmpdir}/${BINARY_NAME}" "${install_dir}/${BINARY_NAME}" \
+            || fatal "Failed to copy ${BINARY_NAME} to ${install_dir}"
         chmod +x "${install_dir}/${BINARY_NAME}"
     elif command -v sudo &>/dev/null; then
-        warn "Permission denied. Trying with sudo..."
-        sudo cp "${tmpdir}/${BINARY_NAME}" "${install_dir}/${BINARY_NAME}"
+        warn "${install_dir} is not writable. Trying with sudo..."
+        sudo cp "${tmpdir}/${BINARY_NAME}" "${install_dir}/${BINARY_NAME}" \
+            || fatal "Failed to copy ${BINARY_NAME} to ${install_dir} with sudo"
         sudo chmod +x "${install_dir}/${BINARY_NAME}"
     else
-        fatal "Cannot write to ${install_dir}. Run with sudo or use --dir to specify a writable directory."
+        fatal "${install_dir} is not writable and sudo is not available. Run as a user that can write to it or use --dir to specify a writable directory."
     fi
+    INSTALLED_BIN="${install_dir}/${BINARY_NAME}"
 
     success "Installed ${BINARY_NAME} to ${install_dir}/${BINARY_NAME}"
 
@@ -482,38 +477,23 @@ install_binary() {
 # Verify installation
 # ============================================================================
 
+# Runs the binary this installer just put in place (INSTALLED_BIN), never
+# whatever the PATH resolves first, and fails when it does not run.
 verify_installation() {
     step "Verifying installation"
 
-    # Allow PATH changes to take effect
-    hash -r 2>/dev/null || true
-
-    if command -v "$BINARY_NAME" &>/dev/null; then
-        local version_output
-        version_output="$("$BINARY_NAME" version 2>&1 || true)"
-        success "${BINARY_NAME} is installed: ${version_output}"
-        return 0
+    local version_output
+    if ! version_output="$("$INSTALLED_BIN" version 2>&1)"; then
+        fatal "${INSTALLED_BIN} did not run: ${version_output}"
     fi
+    INSTALLED_VERSION="$(awk '{print $2}' <<<"$version_output")"
+    success "${INSTALLED_BIN}: ${version_output}"
 
-    # Check common locations even if not in PATH
-    local locations=(
-        "${USR_LOCAL_BIN}/${BINARY_NAME}"
-        "${HOME}/.local/bin/${BINARY_NAME}"
-        "$(go env GOPATH 2>/dev/null || echo "")/bin/${BINARY_NAME}"
-    )
-
-    for loc in "${locations[@]}"; do
-        if [[ -n "$loc" ]] && [[ -x "$loc" ]]; then
-            local version_output
-            version_output="$("$loc" version 2>&1 || true)"
-            success "Found ${BINARY_NAME} at ${loc}: ${version_output}"
-            warn "Binary location is not in your PATH. Add it to use '${BINARY_NAME}' directly."
-            return 0
-        fi
-    done
-
-    warn "Could not verify installation. You may need to restart your shell."
-    return 0
+    local on_path
+    on_path="$(command -v "$BINARY_NAME" || true)"
+    if [[ -n "$on_path" && ! "$on_path" -ef "$INSTALLED_BIN" ]]; then
+        warn "'${BINARY_NAME}' on your PATH resolves to ${on_path}, not ${INSTALLED_BIN}"
+    fi
 }
 
 # ============================================================================
@@ -552,10 +532,8 @@ print_banner() {
 }
 
 print_next_steps() {
-    local version
-    version="$("$BINARY_NAME" version 2>/dev/null | awk '{print $2}' || true)"
     echo ""
-    echo -e "${GREEN}${MARK_OK}${NC} ${BOLD}Takt AI${version:+ ${version}} is installed.${NC}"
+    echo -e "${GREEN}${MARK_OK}${NC} ${BOLD}Takt AI ${INSTALLED_VERSION} is installed.${NC}"
     echo -e "  Run ${FOCUS}${BOLD}${BINARY_NAME}${NC} to set it up on OpenCode."
     echo -e "  ${DIM}https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}${NC}"
     echo ""
@@ -618,4 +596,8 @@ main() {
     print_next_steps
 }
 
-main "$@"
+# Sourced (e.g. by CI's asset-name check) only defines the functions; run
+# directly or piped to bash (no BASH_SOURCE), it installs.
+if [[ -z "${BASH_SOURCE[0]:-}" || "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+fi

@@ -3,13 +3,12 @@
 package models
 
 import (
+	"context"
 	"fmt"
-	"slices"
 	"strings"
 
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
-	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
@@ -19,19 +18,23 @@ import (
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
 )
 
-// modelsLoaded carries the discovered OpenCode models into Update.
+// modelsLoaded carries the discovered OpenCode models into Update; id names
+// the request that asked, so an answer to an earlier one is ignored.
 type modelsLoaded struct {
-	models    []opencodeapi.Model
-	providers map[string]string
-	err       error
+	id uint64
+	modelpicker.Discovery
 }
 
-// discoverModels lists the OpenCode models at the runtime boundary.
-func discoverModels() tea.Msg {
-	models, err := (runtime.Adapter{}).OpenCodeModels()
-	// Provider names are cosmetic: without them tabs fall back to provider ids.
-	providers, _ := (runtime.Adapter{}).OpenCodeProviderNames()
-	return modelsLoaded{models, providers, err}
+// discover asks OpenCode for its models and provider names while ctx lives.
+func discover(ctx context.Context, id uint64) tea.Cmd {
+	return func() tea.Msg {
+		models, err := runtime.OpenCodeModels(ctx)
+		if err != nil {
+			return modelsLoaded{id: id, Discovery: modelpicker.Discovery{ModelsErr: err}}
+		}
+		providers, providersErr := runtime.OpenCodeProviderNames(ctx)
+		return modelsLoaded{id: id, Discovery: modelpicker.Discovery{Models: models, Providers: providers, ProvidersErr: providersErr}}
+	}
 }
 
 // State identifies the visible reassignment step.
@@ -46,28 +49,38 @@ const (
 	StateResult
 )
 
+// action is a footer action of the result and blocked screens; the flow
+// decides by the action, the label is only what it shows.
+type action int
+
 const (
-	// eventConfirm applies the draft or opens the focused choice.
-	eventConfirm = "confirm"
-	// eventBack returns to the previous screen.
-	eventBack = "back"
-	// eventResult shows the assignment outcome.
-	eventResult = "result"
+	// actionAssignAnother reopens the assignments from the installed state.
+	actionAssignAnother action = iota
+	// actionMenu returns to the menu without changing anything.
+	actionMenu
+	// actionKeep leaves the current state after a partial result.
+	actionKeep
 )
 
-// resultActions lists the result screen's footer actions in order.
-var resultActions = []string{texts.ActionAssignAnother, texts.ActionBackToMenu}
+var actionLabels = map[action]string{
+	actionAssignAnother: texts.ActionAssignAnother,
+	actionMenu:          texts.ActionBackToMenu,
+	actionKeep:          texts.ActionKeepCurrent,
+}
 
 // Model owns model-reassignment interaction state.
 type Model struct {
 	root    string
 	loadErr error
-	// notInstalled reports an installation with no recorded harness.
-	notInstalled bool
 
 	state  State
 	picker modelpicker.Model
 	run    runtime.Run
+	// discovery asks OpenCode for the models; discoveryID names that request
+	// and cancelDiscovery stops it once its answer arrives or the screen closes.
+	discovery       tea.Cmd
+	discoveryID     uint64
+	cancelDiscovery context.CancelFunc
 	// changes are the agents the pending request reassigns.
 	changes      []modelpicker.Change
 	result       runtime.ActionResult
@@ -86,7 +99,8 @@ func New(root string) Model {
 	return m
 }
 
-// loadPicker builds a fresh picker from the installed configuration.
+// loadPicker builds a fresh picker from the installed configuration and asks
+// OpenCode for the models it lists.
 func (m *Model) loadPicker() {
 	if _, err := setup.LoadInstalledConfig(m.root); err != nil {
 		m.loadErr = err
@@ -97,21 +111,41 @@ func (m *Model) loadPicker() {
 		m.loadErr = err
 		return
 	}
-	m.picker = modelpicker.New()
-	m.picker.Preload(deployed)
-	m.picker.Height = m.height
-	m.picker.Loading = true
+	picker, err := modelpicker.New(deployed)
+	if err != nil {
+		m.loadErr = err
+		return
+	}
+	m.picker = picker
+	m.picker.Resize(m.width, m.height)
+	m.Stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.discoveryID, m.cancelDiscovery = runtime.NextID(), cancel
+	m.discovery = discover(ctx, m.discoveryID)
+}
+
+// Stop cancels the request still asking OpenCode for models.
+func (m Model) Stop() {
+	if m.cancelDiscovery != nil {
+		m.cancelDiscovery()
+	}
+}
+
+// leave stops the discovery of a screen that is closing; a draft the guard may
+// keep open leaves it running.
+func (m *Model) leave() tea.Cmd {
+	if !m.Dirty() {
+		m.Stop()
+	}
+	return ui.Back
 }
 
 // unavailable reports that no assignment can be made.
-func (m Model) unavailable() bool { return m.loadErr != nil || m.notInstalled }
+func (m Model) unavailable() bool { return m.loadErr != nil }
 
 // Init discovers the available models for the picker New opened.
 func (m Model) Init() tea.Cmd {
-	if m.unavailable() {
-		return nil
-	}
-	return discoverModels
+	return m.discovery
 }
 
 // Run exposes the flow's action state so the shell gates quit and cancel.
@@ -121,7 +155,7 @@ func (m Model) Run() runtime.Run { return m.run }
 // and report only completion and exit.
 func transitions() ui.Table[State, Model] {
 	return ui.Table[State, Model]{
-		{From: StatePicker, Event: eventConfirm}: func(m *Model) (State, tea.Cmd) {
+		{From: StatePicker, Event: ui.EventConfirm}: func(m *Model) (State, tea.Cmd) {
 			m.changes = m.picker.Pending()
 			request := runtime.ActionRequest{
 				ID:                runtime.NextID(),
@@ -133,36 +167,40 @@ func transitions() ui.Table[State, Model] {
 			return StatePicker, func() tea.Msg { return request }
 		},
 		// Leaving an unapplied draft asks whether to keep editing or discard.
-		{From: StatePicker, Event: eventBack}: func(*Model) (State, tea.Cmd) {
-			return StatePicker, ui.Back
+		{From: StatePicker, Event: ui.EventBack}: func(m *Model) (State, tea.Cmd) {
+			return StatePicker, m.leave()
 		},
-		{From: StatePicker, Event: eventResult}: func(m *Model) (State, tea.Cmd) {
+		{From: StatePicker, Event: ui.EventResult}: func(m *Model) (State, tea.Cmd) {
 			m.run = m.run.End()
 			m.resultCursor = 0
 			return StateResult, nil
 		},
-		{From: StateResult, Event: eventConfirm}: func(m *Model) (State, tea.Cmd) {
-			if m.resultCursor == 1 {
-				return StateResult, ui.Back
+		{From: StateResult, Event: ui.EventConfirm}: func(m *Model) (State, tea.Cmd) {
+			if m.resultActions()[m.resultCursor] != actionAssignAnother {
+				return StateResult, m.leave()
 			}
 			m.loadPicker()
-			return StatePicker, discoverModels
+			return StatePicker, m.discovery
 		},
-		{From: StateResult, Event: eventBack}: func(*Model) (State, tea.Cmd) {
-			return StateResult, ui.Back
+		{From: StateResult, Event: ui.EventBack}: func(m *Model) (State, tea.Cmd) {
+			return StateResult, m.leave()
 		},
 	}
 }
 
 // applyTransition applies one table rule to move between screens.
-func (m Model) applyTransition(event string) (tea.Model, tea.Cmd) {
-	next, cmd, _ := transitions().Apply(&m, m.state, event)
+func (m Model) applyTransition(event ui.Event) (tea.Model, tea.Cmd) {
+	next, cmd := transitions().Apply(&m, m.state, event)
 	m.state = next
 	return m, cmd
 }
 
 // Update handles interaction and action results without performing lifecycle work.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if run, cmd, handled := m.run.Handle(msg); handled {
+		m.run = run
+		return m, cmd
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		return m.resize(msg), nil
@@ -170,14 +208,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.modelsLoaded(msg), nil
 	case runtime.ActionResultMsg:
 		return m.actionResult(msg)
-	case runtime.CancelRequest:
-		m.run = m.run.Cancel(msg)
-		return m, nil
-	case spinner.TickMsg:
-		// Same-screen animation only: no navigation, no table event.
-		var cmd tea.Cmd
-		m.run, cmd = m.run.Tick(msg)
-		return m, cmd
 	case tea.PasteMsg:
 		return m.paste(msg)
 	case tea.KeyPressMsg:
@@ -191,25 +221,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m Model) resize(msg tea.WindowSizeMsg) Model {
 	m.width, m.height = msg.Width, msg.Height
-	m.picker.Height, m.picker.Width = m.height, m.width
+	m.picker.Resize(m.width, m.height)
 	return m
 }
+
+// modelsLoaded applies the answer to the request this screen is waiting for;
+// any other answer is stale and ignored (PR-TUI-21).
 func (m Model) modelsLoaded(msg modelsLoaded) Model {
-	// Sorted by provider/model so each provider's models read together.
-	refs, names, info := make([]string, 0, len(msg.models)), make(map[string]string, len(msg.models)), make(map[string]opencodeapi.Model, len(msg.models))
-	for _, model := range msg.models {
-		ref := model.Ref.String()
-		refs, names[ref], info[ref] = append(refs, ref), model.Name, model
+	if msg.id != m.discoveryID || m.unavailable() {
+		return m
 	}
-	slices.Sort(refs)
-	m.picker.Available, m.picker.Names, m.picker.LoadErr, m.picker.Loading = refs, names, msg.err, false
-	m.picker.Info, m.picker.Providers = info, msg.providers
+	m.Stop()
+	m.picker.SetDiscovery(msg.Discovery)
 	return m
 }
 func (m Model) actionResult(msg runtime.ActionResultMsg) (tea.Model, tea.Cmd) {
 	if message, ok := m.run.Result(msg); ok {
 		m.result, m.err = message.Result, message.Err
-		return m.applyTransition(eventResult)
+		return m.applyTransition(ui.EventResult)
 	}
 	return m, nil
 }
@@ -232,22 +261,22 @@ func (m Model) updateKey(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case StatePicker:
 		done, exit := m.picker.Update(key)
 		if exit {
-			return m.applyTransition(eventBack)
+			return m.applyTransition(ui.EventBack)
 		}
 		if done {
-			return m.applyTransition(eventConfirm)
+			return m.applyTransition(ui.EventConfirm)
 		}
 		return m, nil
 	case StateResult:
-		if ui.NudgeHorizontal(&m.resultCursor, len(resultActions), m.keymap, key) {
+		if ui.Nudge(&m.resultCursor, len(m.resultActions()), m.keymap.Left, m.keymap.Right, key) {
 			return m, nil
 		}
 	}
 	switch {
 	case m.keymap.Confirm.Matches(key):
-		return m.applyTransition(eventConfirm)
+		return m.applyTransition(ui.EventConfirm)
 	case m.keymap.Back.Matches(key):
-		return m.applyTransition(eventBack)
+		return m.applyTransition(ui.EventBack)
 	}
 	return m, nil
 }
@@ -257,16 +286,16 @@ func (m Model) Dirty() bool {
 	return m.state == StatePicker && !m.run.Busy() && m.picker.Changes() > 0
 }
 
-// Title identifies the flow and current step for the stable header region.
-func (m Model) Title() string {
+// Header identifies the flow and current step for the stable header region.
+func (m Model) Header() ui.Header {
 	switch {
 	case m.unavailable():
-		return texts.ModelsTitle
+		return ui.Header{Task: texts.MenuAssignModels}
 	case m.state == StateResult:
-		return texts.ModelsResultTitle
+		return ui.Header{Task: texts.MenuAssignModels, Step: texts.StepResult}
 	}
 	// The specialist being edited is named inside the panel, not here.
-	return fmt.Sprintf(texts.ModelsTitleFmt, texts.ModelsAgentsStep)
+	return ui.Header{Task: texts.MenuAssignModels, Step: texts.ModelsAgentsStep}
 }
 
 // View renders the active reassignment step.
@@ -276,29 +305,31 @@ func (m Model) View() tea.View {
 	case m.unavailable():
 		frame = m.unavailableFrame()
 	case m.run.Busy():
-		frame = ui.Frame{Body: ui.Busy(texts.ModelsBusy, m.run.SpinView(), m.run.ProgressView()), Footer: ui.BusyFooter(m.run.CancelRequested)}
+		frame.Body, frame.Footer = m.run.BusyView(texts.ModelsBusy)
 	case m.state == StateResult:
 		frame = m.resultFrame()
 	default:
 		frame = m.picker.Frame()
 	}
-	frame.Header, frame.Width, frame.Height = m.Title(), m.width, m.height
+	frame.Header, frame.Width, frame.Height = m.Header(), m.width, m.height
 	return tea.NewView(ui.Shell(frame))
 }
 
-// blockedActions is the blocked screen's single labeled return below the
-// panel; Enter activates it and Esc reaches the same menu.
-var blockedActions = []string{texts.ActionBackToMenu}
-
 // unavailableFrame explains why nothing is assignable yet and offers the
-// labeled return to the menu.
+// labeled return to the menu; Enter activates it and Esc reaches the same menu.
 func (m Model) unavailableFrame() ui.Frame {
-	footer := ui.FooterActions(ui.Actions(blockedActions...), 0, true)
-	if m.loadErr != nil {
-		body := ui.Status(ui.StateFailed, texts.ModelsLoadFail+m.loadErr.Error()) + "\n\n" + theme.Caption.Render(texts.OutcomeNothing)
-		return ui.Frame{Body: body, Footer: footer}
+	footer := ui.FooterActions(ui.ActionsOf(actionLabels, actionMenu), 0, true)
+	body := ui.Status(ui.StateFailed, texts.ModelsLoadFail+m.loadErr.Error()) + theme.Paragraph + theme.Caption.Render(texts.OutcomeNothing)
+	return ui.Frame{Body: body, Footer: footer}
+}
+
+// resultActions lists the result screen's actions: a stop that left changes
+// applied offers keeping the current state instead of the menu.
+func (m Model) resultActions() []action {
+	if m.err == nil && m.result.Partial() {
+		return []action{actionAssignAnother, actionKeep}
 	}
-	return ui.Frame{Body: theme.Label.Render(texts.ModelsNothing), Footer: footer}
+	return []action{actionAssignAnother, actionMenu}
 }
 
 // resultFrame reports what happened, what changed, when it takes effect,
@@ -306,33 +337,29 @@ func (m Model) unavailableFrame() ui.Frame {
 func (m Model) resultFrame() ui.Frame {
 	harness := texts.OpenCodeLabel
 	var b strings.Builder
-	actions := resultActions
 	switch {
 	case m.result.Cancelled() && m.err == nil:
 		b.WriteString(runtime.CancelledBody(m.result))
-		b.WriteString("\n\n")
+		b.WriteString(theme.Paragraph)
 		b.WriteString(theme.Label.Render(texts.ModelsAssignAgain))
-		if m.result.Partial() {
-			actions = []string{resultActions[0], texts.ActionKeepCurrent}
-		}
 	case m.err != nil:
-		b.WriteString(ui.Status(ui.StateFailed, texts.ModelsAssignFail+harness+": "+m.err.Error()))
-		b.WriteString("\n\n")
+		b.WriteString(ui.Status(ui.StateFailed, fmt.Sprintf(texts.LabelDetailFmt, texts.ModelsAssignFail+harness, m.err.Error())))
+		b.WriteString(theme.Paragraph)
 		b.WriteString(theme.Caption.Render(texts.ModelsFailNote))
 	case len(m.result.Changed) == 0:
 		b.WriteString(ui.Status(ui.StateSuccess, texts.ModelsNoChanges))
 	default:
-		b.WriteString(ui.Status(ui.StateSuccess, ui.AgentsAssigned(len(m.changes))))
-		if note := runtime.LateCancelNote(m.result); note != "" {
-			b.WriteString("\n" + note)
+		b.WriteString(ui.Status(ui.StateSuccess, ui.Plural(len(m.changes), texts.ModelsAssignedOne, texts.ModelsAssignedFmt)))
+		if note := runtime.LateCancelNote(m.result); note != model.Empty {
+			b.WriteString(model.Newline + note)
 		}
-		b.WriteString("\n\n")
+		b.WriteString(theme.Paragraph)
 		fields := make([]ui.Field, len(m.changes))
 		for index, change := range m.changes {
 			fields[index] = ui.Field{Label: change.Agent, Value: change.To}
 		}
-		b.WriteString(ui.Fields(fields) + "\n")
-		b.WriteString(theme.Label.Render(texts.ModelsTakeEffect + harness + "."))
+		b.WriteString(ui.Fields(fields) + model.Newline)
+		b.WriteString(theme.Label.Render(fmt.Sprintf(texts.TakeEffectFmt, harness)))
 	}
-	return ui.Frame{Body: b.String(), Footer: ui.FooterActions(ui.Actions(actions...), m.resultCursor, true)}
+	return ui.Frame{Body: b.String(), Footer: ui.FooterActions(ui.ActionsOf(actionLabels, m.resultActions()...), m.resultCursor, true)}
 }

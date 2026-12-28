@@ -17,11 +17,13 @@ Package history keeps the execution history: the append\-only, totally ordered r
 - [func StateDir\(workspace string\) \(string, error\)](<#StateDir>)
 - [func UnitKey\(session, unit string\) string](<#UnitKey>)
 - [func ValidateUnitName\(name string\) error](<#ValidateUnitName>)
+- [func WireNames\(\) map\[string\]string](<#WireNames>)
 - [type Activity](<#Activity>)
 - [type ActivityNode](<#ActivityNode>)
 - [type Assurance](<#Assurance>)
 - [type Author](<#Author>)
   - [func AuthorOf\(k Kind\) Author](<#AuthorOf>)
+- [type Authority](<#Authority>)
 - [type Budgets](<#Budgets>)
   - [func \(b Budgets\) QARoundFor\(unit string\) \(string, Strengthening\)](<#Budgets.QARoundFor>)
   - [func \(b Budgets\) Scope\(unit string\) \(string, Recovery\)](<#Budgets.Scope>)
@@ -47,7 +49,6 @@ Package history keeps the execution history: the append\-only, totally ordered r
   - [func \(h \*History\) Project\(\) Projection](<#History.Project>)
 - [type Kind](<#Kind>)
 - [type Node](<#Node>)
-- [type NodeKind](<#NodeKind>)
 - [type Outcome](<#Outcome>)
 - [type Projection](<#Projection>)
   - [func Project\(entries \[\]Entry\) Projection](<#Project>)
@@ -76,6 +77,19 @@ Package history keeps the execution history: the append\-only, totally ordered r
 
 ## Constants
 
+<a name="File"></a>History storage lives in the private state directory and FirstAttempt names a unit's first attempt, so history stays outside the workspace and an attempt always has one baseline.
+
+```go
+const (
+    // File lives in the same private state directory as the VFS store:
+    // the execution history is not hot telemetry (PR-DAG-REP-2).
+    File = "history.sqlite"
+
+    // FirstAttempt is the attempt identity of a work unit's first attempt.
+    FirstAttempt = "1"
+)
+```
+
 <a name="ClassificationTactical"></a>Classification is a plan revision's derived tactical/strategic label \(PR\-DAG\-MUT\-4\). The harness computes it from the compared plans; it is never accepted as a caller\-supplied value.
 
 ```go
@@ -90,26 +104,28 @@ const (
 )
 ```
 
-<a name="CauseNone"></a>Causal status of PR\-DAG\-REP\-3 when no cause is referenced. A missing reference is recorded as uncaptured, never silently read as CauseNone.
+<a name="CauseReferenced"></a>Causal status of PR\-DAG\-REP\-3 when no cause is referenced. A missing reference is recorded as uncaptured, never silently read as CauseNone.
 
 ```go
 const (
+    // CauseReferenced names an earlier entry as the cause, through CauseRef.
+    CauseReferenced = "referenced"
     // CauseNone is an explicit declaration that no cause exists beyond the plan.
     CauseNone = "none"
     // CauseUncaptured records that the cause was not captured.
     CauseUncaptured = "uncaptured"
     // CauseInterlocutorRole records a switch denied because the specialist's
     // role is ineligible to hold the interface.
-    CauseInterlocutorRole = "interlocutor/role-ineligible"
+    CauseInterlocutorRole = causeInterlocutorPrefix + "role-ineligible"
     // CauseInterlocutorHeld records a switch denied because the interface is
     // already held by another temporary holder.
-    CauseInterlocutorHeld = "interlocutor/already-held"
+    CauseInterlocutorHeld = causeInterlocutorPrefix + "already-held"
     // CauseInterlocutorOrigin records a switch denied because the root session
     // named is not a valid origin for a switch.
-    CauseInterlocutorOrigin = "interlocutor/origin-invalid"
+    CauseInterlocutorOrigin = causeInterlocutorPrefix + "origin-invalid"
     // CauseInterlocutorHolder records a handoff denied because the caller is
     // not the current holder of the interface.
-    CauseInterlocutorHolder = "interlocutor/not-current-holder"
+    CauseInterlocutorHolder = causeInterlocutorPrefix + "not-current-holder"
 )
 ```
 
@@ -152,16 +168,6 @@ const (
 )
 ```
 
-<a name="FirstAttempt"></a>History storage lives in the private state directory and FirstAttempt names a unit's first attempt, so history stays outside the workspace and an attempt always has one baseline.
-
-```go
-const (
-
-    // FirstAttempt is the attempt identity of a work unit's first attempt.
-    FirstAttempt = "1"
-)
-```
-
 <a name="LeaseTTL"></a>LeaseTTL is how long a harness instance's last lease renewal keeps its executions owned: three renewal intervals of the plugin \(30 s each\), so one missed renewal never hands live work to another instance.
 
 ```go
@@ -174,16 +180,16 @@ const LeaseTTL = 90 * time.Second
 const MaxPageSize = 500
 ```
 
+<a name="MaxRationale"></a>MaxRationale bounds a rationale's length in runes: a rationale is short by requirement \(PR\-DAG\-MUT\-5\), so a longer text is not one.
+
+```go
+const MaxRationale = 280
+```
+
 <a name="MaxUnitNameCells"></a>MaxUnitNameCells bounds a unit name's display width \(PR\-DAG\-REP\-8\). The DAG view sizes every box to it, so a name is never cut to fit.
 
 ```go
 const MaxUnitNameCells = 26
-```
-
-<a name="SnapshotSchemaVersion"></a>SnapshotSchemaVersion is the wire shape version every snapshot reports, so a future breaking change to the contract is visible to a caller instead of silently changing shape under it.
-
-```go
-const SnapshotSchemaVersion = 1
 ```
 
 <a name="AllowanceKey"></a>
@@ -240,6 +246,15 @@ func ValidateUnitName(name string) error
 
 ValidateUnitName is the contract a unit name keeps in a plan declaration and in the admission of work without a plan \(PR\-DAG\-REP\-8\): one line of at most MaxUnitNameCells display cells, without control characters or Unicode line and paragraph separators. The refusal names the rule and how to satisfy it.
 
+<a name="WireNames"></a>
+## func WireNames
+
+```go
+func WireNames() map[string]string
+```
+
+WireNames returns, keyed by itself, every name the plugins compare in history answers: snapshot states, flights, outcomes and capture states as the JSON carries them, and the authors and authority a request's origin names.
+
 <a name="Activity"></a>
 ## type Activity
 
@@ -247,12 +262,11 @@ Activity is a non\-work\-unit execution record. Its ActivityID is a real activit
 
 ```go
 type Activity struct {
-    ActivityID string   `json:"activity_id"`
-    SessionID  string   `json:"session_id"`
-    NodeKind   NodeKind `json:"node_kind"`
-    State      State    `json:"state"`
-    Flight     Flight   `json:"flight,omitempty"`
-    Outcome    Outcome  `json:"outcome,omitempty"`
+    ActivityID string  `json:"activity_id"`
+    SessionID  string  `json:"session_id"`
+    State      State   `json:"state"`
+    Flight     Flight  `json:"flight,omitempty"`
+    Outcome    Outcome `json:"outcome,omitempty"`
     // Owner is the harness instance that captures the activity.
     Owner string `json:"owner,omitempty"`
 }
@@ -265,11 +279,10 @@ ActivityNode is a non\-work\-unit activity projected separately from Nodes. Acti
 
 ```go
 type ActivityNode struct {
-    ActivityID string   `json:"activity_id"`
-    NodeKind   NodeKind `json:"node_kind"`
-    State      State    `json:"state"`
-    Flight     Flight   `json:"flight,omitempty"`
-    Outcome    Outcome  `json:"outcome,omitempty"`
+    ActivityID string  `json:"activity_id"`
+    State      State   `json:"state"`
+    Flight     Flight  `json:"flight,omitempty"`
+    Outcome    Outcome `json:"outcome,omitempty"`
 }
 ```
 
@@ -318,6 +331,21 @@ func AuthorOf(k Kind) Author
 ```
 
 AuthorOf returns the semantic author a kind must carry.
+
+<a name="Authority"></a>
+## type Authority
+
+Authority is the order behind a recorded act when it is not the actor's own judgment \(PR\-DAG\-REP\-3\).
+
+```go
+type Authority string
+```
+
+<a name="AuthorityUser"></a>AuthorityUser marks an act the user ordered; the entry's Author stays the semantic actor that carried it out \(PR\-DAG\-MUT\-5\).
+
+```go
+const AuthorityUser Authority = "user"
+```
 
 <a name="Budgets"></a>
 ## type Budgets
@@ -422,17 +450,20 @@ type Entry struct {
     Author Author `json:"author"`
     // Kind is the recorded act.
     Kind Kind `json:"kind"`
-    // SessionID scopes either a unit or a non-unit activity. WorkUnitID and
-    // AttemptID are present only for work-unit lifecycle entries.
+    // SessionID scopes the entry. WorkUnitID and AttemptID are present only for
+    // work-unit lifecycle entries: a session record (a plan record or a user
+    // exception) names its session alone and an activity record names its
+    // ActivityID (PR-DAG-REP-2).
     SessionID  string `json:"session_id"`
     WorkUnitID string `json:"work_unit_id,omitempty"`
     AttemptID  string `json:"attempt_id,omitempty"`
+    // HolderSession is the session that holds, or was asked to hold, the
+    // interface on an interlocutor record; it is that record's own scope and
+    // never a work unit.
+    HolderSession string `json:"holder_session,omitempty"`
     // ActivityID is the real stable identity of a direct activity;
     // it is never copied into WorkUnitID.
     ActivityID string `json:"activity_id,omitempty"`
-    // NodeKind classifies a work unit or activity. Work-unit entries may be
-    // delegated only; the orchestrator value belongs to activity records.
-    NodeKind NodeKind `json:"node_kind,omitempty"`
     // Dispatch identifies the host delegation an admission came from, so a
     // transport repetition of that delegation is told apart from a deliberate
     // new attempt of the same unit (PR-HAR-17).
@@ -440,11 +471,28 @@ type Entry struct {
     // Agent is the acting specialist identity, distinct from the authority
     // behind the act.
     Agent string `json:"agent,omitempty"`
-    // Cause is a referenced cause, CauseNone or CauseUncaptured; never prose.
+    // Cause is the causal status: CauseReferenced with CauseRef naming the
+    // causing entry, CauseNone, CauseUncaptured or a named bound; never prose
+    // (PR-DAG-REP-3).
     Cause string `json:"cause"`
+    // CauseRef is the Seq of the earlier entry that caused this one; present
+    // exactly when Cause is CauseReferenced.
+    CauseRef *int `json:"cause_ref,omitempty"`
+    // Authority names the order behind the act when it is not the actor's own
+    // judgment; empty means the actor's own, so a user order stays distinct
+    // from the orchestrator that recorded it (PR-DAG-REP-3, PR-DAG-MUT-5).
+    Authority Authority `json:"authority,omitempty"`
+    // Rationale is the orchestrator's short reason for a dispatch or a
+    // revision; it never changes a revision's structural classification
+    // (PR-DAG-MUT-5).
+    Rationale string `json:"rationale,omitempty"`
     // JournalRef is the Action Journal position the entry was recorded against
     // (`journal/<seq>`, from vfs.JournalEntry.Ref), a reference and never a copy.
     JournalRef string `json:"journal_ref,omitempty"`
+    // BusPosition is the control-bus event position through which a recovery's
+    // action consumption is established (PR-OBS-PRG-2); bus positions start
+    // at 1, so zero reads as before every recorded action.
+    BusPosition int64 `json:"bus_position,omitempty"`
     // Outcome is the prevailing outcome; terminal entries only.
     Outcome Outcome `json:"outcome,omitempty"`
     // PolicyRef names the policy that governed the act, so a recorded prefix
@@ -455,7 +503,8 @@ type Entry struct {
     // exception it narrows the scope the allowance applies to.
     Objective string `json:"objective,omitempty"`
     // Bound and Allowance are the limit a user exception scopes and the finite
-    // additional allowance it grants (PR-HAR-22).
+    // additional allowance it grants (PR-HAR-22). A recovery closure that
+    // abandons its scope names in Bound the budget it spent.
     Bound     string `json:"bound,omitempty"`
     Allowance int    `json:"allowance,omitempty"`
     // Result and Scope are a recovery declaration's binary expected result and
@@ -578,8 +627,7 @@ type Execution struct {
     Model string `json:"model,omitempty"`
     // Substitute marks a Takt substitute filling the instance's seat.
     Substitute bool `json:"substitute,omitempty"`
-    // Owner is the harness instance that prepared or attached this execution;
-    // empty for one recorded before owners were.
+    // Owner is the harness instance that prepared or attached this execution.
     Owner string `json:"owner,omitempty"`
 }
 ```
@@ -769,8 +817,7 @@ const (
     // KindUnmonitored records that capture of a running execution was lost. The
     // execution stays in flight and keeps its reserved capacity: a missing
     // stream is never an empty or completed session (PR-OBS-BUS-5, PR-OBS-BUS-7).
-    // Carrying an activity_id and an activity node kind, it marks that activity
-    // instead of a work unit.
+    // Carrying an activity_id, it marks that activity instead of a work unit.
     KindUnmonitored Kind = "unmonitored"
     // KindSuspended records execution held, typically on a VFS collision.
     KindSuspended Kind = "suspended"
@@ -794,6 +841,10 @@ const (
     // KindActionsUncertain records that consumption could not be established
     // after a failure, so budgeted admission waits instead of starting fresh.
     KindActionsUncertain Kind = "actions_uncertain"
+    // KindActionsReconciled records the harness re-establishing consumption
+    // after KindActionsUncertain: counting resumes from the bus position it
+    // carries, and what was already consumed stands (PR-OBS-PRG-2).
+    KindActionsReconciled Kind = "actions_reconciled"
     // KindRestored records confirmed restoration of an abandoned recovery
     // scope's virtual state: a fact of its own, later than abandonment and
     // termination (PR-DAG-TMP-5, PR-VFS-STG-6).
@@ -808,8 +859,8 @@ const (
     // beyond a reached bound (PR-HAR-22).
     KindException Kind = "user_exception"
     // KindInterlocutorSwitched records a new temporary interlocutor holder for a
-    // root session (IR-14..19); WorkUnitID names the child session, Agent the
-    // specialist.
+    // root session (IR-14..19); HolderSession names the child session, Agent
+    // the specialist.
     KindInterlocutorSwitched Kind = "interlocutor_switched"
     // KindInterlocutorHandoff records the temporary holder returning the
     // interface to the base; Result carries the envelope's IR-23 value.
@@ -846,18 +897,15 @@ const (
 <a name="Node"></a>
 ## type Node
 
-Node is one work unit's content\-free projection. Temporal fields and declared prerequisites map Project's own state; NodeKind carries the recorded classification.
+Node is one work unit's content\-free projection. Temporal fields and declared prerequisites map Project's own state.
 
 ```go
 type Node struct {
-    ID  string `json:"id"`
-    // Work-unit nodes are delegated only; direct records live in the separate
-    // Activities array.
-    NodeKind  NodeKind `json:"node_kind"`
-    SessionID string   `json:"session_id,omitempty"`
-    AttemptID string   `json:"attempt_id,omitempty"`
-    State     State    `json:"state"`
-    Flight    Flight   `json:"flight,omitempty"`
+    ID        string `json:"id"`
+    SessionID string `json:"session_id,omitempty"`
+    AttemptID string `json:"attempt_id,omitempty"`
+    State     State  `json:"state"`
+    Flight    Flight `json:"flight,omitempty"`
     // Outcome is set only once the unit is settled.
     Outcome       Outcome  `json:"outcome,omitempty"`
     Launched      bool     `json:"launched"`
@@ -870,27 +918,6 @@ type Node struct {
     // until the unit is first admitted.
     Agent string `json:"agent,omitempty"`
 }
-```
-
-<a name="NodeKind"></a>
-## type NodeKind
-
-NodeKind identifies the source of a projected work unit or non\-unit activity. It is descriptive metadata only: it does not grant authority or scheduling.
-
-```go
-type NodeKind string
-```
-
-<a name="NodeKindDelegated"></a>
-
-```go
-const (
-    // NodeKindDelegated is work actually delegated through the ordinary dispatch
-    // path.
-    NodeKindDelegated NodeKind = "delegated"
-    // NodeKindOrchestrator is non-unit activity performed directly by the orchestrator.
-    NodeKindOrchestrator NodeKind = "orchestrator"
-)
 ```
 
 <a name="Outcome"></a>
@@ -1013,7 +1040,7 @@ InFlight counts the units holding a concurrency slot: admitted pending launch, r
 func (p Projection) LeaseLapsed(owner string, now time.Time) bool
 ```
 
-LeaseLapsed reports whether harness instance owner has stopped renewing its lease by now. Work recorded without an owner has none to wait for.
+LeaseLapsed reports whether harness instance owner has stopped renewing its lease by now.
 
 <a name="Projection.NextAttempt"></a>
 ### func \(Projection\) NextAttempt
@@ -1054,7 +1081,7 @@ Unit returns session's work unit named unit and whether it is known; the session
 <a name="QARound"></a>
 ## type QARound
 
-QARound is a plan's explicit authoring membership, never inferred for older histories. The plan version identifies the round across later replanning.
+QARound is a plan's explicit authoring membership. The plan version identifies the round across later replanning.
 
 ```go
 type QARound struct {
@@ -1090,12 +1117,13 @@ type Recovery struct {
     Attempts  int             `json:"attempts,omitempty"`
     Used      int             `json:"used"`
     Attempted map[string]bool `json:"attempted,omitempty"`
-    // Cursor is the bus position through which action consumption is
+    // Cursor is the control-bus position through which action consumption is
     // established; an interval with no recorded action consumes nothing.
-    Cursor int `json:"cursor"`
+    Cursor int64 `json:"cursor"`
     // Unreconciled marks consumption that could not be established: the
-    // uncertainty stays visible and budgeted admission waits for an enabling
-    // decision instead of receiving a fresh allowance (PR-OBS-PRG-2).
+    // uncertainty stays visible and budgeted admission waits until the harness
+    // reconciles it, never receiving a fresh allowance meanwhile
+    // (PR-OBS-PRG-2).
     Unreconciled bool `json:"unreconciled,omitempty"`
     // Backtracked and Restored are the separate observable facts of the
     // abandonment decision and of confirmed restoration (PR-DAG-TMP-5).
@@ -1145,7 +1173,6 @@ Snapshot is the read\-only, content\-free DAG projection PRD\_DAG\_TUI.md §8 co
 
 ```go
 type Snapshot struct {
-    SchemaVersion      int    `json:"schema_version"`
     ProjectionRevision int    `json:"projection_revision"`
     HistoryPosition    int    `json:"history_position"`
     SessionID          string `json:"session_id"`
@@ -1232,8 +1259,6 @@ type Unit struct {
     SessionID string `json:"session_id"`
     // WorkUnitID is the unit's name within its root session.
     WorkUnitID string `json:"work_unit_id"`
-    // NodeKind is the classification recorded on the unit's first entry.
-    NodeKind NodeKind `json:"node_kind,omitempty"`
     // AttemptID identifies the attempt; FirstAttempt for the first one.
     AttemptID string `json:"attempt_id"`
     // Dispatch is the host delegation that admitted the current attempt.

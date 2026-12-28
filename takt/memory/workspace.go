@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
 )
 
 // gitTimeout bounds each git query so a hung repository cannot stall a caller.
@@ -17,17 +19,17 @@ const gitTimeout = 2 * time.Second
 // organizations stay distinct), else the repository top level's name, else the
 // directory's name, normalized.
 func WorkspaceKey(ctx context.Context, dir string) string {
-	if out, err := git(ctx, dir, "remote", "get-url", "origin"); err == nil {
-		if key := remoteRepoKey(out); key != "" {
+	if out, err := git(ctx, dir, gitRemote, gitGetURL, gitOrigin); err == nil {
+		if key := remoteRepoKey(out); key != model.Empty {
 			return normalizeKey(key)
 		}
 	}
-	if out, err := git(ctx, dir, "rev-parse", "--show-toplevel"); err == nil && out != "" {
+	if out, err := git(ctx, dir, model.GitRevParse, gitShowToplevel); err == nil && out != model.Empty {
 		return normalizeKey(filepath.Base(out))
 	}
 	base := filepath.Base(dir)
-	if base == "" || base == "." || base == string(filepath.Separator) {
-		base = "unknown"
+	if base == model.Empty || base == model.CurrentDir || base == string(filepath.Separator) {
+		base = unknownWorkspaceKey
 	}
 	return normalizeKey(base)
 }
@@ -35,54 +37,52 @@ func WorkspaceKey(ctx context.Context, dir string) string {
 // Remote URL syntax remoteRepoKey reads; naming the separators here keeps
 // trimming and parsing in agreement.
 const (
-	gitRepoSuffix       = ".git"
-	remotePathSeparator = "/"
-	urlSchemeSeparator  = "://"
-	scpHostSeparator    = ':'
+	gitRepoSuffix    = ".git"
+	scpHostSeparator = ':'
 )
 
 // remoteRepoKey reduces an origin URL to its repository path: the path after
 // the host, whether scheme or scp-like, else the last segment.
 func remoteRepoKey(raw string) string {
-	trimmed := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(raw), remotePathSeparator), gitRepoSuffix)
-	trimmed = strings.TrimRight(trimmed, remotePathSeparator)
-	if trimmed == "" {
-		return ""
+	trimmed := strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(raw), model.Slash), gitRepoSuffix)
+	trimmed = strings.TrimRight(trimmed, model.Slash)
+	if trimmed == model.Empty {
+		return model.Empty
 	}
-	if strings.Contains(trimmed, urlSchemeSeparator) {
+	if strings.Contains(trimmed, model.URLSchemeSeparator) {
 		if u, err := url.Parse(trimmed); err == nil {
-			if p := strings.Trim(u.Path, remotePathSeparator); p != "" {
+			if p := strings.Trim(u.Path, model.Slash); p != model.Empty {
 				return p
 			}
 		}
 	}
-	if idx := strings.IndexByte(trimmed, scpHostSeparator); idx > 0 && !strings.Contains(trimmed[:idx], remotePathSeparator) {
-		if p := strings.Trim(trimmed[idx+1:], remotePathSeparator); p != "" {
+	if idx := strings.IndexByte(trimmed, scpHostSeparator); idx > 0 && !strings.Contains(trimmed[:idx], model.Slash) {
+		if p := strings.Trim(trimmed[idx+1:], model.Slash); p != model.Empty {
 			return p
 		}
 	}
-	parts := strings.FieldsFunc(trimmed, func(r rune) bool { return string(r) == remotePathSeparator || r == scpHostSeparator })
+	parts := strings.FieldsFunc(trimmed, func(r rune) bool { return string(r) == model.Slash || r == scpHostSeparator })
 	if len(parts) > 0 {
 		return strings.TrimSpace(parts[len(parts)-1])
 	}
-	return ""
+	return model.Empty
 }
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	gitPath, err := exec.LookPath("git")
+	gitPath, err := exec.LookPath(model.GitBinary)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
-	out, err := exec.CommandContext(ctx, gitPath, append([]string{"-C", dir}, args...)...).Output()
+	out, err := exec.CommandContext(ctx, gitPath, append([]string{model.GitFlagDir, dir}, args...)...).Output()
 	return strings.TrimSpace(string(out)), err
 }
 
 func normalizeKey(p string) string {
 	n := strings.TrimSpace(strings.ToLower(p))
-	if n == "" {
-		return "unknown"
+	if n == model.Empty {
+		return unknownWorkspaceKey
 	}
 	return n
 }

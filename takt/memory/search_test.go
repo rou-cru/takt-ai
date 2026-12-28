@@ -2,13 +2,14 @@ package memory_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/memory"
 )
 
-func rec(t *testing.T, s *memory.Store, id memory.Identity, scope, nature, title, content string) int64 {
+func rec(t *testing.T, s *memory.Store, id memory.Identity, scope memory.Scope, nature memory.Nature, title, content string) int64 {
 	t.Helper()
 	return mustRecord(t, s, id, memory.RecordArgs{Nature: nature, Scope: scope, Title: title, Content: content, Evidence: "seen"}).ID
 }
@@ -75,6 +76,31 @@ func TestSearchHistoryFilterAndMarkers(t *testing.T) {
 	_ = exc
 }
 
+// TestSearchHistoryNeverRanksAboveCurrent expects every current hit before any superseded one, even
+// when the superseded entry leads its own list.
+func TestSearchHistoryNeverRanksAboveCurrent(t *testing.T) {
+	s := openStore(t)
+	id := external("w1")
+	for _, title := range []string{"cache a", "cache b", "cache c"} {
+		rec(t, s, id, memory.ScopeWorkspace, memory.NatureObservation, title, "the cache cache cache is warm")
+	}
+	old := rec(t, s, id, memory.ScopeWorkspace, memory.NatureObservation, "cache old", "cache once")
+	mustRecord(t, s, id, memory.RecordArgs{Nature: memory.NatureObservation, Scope: memory.ScopeWorkspace, Title: "replacement",
+		Content: "a newer fact", Evidence: "seen", RelatesTo: rel(old, memory.RelationSupersedes)})
+	r := search(t, s, id, memory.SearchArgs{Query: "cache", Scope: memory.ScopeWorkspace, IncludeHistory: true})
+	seenHistory := false
+	for _, h := range r.Hits {
+		if h.SupersededBy != 0 {
+			seenHistory = true
+		} else if seenHistory {
+			t.Fatalf("a current hit ranks below a superseded one: %+v", r.Hits)
+		}
+	}
+	if !seenHistory {
+		t.Fatalf("the superseded entry is missing: %+v", r.Hits)
+	}
+}
+
 func TestSearchWorkspaceIsolation(t *testing.T) {
 	s := openStore(t)
 	a := rec(t, s, external("w1"), memory.ScopeWorkspace, memory.NatureObservation, "alpha", "shared term")
@@ -105,6 +131,29 @@ func TestSearchOrderAndTieRule(t *testing.T) {
 	got = ids(search(t, s, id, memory.SearchArgs{Query: "tie", Scope: memory.ScopeWorkspace, Limit: 2}))
 	if len(got) != 2 || got[0] < got[1] {
 		t.Fatalf("tie order: %v (first %d second %d)", got, first, second)
+	}
+}
+
+// BM25 depends on the statistics of the index that scores it: a term in every document of one
+// workspace scores near zero there and high in a workspace where it is rare. Ranking across
+// workspaces must not let one index's scale decide, so each workspace's best hit comes first.
+func TestSearchAcrossWorkspacesRanksByRankNotBM25Scale(t *testing.T) {
+	s := openStore(t)
+	flat := []int64{
+		rec(t, s, external("flat"), memory.ScopeWorkspace, memory.NatureObservation, "f1", "common"),
+		rec(t, s, external("flat"), memory.ScopeWorkspace, memory.NatureObservation, "f2", "common"),
+		rec(t, s, external("flat"), memory.ScopeWorkspace, memory.NatureObservation, "f3", "common"),
+	}
+	rare := []int64{
+		rec(t, s, external("rare"), memory.ScopeWorkspace, memory.NatureObservation, "r1", "common"),
+		rec(t, s, external("rare"), memory.ScopeWorkspace, memory.NatureObservation, "r2", "common"),
+	}
+	for _, filler := range []string{"x1", "x2", "x3", "x4", "x5", "x6"} {
+		rec(t, s, external("rare"), memory.ScopeWorkspace, memory.NatureObservation, filler, "other words")
+	}
+	got := ids(search(t, s, external("flat"), memory.SearchArgs{Query: "common", Scope: memory.ScopeWorkspace, AllWorkspaces: true, Limit: 2}))
+	if len(got) != 2 || !slices.Contains(flat, got[0]) == !slices.Contains(flat, got[1]) {
+		t.Fatalf("want one best hit per workspace, got %v (flat %v, rare %v)", got, flat, rare)
 	}
 }
 

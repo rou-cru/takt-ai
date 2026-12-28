@@ -51,9 +51,9 @@ const (
 
 	ActionBackToMenu      = "Back to menu"
 	ActionRepair          = "Repair"
-	ActionQuit            = "Quit"
+	ActionQuit            = MenuQuit
 	ActionPersonalize     = "Personalize"
-	ActionInstall         = "Install"
+	ActionInstall         = MenuInstall
 	ActionApplyChanges    = "Apply changes"
 	ActionUpgrade         = MenuUpgrade
 	ActionRetry           = "Retry"
@@ -61,79 +61,88 @@ const (
 	ActionKeepCurrent     = "Keep current state"
 	ActionAssignModels    = MenuAssignModels
 	ActionBack            = "Back"
-	ActionUninstall       = "Uninstall"
+	ActionUninstall       = MenuUninstall
 	ActionSelectFiles     = "Select files to restore"
 	ActionRestoreSelected = "Restore selected files"
 	ActionReselect        = "Back to selection"
 	ActionRescan          = "Check again"
 	ActionAssignAnother   = "Assign another"
+	ActionChooseModel     = "Choose model"
 
 	// OpenCodeNotFound keeps the install going when the harness binary is
 	// absent: the configuration deploys so a later install works.
-	OpenCodeNotFound             = "OpenCode was not found on PATH — Takt AI installs its configuration anyway."
+	OpenCodeNotFound             = "OpenCode was not found on PATH. Takt AI installs its configuration anyway."
 	InstallCatalogUnavailableFmt = "Component catalog unavailable: %s"
-	TitleInstall                 = "Install"
-	TitleConfigure               = "Configure installation"
-	TitleUpgrade                 = MenuUpgrade
 	StepComponents               = "Components"
 	StepExisting                 = "Existing files"
 	StepReview                   = "Review"
 	StepResult                   = "Result"
 	StepInstalling               = "Installing"
 	StepApplying                 = "Applying"
+	StepModifiedFiles            = "Modified files"
+	StepSelect                   = "Select"
+	StepNothingInstalled         = "Nothing installed"
+	StepReport                   = "Report"
+	StepChecking                 = "Checking"
+	StepCapabilities             = "Capabilities"
 	BusyInstallation             = "Installation"
+	InstallPreparing             = "Preparing the review"
 	BusyConfiguration            = "Configuration"
 	BusyUpgrade                  = MenuUpgrade
 	UpgradedFmt                  = "Takt AI is upgraded from %s to %s."
-	VersionUnrecorded            = "an unrecorded version"
 	ComponentsIntro              = "Choose what to include. Takt AI agents and core skills are always installed."
 	ConflictPreexisting          = "pre-existing, not created by Takt AI"
 	ConflictEdited               = "edited after installation"
 	ConflictMissing              = "missing, deleted after installation"
 	ConflictsIntro               = "These files differ from what Takt AI would write. Choose what to do with each one; nothing changes until you apply the review."
-	ConflictSource               = "  Source: "
-	ConflictAffects              = "  Affects: "
-	ConflictKnown                = "  Known incompatibility: "
-	ConflictAlternative          = "  Alternative: "
-	ConflictUncertain            = "  Uncertain: "
-	ConflictRecommend            = "  Recommended: restore Takt AI version."
+	ConflictSource               = "Source: "
+	ConflictAffects              = "Affects: "
+	ConflictKnown                = "Known incompatibility: "
+	ConflictAlternative          = "Alternative: "
+	ConflictUncertain            = "Uncertain: "
+	ConflictRecommend            = "Recommended: restore Takt AI version."
 	KeepMine                     = "Keep my version"
 	RestoreTakt                  = "Restore Takt AI version"
-	PreviouslyKeptTitle          = "Previously kept — no new consequences"
+	PreviouslyKeptTitle          = "Previously kept" + ReasonSep + "no new consequences"
 	NotAffectedTitle             = "Not affected by this operation"
 	KeepCannotWorkFmt            = "Keeping %s cannot work. %s"
-	ScopeFmt                     = "Scope: %s · user-global installation"
+	ScopeFmt                     = "Scope: %s%suser-global installation"
 	CannotPrepareIntro           = "Cannot prepare the review: "
 	NothingChangedRetry          = "Nothing was changed. Personalize your choices, or go back and try again."
-	ReplacesYours                = " (replaces your version)"
+	ReplacesYours                = " (" + ReplacesYoursNote + ")"
+	ReplacesYoursNote            = "replaces your version"
 	YourVersionKept              = " (your version is kept)"
 	NotAffectedNote              = " (not affected by this operation)"
+	AcceptedConflictFmt          = "%s (%s)"
 	PreviouslyKeptNote           = " (previously kept)"
 	NothingToChange              = "Nothing to change: installed files already match these choices."
-	RemovalFmt                   = "%s — %s"
+	RemovalFmt                   = "%s" + ReasonSep + "%s"
+	// StepMemory precedes the uninstall retention choice: the memory is the
+	// user's data, so uninstall asks explicitly.
+	StepMemory = "Memory"
 
 	// Review: a title, then what the install sets up and what it changes on disk.
-	ReviewInstallTitle  = "Install into ~/.config/opencode"
-	ReviewApplyTitle    = "Apply to ~/.config/opencode"
+	ReviewInstallFmt    = "Install into %s"
+	ReviewApplyFmt      = "Apply to %s"
 	ReviewScope         = "for every project"
 	GroupInstalls       = "WHAT YOU GET"
 	GroupDisk           = "WHAT CHANGES ON DISK"
-	AgentOne            = "agent"
-	AgentMany           = "agents"
-	SkillOne            = "skill"
-	SkillMany           = "skills"
-	MCPServerOne        = "MCP server"
-	MCPServerMany       = "MCP servers"
-	IntegrationOne      = "integration"
-	IntegrationMany     = "integrations"
-	NewFileOne          = "new file"
-	NewFileMany         = "new files"
+	AgentOne            = "1 agent"
+	AgentManyFmt        = "%d agents"
+	SkillOne            = "1 skill"
+	SkillManyFmt        = "%d skills"
+	MCPServerOne        = "1 MCP server"
+	MCPServerManyFmt    = "%d MCP servers"
+	IntegrationOne      = "1 integration"
+	IntegrationManyFmt  = "%d integrations"
+	NewFileOne          = "1 new file"
+	NewFileManyFmt      = "%d new files"
 	UpdatedCountFmt     = "%d updated"
-	AgentRolesFmt       = "%d orchestrator · %d specialists"
+	AgentRolesFmt       = "%d orchestrator%s%d specialists"
 	AgentModelsAllFmt   = "on %s"
 	AgentModelsFmt      = "%d on %s"
 	InheritedModel      = "OpenCode's default model"
-	ConfigMerged        = "merged — your settings are kept"
+	ConfigMerged        = "merged" + ReasonSep + "your settings are kept"
 	ConfigUpdated       = "updated"
 	FieldKept           = "Kept"
 	FieldNotInstalled   = "Not installed"
@@ -155,14 +164,7 @@ const (
 	BackedUp            = "Replaced files and the copies of their earlier content:"
 	TakeEffectFmt       = "Changes take effect the next time you start %s."
 
-	UninstallModifiedTitle = "Uninstall · Modified files"
-	// UninstallMemoryTitle precedes the retention choice: the memory is the user's data, so
-	// uninstall asks explicitly.
-	UninstallMemoryTitle   = "Uninstall · Memory"
-	UninstallReviewTitle   = "Uninstall · Review"
-	UninstallResultTitle   = "Uninstall · Result"
-	UninstallTitle         = "Uninstall"
-	UninstallBusy          = "Uninstall"
+	UninstallBusy          = MenuUninstall
 	UninstallCannotPlan    = "Could not prepare the uninstall plan: "
 	UninstallModifiedIntro = "These files were installed by Takt AI and changed since. Choose what to do with each one."
 	UninstallRemoveOpt     = "Remove"
@@ -173,6 +175,9 @@ const (
 	MemoryDiscard          = "Discard"
 	MemoryRetainDesc       = "Copies it to the retained directory, then deletes it."
 	MemoryDiscardDesc      = "Deletes it with the uninstall."
+	// UninstallRetainedStamp stands for the retention directory's timestamp
+	// before it exists.
+	UninstallRetainedStamp = "<date and time>"
 	UninstallRemoveFmt     = "Remove: %s installed by Takt AI"
 	UninstallMemoryLine    = "  Memory service entry in each harness configuration, and the memory model"
 	UninstallRestoreTitle  = "Restore to their content from before Takt AI was installed:"
@@ -191,20 +196,16 @@ const (
 	UninstallKeptChoice    = "Kept by your choice:"
 	UninstallRetainedIn    = "Retained in: "
 	UninstallIncomplete    = "Not removed (incomplete):"
-	UninstallTakeEffectFmt = "Changes take effect the next time you start %s."
 	OneFile                = "1 file"
 	FilesFmt               = "%d files"
 	ReasonPreexisting      = "existed before Takt AI was installed"
 	ReasonAdditions        = "existed before Takt AI was installed, still contains settings Takt AI added"
 	ReasonUserContent      = "holds only your settings; Takt AI's were removed"
-	ModifiedSuffix         = " - your modified version"
-	ReasonSep              = " - "
+	ModifiedSuffix         = ReasonSep + "your modified version"
+	// ReasonSep is the one separator between an item and its reason or state
+	// (VDS_TUI.md §4: "✗ Code navigation, not working").
+	ReasonSep = ", "
 
-	DriftSelectTitle        = "Check for drift · Select"
-	DriftReviewTitle        = "Check for drift · Review"
-	DriftResultTitle        = "Check for drift · Result"
-	DriftEmptyTitle         = "Check for drift · Nothing installed"
-	DriftReportTitle        = "Check for drift · Report"
 	DriftBusy               = "Drift correction"
 	DriftChecking           = "Checking managed files..."
 	DriftCannotCheck        = "Could not check managed files: "
@@ -239,7 +240,6 @@ const (
 	DriftUnplanned          = "Could not be planned:"
 	DriftLeftAsIs           = "No longer part of the installed definition, so it was left as it is."
 	DriftNoFuncVerify       = "Drift correction does not verify functionality. Run Diagnostics to check functional availability."
-	DriftTakeEffect         = "Changes take effect the next time you start your harness."
 	DriftBackupIntro        = "Restoring is not an undo of your edits; backup copies stay in "
 	DriftRecreated          = "Recreated from the installed definition."
 	DriftReplacedEdit       = "Your edit is replaced by the installed definition; a backup copy is kept first."
@@ -247,23 +247,17 @@ const (
 
 	// Models flow.
 	ModelsBusy        = "Model assignment"
-	ModelsResultTitle = "Assign models · Result"
-	ModelsTitle       = MenuAssignModels
 	ModelsLoadFail    = "Could not load the installed configuration: "
-	ModelsNothing     = "Nothing installed yet. Install Takt AI before assigning models."
 	ModelsAssignAgain = "Assign another shows the current assignments."
 	ModelsAssignFail  = "Could not assign models on "
 	ModelsFailNote    = "Specialists applied before the failure keep their new model. Assign another shows the current assignments."
 	ModelsNoChanges   = "No changes were needed."
-	ModelsTakeEffect  = "Changes take effect the next time you start "
-	ModelsTitleFmt    = "Assign models · %s"
 
 	// Model picker.
 	PickerDefault          = "Default"
 	PickerAllAgents        = "All agents"
-	PickerResetHint        = "⌫ reset to default"
+	PickerResetHint        = "reset to default"
 	PickerMixed            = "different models"
-	PickerChangedMark      = "• "
 	ModelsAgentsStep       = "Agents"
 	ModelsAssignedOne      = "Model assigned to 1 agent."
 	ModelsAssignedFmt      = "Models assigned to %d agents."
@@ -271,6 +265,7 @@ const (
 	PickerCurrent          = "Current: "
 	PickerLoadingFmt       = "Loading %s models."
 	PickerLoadFailFmt      = "%s models are unavailable: %s."
+	PickerProvidersFailFmt = "%s provider names are unavailable: %s. Tabs show provider ids."
 	PickerNotInstalled     = "OpenCode is not installed"
 	PickerNoAnswer         = "OpenCode did not respond"
 	PickerNoModelsReported = "OpenCode reported no models"
@@ -283,13 +278,16 @@ const (
 	PickerPriceOutput      = "Output"
 	PickerCacheRead        = "Cache read"
 	PickerCacheWrite       = "Cache write"
-	PickerTierUpToFmt      = "≤%s ctx"
+	PickerTierUpToFmt      = "%s%s ctx"
 	PickerTierAboveFmt     = ">%s ctx"
 	PickerLimitsLabel      = "Limits"
 	PickerInputLabel       = "Input"
 	PickerVariantLabel     = "Variants"
 	PickerReleaseLabel     = "Released"
-	ScrollPosFmt           = "%d–%d / %d"
+	PickerMillionSuffix    = "M"
+	PickerThousandSuffix   = "k"
+	PickerCurrency         = "$"
+	ScrollPosFmt           = "%d%s%d / %d"
 
 	PickerContextLimitFmt = "%s context"
 	PickerOutputLimitFmt  = "%s output"
@@ -299,10 +297,8 @@ const (
 	PickerPromoFreeFmt    = "Promotion: input free; regular price from %s"
 
 	// Diagnostics.
-	DiagCheckingTitle = "Diagnostics · Checking"
-	DiagReportTitle   = "Diagnostics · Capabilities"
-	DiagBusy          = "Checking each capability…"
-	DiagNone          = "No capability could be checked."
+	DiagBusy = "Checking each capability"
+	DiagNone = "No capability could be checked."
 
 	// Shared outcome.
 	CancelledNone      = "Cancelled before any change was applied."
@@ -316,6 +312,20 @@ const (
 	BackupKeptIntro    = " Backup copies of replaced files are in "
 	LateCancel         = "Completed before the cancellation could take effect."
 	FunctionalTitle    = "Capabilities"
-	StateNotWorking    = " — not working"
-	StateNotChecked    = " — not checked"
+	StateNotWorking    = ReasonSep + "not working"
+	StateNotChecked    = ReasonSep + "not checked"
+)
+
+// SentenceEnd closes a sentence built from copy and a runtime value;
+// StatusLabelEnd closes the state word that heads a status line.
+const (
+	SentenceEnd    = "."
+	StatusLabelEnd = ":"
+)
+
+// TUI error wraps: the context a flow adds to the error it reports.
+const (
+	InstalledComponentsErrFmt = "installed components: %w"
+	AgentCatalogErrFmt        = "load agent catalog: %w"
+	CorrectDriftErrFmt        = "correct drift: %w"
 )

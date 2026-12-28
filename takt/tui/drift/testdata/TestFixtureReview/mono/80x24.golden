@@ -1,0 +1,24 @@
+   Takt AI                                                             Review   
+                                                                                
+                                                                                
+   ┌────────────────────────────────────────────────────────────────────────┐   
+   │ Scope: 3 managed files                                                 │   
+   │ Reference: definitions of Takt AI dev as installed.                    │   
+   │                                                                        │   
+   │ Restore:                                                               │   
+   │   .config/opencode/skills/takt-bounded-planning/SKILL.md               │   
+   │     Recreated from the installed definition.                           │   
+   │   .config/opencode/skills/takt-bounded-workflow/SKILL.md               │   
+   │     Your edit is replaced by the installed definition; a backup copy   │   
+   │     is kept first.                                                     │   
+   │   .config/opencode/skills/takt-failure-handling/SKILL.md               │   
+   │     Your file is replaced by the installed definition; a backup copy   │   
+   │     is kept first.                                                     │   
+   │                                                                        │   
+   │ Preserve:                                                              │   
+   │   Every other managed file stays as it is.                             │   
+   └────────────────────────────────────────────────────────────────────────┘   
+                                                                                
+                 Restore selected files    [ Back to selection ]                
+                                                                                
+                                                                                

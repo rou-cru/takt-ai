@@ -19,9 +19,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // PlanUnit is one unit of a plan commitment: its identity, its contract and its
@@ -37,14 +41,14 @@ type PlanUnit struct {
 // PR-HAR-19). An invalid one is rejected with its reason recorded and covers
 // nothing (PR-DAG-MUT-6).
 func Commit(h *history.History, journalRef, session, version string, units []PlanUnit, qaRound ...*history.QARound) error {
-	if session == "" || version == "" || len(units) == 0 {
-		return errors.New("dispatch: a commitment records an identified baseline version and its work")
+	if session == model.Empty || version == model.Empty || len(units) == 0 {
+		return errors.New(texts.DispatchCommitIncomplete)
 	}
 	if e := checkUnitNames(units); e != nil {
-		return invalidRevision(h, journalRef, session, "", version, e.Error())
+		return invalidRevision(h, journalRef, session, model.Empty, version, e.Error())
 	}
 	if e := validPlan(h.Project(), session, units); e != nil {
-		return invalidRevision(h, journalRef, session, "", version, e.Error())
+		return invalidRevision(h, journalRef, session, model.Empty, version, e.Error())
 	}
 	entries, err := qaRoundEntries(h.Project(), journalRef, session, version, units, qaRound)
 	if err != nil {
@@ -59,19 +63,23 @@ func Commit(h *history.History, journalRef, session, version string, units []Pla
 // Declare is the orchestrator's one plan declaration: the first one commits
 // the baseline; once a plan stands, a declaration revises it and must name
 // the version it revises, so a stale or silent rewrite of the plan is refused
-// instead of recorded as a fresh commitment (PR-DAG-MUT-6).
-func Declare(h *history.History, journalRef, session, version, baseVersion string, units []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error {
+// instead of recorded as a fresh commitment (PR-DAG-MUT-6). A revision records
+// the orchestrator's short rationale, which never changes its classification,
+// and the user's authority when origin is "user" (PR-DAG-MUT-5).
+func Declare(h *history.History, journalRef, session, version, baseVersion string, units []PlanUnit, withdrawals []string, rationale, origin string, qaRound ...*history.QARound) error {
 	standing := h.Project().Budgets(session).PlanVersion
-	if standing == "" {
-		if baseVersion != "" || len(withdrawals) > 0 {
-			return errors.New("dispatch: no plan stands in this session yet; commit one before revising it")
+	if standing == model.Empty {
+		if baseVersion != model.Empty || len(withdrawals) > 0 {
+			return errors.New(prompts.Default().MustRender(refusalPlanNotCommitted, nil))
 		}
 		return Commit(h, journalRef, session, version, units, qaRound...)
 	}
-	if baseVersion == "" {
-		return fmt.Errorf("dispatch: plan version %s already stands; name it as the base version to revise it", standing)
+	if baseVersion == model.Empty {
+		return errors.New(prompts.Default().MustRender(refusalPlanBaseVersionRequired, map[string]string{
+			prompts.VarVersion: standing,
+		}))
 	}
-	return Revise(h, journalRef, session, baseVersion, version, units, withdrawals, qaRound...)
+	return Revise(h, journalRef, session, baseVersion, version, units, withdrawals, rationale, origin, qaRound...)
 }
 
 // checkUnitNames holds every newly declared unit to the name contract
@@ -80,7 +88,7 @@ func Declare(h *history.History, journalRef, session, version, baseVersion strin
 func checkUnitNames(units []PlanUnit) error {
 	for _, u := range units {
 		if err := history.ValidateUnitName(u.Unit); err != nil {
-			return fmt.Errorf("dispatch: %w", err)
+			return fmt.Errorf(texts.DispatchWrapFmt, err)
 		}
 	}
 	return nil
@@ -93,8 +101,8 @@ func validPlan(p history.Projection, session string, units []PlanUnit) error {
 	if err != nil {
 		return err
 	}
-	if !acyclic(pending, dependents) {
-		return errors.New("dispatch: committed prerequisites form a cycle")
+	if cycle := findCycle(pending, dependents); len(cycle) > 0 {
+		return fmt.Errorf(texts.DispatchPrerequisiteCycleFmt, strings.Join(cycle, cycleArrow))
 	}
 	return nil
 }
@@ -121,11 +129,11 @@ func planGraph(p history.Projection, session string, units []PlanUnit) (map[stri
 func indexPendingUnits(units []PlanUnit) (map[string]int, error) {
 	pending := make(map[string]int, len(units))
 	for _, u := range units {
-		if u.Unit == "" || u.Contract == "" {
-			return nil, errors.New("dispatch: every committed unit needs an identity and a contract")
+		if u.Unit == model.Empty || u.Contract == model.Empty {
+			return nil, errors.New(texts.DispatchUnitIncomplete)
 		}
 		if _, dup := pending[u.Unit]; dup {
-			return nil, fmt.Errorf("dispatch: duplicate identity in commitment: %s", u.Unit)
+			return nil, fmt.Errorf(texts.DispatchDuplicateIdentityFmt, u.Unit)
 		}
 		pending[u.Unit] = 0
 	}
@@ -142,7 +150,7 @@ func linkPrerequisites(p history.Projection, session string, units []PlanUnit, p
 		for _, need := range u.Prerequisites {
 			if _, inPlan := pending[need]; !inPlan {
 				if _, executed := p.Unit(session, need); !executed {
-					return nil, fmt.Errorf("dispatch: unknown prerequisite identity: %s", need)
+					return nil, fmt.Errorf(texts.DispatchUnknownPrerequisiteFmt, need)
 				}
 				for _, reached := range planUnitsBehind(p, session, need, pending, map[string]bool{}) {
 					pending[u.Unit]++
@@ -176,10 +184,11 @@ func planUnitsBehind(p history.Projection, session, executed string, inPlan map[
 	return reached
 }
 
-// acyclic reports whether every unit settles once its prerequisites do
-// (Kahn's algorithm); a unit left blocked means the declared graph has a
-// cycle, which the commitment refuses. It consumes pending.
-func acyclic(pending map[string]int, dependents map[string][]string) bool {
+// findCycle runs Kahn's algorithm on pending/dependents and returns nil when
+// every unit settles. Otherwise it extracts a deterministic cycle in causal
+// order (each unit is a prerequisite of the next, closing back on the first).
+// It consumes pending.
+func findCycle(pending map[string]int, dependents map[string][]string) []string {
 	ready := make([]string, 0, len(pending))
 	for unit, blocked := range pending {
 		if blocked == 0 {
@@ -198,26 +207,61 @@ func acyclic(pending map[string]int, dependents map[string][]string) bool {
 			}
 		}
 	}
-	return settled == len(pending)
+	if settled == len(pending) {
+		return nil
+	}
+	remaining := make([]string, 0, len(pending)-settled)
+	for unit, blocked := range pending {
+		if blocked > 0 {
+			remaining = append(remaining, unit)
+		}
+	}
+	slices.Sort(remaining)
+	prereqsInR := make(map[string][]string, len(remaining))
+	for _, need := range remaining {
+		for _, next := range dependents[need] {
+			if pending[next] > 0 {
+				prereqsInR[next] = append(prereqsInR[next], need)
+			}
+		}
+	}
+	for unit, prereqs := range prereqsInR {
+		slices.Sort(prereqs)
+		prereqsInR[unit] = slices.Compact(prereqs)
+	}
+	pos := make(map[string]int, len(remaining))
+	path := make([]string, 0, len(remaining))
+	cur := remaining[0]
+	for {
+		if idx, seen := pos[cur]; seen {
+			loop := append(slices.Clone(path[idx:]), cur)
+			slices.Reverse(loop)
+			return loop
+		}
+		pos[cur] = len(path)
+		path = append(path, cur)
+		cur = prereqsInR[cur][0]
+	}
 }
 
 // Revise records a plan revision against its expected prior valid version
 // (PR-DAG-MUT-6). A valid one is classified strategic or tactical by
 // comparing the old and new plans (PR-DAG-MUT-4) and applies whole; an
-// invalid one records its reason and touches no per-unit state.
-func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, qaRound ...*history.QARound) error {
-	if session == "" || baseVersion == "" || newVersion == "" {
-		return errors.New("dispatch: a revision identifies its session, expected base version and new version")
+// invalid one records its reason and touches no per-unit state. A revision
+// the user directed (origin "user") records user authority (PR-DAG-MUT-5).
+func Revise(h *history.History, journalRef, session, baseVersion, newVersion string, adds []PlanUnit, withdrawals []string, rationale, origin string, qaRound ...*history.QARound) error {
+	if session == model.Empty || baseVersion == model.Empty || newVersion == model.Empty {
+		return errors.New(texts.DispatchRevisionIncomplete)
 	}
 	projection := h.Project()
 	if projection.Budgets(session).PlanVersion != baseVersion {
 		return invalidRevision(h, journalRef, session, baseVersion, newVersion,
-			"dispatch: revision declares a stale base version")
+			texts.DispatchStaleBaseVersion)
 	}
 	for _, u := range adds {
 		if slices.Contains(withdrawals, u.Unit) {
 			return invalidRevision(h, journalRef, session, baseVersion, newVersion,
-				fmt.Sprintf("dispatch: %s is both added and withdrawn in one revision", u.Unit))
+				fmt.Sprintf(texts.DispatchAddedAndWithdrawnFmt, u.Unit))
 		}
 	}
 	if e := checkUnitNames(adds); e != nil {
@@ -241,11 +285,13 @@ func Revise(h *history.History, journalRef, session, baseVersion, newVersion str
 	if err != nil {
 		return invalidRevision(h, journalRef, session, baseVersion, newVersion, err.Error())
 	}
-	entries = append(entries, history.Entry{
+	revised := history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindRevised, SessionID: session,
-		WorkUnitID: session, AttemptID: history.FirstAttempt, Cause: history.CauseNone,
+		Cause:      history.CauseNone,
 		JournalRef: journalRef, BaseVersion: baseVersion, PlanVersion: newVersion, Classification: classify(current, resulting),
-	})
+		Rationale: rationale, Authority: authorityOf(origin),
+	}
+	entries = append(entries, revised)
 	for _, u := range adds {
 		entries = append(entries, plannedEntry(journalRef, session, newVersion, u))
 	}
@@ -264,7 +310,7 @@ func Revise(h *history.History, journalRef, session, baseVersion, newVersion str
 func invalidRevision(h *history.History, journalRef, session, baseVersion, newVersion, reason string) error {
 	entry := history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindInvalidRevision, SessionID: session,
-		WorkUnitID: session, AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured,
+		Cause:      history.CauseUncaptured,
 		JournalRef: journalRef, BaseVersion: baseVersion, PlanVersion: newVersion, Reason: reason,
 	}
 	return errors.Join(h.Append(entry), errors.New(reason))
@@ -276,7 +322,7 @@ func invalidRevision(h *history.History, journalRef, session, baseVersion, newVe
 func currentPlan(p history.Projection, session string) []PlanUnit {
 	var units []PlanUnit
 	for _, u := range p.Units {
-		if u.SessionID == session && u.Contract != "" && (u.State == history.StatePlanned || u.State == history.StateInFlight) {
+		if u.SessionID == session && u.Contract != model.Empty && (u.State == history.StatePlanned || u.State == history.StateInFlight) {
 			units = append(units, PlanUnit{Unit: u.WorkUnitID, Contract: u.Contract, Prerequisites: u.Prerequisites})
 		}
 	}
@@ -314,12 +360,11 @@ func reviseUnits(current, adds []PlanUnit, withdrawals []string) []PlanUnit {
 }
 
 // checkWithdrawalsPlanned rejects withdrawing work that is no longer planned:
-// a revision may only revoke still-planned work, same as Withdraw
-// (PR-DAG-MUT-6, PR-DAG-TMP-3).
+// a revision may only revoke still-planned work (PR-DAG-MUT-6, PR-DAG-TMP-3).
 func checkWithdrawalsPlanned(p history.Projection, session string, withdrawals []string) error {
 	for _, w := range withdrawals {
 		if u, _ := p.Unit(session, w); u.State != history.StatePlanned {
-			return fmt.Errorf("dispatch: %s is not planned; only still-planned work may be withdrawn", w)
+			return fmt.Errorf(texts.DispatchWithdrawNotPlannedFmt, w)
 		}
 	}
 	return nil
@@ -336,7 +381,9 @@ func checkAdmittedUnchanged(p history.Projection, session string, adds []PlanUni
 			continue
 		}
 		if existing.Contract != u.Contract || !slices.Equal(existing.Prerequisites, u.Prerequisites) {
-			return fmt.Errorf("dispatch: %s is no longer planned; its contract and prerequisites cannot change; omit it from the revision", u.Unit)
+			return errors.New(prompts.Default().MustRender(refusalPlanAdmittedUnitChanged, map[string]string{
+				prompts.VarUnit: u.Unit,
+			}))
 		}
 	}
 	return nil
@@ -353,7 +400,7 @@ func checkAddedPrerequisitesSettled(p history.Projection, session string, result
 	for _, u := range adds {
 		for _, need := range u.Prerequisites {
 			if existing, _ := p.Unit(session, need); !inPlan[need] && existing.State != history.StateSettled {
-				return fmt.Errorf("dispatch: %s depends on %s, which is withdrawn or not settled; a new declaration depends only on planned or settled work", u.Unit, need)
+				return fmt.Errorf(texts.DispatchPrerequisiteNotSettledFmt, u.Unit, need)
 			}
 		}
 	}
@@ -380,7 +427,7 @@ func classify(current, resulting []PlanUnit) string {
 // plannedEntry is the sole plan-effect shape for both commitment and revision.
 func plannedEntry(ref, session, version string, u PlanUnit) history.Entry {
 	return history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: session,
-		WorkUnitID: u.Unit, NodeKind: history.NodeKindDelegated, AttemptID: history.FirstAttempt, Cause: history.CauseNone,
+		WorkUnitID: u.Unit, AttemptID: history.FirstAttempt, Cause: history.CauseNone,
 		JournalRef: ref, PlanVersion: version, Contract: u.Contract, Prerequisites: u.Prerequisites}
 }
 
@@ -388,36 +435,40 @@ func plannedEntry(ref, session, version string, u PlanUnit) history.Entry {
 // unit never migrates to a new round; retries retain its original membership.
 func qaRoundEntries(p history.Projection, ref, session, version string, plan []PlanUnit, rounds []*history.QARound) ([]history.Entry, error) {
 	if len(rounds) > 1 {
-		return nil, errors.New("dispatch: declare at most one qa_round per plan version")
+		return nil, errors.New(prompts.Default().MustRender(refusalQaRoundMultiple, nil))
 	}
 	if len(rounds) == 0 || rounds[0] == nil {
 		return nil, nil
 	}
 	r := rounds[0]
-	if strings.TrimSpace(r.Objective) == "" || len(r.Units) == 0 {
-		return nil, errors.New("dispatch: qa_round requires a stable acceptance objective and authoring units")
+	if strings.TrimSpace(r.Objective) == model.Empty || len(r.Units) == 0 {
+		return nil, errors.New(texts.DispatchQARoundIncomplete)
 	}
 	budgets := p.Budgets(session)
 	if _, exists := budgets.QARounds[version]; exists {
-		return nil, errors.New("dispatch: this plan version already declares a QA round; its membership is immutable; use a new version for a new round")
+		return nil, errors.New(prompts.Default().MustRender(refusalQaRoundAlreadyDeclared, nil))
 	}
 	seen := map[string]bool{}
 	for _, id := range r.Units {
-		if strings.TrimSpace(id) == "" || seen[id] {
-			return nil, errors.New("dispatch: qa_round units must be distinct and nonempty")
+		if strings.TrimSpace(id) == model.Empty || seen[id] {
+			return nil, errors.New(texts.DispatchQARoundUnitsInvalid)
 		}
 		seen[id] = true
 		if !slices.ContainsFunc(plan, func(u PlanUnit) bool { return u.Unit == id }) {
-			return nil, fmt.Errorf("dispatch: qa_round unit %q is absent from the resulting plan; declare its contract with dispatch_commit", id)
+			return nil, errors.New(prompts.Default().MustRender(refusalQaRoundUnitAbsent, map[string]string{
+				prompts.VarUnit: strconv.Quote(id),
+			}))
 		}
 		if u, known := p.Unit(session, id); known && u.State != history.StatePlanned {
-			return nil, fmt.Errorf("dispatch: qa_round unit %q has already been admitted or withdrawn; declare new authoring units before delegation", id)
+			return nil, errors.New(prompts.Default().MustRender(refusalQaRoundUnitStarted, map[string]string{
+				prompts.VarUnit: strconv.Quote(id),
+			}))
 		}
-		if prior, _ := budgets.QARoundFor(id); prior != "" {
-			return nil, fmt.Errorf("dispatch: qa_round unit %q already belongs to round %s; membership is immutable", id, prior)
+		if prior, _ := budgets.QARoundFor(id); prior != model.Empty {
+			return nil, fmt.Errorf(texts.DispatchQARoundUnitMemberFmt, id, prior)
 		}
 	}
 	round := &history.QARound{Objective: r.Objective, Units: slices.Clone(r.Units)}
 	return []history.Entry{{Author: history.AuthorOrchestrator, Kind: history.KindQARound, SessionID: session,
-		WorkUnitID: session, AttemptID: history.FirstAttempt, Cause: history.CauseNone, JournalRef: ref, PlanVersion: version, QARound: round}}, nil
+		Cause: history.CauseNone, JournalRef: ref, PlanVersion: version, QARound: round}}, nil
 }

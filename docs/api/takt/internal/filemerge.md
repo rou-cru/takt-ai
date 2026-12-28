@@ -11,14 +11,12 @@ Package filemerge merges Takt\-managed content into user\-owned JSON, TOML, and 
 ## Index
 
 - [Constants](<#constants>)
-- [func FieldPointer\(keys ...string\) string](<#FieldPointer>)
 - [func InjectMCPServer\(path, name string, command \[\]string, last \[\]byte\) \(model.InjectionResult, error\)](<#InjectMCPServer>)
 - [func NormalizeJSON\(raw \[\]byte\) \[\]byte](<#NormalizeJSON>)
 - [func ParseJSONObject\(raw \[\]byte\) \(map\[string\]any, error\)](<#ParseJSONObject>)
 - [func ProjectFields\(source \[\]byte, shapes ...\[\]byte\) \(\[\]byte, error\)](<#ProjectFields>)
 - [func ReadRegularFile\(path string\) \(\[\]byte, error\)](<#ReadRegularFile>)
 - [func ReleaseEntry\(live, last, prior \[\]byte, keys ...string\) \(\[\]byte, error\)](<#ReleaseEntry>)
-- [func RemoveMCPServer\(path, name string\) \(model.InjectionResult, error\)](<#RemoveMCPServer>)
 - [func RestoreMCPServer\(path, name string, command \[\]string, last \[\]byte\) \(model.InjectionResult, error\)](<#RestoreMCPServer>)
 - [func SameJSONComments\(a, b \[\]byte\) bool](<#SameJSONComments>)
 - [func StageTempFile\(dir, pattern string, content \[\]byte, perm fs.FileMode\) \(\_ string, err error\)](<#StageTempFile>)
@@ -48,14 +46,11 @@ const (
 )
 ```
 
-<a name="FieldPointer"></a>
-## func FieldPointer
+<a name="TempFilePattern"></a>TempFilePattern names the staging file an atomic write renames into place.
 
 ```go
-func FieldPointer(keys ...string) string
+const TempFilePattern = ".takt-ai-*.tmp"
 ```
-
-FieldPointer returns the JSON Pointer of the field at keys, the form FieldConflict.Path and the taktWins argument of ApplyFields use.
 
 <a name="InjectMCPServer"></a>
 ## func InjectMCPServer
@@ -110,15 +105,6 @@ func ReleaseEntry(live, last, prior []byte, keys ...string) ([]byte, error)
 ```
 
 ReleaseEntry removes the object at keys that Takt registered in live and the user may extend, as one unit: a fragment of it is no valid entry \(an MCP server needs its type\). While every field last holds there still has Takt's value, the object goes, or becomes prior's object at keys when prior holds one; parents left empty go too unless prior holds them. A field the user changed keeps the object as it is. Nothing to release returns live byte\-for\-byte.
-
-<a name="RemoveMCPServer"></a>
-## func RemoveMCPServer
-
-```go
-func RemoveMCPServer(path, name string) (model.InjectionResult, error)
-```
-
-RemoveMCPServer strips the name entry so uninstalls leave no orphan keys and merged user keys are never touched.
 
 <a name="RestoreMCPServer"></a>
 ## func RestoreMCPServer

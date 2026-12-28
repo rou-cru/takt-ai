@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
-import { decodeSnapshot } from "./takt-dag"
+import { decodeSnapshot } from "./takt-dag/tui"
 
 const contracts = JSON.parse(readFileSync(resolve(import.meta.dir, "../testdata/contracts.json"), "utf8"))
 
@@ -24,7 +24,7 @@ describe("shared Go/TypeScript wire contracts", () => {
   test("DAG activity sample keeps an unmonitored activity in flight", () => {
     expect(decodeSnapshot(contracts.dag_activity_unmonitored)).toMatchObject({
       nodes: [],
-      activities: [{ activity_id: "activity-1", node_kind: "orchestrator", state: "in_flight", flight: "unmonitored" }],
+      activities: [{ activity_id: "activity-1", state: "in_flight", flight: "unmonitored" }],
     })
   })
   test("non-DAG contract discriminants and required fields stay present", () => {

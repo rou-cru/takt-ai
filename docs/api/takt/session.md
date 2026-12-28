@@ -6,7 +6,7 @@
 import "github.com/rou-cru/takt-ai/takt/session"
 ```
 
-Package session is the composition root of one crew execution session: it owns the session clock, the control bus and the VFS, and wires the VFS's Takt\-native signals onto the bus. Sensors feed the control plane, which never reaches back for them: takt/obs imports no sensor and takt/vfs imports no bus; this package imports both. A Session does not execute agents; it guarantees that every VFS operation lands on the bus, in order, without content.
+Package session is the composition root of one crew execution session: it owns the control bus and the VFS, and wires the VFS's Takt\-native signals onto the bus. Sensors feed the control plane, which never reaches back for them: takt/obs imports no sensor and takt/vfs imports no bus; this package imports both. A Session does not execute agents; it guarantees that every VFS operation lands on the bus, in order, without content.
 
 ## Index
 
@@ -18,17 +18,15 @@ Package session is the composition root of one crew execution session: it owns t
 <a name="Session"></a>
 ## type Session
 
-Session correlates one crew execution: the clock, bus and VFS whose journal and collisions feed that bus, so operations are observable in order.
+Session correlates one crew execution: the bus and the VFS whose journal and collisions feed that bus, so operations are observable in order.
 
 ```go
 type Session struct {
-    // Clock is the session clock owned by the control plane.
-    Clock *obs.Clock
     // Bus is the single deterministic control point for this session.
     Bus *obs.Bus
     // FS is the transactional execution layer for agent file operations.
     FS  *vfs.FS
-    // Store persists the bus in the workspace's .takt-ai/events.db, so signals outlive this process.
+    // Store persists the bus in the workspace's private state root, so signals outlive this process.
     Store *obs.Store
 }
 ```

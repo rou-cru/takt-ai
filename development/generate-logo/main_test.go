@@ -13,45 +13,96 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-package main
+package main_test
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
-func TestGenerateWritesEveryLogoDataset(t *testing.T) {
+// Palette hexes the generated datasets and the installer mark must use.
+const (
+	hexBlack, hexOuterBand, hexInnerRing, hexBody, hexChest = "#0e0e10", "#282d55", "#354276", "#f3efee", "#b8c4d0"
+)
+
+// Near-palette interior colors a source image may carry.
+var (
+	nearBlack = color.NRGBA{R: 0x10, G: 0x10, B: 0x10, A: 255}
+	nearBody  = color.NRGBA{R: 0xf0, G: 0xf0, B: 0xf0, A: 255}
+	nearChest = color.NRGBA{R: 0xb3, G: 0xbd, B: 0xc9, A: 255}
+)
+
+// A 1000 px source is cropped to the 946 px that hold the outer band, starting
+// at offset 27, then split into boxes: one grid of boxes per generated output.
+const (
+	sourceSide, cropSide, cropOrigin = 1000, 946, 27
+	logoImageSide                    = 512
+	installerRows                    = 14
+)
+
+var (
+	brailleBoxes   = image.Pt(64, 64) // 16-row Braille variant: 2x4 boxes per cell
+	quadrantBoxes  = image.Pt(64, 32) // 16-row quadrant variant: 2x2 boxes per cell
+	halfBlockBoxes = image.Pt(28, 28) // installer mark: 1x2 boxes per cell
+)
+
+// binaryDir holds the binary built for this test run; TestMain removes it.
+var binaryDir string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "generate-logo")
+	if err != nil {
+		panic(err)
+	}
+	binaryDir = dir
+	code := 1
+	if out, err := exec.Command("go", "build", "-o", filepath.Join(dir, "generate-logo"), ".").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build: %v\n%s", err, out)
+	} else {
+		code = m.Run()
+	}
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func TestRunWritesEveryLogoDataset(t *testing.T) {
 	root := t.TempDir()
 	input := filepath.Join(root, "source.png")
-	writeSquarePNG(t, input, 200, color.NRGBA{R: 250, G: 250, B: 250, A: 255})
+	writePNG(t, input, solid(color.NRGBA{R: 40, G: 45, B: 85, A: 255}))
 	mono := filepath.Join(root, "mono", "logo.go")
 	blocks := filepath.Join(root, "blocks", "logo.go")
 	mark := filepath.Join(root, "image", "logo.png")
 	installer := filepath.Join(root, "install.sh")
-	if err := os.WriteFile(installer, []byte("before\n"+installerBegin+"\nold\n"+installerEnd+"\nafter\n"), 0o644); err != nil {
+	if err := os.WriteFile(installer, []byte("before\n"+installerBegin+"\nold\n"+installerEnd+"\nafter\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := generate(input, mono, blocks, mark, installer); err != nil {
-		t.Fatalf("generate() error = %v", err)
+	stdout, stderr, code := run(t, "-input", input, "-output", mono, "-blocks-output", blocks, "-image-output", mark, "-installer", installer)
+	if code != 0 || stdout != "" || stderr != "" {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want a silent success", code, stdout, stderr)
 	}
-	for path, variables := range map[string][]string{mono: {"generatedLogoBraille"}, blocks: {"generatedLogoQuadrants"}} {
+	for path, name := range map[string]string{mono: "generatedLogoBraille", blocks: "generatedLogoQuadrants"} {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read generated file %s: %v", path, err)
 		}
-		for _, name := range variables {
-			if !strings.Contains(string(content), "var "+name+" = [][][]logoSpan{") {
-				t.Errorf("generated file %s does not declare %s", path, name)
-			}
+		if !strings.Contains(string(content), "var "+name+" = [][][]logoSpan{") {
+			t.Errorf("generated file %s does not declare %s", path, name)
 		}
 	}
-	if _, err := decodeInputImage(mark); err != nil {
-		t.Errorf("generated image: %v", err)
+	if size := readPNG(t, mark).Bounds().Size(); size != image.Pt(logoImageSide, logoImageSide) {
+		t.Errorf("generated image size = %v, want %dx%[2]d", size, logoImageSide)
 	}
 	embedded, err := os.ReadFile(installer)
 	if err != nil {
@@ -66,238 +117,446 @@ func TestGenerateWritesEveryLogoDataset(t *testing.T) {
 	}
 }
 
-func TestDecodeInputImageDistinguishesMissingAndInvalidPNG(t *testing.T) {
-	if _, err := decodeInputImage(filepath.Join(t.TempDir(), "missing.png")); err == nil {
-		t.Fatal("decodeInputImage(missing) returned no error")
-	}
-	invalid := filepath.Join(t.TempDir(), "invalid.png")
+func TestRunFailsBeforeWritingBadOutput(t *testing.T) {
+	root := t.TempDir()
+	invalid := filepath.Join(root, "invalid.png")
 	if err := os.WriteFile(invalid, []byte("not a PNG"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := decodeInputImage(invalid); err == nil || !strings.Contains(err.Error(), "decode PNG") {
-		t.Fatalf("decodeInputImage(invalid) error = %v, want PNG decode error", err)
-	}
-}
-
-// The rings come from geometry, the interior from the artwork, and the
-// result is cropped to the outer band.
-func TestClassifyDrawsRingsAndKeepsInterior(t *testing.T) {
-	const size = 1000
-	source := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := range size {
-		for x := range size {
-			source.SetNRGBA(x, y, color.NRGBA{R: 240, G: 238, B: 236, A: 255})
-		}
-	}
-	art, err := classify(source)
-	if err != nil {
+	nonSquare := filepath.Join(root, "wide.png")
+	writePNG(t, nonSquare, image.NewNRGBA(image.Rect(0, 0, 4, 3)))
+	square := filepath.Join(root, "square.png")
+	writePNG(t, square, solid(nearBody))
+	noMarkers := filepath.Join(root, "install.sh")
+	if err := os.WriteFile(noMarkers, []byte("echo hi\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if art.width != art.height || art.width != 946 {
-		t.Fatalf("classify() size = %dx%d, want 946x946", art.width, art.height)
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, []byte("file"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	center := art.width / 2
-	at := func(fraction float64) ink { return art.at(center+int(fraction*size/2), center) }
-	for _, check := range []struct {
-		fraction float64
-		want     ink
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+		// clean means the failure must leave the dataset outputs unwritten.
+		clean bool
 	}{
-		{0, inkBody},
-		{0.78, inkInnerRing},
-		{0.86, inkBlack},
-		{0.92, inkOuterBand},
+		{"no input", nil, "generate-logo: -input is required\n", true},
+		{"missing input", []string{"-input", filepath.Join(root, "missing.png")}, "no such file", true},
+		{"invalid PNG", []string{"-input", invalid}, "decode PNG", true},
+		{"non-square", []string{"-input", nonSquare}, "input image must be square, got 4x3", true},
+		{"installer without markers", []string{"-input", square, "-installer", noMarkers}, noMarkers + " lacks the generated-logo markers", false},
+		{"output below a file", []string{"-input", square, "-output", filepath.Join(file, "logo.go")}, "not a directory", false},
 	} {
-		if got := at(check.fraction); got != check.want {
-			t.Errorf("ink at radius %.2f = %d, want %d", check.fraction, got, check.want)
-		}
-	}
-	if got := art.at(0, 0); got != inkClear {
-		t.Errorf("corner ink = %d, want clear", got)
-	}
-	if _, err := classify(image.NewNRGBA(image.Rect(0, 0, 4, 3))); err == nil {
-		t.Error("classify(non-square) returned no error")
+		t.Run(c.name, func(t *testing.T) {
+			mono := filepath.Join(t.TempDir(), "logo.go")
+			args := slices.Concat([]string{"-output", mono, "-blocks-output", filepath.Join(filepath.Dir(mono), "blocks.go"), "-image-output", filepath.Join(filepath.Dir(mono), "logo.png")}, c.args)
+			stdout, stderr, code := run(t, args...)
+			if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "generate-logo: ") || !strings.Contains(stderr, c.want) {
+				t.Errorf("exit %d, stdout %q, stderr %q; want exit 1 and stderr containing %q", code, stdout, stderr, c.want)
+			}
+			if _, err := os.Stat(mono); c.clean && err == nil {
+				t.Errorf("%s was written despite the failure", mono)
+			}
+		})
 	}
 }
 
-func TestNearestInkKeepsInteriorPalette(t *testing.T) {
-	for _, check := range []struct {
-		color rgb
-		want  ink
-	}{
-		{rgb{0x10, 0x10, 0x10}, inkBlack},
-		{rgb{0xf0, 0xf0, 0xf0}, inkBody},
-		{rgb{0xb3, 0xbd, 0xc9}, inkChest},
-	} {
-		if got := nearestInk(check.color, interiorInks); got != check.want {
-			t.Errorf("nearestInk(%v) = %d, want %d", check.color, got, check.want)
+// The rings come from geometry, so even a flat source shows them in order,
+// and everything beyond the outer band stays clear.
+func TestRunDrawsRingsAroundInterior(t *testing.T) {
+	out := generate(t, solid(nearBody))
+	var inks []string
+	for _, c := range out.quadrants[0][8] {
+		for _, hex := range []string{c.fg, c.bg} {
+			if hex != "" && !slices.Contains(inks[max(0, len(inks)-1):], hex) {
+				inks = append(inks, hex)
+			}
+		}
+	}
+	if want := []string{hexOuterBand, hexBlack, hexInnerRing, hexBody, hexInnerRing, hexBlack, hexOuterBand}; !slices.Equal(inks, want) {
+		t.Errorf("inks across the middle row = %v, want %v", inks, want)
+	}
+	if corner := out.quadrants[0][0][0]; corner != (cell{glyph: " "}) {
+		t.Errorf("corner cell = %+v, want clear", corner)
+	}
+}
+
+// Each interior pixel takes the nearest palette ink.
+func TestRunReducesInteriorToNearestInk(t *testing.T) {
+	img := solid(nearBody)
+	for _, stripe := range []struct {
+		first int
+		color color.NRGBA
+	}{{8, nearBlack}, {12, nearBody}, {16, nearChest}} {
+		for bx := stripe.first; bx < stripe.first+4; bx++ {
+			for by := range halfBlockBoxes.Y {
+				paintBox(img, halfBlockBoxes, bx, by, stripe.color)
+			}
+		}
+	}
+	row := generate(t, img).installer[installerRows/2]
+	for bx, want := range map[int]string{8: hexBlack, 11: hexBlack, 12: hexBody, 15: hexBody, 16: hexChest, 19: hexChest} {
+		if got := row[bx]; got != (cell{glyph: "█", fg: want}) {
+			t.Errorf("cell %d = %+v, want a full block of %s", bx, got, want)
 		}
 	}
 }
 
 // A dark minority still wins its box, so thin dark features survive
-// downsampling.
-func TestDownsampleFavorsDarkFeatures(t *testing.T) {
-	art := gridOf(3, []ink{
-		inkBlack, inkBlack, inkBody,
-		inkBlack, inkBody, inkBody,
-		inkBlack, inkBody, inkBody,
-	})
-	if got := downsample(art, 1, 1).at(0, 0); got != inkBlack {
-		t.Errorf("box with 4 dark of 9 = %d, want dark", got)
-	}
-	art.pixels[0] = inkBody
-	if got := downsample(art, 1, 1).at(0, 0); got != inkBody {
-		t.Errorf("box with 3 dark of 9 = %d, want body", got)
-	}
-}
-
-func TestRenderHalfBlocksDrawsTwoPixelsPerCell(t *testing.T) {
-	art := gridOf(4, []ink{
-		inkClear, inkBody, inkBody, inkBody,
-		inkClear, inkClear, inkBody, inkChest,
-	})
-	got := renderHalfBlocks(&grid{width: 4, height: 2, pixels: art.pixels[:8]})
-	want := []span{
-		{Text: " "},
-		{Text: "▀█", Color: inkBody.hex()},
-		{Text: "▀", Color: inkBody.hex(), Bg: inkChest.hex()},
-	}
-	if len(got) != 1 || !equalSpans(got[0], want) {
-		t.Fatalf("renderHalfBlocks() = %#v, want %#v", got, want)
-	}
-}
-
-// A cell keeps its two most common inks; a third folds into the closer one,
-// and a clear pixel always becomes the background.
-func TestRenderQuadrantsKeepsTwoInksPerCell(t *testing.T) {
-	art := gridOf(4, []ink{
-		inkBody, inkChest, inkBody, inkBody,
-		inkBlack, inkBlack, inkBody, inkBlack,
-	})
-	got := renderQuadrants(art)
-	// Left cell: body on top (the chest pixel folds into it). Right cell: three
-	// body pixels over one black, so body is the background and the lone
-	// black pixel the foreground.
-	want := []span{
-		{Text: "▀", Color: inkBody.hex(), Bg: inkBlack.hex()},
-		{Text: "▗", Color: inkBlack.hex(), Bg: inkBody.hex()},
-	}
-	if len(got) != 1 || !equalSpans(got[0], want) {
-		t.Fatalf("renderQuadrants() = %#v, want %#v", got, want)
-	}
-
-	art = gridOf(2, []ink{
-		inkClear, inkBody,
-		inkClear, inkClear,
-	})
-	want = []span{{Text: "▝", Color: inkBody.hex()}}
-	if got := renderQuadrants(art); len(got) != 1 || !equalSpans(got[0], want) {
-		t.Fatalf("renderQuadrants(clear cell) = %#v, want %#v", got, want)
-	}
-}
-
-// Each 2×2 pattern maps to its own character, the empty and full ones
-// included.
-func TestQuadrantRunesCoverEveryPattern(t *testing.T) {
-	if len(quadrantRunes) != 16 || quadrantRunes[0] != ' ' || quadrantRunes[15] != '█' {
-		t.Fatalf("quadrantRunes = %q", string(quadrantRunes))
-	}
-	seen := map[rune]bool{}
-	for _, r := range quadrantRunes {
-		if seen[r] {
-			t.Fatalf("quadrantRunes repeats %q", r)
+// downsampling; a smaller one does not.
+func TestRunFavorsDarkFeaturesWhenDownsampling(t *testing.T) {
+	img := solid(nearBody)
+	for _, stripe := range []struct {
+		box      int
+		fraction float64
+	}{{10, 0.45}, {12, 0.32}} {
+		for by := 2 * (installerRows / 2); by < 2*(installerRows/2)+2; by++ {
+			x := boxStart(stripe.box, halfBlockBoxes.X)
+			width := boxStart(stripe.box+1, halfBlockBoxes.X) - x
+			y0, y1 := boxStart(by, halfBlockBoxes.Y), boxStart(by+1, halfBlockBoxes.Y)
+			fillRect(img, image.Rect(x, y0, x+int(stripe.fraction*float64(width)), y1), nearBlack)
 		}
-		seen[r] = true
+	}
+	row := generate(t, img).installer[installerRows/2]
+	for bx, want := range map[int]string{10: hexBlack, 11: hexBody, 12: hexBody} {
+		if got := row[bx]; got != (cell{glyph: "█", fg: want}) {
+			t.Errorf("cell %d = %+v, want a full block of %s", bx, got, want)
+		}
 	}
 }
 
-// The mark keeps its colors inside the outer band and nothing outside it, so
+// The installer draws two pixels per cell, upper as foreground of the upper
+// half block and lower as its background; only half blocks, full blocks and
+// blanks appear.
+func TestRunDrawsHalfBlocks(t *testing.T) {
+	img := solid(nearBlack)
+	for bx, pair := range [][2]color.NRGBA{{nearBody, nearBlack}, {nearBlack, nearBody}, {nearChest, nearBody}, {nearBody, nearBody}} {
+		paintBox(img, halfBlockBoxes, 10+bx, 2*(installerRows/2), pair[0])
+		paintBox(img, halfBlockBoxes, 10+bx, 2*(installerRows/2)+1, pair[1])
+	}
+	rows := generate(t, img).installer
+	for bx, want := range []cell{
+		{"▀", hexBody, hexBlack},
+		{"▀", hexBlack, hexBody},
+		{"▀", hexChest, hexBody},
+		{"█", hexBody, ""},
+	} {
+		if got := rows[installerRows/2][10+bx]; got != want {
+			t.Errorf("cell %d = %+v, want %+v", 10+bx, got, want)
+		}
+	}
+	// The mark's top edge is clear above and ring below, and its bottom edge the reverse.
+	if !slices.Contains(rows[0], cell{"▄", hexOuterBand, ""}) || !slices.Contains(rows[installerRows-1], cell{"▀", hexOuterBand, ""}) {
+		t.Errorf("edge rows lack half blocks of the outer band over the clear background:\n%+v\n%+v", rows[0], rows[installerRows-1])
+	}
+	for _, row := range rows {
+		for _, c := range row {
+			if !slices.Contains([]string{" ", "▀", "▄", "█"}, c.glyph) {
+				t.Fatalf("installer cell %+v is not a half block, full block or blank", c)
+			}
+		}
+	}
+}
+
+// Each quadrant cell keeps its two most common inks, and each 2x2 pattern
+// maps to its own character.
+func TestRunDrawsQuadrantPatterns(t *testing.T) {
+	const (
+		row        = 8
+		firstCell  = 9
+		blockGlyph = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█" // bit i set: pixel i (TL, TR, BL, BR) is the foreground
+	)
+	img := solid(nearBlack)
+	paintCell := func(cellX int, pixels [4]color.NRGBA) {
+		for i, c := range pixels {
+			paintBox(img, quadrantBoxes, 2*cellX+i%2, 2*row+i/2, c)
+		}
+	}
+	// Patterns 1 to 14 in body over black. With two pixels each the black
+	// background wins the tie, so body is the foreground; with one body pixel
+	// it is the minority; with three, black is.
+	want := make([]cell, 0, 15)
+	for mask := 1; mask < 15; mask++ {
+		var pixels [4]color.NRGBA
+		for i := range pixels {
+			pixels[i] = nearBlack
+			if mask>>i&1 == 1 {
+				pixels[i] = nearBody
+			}
+		}
+		paintCell(firstCell+mask-1, pixels)
+		glyph, fg, bg := mask, hexBody, hexBlack
+		if mask == 7 || mask == 11 || mask == 13 || mask == 14 {
+			glyph, fg, bg = 15^mask, hexBlack, hexBody
+		}
+		want = append(want, cell{string([]rune(blockGlyph)[glyph]), fg, bg})
+	}
+	// A third ink folds into the nearer of the two kept: chest into body.
+	paintCell(firstCell+14, [4]color.NRGBA{nearBody, nearChest, nearBlack, nearBlack})
+	want = append(want, cell{"▀", hexBody, hexBlack})
+	rows := generate(t, img).quadrants[0]
+	if got := rows[row][firstCell : firstCell+len(want)]; !slices.Equal(got, want) {
+		t.Errorf("cells = %+v, want %+v", got, want)
+	}
+	// Solid cells are full blocks and the clear background is blank.
+	if got := rows[row][firstCell-1]; got != (cell{"█", hexBlack, ""}) {
+		t.Errorf("solid cell = %+v, want a full block", got)
+	}
+	// A clear pixel is always the background: a terminal cannot draw it as foreground.
+	var edge bool
+	for _, line := range rows {
+		for _, c := range line {
+			if c.fg == "" && c.glyph != " " {
+				t.Fatalf("cell %+v draws a clear foreground", c)
+			}
+			edge = edge || (c.bg == "" && c.fg == hexOuterBand && c.glyph != "█")
+		}
+	}
+	if !edge {
+		t.Error("no outer band cell is partly clear")
+	}
+}
+
+// Braille dots mark the lit pixels (body, chest or ring) and no color is
+// written.
+func TestRunDrawsBrailleDotsForLitPixels(t *testing.T) {
+	img := solid(nearBlack)
+	// Boxes 24-40 by 32-37 are lit: the right edge splits a cell down the
+	// middle (box 41 is odd) and the bottom edge splits one after two rows.
+	for bx := 24; bx <= 40; bx++ {
+		for by := 32; by <= 37; by++ {
+			c := nearBody
+			if by > 35 {
+				c = nearChest
+			}
+			paintBox(img, brailleBoxes, bx, by, c)
+		}
+	}
+	rows := generate(t, img).braille[0]
+	const (
+		full, leftColumn, topTwoRows, topLeftCorner = '\u28ff', '\u2847', '\u281b', '\u2803'
+		blank                                       = '\u2800'
+	)
+	for _, c := range []struct {
+		row, firstCell, lastCell int
+		want                     rune
+	}{
+		{8, 12, 19, full}, {8, 20, 20, leftColumn}, {9, 12, 19, topTwoRows}, {9, 20, 20, topLeftCorner},
+		{7, 12, 20, blank}, {10, 12, 20, blank}, {8, 11, 11, blank}, {8, 21, 21, blank},
+	} {
+		for x := c.firstCell; x <= c.lastCell; x++ {
+			if got := rows[c.row][x]; got != (cell{glyph: string(c.want)}) {
+				t.Errorf("cell (%d, %d) = %+v, want %q", x, c.row, got, c.want)
+			}
+		}
+	}
+	if !slices.ContainsFunc(rows[0], func(c cell) bool { return c.glyph != string(blank) }) {
+		t.Error("the ring is not dotted")
+	}
+}
+
+// The image keeps its colors inside the outer band and nothing outside it, so
 // a terminal drawing it shows a round logo instead of a square.
-func TestMaskedMarkClearsBeyondTheOuterBand(t *testing.T) {
-	const size = 1000
+func TestRunMasksImageBeyondTheOuterBand(t *testing.T) {
 	fill := color.NRGBA{R: 40, G: 45, B: 85, A: 255}
-	source := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := range size {
-		for x := range size {
-			source.SetNRGBA(x, y, fill)
-		}
-	}
-	mark := maskedMark(source, 100)
-	if got := mark.Bounds().Size(); got != image.Pt(100, 100) {
-		t.Fatalf("maskedMark() size = %v, want 100x100", got)
+	mark := generate(t, solid(fill)).mark
+	if got := mark.Bounds().Size(); got != image.Pt(logoImageSide, logoImageSide) {
+		t.Fatalf("image size = %v, want %dx%[2]d", got, logoImageSide)
 	}
 	if got := mark.NRGBAAt(0, 0); got.A != 0 {
 		t.Errorf("corner = %v, want transparent", got)
 	}
-	if got := mark.NRGBAAt(50, 50); got != fill {
+	if got := mark.NRGBAAt(logoImageSide/2, logoImageSide/2); got != fill {
 		t.Errorf("center = %v, want %v", got, fill)
 	}
-	if edge := mark.NRGBAAt(0, 50); edge.A == 0 || edge.A == 255 || edge.R != fill.R {
-		t.Errorf("edge = %v, want a partly covered pixel of the fill color", edge)
+	var partial bool
+	for y := range logoImageSide {
+		for x := range logoImageSide {
+			c := mark.NRGBAAt(x, y)
+			if c.A != 0 && (c.R != fill.R || c.G != fill.G || c.B != fill.B) {
+				t.Fatalf("pixel (%d, %d) = %v, want the fill color", x, y, c)
+			}
+			partial = partial || (c.A != 0 && c.A != 255)
+		}
+	}
+	if !partial {
+		t.Error("the edge has no partly covered pixel")
 	}
 }
 
-func TestRenderBrailleDotsLitPixels(t *testing.T) {
-	art := gridOf(2, []ink{
-		inkBody, inkBlack,
-		inkClear, inkInnerRing,
-		inkClear, inkClear,
-		inkChest, inkClear,
-	})
-	got := renderBraille(art)
-	// Dots 1 (upper left), 5 (second row right) and 7 (lower left).
-	if want := string(rune(brailleBase + 0x01 + 0x10 + 0x40)); len(got) != 1 || got[0][0].Text != want {
-		t.Fatalf("renderBraille() = %#v, want %q", got, want)
-	}
+// installerBegin and installerEnd delimit the generated mark in install.sh.
+const (
+	installerBegin = "# BEGIN GENERATED LOGO (development/generate-logo; DO NOT EDIT)"
+	installerEnd   = "# END GENERATED LOGO"
+)
+
+// cell is one terminal cell of generated output; empty colors are the terminal's.
+type cell struct{ glyph, fg, bg string }
+
+// output is everything one run of the binary writes, parsed per cell.
+type output struct {
+	braille, quadrants [][][]cell // variant, row, column
+	installer          [][]cell   // row, column
+	mark               *image.NRGBA
 }
 
-func TestWriteGeneratedRejectsInvalidGoAndOutputPath(t *testing.T) {
-	root := t.TempDir()
-	variants := [][][]span{{{{Text: "X"}}}}
-	if err := writeGenerated(filepath.Join(root, "valid", "logo.go"), dataset{"not-a-valid-go-name", variants}); err == nil || !strings.Contains(err.Error(), "format generated Go") {
-		t.Fatalf("writeGenerated(invalid identifier) error = %v, want formatting error", err)
-	}
-	blocked := filepath.Join(root, "file")
-	if err := os.WriteFile(blocked, []byte("file"), 0o600); err != nil {
+// generate runs the binary on img and parses every file it writes.
+func generate(t *testing.T, img image.Image) output {
+	t.Helper()
+	dir := t.TempDir()
+	input, installer := filepath.Join(dir, "source.png"), filepath.Join(dir, "install.sh")
+	writePNG(t, input, img)
+	if err := os.WriteFile(installer, []byte(installerBegin+"\n"+installerEnd+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeGenerated(filepath.Join(blocked, "logo.go"), dataset{"generatedLogo", variants}); err == nil {
-		t.Fatal("writeGenerated(path below a file) returned no error")
+	mono, blocks, mark := filepath.Join(dir, "mono.go"), filepath.Join(dir, "blocks.go"), filepath.Join(dir, "logo.png")
+	if _, stderr, code := run(t, "-input", input, "-output", mono, "-blocks-output", blocks, "-image-output", mark, "-installer", installer); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
 	}
-}
-
-func gridOf(width int, pixels []ink) *grid {
-	return &grid{width: width, height: len(pixels) / width, pixels: pixels}
-}
-
-func equalSpans(got, want []span) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for index := range got {
-		if got[index] != want[index] {
-			return false
-		}
-	}
-	return true
-}
-
-func writeSquarePNG(t *testing.T, path string, size int, fill color.NRGBA) {
-	t.Helper()
-	input := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := range size {
-		for x := range size {
-			input.SetNRGBA(x, y, fill)
-		}
-	}
-	file, err := os.Create(path)
+	script, err := os.ReadFile(installer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := png.Encode(file, input); err != nil {
+	nrgba, ok := readPNG(t, mark).(*image.NRGBA)
+	if !ok {
+		t.Fatal("generated image is not NRGBA")
+	}
+	return output{braille: parseDataset(t, mono), quadrants: parseDataset(t, blocks), installer: parseInstaller(string(script)), mark: nrgba}
+}
+
+var spanPattern = regexp.MustCompile(`\{Text: ("(?:[^"\\]|\\.)*"), Color: "([^"]*)", Bg: "([^"]*)"\}`)
+
+// parseDataset reads a generated Go file into variants of rows of cells.
+func parseDataset(t *testing.T, path string) (variants [][][]cell) {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Close(); err != nil {
+	for _, line := range strings.Split(string(content), "\n") {
+		switch {
+		case line == "\t{":
+			variants = append(variants, nil)
+		case strings.HasPrefix(line, "\t\t{"):
+			var row []cell
+			for _, m := range spanPattern.FindAllStringSubmatch(line, -1) {
+				text, err := strconv.Unquote(m[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range text {
+					row = append(row, cell{string(r), m[2], m[3]})
+				}
+			}
+			variants[len(variants)-1] = append(variants[len(variants)-1], row)
+		}
+	}
+	return variants
+}
+
+var (
+	printfPattern = regexp.MustCompile(`(?m)^\s+printf '%b\\n' '(.*)'$`)
+	escapePattern = regexp.MustCompile(`\\033\[([0-9;]*)m`)
+)
+
+// parseInstaller reads the printf rows of the embedded mark into rows of cells.
+func parseInstaller(script string) (rows [][]cell) {
+	for _, line := range printfPattern.FindAllStringSubmatch(script, -1) {
+		var row []cell
+		var fg, bg string
+		last := 0
+		emit := func(text string) {
+			for _, r := range text {
+				row = append(row, cell{string(r), fg, bg})
+			}
+		}
+		for _, m := range escapePattern.FindAllStringSubmatchIndex(line[1], -1) {
+			emit(line[1][last:m[0]])
+			fg, bg = "", ""
+			parts := strings.Split(line[1][m[2]:m[3]], ";")
+			for i := 0; i+4 < len(parts); i++ {
+				if parts[i+1] == "2" && (parts[i] == "38" || parts[i] == "48") {
+					hex := "#"
+					for _, channel := range parts[i+2 : i+5] {
+						value, _ := strconv.Atoi(channel)
+						hex += fmt.Sprintf("%02x", value)
+					}
+					if parts[i] == "38" {
+						fg = hex
+					} else {
+						bg = hex
+					}
+				}
+			}
+			last = m[1]
+		}
+		emit(line[1][last:])
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// run executes the binary built by TestMain.
+func run(t *testing.T, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	cmd := exec.Command(filepath.Join(binaryDir, "generate-logo"), args...)
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
 		t.Fatal(err)
 	}
+	if exit != nil {
+		code = exit.ExitCode()
+	}
+	return out.String(), errOut.String(), code
+}
+
+// boxStart is the first source pixel of box n in a row of boxes across the cropped mark.
+func boxStart(n, boxes int) int { return cropOrigin + n*cropSide/boxes }
+
+// paintBox fills one box of the grid so it reaches the generator as one pixel of that grid.
+func paintBox(img *image.NRGBA, boxes image.Point, bx, by int, c color.NRGBA) {
+	fillRect(img, image.Rect(boxStart(bx, boxes.X), boxStart(by, boxes.Y), boxStart(bx+1, boxes.X), boxStart(by+1, boxes.Y)), c)
+}
+
+func fillRect(img *image.NRGBA, r image.Rectangle, c color.NRGBA) {
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			img.SetNRGBA(x, y, c)
+		}
+	}
+}
+
+func solid(c color.NRGBA) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, sourceSide, sourceSide))
+	fillRect(img, img.Bounds(), c)
+	return img
+}
+
+func writePNG(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readPNG(t *testing.T, path string) image.Image {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
 }

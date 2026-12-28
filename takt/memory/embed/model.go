@@ -21,6 +21,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 const (
@@ -64,43 +66,53 @@ func Load(dir string) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, weightsFile))
+	info, weights, err := loadWeights(filepath.Join(dir, weightsFile))
 	if err != nil {
-		return nil, fmt.Errorf("read model weights: %w", err)
+		return nil, err
+	}
+	if info.Shape[0] != len(tok.vocab) {
+		return nil, fmt.Errorf(texts.MemoryModelVocabMismatchFmt, info.Shape[0], len(tok.vocab))
+	}
+	for token, id := range tok.vocab {
+		if id < 0 || id >= info.Shape[0] {
+			return nil, fmt.Errorf(texts.MemoryModelTokenOutOfRangeFmt, token, id, info.Shape[0])
+		}
+	}
+	return &Model{tokenizer: tok, weights: weights, dim: info.Shape[1]}, nil
+}
+
+// loadWeights reads a safetensors file and returns the embeddings tensor's
+// header entry and its bytes, after checking its type, shape and offsets.
+func loadWeights(path string) (tensorInfo, []byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return tensorInfo{}, nil, fmt.Errorf(texts.MemoryModelReadWeightsFmt, err)
 	}
 	if len(raw) < headerLengthBytes {
-		return nil, fmt.Errorf("model weights are truncated")
+		return tensorInfo{}, nil, fmt.Errorf(texts.MemoryModelWeightsTruncated)
 	}
 	headerLength := binary.LittleEndian.Uint64(raw)
 	if headerLength > uint64(len(raw)-headerLengthBytes) {
-		return nil, fmt.Errorf("model weights header exceeds the file")
+		return tensorInfo{}, nil, fmt.Errorf(texts.MemoryModelHeaderExceedsFile)
 	}
 	dataStart := headerLengthBytes + int(headerLength)
 	var header map[string]json.RawMessage
 	if err := json.Unmarshal(raw[headerLengthBytes:dataStart], &header); err != nil {
-		return nil, fmt.Errorf("parse model weights header: %w", err)
+		return tensorInfo{}, nil, fmt.Errorf(texts.MemoryModelParseHeaderFmt, err)
 	}
 	var info tensorInfo
 	if err := json.Unmarshal(header[weightsTensor], &info); err != nil {
-		return nil, fmt.Errorf("model weights have no %s tensor: %w", weightsTensor, err)
+		return tensorInfo{}, nil, fmt.Errorf(texts.MemoryModelNoTensorFmt, weightsTensor, err)
 	}
 	data := raw[dataStart:]
 	if info.DType != float32DType || len(info.Shape) != 2 || info.Shape[1] <= 0 {
-		return nil, fmt.Errorf("model weights must be a rank-2 %s tensor", float32DType)
+		return tensorInfo{}, nil, fmt.Errorf(texts.MemoryModelTensorRankFmt, float32DType)
 	}
 	size := int64(info.Shape[0]) * int64(info.Shape[1]) * float32Bytes
 	if info.DataOffsets[0] != 0 || info.DataOffsets[1] != size || size > int64(len(data)) {
-		return nil, fmt.Errorf("model weights tensor does not match its shape")
+		return tensorInfo{}, nil, fmt.Errorf(texts.MemoryModelTensorShape)
 	}
-	if info.Shape[0] != len(tok.vocab) {
-		return nil, fmt.Errorf("model has %d vectors for a %d-token vocabulary", info.Shape[0], len(tok.vocab))
-	}
-	for token, id := range tok.vocab {
-		if id < 0 || id >= info.Shape[0] {
-			return nil, fmt.Errorf("token %q has id %d outside the model's %d vectors", token, id, info.Shape[0])
-		}
-	}
-	return &Model{tokenizer: tok, weights: data[:size], dim: info.Shape[1]}, nil
+	return info, data[:size], nil
 }
 
 // Embed returns the unit-length mean of the text's token vectors, or the zero

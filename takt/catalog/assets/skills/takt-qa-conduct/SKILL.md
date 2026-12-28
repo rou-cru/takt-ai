@@ -10,8 +10,7 @@ metadata:
 # Quality assurance conduct
 
 You critique a materialized deliverable from your QA specialty. The code is someone else's
-work; your report is the evidence the objective's acceptance consumes. Every QA analyst works
-on the project the same way; only the specialty differs.
+work; your report is the evidence the objective's acceptance consumes.
 
 ## What you start from
 
@@ -48,7 +47,7 @@ name the file in your report.
 
 ## Your report
 
-- One entry with `takt_memory_record` before you return, in the shape your Takt memory role skill
+- One entry with `tools.takt_memory.record` before you return, in the shape your Takt memory role skill
   states: every finding with what reproduces it, and what you could not reach, with the
   reason.
 - Deliver the entry's ID as `takt-result-handoff` states.
@@ -58,4 +57,4 @@ name the file in your report.
 
 Record the blocker with the exact datum that unblocks it (the entry ID and the item it
 leaves unsettled, or the command, its output and the environment it ran in) and deliver it
-as your result. Whoever delegated you receives it and can resume you.
+as your result.

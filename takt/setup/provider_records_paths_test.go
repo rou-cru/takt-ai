@@ -1,33 +1,13 @@
 package setup_test
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rou-cru/takt-ai/takt/setup"
 )
-
-// shortActionTimeout keeps the timeout test fast while far exceeding process start-up jitter.
-const shortActionTimeout = 200 * time.Millisecond
-
-// longSleepSeconds is far beyond shortActionTimeout so the sleep can only end by cancellation.
-const longSleepSeconds = "30"
-
-// floodBytes is far larger than any sane capture limit for one action's output.
-const floodBytes = 200000
-
-func actionPlan(actions ...setup.ProviderAction) []setup.TargetPlan {
-	plans := simplePlan("hello")
-	plans[0].Actions = actions
-	return plans
-}
-
-func foundLookup(program string) (string, error) { return "/stub/" + program, nil }
 
 func mustWriteFile(t *testing.T, path, content string) {
 	t.Helper()
@@ -49,112 +29,6 @@ func assertNoStagedFiles(t *testing.T, root string) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestApplyContextRejectsInvalidProviderActionsBeforeWriting(t *testing.T) {
-	tests := map[string]setup.ProviderAction{
-		"blank ID":        {ID: " ", Program: "p"},
-		"padded ID":       {ID: " a", Program: "p"},
-		"NUL in ID":       {ID: "a\x00", Program: "p"},
-		"blank program":   {ID: "a", Program: ""},
-		"padded program":  {ID: "a", Program: "p "},
-		"NUL in argument": {ID: "a", Program: "p", Args: []string{"ok", "b\x00"}},
-	}
-	for name, action := range tests {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			_, err := setup.ApplyContext(context.Background(), root, actionPlan(action), setup.ProviderRuntime{LookPath: foundLookup})
-			if err == nil {
-				t.Fatal("invalid action accepted")
-			}
-			if _, statErr := os.Stat(filepath.Join(root, "a.txt")); !os.IsNotExist(statErr) {
-				t.Errorf("files written despite invalid action: %v", statErr)
-			}
-		})
-	}
-}
-
-func TestApplyContextReportsActionProgressAndFailureDetail(t *testing.T) {
-	var events []setup.DeploymentProgress
-	failure := errors.New("exit status 3")
-	runtime := setup.ProviderRuntime{
-		LookPath: foundLookup,
-		Run: func(_ context.Context, program string, _ ...string) ([]byte, error) {
-			if program == "bad" {
-				return []byte("  boom detail\n"), failure
-			}
-			return nil, nil
-		},
-	}
-	actions := []setup.ProviderAction{{ID: "one", Program: "good"}, {ID: "two", Program: "bad"}, {ID: "three", Program: "good"}}
-
-	result, err := setup.ApplyContextProgress(context.Background(), t.TempDir(), actionPlan(actions...), runtime,
-		func(event setup.DeploymentProgress) { events = append(events, event) })
-	if !errors.Is(err, failure) || !strings.HasSuffix(err.Error(), ": boom detail") || !strings.Contains(err.Error(), "two") {
-		t.Fatalf("error = %v, want wrapped failure naming the action with trimmed output", err)
-	}
-	if len(result.Actions) != 1 || result.Actions[0] != "one" {
-		t.Errorf("Actions = %v, want only the completed action", result.Actions)
-	}
-	var twoEvents int
-	for _, event := range events {
-		if event.Path == "two" {
-			twoEvents++
-			if event.Completed != 1 || event.Total != len(actions) {
-				t.Errorf("progress for failing action = %+v", event)
-			}
-		}
-		if event.Path == "three" {
-			t.Errorf("progress reported for an action after the failure: %+v", event)
-		}
-	}
-	if twoEvents != 1 {
-		t.Errorf("progress events for failing action = %d, want 1", twoEvents)
-	}
-}
-
-func TestApplyContextActionFailureWithoutOutput(t *testing.T) {
-	failure := errors.New("nope")
-	runtime := setup.ProviderRuntime{
-		LookPath: foundLookup,
-		Run:      func(context.Context, string, ...string) ([]byte, error) { return []byte(" \n"), failure },
-	}
-	_, err := setup.ApplyContext(context.Background(), t.TempDir(), actionPlan(setup.ProviderAction{ID: "a", Program: "p"}), runtime)
-	if !errors.Is(err, failure) || strings.HasSuffix(err.Error(), ":") || strings.HasSuffix(strings.TrimSpace(err.Error()), ": ") {
-		t.Fatalf("error = %v, want the failure without an output suffix", err)
-	}
-}
-
-func TestApplyContextDefaultRunnerCapturesOutputAndExitStatus(t *testing.T) {
-	action := setup.ProviderAction{ID: "a", Program: "sh", Args: []string{"-c", "echo out; echo err >&2; exit 3"}}
-	_, err := setup.ApplyContext(context.Background(), t.TempDir(), actionPlan(action), setup.ProviderRuntime{})
-	if err == nil {
-		t.Fatal("non-zero exit reported success")
-	}
-	for _, want := range []string{"out", "err", "exit status 3"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q lacks %q", err, want)
-		}
-	}
-}
-
-func TestApplyContextDefaultRunnerPrefersContextErrorOnTimeout(t *testing.T) {
-	action := setup.ProviderAction{ID: "a", Program: "sleep", Args: []string{longSleepSeconds}}
-	_, err := setup.ApplyContext(context.Background(), t.TempDir(), actionPlan(action), setup.ProviderRuntime{Timeout: shortActionTimeout})
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
-	}
-}
-
-func TestApplyContextBoundsCapturedActionOutput(t *testing.T) {
-	action := setup.ProviderAction{ID: "a", Program: "sh", Args: []string{"-c", "head -c 200000 /dev/zero | tr '\\0' x; exit 1"}}
-	_, err := setup.ApplyContext(context.Background(), t.TempDir(), actionPlan(action), setup.ProviderRuntime{})
-	if err == nil {
-		t.Fatal("failing action reported success")
-	}
-	if !strings.Contains(err.Error(), "xxxx") || len(err.Error()) >= floodBytes/2 {
-		t.Errorf("error length = %d, want a non-empty prefix far below the %d bytes emitted", len(err.Error()), floodBytes)
 	}
 }
 

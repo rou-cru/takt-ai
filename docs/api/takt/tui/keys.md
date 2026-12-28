@@ -10,11 +10,41 @@ Package keys defines the global keyboard grammar for TUI flows.
 
 ## Index
 
+- [Constants](<#constants>)
 - [type Binding](<#Binding>)
   - [func \(b Binding\) Matches\(msg tea.Msg\) bool](<#Binding.Matches>)
 - [type KeyMap](<#KeyMap>)
   - [func Default\(\) KeyMap](<#Default>)
 
+
+## Constants
+
+<a name="Up"></a>Key names as tea.KeyPressMsg.String reports them.
+
+```go
+const (
+    Up        = "up"
+    VimUp     = "k"
+    Down      = "down"
+    VimDown   = "j"
+    Left      = "left"
+    VimLeft   = "h"
+    Right     = "right"
+    VimRight  = "l"
+    Enter     = "enter"
+    Space     = "space"
+    Tab       = "tab"
+    ShiftTab  = "shift+tab"
+    Esc       = "esc"
+    Backspace = "backspace"
+    Delete    = "delete"
+    PgUp      = "pgup"
+    PgDown    = "pgdown"
+    CtrlB     = "ctrl+b"
+    CtrlC     = "ctrl+c"
+    Quit      = "q"
+)
+```
 
 <a name="Binding"></a>
 ## type Binding

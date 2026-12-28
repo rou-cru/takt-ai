@@ -7,8 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"github.com/rou-cru/takt-ai/takt/lifecycle"
+	domain "github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/keys"
@@ -38,17 +39,33 @@ const (
 	StateNotInstalled
 )
 
-// incompleteLineParts is the path and error split in an incomplete result.
-const incompleteLineParts = 2
+// action is a footer action of the review, result and not-installed screens;
+// Enter decides by the action, the label is only what it shows.
+type action int
 
-// Review footer actions, in order.
 const (
-	// Index 0 commits the reviewed uninstall: any cursor that is not
-	// actionBack selects it.
-	_ = iota
+	// actionUninstall commits the reviewed uninstall.
+	actionUninstall action = iota
 	// actionBack returns to the memory question without uninstalling.
 	actionBack
+	// actionMenu returns to the menu.
+	actionMenu
+	// actionKeep leaves the current state after a partial result.
+	actionKeep
+	// actionQuit exits the program.
+	actionQuit
 )
+
+var actionLabels = map[action]string{
+	actionUninstall: texts.ActionUninstall,
+	actionBack:      texts.ActionBack,
+	actionMenu:      texts.ActionBackToMenu,
+	actionKeep:      texts.ActionKeepCurrent,
+	actionQuit:      texts.ActionQuit,
+}
+
+// reviewActions are the review's footer actions, in order.
+var reviewActions = []action{actionUninstall, actionBack}
 
 // Choice indices follow their corresponding display lists.
 const (
@@ -59,20 +76,21 @@ const (
 	memoryRetain = iota
 	memoryDiscard
 )
-const (
-	resultBack = iota
-	resultQuit
-)
 
 var modifiedChoices = []string{texts.KeepMine, texts.UninstallRemoveOpt}
 var memoryChoices = []ui.Item{
 	{Label: texts.MemoryRetain, Description: texts.MemoryRetainDesc},
 	{Label: texts.MemoryDiscard, Description: texts.MemoryDiscardDesc},
 }
-var reviewActions = []ui.FooterAction{{Label: texts.ActionUninstall, Danger: true}, {Label: texts.ActionBack}}
 
-// resultActions lists the result screen's footer actions in order.
-var resultActions = []string{texts.ActionBackToMenu, texts.ActionQuit}
+// resultActions lists the result screen's footer actions: a stop that left
+// changes applied offers keeping the current state instead of the menu.
+func (model Model) resultActions() []action {
+	if model.err == nil && model.result.Partial() {
+		return []action{actionKeep, actionQuit}
+	}
+	return []action{actionMenu, actionQuit}
+}
 
 // Model owns only uninstall interaction state. It emits lifecycle action
 // messages; runtime.Adapter owns the uninstall itself as one busy operation,
@@ -128,12 +146,12 @@ func New(rootDir string) Model {
 // modified-file questions when the preview found any, the memory question
 // otherwise.
 func (model *Model) preparePreview() State {
-	model.preview, model.previewErr = runtime.Adapter{}.PreviewUninstall(model.RootDir)
+	model.preview, model.previewErr = lifecycle.PreviewUninstall(model.RootDir)
 	if model.previewErr != nil {
 		return StateMemory
 	}
 	for _, path := range model.preview.Preserved {
-		if model.preview.PreservedReasons[path] == "user-edited" {
+		if model.preview.PreservedReasons[path] == setup.ReasonUserEdited {
 			model.modified = append(model.modified, path)
 		}
 	}
@@ -162,22 +180,18 @@ func (model Model) Dirty() bool {
 
 // Update handles interaction and action results without performing lifecycle work.
 func (model Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
+	if run, cmd, handled := model.run.Handle(message); handled {
+		model.run = run
+		return model, cmd
+	}
 	switch message := message.(type) {
 	case tea.WindowSizeMsg:
 		model.width, model.height = message.Width, message.Height
 		return model, nil
-	case runtime.CancelRequest:
-		model.run = model.run.Cancel(message)
-		return model, nil
-	case spinner.TickMsg:
-		// Same-screen animation only: no navigation, no table event.
-		var cmd tea.Cmd
-		model.run, cmd = model.run.Tick(message)
-		return model, cmd
 	case runtime.ActionResultMsg:
 		if message, ok := model.run.Result(message); ok {
 			model.result, model.err = message.Result, message.Err
-			return model.applyTransition(eventResult)
+			return model.applyTransition(ui.EventResult)
 		}
 		return model, nil
 	}
@@ -193,7 +207,7 @@ func (model Model) updateKey(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch model.state {
 	case StateNotInstalled:
 		if model.keymap.Back.Matches(key) || model.keymap.Confirm.Matches(key) {
-			return model.applyTransition(eventBack)
+			return model.applyTransition(ui.EventBack)
 		}
 	case StateModified:
 		return model.updateModified(key)
@@ -231,72 +245,63 @@ func (model Model) allDecided() bool {
 	return true
 }
 
-const (
-	// eventConfirm applies the current step's primary action.
-	eventConfirm = "confirm"
-	// eventBack returns to the previous screen.
-	eventBack = "back"
-	// eventResult shows the uninstall outcome.
-	eventResult = "result"
-)
-
 // transitions is the uninstall flow's declarative screen-transition table:
 // every (State, event) combination the flow accepts maps to one rule here.
 func transitions() ui.Table[State, Model] {
 	return ui.Table[State, Model]{
-		{From: StateNotInstalled, Event: eventBack}: func(model *Model) (State, tea.Cmd) {
+		{From: StateNotInstalled, Event: ui.EventBack}: func(model *Model) (State, tea.Cmd) {
 			return StateNotInstalled, ui.Back
 		},
-		{From: StateNotInstalled, Event: eventConfirm}: func(model *Model) (State, tea.Cmd) {
+		{From: StateNotInstalled, Event: ui.EventConfirm}: func(model *Model) (State, tea.Cmd) {
 			return StateNotInstalled, ui.Back
 		},
-		{From: StateModified, Event: eventConfirm}: func(model *Model) (State, tea.Cmd) {
+		{From: StateModified, Event: ui.EventConfirm}: func(model *Model) (State, tea.Cmd) {
 			if !model.allDecided() {
 				return StateModified, nil
 			}
 			model.cursor, model.focus = model.memory, ui.SectionBody
 			return StateMemory, nil
 		},
-		{From: StateModified, Event: eventBack}: func(model *Model) (State, tea.Cmd) {
+		{From: StateModified, Event: ui.EventBack}: func(model *Model) (State, tea.Cmd) {
 			return StateModified, ui.Back
 		},
-		{From: StateMemory, Event: eventConfirm}: func(model *Model) (State, tea.Cmd) {
+		{From: StateMemory, Event: ui.EventConfirm}: func(model *Model) (State, tea.Cmd) {
 			if model.previewErr != nil {
 				return StateMemory, nil
 			}
 			// The destructive action is never the default: focus starts on Back.
-			model.cursor, model.focus = actionBack, ui.SectionFooter
+			model.cursor, model.focus = slices.Index(reviewActions, actionBack), ui.SectionFooter
 			return StateReview, nil
 		},
-		{From: StateMemory, Event: eventBack}: func(model *Model) (State, tea.Cmd) {
+		{From: StateMemory, Event: ui.EventBack}: func(model *Model) (State, tea.Cmd) {
 			model.cursor, model.focus = 0, ui.SectionBody
 			if len(model.modified) > 0 {
 				return StateModified, nil
 			}
 			return StateMemory, ui.Back
 		},
-		{From: StateReview, Event: eventConfirm}: uninstallReviewConfirm,
-		{From: StateReview, Event: eventBack}: func(model *Model) (State, tea.Cmd) {
+		{From: StateReview, Event: ui.EventConfirm}: uninstallReviewConfirm,
+		{From: StateReview, Event: ui.EventBack}: func(model *Model) (State, tea.Cmd) {
 			return model.reviewBack()
 		},
-		{From: StateReview, Event: eventResult}: func(model *Model) (State, tea.Cmd) {
+		{From: StateReview, Event: ui.EventResult}: func(model *Model) (State, tea.Cmd) {
 			model.run = model.run.End()
-			model.cursor, model.focus = resultBack, ui.SectionFooter
+			model.cursor, model.focus = 0, ui.SectionFooter
 			if model.err == nil && !model.result.Cancelled() {
 				model.decisions = map[string]bool{}
 				model.memory = memoryRetain
 			}
 			return StateResult, nil
 		},
-		{From: StateResult, Event: eventConfirm}: uninstallResultConfirm,
-		{From: StateResult, Event: eventBack}: func(model *Model) (State, tea.Cmd) {
+		{From: StateResult, Event: ui.EventConfirm}: uninstallResultConfirm,
+		{From: StateResult, Event: ui.EventBack}: func(model *Model) (State, tea.Cmd) {
 			return StateResult, ui.Back
 		},
 	}
 }
 
 func uninstallReviewConfirm(model *Model) (State, tea.Cmd) {
-	if model.cursor == actionBack {
+	if reviewActions[model.cursor] == actionBack {
 		return model.reviewBack()
 	}
 	choices := model.retentionChoices()
@@ -305,7 +310,7 @@ func uninstallReviewConfirm(model *Model) (State, tea.Cmd) {
 	return StateReview, func() tea.Msg { return request }
 }
 func uninstallResultConfirm(model *Model) (State, tea.Cmd) {
-	if model.cursor == resultQuit {
+	if model.resultActions()[model.cursor] == actionQuit {
 		return StateResult, tea.Quit
 	}
 	return StateResult, ui.Back
@@ -318,8 +323,8 @@ func (model *Model) reviewBack() (State, tea.Cmd) {
 }
 
 // applyTransition applies one table rule to move between screens.
-func (model Model) applyTransition(event string) (tea.Model, tea.Cmd) {
-	next, cmd, _ := transitions().Apply(&model, model.state, event)
+func (model Model) applyTransition(event ui.Event) (tea.Model, tea.Cmd) {
+	next, cmd := transitions().Apply(&model, model.state, event)
 	model.state = next
 	return model, cmd
 }
@@ -341,9 +346,9 @@ func (model Model) updateModified(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			model.cursor = next * len(modifiedChoices)
 			return model, nil
 		}
-		return model.applyTransition(eventConfirm)
+		return model.applyTransition(ui.EventConfirm)
 	case model.keymap.Back.Matches(key):
-		return model.applyTransition(eventBack)
+		return model.applyTransition(ui.EventBack)
 	}
 	return model, nil
 }
@@ -369,9 +374,9 @@ func (model Model) updateMemory(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		model.cursor = ui.MoveCursor(model.cursor, len(memoryChoices), 1)
 	case model.keymap.Confirm.Matches(key):
 		model.memory = model.cursor
-		return model.applyTransition(eventConfirm)
+		return model.applyTransition(ui.EventConfirm)
 	case model.keymap.Back.Matches(key):
-		return model.applyTransition(eventBack)
+		return model.applyTransition(ui.EventBack)
 	}
 	return model, nil
 }
@@ -380,37 +385,39 @@ func (model Model) updateMemory(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (model Model) updateActions(key tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	count := len(reviewActions)
 	if model.state == StateResult {
-		count = len(resultActions)
+		count = len(model.resultActions())
 	}
 	switch {
-	case ui.NudgeHorizontal(&model.cursor, count, model.keymap, key):
+	case ui.Nudge(&model.cursor, count, model.keymap.Left, model.keymap.Right, key):
 	case model.keymap.Confirm.Matches(key):
-		return model.applyTransition(eventConfirm)
+		return model.applyTransition(ui.EventConfirm)
 	case model.keymap.Back.Matches(key):
-		return model.applyTransition(eventBack)
+		return model.applyTransition(ui.EventBack)
 	}
 	return model, nil
 }
 
-// Title identifies the flow and current step for the stable header region.
-func (model Model) Title() string {
+// Header identifies the flow and current step for the stable header region.
+func (model Model) Header() ui.Header {
+	header := ui.Header{Task: texts.MenuUninstall}
 	switch model.state {
+	case StateNotInstalled:
+		// Nothing installed: no step to name.
 	case StateModified:
-		return texts.UninstallModifiedTitle
+		header.Step = texts.StepModifiedFiles
 	case StateMemory:
-		return texts.UninstallMemoryTitle
+		header.Step = texts.StepMemory
 	case StateReview:
-		return texts.UninstallReviewTitle
+		header.Step = texts.StepReview
 	case StateResult:
-		return texts.UninstallResultTitle
-	default:
-		return texts.UninstallTitle
+		header.Step = texts.StepResult
 	}
+	return header
 }
 
 // View renders the active uninstall step.
 func (model Model) View() tea.View {
-	frame := ui.Frame{Header: model.Title(), Width: model.width, Height: model.height}
+	frame := ui.Frame{Header: model.Header(), Width: model.width, Height: model.height}
 	model.fillFrame(&frame)
 	return tea.NewView(ui.Shell(frame))
 }
@@ -418,17 +425,17 @@ func (model Model) View() tea.View {
 func (model Model) fillFrame(frame *ui.Frame) {
 	switch {
 	case model.run.Busy():
-		frame.Body, frame.Footer = ui.Busy(texts.UninstallBusy, model.run.SpinView(), model.run.ProgressView()), ui.BusyFooter(model.run.CancelRequested)
+		frame.Body, frame.Footer = model.run.BusyView(texts.UninstallBusy)
 	case model.state == StateNotInstalled:
 		frame.Body = theme.Label.Render(setup.NotInstalledMessage)
-		frame.Footer = ui.FooterActions(ui.Actions(texts.ActionBackToMenu), 0, true)
+		frame.Footer = ui.FooterActions(ui.ActionsOf(actionLabels, actionMenu), 0, true)
 	case model.state == StateModified:
 		model.modifiedFrame(frame)
 	case model.state == StateMemory:
 		model.memoryFrame(frame)
 	case model.state == StateReview:
 		frame.Body = model.reviewBody()
-		frame.Footer = ui.FooterActions(reviewActions, model.cursor, true)
+		frame.Footer = model.reviewFooter()
 	case model.state == StateResult:
 		model.resultFrame(frame)
 	}
@@ -443,24 +450,29 @@ func (model Model) modifiedFrame(frame *ui.Frame) {
 func (model Model) memoryFrame(frame *ui.Frame) {
 	frame.Body = model.memoryBody()
 	if model.previewErr != nil {
-		frame.Body += "\n\n" + ui.Status(ui.StateFailed, texts.UninstallCannotPlan+model.previewErr.Error())
+		frame.Body += theme.Paragraph + ui.Status(ui.StateFailed, texts.UninstallCannotPlan+model.previewErr.Error())
 	}
 }
 
 func (model Model) resultFrame(frame *ui.Frame) {
 	frame.Body = model.resultBody()
-	actions := resultActions
-	if model.err == nil && model.result.Partial() {
-		actions = []string{texts.ActionKeepCurrent, texts.ActionQuit}
+	frame.Footer = ui.FooterActions(ui.ActionsOf(actionLabels, model.resultActions()...), model.cursor, true)
+}
+
+// reviewFooter renders the review's actions, the uninstall as the destructive one.
+func (model Model) reviewFooter() string {
+	footer := ui.ActionsOf(actionLabels, reviewActions...)
+	for index, chosen := range reviewActions {
+		footer[index].Danger = chosen == actionUninstall
 	}
-	frame.Footer = ui.FooterActions(ui.Actions(actions...), model.cursor, true)
+	return ui.FooterActions(footer, model.cursor, true)
 }
 
 // modifiedBody renders each modified file with its keep/remove choice.
 func (model Model) modifiedBody() string {
 	var view strings.Builder
 	view.WriteString(theme.Caption.Render(texts.UninstallModifiedIntro))
-	view.WriteString("\n")
+	view.WriteString(domain.Newline)
 	for index, path := range model.modified {
 		cursor := -1
 		if model.cursor/len(modifiedChoices) == index {
@@ -473,16 +485,16 @@ func (model Model) modifiedBody() string {
 				chosen = choiceKeep
 			}
 		}
-		view.WriteString("\n" + theme.Strong.Render(path) + "\n")
+		view.WriteString(domain.Newline + theme.Strong.Render(path) + domain.Newline)
 		view.WriteString(ui.Selector(modifiedChoices, cursor, chosen, cursor >= 0))
 	}
-	view.WriteString("\n" + theme.Caption.Render(texts.UninstallKeptMoveIntro+model.retainedHint()+texts.UninstallKeptMoveOutro))
+	view.WriteString(domain.Newline + theme.Caption.Render(texts.UninstallKeptMoveIntro+model.retainedHint()+texts.UninstallKeptMoveOutro))
 	return view.String()
 }
 
 // retainedHint names the retention directory before its timestamp exists.
 func (model Model) retainedHint() string {
-	return filepath.Join(model.RootDir, setup.RetainedDirName, "<date and time>") + string(filepath.Separator)
+	return filepath.Join(model.RootDir, setup.RetainedDirName, texts.UninstallRetainedStamp) + string(filepath.Separator)
 }
 
 // memoryBody asks the retention question: valuable data is asked
@@ -490,7 +502,7 @@ func (model Model) retainedHint() string {
 func (model Model) memoryBody() string {
 	var view strings.Builder
 	view.WriteString(theme.Caption.Render(texts.MemoryQuestion))
-	view.WriteString("\n" + ui.SelectorDescribed(memoryChoices, model.cursor, model.memory))
+	view.WriteString(domain.Newline + ui.SelectorDescribed(memoryChoices, model.cursor, model.memory))
 	return view.String()
 }
 
@@ -506,32 +518,32 @@ func (model Model) reviewBody() string {
 	removeCount := len(model.preview.Removed) + len(choices.Remove)
 
 	var view strings.Builder
-	view.WriteString(theme.Label.Render(fmt.Sprintf(texts.ScopeFmt, texts.OpenCodeLabel)))
-	view.WriteString("\n\n" + section(fmt.Sprintf(texts.UninstallRemoveFmt, files(removeCount)),
+	view.WriteString(theme.Label.Render(fmt.Sprintf(texts.ScopeFmt, texts.OpenCodeLabel, theme.Icon.Separator)))
+	view.WriteString(theme.Paragraph + ui.TitledList(fmt.Sprintf(texts.UninstallRemoveFmt, files(removeCount)),
 		append(slices.Clone(model.preview.Removed), suffixed(choices.Remove, texts.ModifiedSuffix)...)))
-	view.WriteString("\n" + theme.Label.Render(texts.UninstallMemoryLine))
+	view.WriteString(domain.Newline + theme.Label.Render(texts.UninstallMemoryLine))
 	model.reviewKeptSections(&view, keptInPlace, choices.Keep)
 	if len(choices.Keep) > 0 || model.memory == memoryRetain {
-		view.WriteString("\n\n" + theme.Label.Render(texts.UninstallRetainedData+model.retainedHint()))
+		view.WriteString(theme.Paragraph + theme.Label.Render(texts.UninstallRetainedData+model.retainedHint()))
 	}
-	view.WriteString("\n\n" + theme.WarningText.Render(texts.UninstallNoBackup))
+	view.WriteString(theme.Paragraph + theme.WarningText.Render(texts.UninstallNoBackup))
 	if model.memory == memoryRetain {
-		view.WriteString("\n" + theme.Caption.Render(texts.UninstallMemoryRetains))
+		view.WriteString(domain.Newline + theme.Caption.Render(texts.UninstallMemoryRetains))
 	} else {
-		view.WriteString("\n" + theme.Caption.Render(texts.UninstallMemoryGoes))
+		view.WriteString(domain.Newline + theme.Caption.Render(texts.UninstallMemoryGoes))
 	}
 	return view.String()
 }
 
 func (model Model) reviewKeptSections(view *strings.Builder, keptInPlace, kept []string) {
 	if len(model.preview.Restored) > 0 {
-		view.WriteString("\n\n" + section(texts.UninstallRestoreTitle, model.preview.Restored))
+		view.WriteString(theme.Paragraph + ui.TitledList(texts.UninstallRestoreTitle, model.preview.Restored))
 	}
 	if len(keptInPlace) > 0 {
-		view.WriteString("\n\n" + section(texts.UninstallKeepInPlace, keptInPlace))
+		view.WriteString(theme.Paragraph + ui.TitledList(texts.UninstallKeepInPlace, keptInPlace))
 	}
 	if len(kept) > 0 {
-		view.WriteString("\n\n" + section(texts.UninstallKeepMine, kept))
+		view.WriteString(theme.Paragraph + ui.TitledList(texts.UninstallKeepMine, kept))
 	}
 }
 
@@ -540,16 +552,19 @@ func (model Model) resultBody() string {
 	var view strings.Builder
 	result := model.result
 	if model.err == nil && result.Cancelled() {
-		return runtime.CancelledBody(result) + "\n\n" + theme.Label.Render(texts.UninstallAgainNote)
+		return runtime.CancelledBody(result) + theme.Paragraph + theme.Label.Render(texts.UninstallAgainNote)
 	}
-	if model.err != nil && len(result.Removed)+len(result.Restored)+len(result.Retained) == 0 {
+	if model.err != nil && len(result.Uninstall.Removed)+len(result.Uninstall.Restored)+len(result.Retained) == 0 {
 		view.WriteString(ui.Status(ui.StateFailed, texts.UninstallFailedIntro+model.err.Error()))
 		return view.String()
 	}
 
 	// Work done before a failure is still reported, with the failure as
 	// incomplete cleanup.
-	incomplete := slices.Clone(result.Incomplete)
+	incomplete := make([]string, 0, len(result.Uninstall.Incomplete)+1)
+	for _, item := range result.Uninstall.Incomplete {
+		incomplete = append(incomplete, item.String())
+	}
 	if model.err != nil {
 		incomplete = append(incomplete, model.err.Error())
 	}
@@ -559,15 +574,15 @@ func (model Model) resultBody() string {
 	} else {
 		view.WriteString(ui.Status(ui.StateSuccess, fmt.Sprintf(texts.UninstallOkFmt, names)))
 	}
-	if note := runtime.LateCancelNote(result); note != "" {
-		view.WriteString("\n" + note)
+	if note := runtime.LateCancelNote(result); note != domain.Empty {
+		view.WriteString(domain.Newline + note)
 	}
 
-	view.WriteString("\n\n" + model.resultFilesBody())
+	view.WriteString(theme.Paragraph + model.resultFilesBody())
 	if len(incomplete) > 0 {
-		view.WriteString("\n\n" + section(texts.UninstallIncomplete, incomplete))
+		view.WriteString(theme.Paragraph + ui.TitledList(texts.UninstallIncomplete, incomplete))
 	}
-	view.WriteString("\n\n" + theme.Label.Render(fmt.Sprintf(texts.UninstallTakeEffectFmt, names)))
+	view.WriteString(theme.Paragraph + theme.Label.Render(fmt.Sprintf(texts.TakeEffectFmt, names)))
 	return view.String()
 }
 
@@ -575,19 +590,19 @@ func (model Model) resultBody() string {
 func (model Model) resultFilesBody() string {
 	var view strings.Builder
 	result := model.result
-	view.WriteString(section(fmt.Sprintf(texts.UninstallRemovedFmt, files(len(result.Removed))), result.Removed))
-	if len(result.Restored) > 0 {
-		view.WriteString("\n\n" + section(texts.UninstallRestoreTitle, result.Restored))
+	view.WriteString(ui.TitledList(fmt.Sprintf(texts.UninstallRemovedFmt, files(len(result.Uninstall.Removed))), result.Uninstall.Removed))
+	if len(result.Uninstall.Restored) > 0 {
+		view.WriteString(theme.Paragraph + ui.TitledList(texts.UninstallRestoreTitle, result.Uninstall.Restored))
 	}
 	if keptInPlace := model.resultKeptInPlace(); len(keptInPlace) > 0 {
-		view.WriteString("\n\n" + section(texts.UninstallKeepInPlace, keptInPlace))
+		view.WriteString(theme.Paragraph + ui.TitledList(texts.UninstallKeepInPlace, keptInPlace))
 	}
 	if len(result.Retained) > 0 {
-		view.WriteString("\n\n" + section(texts.UninstallKeptChoice, result.Retained))
-		view.WriteString("\n\n" + theme.Label.Render(texts.UninstallRetainedIn+result.RetainedDir))
+		view.WriteString(theme.Paragraph + ui.TitledList(texts.UninstallKeptChoice, result.Retained))
+		view.WriteString(theme.Paragraph + theme.Label.Render(texts.UninstallRetainedIn+result.RetainedDir))
 	}
-	if result.RetainedMemory != "" {
-		view.WriteString("\n\n" + theme.Label.Render(texts.UninstallMemoryKept+result.RetainedMemory))
+	if result.RetainedMemory != domain.Empty {
+		view.WriteString(theme.Paragraph + theme.Label.Render(texts.UninstallMemoryKept+result.RetainedMemory))
 	}
 	return view.String()
 }
@@ -596,26 +611,17 @@ func (model Model) resultFilesBody() string {
 // from the preserved list so each path is reported with its actual outcome.
 func (model Model) resultKeptInPlace() []string {
 	result := model.result
-	decided := slices.Concat(result.Retained, result.Removed)
-	for _, line := range result.Incomplete {
-		decided = append(decided, strings.SplitN(line, ": ", incompleteLineParts)[0])
+	decided := slices.Concat(result.Retained, result.Uninstall.Removed)
+	for _, item := range result.Uninstall.Incomplete {
+		decided = append(decided, item.Subject)
 	}
 	var kept []string
-	for _, path := range result.Preserved {
+	for _, path := range result.Uninstall.Preserved {
 		if !slices.Contains(decided, path) {
 			kept = append(kept, path+texts.ReasonSep+preserveReasonLabel(model.preview.PreservedReasons[path]))
 		}
 	}
 	return kept
-}
-
-// section renders a label followed by one indented line per item.
-func section(label string, items []string) string {
-	lines := []string{theme.Label.Render(label)}
-	for _, item := range items {
-		lines = append(lines, theme.Label.Render("  "+item))
-	}
-	return strings.Join(lines, "\n")
 }
 
 // suffixed appends the same note to every item.
@@ -628,22 +634,21 @@ func suffixed(items []string, suffix string) []string {
 }
 
 // files phrases a file count for section titles.
-func files(count int) string {
-	if count == 1 {
-		return texts.OneFile
-	}
-	return fmt.Sprintf(texts.FilesFmt, count)
-}
+func files(count int) string { return ui.Plural(count, texts.OneFile, texts.FilesFmt) }
 
 // preserveReasonLabel explains why PreviewUninstall keeps a file in place.
-func preserveReasonLabel(reason string) string {
+func preserveReasonLabel(reason setup.Reason) string {
 	switch reason {
-	case "pre-existing":
+	case setup.ReasonPreExisting:
 		return texts.ReasonPreexisting
-	case "takt-additions":
+	case setup.ReasonTaktAdditions:
 		return texts.ReasonAdditions
-	case "user-content":
+	case setup.ReasonUserContent:
 		return texts.ReasonUserContent
+	case setup.ReasonUserEdited:
+		return texts.DriftExplanationUserEdited
+	case setup.ReasonMissing:
+		// A deleted file has nothing to keep: never a preserved reason.
 	}
-	return reason
+	return string(reason)
 }

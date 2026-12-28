@@ -25,6 +25,16 @@ import (
 // so a value with another count is refused instead of compared on a prefix.
 const semverComponents = 3
 
+// Version text tokens: the optional tag prefix, the component separator, and
+// the build metadata separator.
+const (
+	// Prefix is the optional "v" a version tag starts with.
+	Prefix = "v"
+	// Separator splits MAJOR, MINOR and PATCH.
+	Separator     = "."
+	buildMetadata = "+"
+)
+
 // AtLeast reports whether the numeric MAJOR.MINOR.PATCH prefix of have is not
 // older than want; the comparison is numeric per component, so 2.0.10 is
 // newer than 2.0.9.
@@ -42,13 +52,19 @@ func AtLeast(have, want string) bool {
 	return true
 }
 
+// Valid reports whether value is a numeric MAJOR.MINOR.PATCH release.
+func Valid(value string) bool {
+	_, ok := parse(value)
+	return ok
+}
+
 // parse accepts numeric MAJOR.MINOR.PATCH and rejects pre-release tags as not
 // yet the pinned release, so an unreleased build never claims the supported
 // version.
 func parse(value string) ([3]int, bool) {
 	var parsed [3]int
-	value, _, _ = strings.Cut(strings.TrimPrefix(value, "v"), "+")
-	parts := strings.Split(value, ".")
+	value, _, _ = strings.Cut(strings.TrimPrefix(value, Prefix), buildMetadata)
+	parts := strings.Split(value, Separator)
 	if len(parts) != semverComponents {
 		return parsed, false
 	}

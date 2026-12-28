@@ -8,9 +8,11 @@
 package history
 
 import (
+	"fmt"
 	"slices"
-	"strconv"
-	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // State is the temporal state of PR-DAG-TMP-1. Every work unit holds exactly one.
@@ -148,8 +150,8 @@ var bounds = map[string]bool{
 	BoundQARounds: true,
 }
 
-// QARound is a plan's explicit authoring membership, never inferred for older
-// histories. The plan version identifies the round across later replanning.
+// QARound is a plan's explicit authoring membership. The plan version
+// identifies the round across later replanning.
 type QARound struct {
 	Objective string   `json:"objective"`
 	Units     []string `json:"units"`
@@ -172,7 +174,7 @@ func (b Budgets) QARoundFor(unit string) (string, Strengthening) {
 			return version, round
 		}
 	}
-	return "", Strengthening{}
+	return model.Empty, Strengthening{}
 }
 
 // StrengtheningUsed counts started rounds, because the bound limits rounds,
@@ -191,10 +193,10 @@ func (b Budgets) StrengtheningUsed(objective string) int {
 // narrowed by objective where the exception is objective-scoped, so an
 // exception never authorizes unrelated work (PR-HAR-22).
 func AllowanceKey(bound, objective string) string {
-	if objective == "" {
+	if objective == model.Empty {
 		return bound
 	}
-	return bound + "/" + objective
+	return bound + model.Slash + objective
 }
 
 // Unit is one work unit as replay derives it; every field comes from recorded
@@ -203,8 +205,6 @@ type Unit struct {
 	SessionID string `json:"session_id"`
 	// WorkUnitID is the unit's name within its root session.
 	WorkUnitID string `json:"work_unit_id"`
-	// NodeKind is the classification recorded on the unit's first entry.
-	NodeKind NodeKind `json:"node_kind,omitempty"`
 	// AttemptID identifies the attempt; FirstAttempt for the first one.
 	AttemptID string `json:"attempt_id"`
 	// Dispatch is the host delegation that admitted the current attempt.
@@ -238,12 +238,11 @@ type Unit struct {
 // Activity is a non-work-unit execution record. Its ActivityID is a real
 // activity identity and is never inserted into Projection.Units.
 type Activity struct {
-	ActivityID string   `json:"activity_id"`
-	SessionID  string   `json:"session_id"`
-	NodeKind   NodeKind `json:"node_kind"`
-	State      State    `json:"state"`
-	Flight     Flight   `json:"flight,omitempty"`
-	Outcome    Outcome  `json:"outcome,omitempty"`
+	ActivityID string  `json:"activity_id"`
+	SessionID  string  `json:"session_id"`
+	State      State   `json:"state"`
+	Flight     Flight  `json:"flight,omitempty"`
+	Outcome    Outcome `json:"outcome,omitempty"`
 	// Owner is the harness instance that captures the activity.
 	Owner string `json:"owner,omitempty"`
 }
@@ -271,12 +270,13 @@ type Recovery struct {
 	Attempts  int             `json:"attempts,omitempty"`
 	Used      int             `json:"used"`
 	Attempted map[string]bool `json:"attempted,omitempty"`
-	// Cursor is the bus position through which action consumption is
+	// Cursor is the control-bus position through which action consumption is
 	// established; an interval with no recorded action consumes nothing.
-	Cursor int `json:"cursor"`
+	Cursor int64 `json:"cursor"`
 	// Unreconciled marks consumption that could not be established: the
-	// uncertainty stays visible and budgeted admission waits for an enabling
-	// decision instead of receiving a fresh allowance (PR-OBS-PRG-2).
+	// uncertainty stays visible and budgeted admission waits until the harness
+	// reconciles it, never receiving a fresh allowance meanwhile
+	// (PR-OBS-PRG-2).
 	Unreconciled bool `json:"unreconciled,omitempty"`
 	// Backtracked and Restored are the separate observable facts of the
 	// abandonment decision and of confirmed restoration (PR-DAG-TMP-5).
@@ -301,18 +301,7 @@ func (b Budgets) Scope(unit string) (string, Recovery) {
 			return objective, r
 		}
 	}
-	return "", Recovery{}
-}
-
-// refSeq reads the bus position a JournalRef names; an empty or malformed
-// reference reads as -1, before every recorded action, so an interval without
-// a position consumes nothing.
-func refSeq(ref string) int {
-	seq, err := strconv.Atoi(strings.TrimPrefix(ref, "journal/"))
-	if ref == "" || err != nil {
-		return -1
-	}
-	return seq
+	return model.Empty, Recovery{}
 }
 
 // Budgets is a session's derived consumption of the bounds of PR-HAR-19..21.
@@ -366,10 +355,13 @@ type Projection struct {
 	Sessions map[string]*Budgets `json:"sessions"`
 }
 
+// unitKeySeparator joins a session and a unit name in a UnitKey.
+const unitKeySeparator = "\x00"
+
 // UnitKey names session's work unit in Projection.Units, so two roots may
 // reuse a unit name without sharing state.
 func UnitKey(session, unit string) string {
-	return session + "\x00" + unit
+	return session + unitKeySeparator + unit
 }
 
 // Unit returns session's work unit named unit and whether it is known; the
@@ -438,8 +430,8 @@ func (p *Projection) fold(e Entry) {
 	if e.Kind == KindTerminated {
 		p.settleExecutions(e)
 	}
-	if nodeKind, activity := activityKindOf(e); activity {
-		p.foldActivity(e, nodeKind)
+	if isActivityRecord(e) {
+		p.foldActivity(e)
 		return
 	}
 	b := p.budgets(e.SessionID)
@@ -454,24 +446,13 @@ func (p *Projection) fold(e Entry) {
 		return
 	}
 	u, known := p.Unit(e.SessionID, e.WorkUnitID)
-	if !accepts(u, known, e.Kind) {
+	// Every kind of the closed set is routed (see init), so a missing rule is an unrecorded kind.
+	rule, routed := unitRules[e.Kind]
+	if !routed || !rule.accepts(u, known) {
 		return
-	}
-	// A result changes no lifecycle fact. A result for another attempt stays
-	// recorded without touching the unit.
-	if e.Kind == KindResult {
-		if e.AttemptID == u.AttemptID && u.Assurance.prevails(e) {
-			u.Assurance = &Assurance{Status: e.Status, Revision: e.Revision, Evidence: e.Evidence, Author: e.Author}
-			p.Units[UnitKey(e.SessionID, e.WorkUnitID)] = u
-		}
-		return
-	}
-	// The first explicit classification sticks to the real work-unit identity.
-	if u.NodeKind == "" && e.NodeKind == NodeKindDelegated {
-		u.NodeKind = e.NodeKind
 	}
 	recordAdmissionBudgets(b, e, known)
-	p.Units[UnitKey(e.SessionID, e.WorkUnitID)] = applyUnitTransition(u, e)
+	p.Units[UnitKey(e.SessionID, e.WorkUnitID)] = rule.apply(u, e)
 }
 
 func (p *Projection) settleExecutions(e Entry) {
@@ -492,133 +473,258 @@ func recordAdmissionBudgets(b *Budgets, e Entry, known bool) {
 	if !known {
 		b.Unplanned++
 	}
-	if version, round := b.QARoundFor(e.WorkUnitID); version != "" {
+	if version, round := b.QARoundFor(e.WorkUnitID); version != model.Empty {
 		round.Started = true
 		b.QARounds[version] = round
 	}
 	// An admission that declares its recovery scope membership consumes one
 	// attempt of that recovery; a repeated request never reaches here
 	// (PR-HAR-6, PR-HAR-17).
-	if e.Objective != "" {
+	if e.Objective != model.Empty {
 		if r := b.Recoveries[e.Objective]; r.Attempted != nil {
-			r.Attempted[e.WorkUnitID+"/"+e.AttemptID] = true
+			r.Attempted[e.WorkUnitID+model.Slash+e.AttemptID] = true
 		}
 	}
 }
 
-func applyUnitTransition(u Unit, e Entry) Unit {
-	u.SessionID, u.WorkUnitID, u.AttemptID = e.SessionID, e.WorkUnitID, e.AttemptID
-	switch e.Kind {
-	case KindAdmitted:
-		// Each attempt starts unlaunched, without an outcome or assurance; the unit's
-		// contract and prerequisites carry over unchanged.
-		u.State, u.Flight, u.Outcome, u.Launched, u.Dispatch, u.Agent = StateInFlight, flightOf[e.Kind], "", false, e.Dispatch, e.Agent
-		u.CancelRequested = false
-		u.Assurance = nil
-	case KindPlanned:
-		u.State = StatePlanned
-		u.Committed = true
-		u.Contract, u.Prerequisites = e.Contract, e.Prerequisites
-	case KindWithdrawn:
-		u.State = StateWithdrawn
-	case KindTerminated:
-		u.State, u.Flight, u.Outcome = StateSettled, "", e.Outcome
-	default:
-		u.State, u.Flight = StateInFlight, flightOf[e.Kind]
-		u.Launched = u.Launched || e.Kind == KindLaunched
-		u.CancelRequested = u.CancelRequested || e.Kind == KindCancelRequested
+// init refuses a build in which a kind of the closed set has no fold, so adding a kind without
+// deciding how it projects fails at once instead of being ignored.
+func init() {
+	for k := range authorOf {
+		_, execution := executionFolds[k]
+		_, unit := unitRules[k]
+		_, budget := budgetFolds[k]
+		if !execution && !unit && !budget && !isActivityStarted(k) && !isActivityFinished(k) {
+			panic(fmt.Sprintf(texts.HistoryKindNoFoldFmt, k))
+		}
+	}
+}
+
+// unitRule is how one work-state kind folds into its unit: whether the unit's state takes the kind,
+// and the unit it becomes. A later entry never rewrites an earlier one, so an act the lifecycle has
+// passed is recorded without changing the projection.
+type unitRule struct {
+	accepts func(u Unit, known bool) bool
+	apply   func(u Unit, e Entry) Unit
+}
+
+// unitRules maps each kind that changes a work unit to its rule: the one table that says which kinds
+// are work-state kinds and how each folds.
+var unitRules = map[Kind]unitRule{
+	// A still-planned identity may be redeclared: a valid revision's changed unit reuses this same
+	// shape to carry its new contract or prerequisites (PR-DAG-MUT-6). Anything past planned keeps
+	// its identity frozen.
+	KindPlanned: {
+		accepts: func(u Unit, known bool) bool { return !known || u.State == StatePlanned },
+		apply: func(u Unit, e Entry) Unit {
+			u = u.at(e)
+			u.State = StatePlanned
+			u.Committed = true
+			u.Contract, u.Prerequisites = e.Contract, e.Prerequisites
+			return u
+		},
+	},
+	KindWithdrawn: {
+		accepts: func(u Unit, _ bool) bool { return u.State == StatePlanned },
+		apply: func(u Unit, e Entry) Unit {
+			u = u.at(e)
+			u.State = StateWithdrawn
+			return u
+		},
+	},
+	// A settled unit is admitted again as its next attempt: a retry continues the same unit instead
+	// of creating one (PR-DAG-MUT-8). Each attempt starts unlaunched, without an outcome or
+	// assurance; the unit's contract and prerequisites carry over unchanged.
+	KindAdmitted: {
+		accepts: func(u Unit, known bool) bool {
+			return !known || u.State == StatePlanned || u.State == StateSettled
+		},
+		apply: func(u Unit, e Entry) Unit {
+			u = u.at(e)
+			u.State, u.Flight, u.Outcome, u.Launched, u.Dispatch, u.Agent = StateInFlight, flightOf[e.Kind], model.Empty, false, e.Dispatch, e.Agent
+			u.CancelRequested = false
+			u.Assurance = nil
+			return u
+		},
+	},
+	KindTerminated: {
+		accepts: unitInFlight,
+		apply: func(u Unit, e Entry) Unit {
+			u = u.at(e)
+			u.State, u.Flight, u.Outcome = StateSettled, model.Empty, e.Outcome
+			return u
+		},
+	},
+	// A result changes no lifecycle fact. Assurance follows delivery: a verdict may land after the
+	// unit settled, and a result for another attempt stays recorded without touching the unit.
+	KindResult: {
+		accepts: func(u Unit, known bool) bool {
+			return known && (u.State == StateInFlight || u.State == StateSettled)
+		},
+		apply: func(u Unit, e Entry) Unit {
+			if e.AttemptID == u.AttemptID && u.Assurance.prevails(e) {
+				u.Assurance = &Assurance{Status: e.Status, Revision: e.Revision, Evidence: e.Evidence, Author: e.Author}
+			}
+			return u
+		},
+	},
+	KindLaunched:        inFlightRule,
+	KindSuspended:       inFlightRule,
+	KindCancelRequested: inFlightRule,
+	KindUncertain:       inFlightRule,
+	KindUnmonitored:     inFlightRule,
+}
+
+// inFlightRule folds the kinds that keep an in-flight unit in flight under another condition.
+var inFlightRule = unitRule{accepts: unitInFlight, apply: applyInFlight}
+
+func unitInFlight(u Unit, _ bool) bool { return u.State == StateInFlight }
+
+func applyInFlight(u Unit, e Entry) Unit {
+	u = u.at(e)
+	u.State, u.Flight = StateInFlight, flightOf[e.Kind]
+	u.Launched = u.Launched || e.Kind == KindLaunched
+	u.CancelRequested = u.CancelRequested || e.Kind == KindCancelRequested
+	if u.CancelRequested && e.Kind == KindLaunched {
+		u.Flight = FlightCancelling
 	}
 	return u
 }
 
-func (p *Projection) foldActivity(e Entry, nodeKind NodeKind) {
+// at names the entry's attempt as the unit's current one.
+func (u Unit) at(e Entry) Unit {
+	u.SessionID, u.WorkUnitID, u.AttemptID = e.SessionID, e.WorkUnitID, e.AttemptID
+	return u
+}
+
+func (p *Projection) foldActivity(e Entry) {
 	a, exists := p.Activities[e.ActivityID]
 	if isActivityStarted(e.Kind) {
 		switch {
 		case !exists:
 			p.Activities[e.ActivityID] = Activity{
-				ActivityID: e.ActivityID, SessionID: e.SessionID, NodeKind: nodeKind,
+				ActivityID: e.ActivityID, SessionID: e.SessionID,
 				State: StateInFlight, Flight: FlightRunning, Owner: e.Owner,
 			}
-		case a.State == StateInFlight && e.Owner != "":
+		case a.State == StateInFlight && e.Owner != model.Empty:
 			// Another instance took over the capture: it is observed again.
 			a.Owner, a.Flight = e.Owner, FlightRunning
 			p.Activities[e.ActivityID] = a
 		}
 		return
 	}
-	if !exists || a.SessionID != e.SessionID || a.NodeKind != nodeKind || a.State != StateInFlight {
+	if !exists || a.SessionID != e.SessionID || a.State != StateInFlight {
 		return
 	}
 	// Lost capture keeps the activity in flight; it is never settled or failed.
 	if e.Kind == KindUnmonitored {
 		a.Flight = FlightUnmonitored
 	} else {
-		a.State, a.Flight, a.Outcome = StateSettled, "", e.Outcome
+		a.State, a.Flight, a.Outcome = StateSettled, model.Empty, e.Outcome
 	}
 	p.Activities[e.ActivityID] = a
 }
 
-// budgeted folds the kinds that carry session accounting rather than a work
-// state, and reports that the entry changes no unit. They stay recorded and
-// visible; a denial in particular consumes nothing.
-func budgeted(b *Budgets, e Entry) bool {
-	if applyRecoveryBudget(b, e) {
-		return true
-	}
-	switch e.Kind {
-	case KindQARound:
+// budgetFolds maps each kind that carries session accounting rather than a work state to its fold;
+// such an entry changes no unit. They stay recorded and visible; a denial in particular consumes
+// nothing.
+var budgetFolds = map[Kind]func(b *Budgets, e Entry){
+	KindQARound: func(b *Budgets, e Entry) {
 		if b.QARounds == nil {
 			b.QARounds = map[string]Strengthening{}
 		}
 		b.QARounds[e.PlanVersion] = Strengthening{QARound: *e.QARound}
-	case KindDenied:
-	case KindContested:
-		b.Contests[e.WorkUnitID+"/"+e.AttemptID] = true
-	case KindException:
-		applyException(b, e)
-	case KindStopped:
-		b.Stopped++
-	case KindEscalated:
-		b.Escalated++
-	case KindInterlocutorSwitched:
-		b.InterlocutorHolder, b.InterlocutorAgent = e.WorkUnitID, e.Agent
-	case KindInterlocutorHandoff, KindInterlocutorAborted:
-		b.InterlocutorHolder, b.InterlocutorAgent = "", ""
-	case KindRevised:
-		// A valid revision advances the tracked plan version; the per-unit
-		// changes it produced are recorded as ordinary KindPlanned/KindWithdrawn
-		// entries alongside it and fold through the normal unit path.
-		b.PlanVersion = e.PlanVersion
-	case KindInvalidRevision:
-		// Recorded and visible, but touches no state: the last valid plan and
-		// its tracked version stay untouched (PR-DAG-MUT-6).
-	case KindSeatRestored:
-		// A record for the completion report; the restored instance runs
-		// through the unit's ordinary admission.
-	default:
-		return false
+	},
+	KindDenied:    func(*Budgets, Entry) {},
+	KindContested: func(b *Budgets, e Entry) { b.Contests[e.WorkUnitID+model.Slash+e.AttemptID] = true },
+	KindException: applyException,
+	KindStopped:   func(b *Budgets, _ Entry) { b.Stopped++ },
+	KindEscalated: func(b *Budgets, _ Entry) { b.Escalated++ },
+	KindInterlocutorSwitched: func(b *Budgets, e Entry) {
+		b.InterlocutorHolder, b.InterlocutorAgent = e.HolderSession, e.Agent
+	},
+	KindInterlocutorHandoff: clearInterlocutor,
+	KindInterlocutorAborted: clearInterlocutor,
+	// A valid revision advances the tracked plan version; the per-unit changes it produced are
+	// recorded as ordinary KindPlanned/KindWithdrawn entries alongside it and fold through the
+	// normal unit path.
+	KindRevised: func(b *Budgets, e Entry) { b.PlanVersion = e.PlanVersion },
+	// Recorded and visible, but touches no state: the last valid plan and its tracked version stay
+	// untouched (PR-DAG-MUT-6).
+	KindInvalidRevision: func(*Budgets, Entry) {},
+	// A record for the completion report; the restored instance runs through the unit's ordinary
+	// admission.
+	KindSeatRestored: func(*Budgets, Entry) {},
+	// A new declaration is a new budget origin, but the objective's failure streak is carried:
+	// redeclaring never resets it (PR-HAR-22).
+	KindRecoveryDeclared: func(b *Budgets, e Entry) {
+		b.Recoveries[e.Objective] = Recovery{
+			Open: true, Failures: b.Recoveries[e.Objective].Failures, Unit: e.WorkUnitID,
+			Result: e.Result, Scope: e.Scope,
+			Actions: e.Actions, Attempts: e.Attempts,
+			Attempted: map[string]bool{}, Cursor: e.BusPosition,
+		}
+	},
+	KindActions: onRecovery(func(r Recovery, e Entry) Recovery {
+		r.Used += e.Actions
+		r.Cursor = e.BusPosition
+		return r
+	}),
+	KindActionsUncertain: onRecovery(func(r Recovery, _ Entry) Recovery {
+		r.Unreconciled = true
+		return r
+	}),
+	// What was already consumed stands; counting resumes from the position the harness
+	// re-established.
+	KindActionsReconciled: onRecovery(func(r Recovery, e Entry) Recovery {
+		r.Unreconciled, r.Cursor = false, e.BusPosition
+		return r
+	}),
+	KindRestored: onRecovery(func(r Recovery, _ Entry) Recovery {
+		r.Restored = true
+		return r
+	}),
+	KindRecoveryClosed: onRecovery(func(r Recovery, e Entry) Recovery {
+		r.Open = false
+		if e.Outcome == OutcomeBacktracked {
+			r.Backtracked, r.Cause = true, e.Bound
+		}
+		if e.Outcome == OutcomeCompleted {
+			r.Failures = 0
+		} else {
+			r.Failures++
+		}
+		return r
+	}),
+}
+
+func budgeted(b *Budgets, e Entry) bool {
+	fold, ok := budgetFolds[e.Kind]
+	if ok {
+		fold(b, e)
 	}
-	return true
+	return ok
+}
+
+func clearInterlocutor(b *Budgets, _ Entry) {
+	b.InterlocutorHolder, b.InterlocutorAgent = model.Empty, model.Empty
+}
+
+// onRecovery folds a fact into the recovery of its objective.
+func onRecovery(f func(r Recovery, e Entry) Recovery) func(b *Budgets, e Entry) {
+	return func(b *Budgets, e Entry) {
+		b.Recoveries[e.Objective] = f(b.Recoveries[e.Objective], e)
+	}
 }
 
 func applyException(b *Budgets, e Entry) {
 	b.Allowance[AllowanceKey(e.Bound, e.Objective)] += e.Allowance
-	if e.Bound == BoundRecoveryActions && e.Objective != "" {
-		// The enabling decision is also what reconciles unestablished
-		// consumption: the harness never clears that uncertainty itself. It
-		// re-establishes the bus position counting resumes from, and what was
-		// already consumed stands.
-		r := b.Recoveries[e.Objective]
-		r.Unreconciled, r.Cursor = false, refSeq(e.JournalRef)
-		b.Recoveries[e.Objective] = r
-	}
 	if e.Bound == BoundRecoveryActions || e.Bound == BoundRecoveryAttempts {
 		// The user's decision to continue lifts an abandonment: the scope
 		// reopens with the allowance beside what it already consumed, and
 		// its staged work was never touched.
-		if r := b.Recoveries[e.Objective]; e.Objective != "" && r.Backtracked && !r.Restored {
-			r.Open, r.Backtracked, r.Cause = true, false, ""
+		if r := b.Recoveries[e.Objective]; e.Objective != model.Empty && r.Backtracked && !r.Restored {
+			r.Open, r.Backtracked, r.Cause = true, false, model.Empty
 			// The lifted closure no longer counts as a failed recovery; the
 			// reopened recovery's own closure decides the streak.
 			if r.Failures > 0 {
@@ -629,84 +735,17 @@ func applyException(b *Budgets, e Entry) {
 	}
 }
 
-func applyRecoveryBudget(b *Budgets, e Entry) bool {
-	switch e.Kind {
-	case KindRecoveryDeclared:
-		// A new declaration is a new budget origin, but the objective's failure
-		// streak is carried: redeclaring never resets it (PR-HAR-22).
-		b.Recoveries[e.Objective] = Recovery{
-			Open: true, Failures: b.Recoveries[e.Objective].Failures, Unit: e.WorkUnitID,
-			Result: e.Result, Scope: e.Scope,
-			Actions: e.Actions, Attempts: e.Attempts,
-			Attempted: map[string]bool{}, Cursor: refSeq(e.JournalRef),
-		}
-	case KindActions:
-		r := b.Recoveries[e.Objective]
-		r.Used += e.Actions
-		r.Cursor = refSeq(e.JournalRef)
-		b.Recoveries[e.Objective] = r
-	case KindActionsUncertain:
-		r := b.Recoveries[e.Objective]
-		r.Unreconciled = true
-		b.Recoveries[e.Objective] = r
-	case KindRestored:
-		r := b.Recoveries[e.Objective]
-		r.Restored = true
-		b.Recoveries[e.Objective] = r
-	case KindRecoveryClosed:
-		r := b.Recoveries[e.Objective]
-		r.Open = false
-		if e.Outcome == OutcomeBacktracked {
-			r.Backtracked, r.Cause = true, e.Cause
-		}
-		if e.Outcome == OutcomeCompleted {
-			r.Failures = 0
-		} else {
-			r.Failures++
-		}
-		b.Recoveries[e.Objective] = r
-	default:
-		return false
-	}
-	return true
-}
-
-// accepts says whether the kind applies to the unit's current state. A later
-// entry never rewrites an earlier one, so an act the lifecycle has passed is
-// recorded without changing the projection.
-func accepts(u Unit, known bool, k Kind) bool {
-	switch k {
-	case KindPlanned:
-		// A still-planned identity may be redeclared: a valid revision's
-		// changed unit reuses this same shape to carry its new contract or
-		// prerequisites (PR-DAG-MUT-6). Anything past planned keeps its
-		// identity frozen, same as before.
-		return !known || u.State == StatePlanned
-	case KindWithdrawn:
-		return u.State == StatePlanned
-	case KindResult:
-		// Assurance follows delivery: a verdict may land after the unit settled.
-		return known && (u.State == StateInFlight || u.State == StateSettled)
-	case KindAdmitted:
-		// A settled unit is admitted again as its next attempt: a retry
-		// continues the same unit instead of creating one (PR-DAG-MUT-8).
-		return !known || u.State == StatePlanned || u.State == StateSettled
-	default:
-		return u.State == StateInFlight
-	}
-}
-
 // HeldRoot returns the root whose interlocutor holder is session, so a caller
 // can tell from a false result that the base still holds the interface itself
 // (IR-14..17).
 func (p Projection) HeldRoot(session string) (root string, ok bool) {
-	if session == "" {
-		return "", false
+	if session == model.Empty {
+		return model.Empty, false
 	}
 	for root, b := range p.Sessions {
 		if b != nil && b.InterlocutorHolder == session {
 			return root, true
 		}
 	}
-	return "", false
+	return model.Empty, false
 }

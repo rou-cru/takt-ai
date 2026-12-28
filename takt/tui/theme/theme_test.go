@@ -5,17 +5,11 @@ import (
 	"math"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
-
-func TestRolesResolveToDarkTokens(t *testing.T) {
-	theme.SetMode(theme.ModeColor)
-	if theme.TextPrimary != theme.Dark.TextPrimary || theme.SuccessFg != theme.Dark.SuccessFg {
-		t.Fatal("role colors did not resolve to the dark palette")
-	}
-}
 
 func TestModeForOnlyColorsVerifiedProfiles(t *testing.T) {
 	for profile, want := range map[colorprofile.Profile]theme.Mode{
@@ -38,33 +32,37 @@ const (
 )
 
 // Each palette the TUI paints with must hold every pair it renders, measured
-// on the values it actually emits: for Dark256 that is the xterm palette
-// entry, not the true-color token it approximates.
+// on the values the rendered roles actually emit: for the 256-color mode that
+// is the xterm palette entry, not the true-color token it approximates.
 func TestPalettesHoldTheirContrastPairs(t *testing.T) {
-	for name, p := range map[string]theme.Palette{"Dark": theme.Dark, "Dark256": theme.Dark256} {
+	t.Cleanup(func() { theme.SetMode(theme.ModeColor) })
+	for name, mode := range map[string]theme.Mode{"color": theme.ModeColor, "color256": theme.ModeColor256} {
+		theme.SetMode(mode)
+		fg := func(s lipgloss.Style) color.Color { return s.GetForeground() }
+		bg := func(s lipgloss.Style) color.Color { return s.GetBackground() }
 		pairs := []struct {
 			fg, bg  color.Color
 			minimum float64
 			label   string
 		}{
-			{p.TextPrimary, p.Canvas, wcagMinText, "text.primary/canvas"},
-			{p.TextPrimary, p.Surface, wcagMinText, "text.primary/surface"},
-			{p.TextSecondary, p.Canvas, wcagMinText, "text.secondary/canvas"},
-			{p.TextSecondary, p.Surface, wcagMinText, "text.secondary/surface"},
-			{p.TextMuted, p.Canvas, wcagMinText, "text.muted/canvas"},
-			{p.TextMuted, p.Surface, wcagMinText, "text.muted/surface"},
-			{p.Signature, p.Canvas, wcagMinText, "signature/canvas"},
-			{p.Canvas, p.FocusRing, wcagMinText, "focused button"},
-			{p.FocusRing, p.Surface, wcagMinGraphic, "focus/surface"},
-			{p.SuccessFg, p.Surface, wcagMinText, "success/surface"},
-			{p.WarningFg, p.Surface, wcagMinText, "warning/surface"},
-			{p.DangerFg, p.Surface, wcagMinText, "danger/surface"},
-			{p.InfoFg, p.Surface, wcagMinText, "info/surface"},
-			{p.SelectionFg, p.SelectionBg, wcagMinText, "selection"},
-			{p.DisabledFg, p.DisabledBg, wcagMinText, "disabled"},
-			{p.ActionDangerFg, p.ActionDangerBg, wcagMinText, "action.danger"},
-			{p.BorderControl, p.Surface, wcagMinGraphic, "border.control/surface"},
-			{p.BorderControl, p.Canvas, wcagMinGraphic, "border.control/canvas"},
+			{fg(theme.Label), theme.Canvas, wcagMinText, "text.primary/canvas"},
+			{fg(theme.Label), theme.Surface, wcagMinText, "text.primary/surface"},
+			{fg(theme.Secondary), theme.Canvas, wcagMinText, "text.secondary/canvas"},
+			{fg(theme.Secondary), theme.Surface, wcagMinText, "text.secondary/surface"},
+			{fg(theme.Caption), theme.Canvas, wcagMinText, "text.muted/canvas"},
+			{fg(theme.Caption), theme.Surface, wcagMinText, "text.muted/surface"},
+			{fg(theme.SignatureText), theme.Canvas, wcagMinText, "signature/canvas"},
+			{fg(theme.ButtonFocus), bg(theme.ButtonFocus), wcagMinText, "focused button"},
+			{theme.FocusRing, theme.Surface, wcagMinGraphic, "focus/surface"},
+			{fg(theme.StatusSuccess), theme.Surface, wcagMinText, "success/surface"},
+			{fg(theme.StatusWarning), theme.Surface, wcagMinText, "warning/surface"},
+			{fg(theme.StatusDanger), theme.Surface, wcagMinText, "danger/surface"},
+			{fg(theme.StatusInfo), theme.Surface, wcagMinText, "info/surface"},
+			{fg(theme.Selected), bg(theme.Selected), wcagMinText, "selection"},
+			{fg(theme.ButtonDisabled), bg(theme.ButtonDisabled), wcagMinText, "disabled"},
+			{fg(theme.ButtonDangerFocus), bg(theme.ButtonDangerFocus), wcagMinText, "action.danger"},
+			{theme.Panel.GetBorderTopForeground(), theme.Surface, wcagMinGraphic, "border.control/surface"},
+			{theme.Panel.GetBorderTopForeground(), theme.Canvas, wcagMinGraphic, "border.control/canvas"},
 		}
 		for _, pair := range pairs {
 			if got := contrast(pair.fg, pair.bg); got < pair.minimum {

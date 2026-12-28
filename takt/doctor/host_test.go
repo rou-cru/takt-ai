@@ -43,9 +43,6 @@ const (
 	failMark = "[xx]"
 )
 
-// executableMode makes the fake tools runnable.
-const executableMode = 0o755
-
 // readyWait bounds how long a test waits for its in-process memory service to open its socket.
 const readyWait = 10 * time.Second
 
@@ -89,10 +86,10 @@ func newHostWithoutMemory(t *testing.T) *host {
 	t.Setenv("PATH", h.bin)
 	t.Chdir(h.workspace)
 
-	h.tool("takt-ai", []byte("#!/bin/sh\n"))
-	h.tool("codegraph", testutil.FakeCodegraphScript(codegraph.CodegraphVersion))
-	h.tool("opencode", testutil.FakeOpenCodeScript())
-	plugins := []string{model.VFSPluginFile, "takt-memory.ts", "takt-dag/tui.tsx"}
+	testutil.WriteFakeTool(t, h.bin, "takt-ai", "#!/bin/sh\n")
+	testutil.WriteFakeTool(t, h.bin, "codegraph", string(testutil.FakeCodegraphScript(codegraph.CodegraphVersion)))
+	testutil.WriteFakeTool(t, h.bin, "opencode", string(testutil.FakeOpenCodeScript()))
+	plugins := []string{model.VFSPluginFile, "takt-memory.ts", "takt-dag/tui.tsx", "takt-lib/shared.ts"}
 	manifest := setup.NewOwnershipManifest()
 	for _, file := range plugins {
 		h.plugin(file)
@@ -100,9 +97,7 @@ func newHostWithoutMemory(t *testing.T) *host {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := manifest.Add(entry); err != nil {
-			t.Fatal(err)
-		}
+		manifest.Add(entry)
 	}
 	if err := manifest.Save(h.home); err != nil {
 		t.Fatal(err)
@@ -159,14 +154,6 @@ func (h *host) answerGarbage() {
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("not a memory service")) })}
 	go func() { _ = server.Serve(listener) }()
 	h.t.Cleanup(func() { _ = server.Close() })
-}
-
-// tool installs an executable on PATH, replacing any earlier one.
-func (h *host) tool(name string, script []byte) {
-	h.t.Helper()
-	if err := os.WriteFile(filepath.Join(h.bin, name), script, executableMode); err != nil {
-		h.t.Fatal(err)
-	}
 }
 
 // plugin deploys a file under OpenCode's plugins directory.

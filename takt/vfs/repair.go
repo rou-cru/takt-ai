@@ -8,18 +8,31 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
+)
+
+// Repair kinds, which also prefix the interrupted evidence a repair retains.
+const (
+	// RepairKindManifest is an incomplete consolidation's recovery manifest.
+	RepairKindManifest = "manifest"
+	// RepairKindCycle is a GC cycle whose rollback diverged.
+	RepairKindCycle           = "cycle"
+	interruptedManifestPrefix = RepairKindManifest + model.Slash
+	interruptedCyclePrefix    = RepairKindCycle + model.Slash
 )
 
 // Repair describes one incomplete effect, not permission to bypass an operation.
 // State binds consent to the manifest/snapshot, staged evidence and physical files.
 type Repair struct {
-	Kind     string   `json:"kind"`
-	ID       string   `json:"id"`
-	Author   AgentID  `json:"author"`
-	Paths    []string `json:"paths"`
-	State    string   `json:"state"`
-	Preserve bool     `json:"preserve"`
-	Reason   string   `json:"reason"`
+	Kind     string     `json:"kind"`
+	ID       string     `json:"id"`
+	Author   BindingKey `json:"author"`
+	Paths    []string   `json:"paths"`
+	State    string     `json:"state"`
+	Preserve bool       `json:"preserve"`
+	Reason   string     `json:"reason"`
 }
 
 // RepairApproval is private harness IPC from a concrete native confirmation.
@@ -35,8 +48,8 @@ type interruptedEvidence struct {
 	Manifest *recoveryManifest `json:",omitempty"`
 	Cycle    *cycleSnapshot    `json:",omitempty"`
 	Physical map[string]baseFile
-	Bindings map[AgentID]Identity
-	Deltas   map[AgentID]storedDelta
+	Bindings map[BindingKey]Identity
+	Deltas   map[BindingKey]storedDelta
 }
 
 // StateHash hashes value's JSON encoding, so a repair approval names the
@@ -47,12 +60,12 @@ func StateHash(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (f *FS) repairEvidenceLocked(manifest *recoveryManifest, cycle *cycleSnapshot, authors []AgentID, paths []string) (interruptedEvidence, error) {
-	e := interruptedEvidence{Manifest: manifest, Cycle: cycle, Physical: map[string]baseFile{}, Bindings: map[AgentID]Identity{}, Deltas: map[AgentID]storedDelta{}}
+func (f *FS) repairEvidenceLocked(manifest *recoveryManifest, cycle *cycleSnapshot, authors []BindingKey, paths []string) (interruptedEvidence, error) {
+	e := interruptedEvidence{Manifest: manifest, Cycle: cycle, Physical: map[string]baseFile{}, Bindings: map[BindingKey]Identity{}, Deltas: map[BindingKey]storedDelta{}}
 	for _, path := range paths {
 		current, err := f.physical(path)
 		if err != nil {
-			return e, fmt.Errorf("repair cannot inspect %s: %w; retain the evidence and restore access to that file before requesting repair", path, err)
+			return e, fmt.Errorf(texts.VFSRepairInspectFailedFmt, path, err)
 		}
 		e.Physical[path] = current
 	}
@@ -83,7 +96,7 @@ func (f *FS) recoveryRepairLocked() (*Repair, interruptedEvidence, error) {
 		paths = append(paths, item.Path)
 	}
 	slices.Sort(paths)
-	e, err := f.repairEvidenceLocked(m, nil, []AgentID{m.Agent}, paths)
+	e, err := f.repairEvidenceLocked(m, nil, []BindingKey{m.Agent}, paths)
 	if err != nil {
 		return nil, e, err
 	}
@@ -94,11 +107,11 @@ func (f *FS) recoveryRepairLocked() (*Repair, interruptedEvidence, error) {
 			diverged = true
 		}
 	}
-	reason := "incomplete consolidation; approve restoring its pre-flush snapshot, then evaluate the original operation again"
+	reason := texts.VFSRepairIncompleteConsolidation
 	if diverged {
-		reason = "incomplete consolidation diverged; approve keeping the current physical files and closing this effect as interrupted; manifest and staged evidence are retained"
+		reason = texts.VFSRepairConsolidationDiverged
 	}
-	return &Repair{Kind: "manifest", ID: StateHash(m), Author: m.Agent, Paths: paths, State: StateHash(e), Preserve: diverged, Reason: reason}, e, nil
+	return &Repair{Kind: RepairKindManifest, ID: StateHash(m), Author: m.Agent, Paths: paths, State: StateHash(e), Preserve: diverged, Reason: reason}, e, nil
 }
 
 // RecoveryRepair can diagnose an incomplete manifest while ordinary mutations
@@ -122,15 +135,15 @@ func (f *FS) RepairRecovery(a RepairApproval) (err error) {
 	if err != nil {
 		return err
 	}
-	if r == nil || a.Kind != "manifest" || r.ID != a.ID || r.State != a.State || r.Preserve != a.Preserve {
-		return errors.New("manifest repair approval is stale; no files changed; request approval for the current manifest and physical state")
+	if r == nil || a.Kind != RepairKindManifest || r.ID != a.ID || r.State != a.State || r.Preserve != a.Preserve {
+		return errors.New(texts.VFSRepairManifestStale)
 	}
 	if !r.Preserve {
 		return f.recoverLocked()
 	}
-	f.interrupted["manifest/"+r.ID] = evidence
+	f.interrupted[interruptedManifestPrefix+r.ID] = evidence
 	f.recovery = nil
-	f.appendJournalLocked(JournalEntry{Agent: r.Author, Operation: OpRecovery, Outcome: "interrupted"})
+	f.appendJournalLocked(JournalEntry{Key: r.Author, Operation: OpRecovery, Outcome: outcomeInterrupted})
 	f.finishLocked(&err)
 	return err
 }
@@ -144,7 +157,7 @@ func (f *FS) cycleRepairLocked(cycle, state string) (*Repair, interruptedEvidenc
 	for path := range snap.Items {
 		pathsSet[path] = true
 	}
-	var authors []AgentID
+	var authors []BindingKey
 	for key, b := range f.bindings {
 		if b.CycleID == cycle {
 			authors = append(authors, key)
@@ -159,10 +172,10 @@ func (f *FS) cycleRepairLocked(cycle, state string) (*Repair, interruptedEvidenc
 	if err != nil {
 		return nil, e, err
 	}
-	return &Repair{Kind: "cycle", ID: cycle, Author: snap.Agent, Paths: paths, State: StateHash(struct {
+	return &Repair{Kind: RepairKindCycle, ID: cycle, Author: snap.Agent, Paths: paths, State: StateHash(struct {
 		Evidence interruptedEvidence
 		State    string
-	}{e, state}), Preserve: true, Reason: "GC cycle rollback diverged; approve keeping current files and closing this exact cycle as interrupted, retaining snapshots and deltas without acceptance"}, e, nil
+	}{e, state}), Preserve: true, Reason: texts.VFSRepairCycleDiverged}, e, nil
 }
 
 // CycleRepair describes only the divergent cycle encountered by normal abort.
@@ -185,15 +198,15 @@ func (f *FS) PreserveInterruptedCycle(cycle, state string, a RepairApproval) (er
 	if err != nil {
 		return err
 	}
-	if a.Kind != "cycle" || a.ID != r.ID || a.State != r.State || !a.Preserve {
-		return errors.New("cycle repair approval is stale; request approval for the current cycle and physical state")
+	if a.Kind != RepairKindCycle || a.ID != r.ID || a.State != r.State || !a.Preserve {
+		return errors.New(texts.VFSRepairCycleStale)
 	}
 	if _, _, err := f.planDiscard(f.cycles[cycle]); !errors.Is(err, ErrCycleDiverged) {
-		return errors.New("cycle is no longer divergent; use its normal safe abort")
+		return errors.New(texts.VFSRepairCycleNotDivergent)
 	}
-	f.interrupted["cycle/"+cycle] = evidence
+	f.interrupted[interruptedCyclePrefix+cycle] = evidence
 	delete(f.cycles, cycle)
-	f.appendJournalLocked(JournalEntry{Agent: r.Author, CycleID: cycle, Operation: OpRecovery, Outcome: "interrupted"})
+	f.appendJournalLocked(JournalEntry{Key: r.Author, CycleID: cycle, Operation: OpRecovery, Outcome: outcomeInterrupted})
 	f.finishLocked(&err)
 	return err
 }
@@ -203,6 +216,6 @@ func (f *FS) PreserveInterruptedCycle(cycle, state string, a RepairApproval) (er
 func (f *FS) CycleInterrupted(cycle string) bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	_, ok := f.interrupted["cycle/"+cycle]
+	_, ok := f.interrupted[interruptedCyclePrefix+cycle]
 	return ok
 }

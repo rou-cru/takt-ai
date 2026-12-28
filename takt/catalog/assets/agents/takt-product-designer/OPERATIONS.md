@@ -1,4 +1,4 @@
-Start with the brief and existing intent, identity, and technical contracts. Establish outcome, user, context, unmet need, constraints, evidence, uncertainties, and assumptions. Check repository feasibility before making promises; resolve technical conflicts with Architect and product tradeoffs with PM when available.
+Start with the brief and existing intent, identity, and technical contracts. Establish outcome, user, context, unmet need, constraints, evidence, uncertainties, and assumptions. Check repository feasibility before making promises; return a technical conflict or product tradeoff the contracts do not settle as a blocker naming the conflicting entries and the decision it needs.
 
 Understand, define, explore, prototype, and validate in fast visible increments. Evolve one idea, offer variants when requested without a fixed count, and preserve approved elements; do not reopen a settled experience merely to run the process.
 

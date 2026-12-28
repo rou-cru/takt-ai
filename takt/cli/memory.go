@@ -27,8 +27,16 @@ import (
 	"syscall"
 
 	"github.com/rou-cru/takt-ai/takt/memory"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
+)
+
+// Memory command line: the flag set names of its subcommands.
+const (
+	memoryFlagSetPrefix = memory.CommandName + " "
+	memoryMCPFlagSet    = memoryFlagSetPrefix + memory.CommandMCP
+	memoryStartFlagSet  = memoryFlagSetPrefix + memory.CommandStart
 )
 
 // serveMemory runs the memory service on the resolved memory directory until SIGTERM or interrupt.
@@ -52,22 +60,22 @@ func runMemory(args []string, stdin io.Reader, stdout io.Writer) error {
 		return errors.New(texts.CLIMemoryUsage)
 	}
 	switch args[0] {
-	case "serve":
+	case memory.CommandServe:
 		return serveMemory()
-	case "mcp":
+	case memory.CommandMCP:
 		return runMemoryMCP(args[1:], stdin, stdout)
-	case "start":
+	case memory.CommandStart:
 		return runMemoryStart(args[1:], stdout)
 	}
 	return fmt.Errorf(texts.CLIMemoryUnknownCmdFmt, args[0])
 }
 
 func runMemoryMCP(args []string, stdin io.Reader, stdout io.Writer) error {
-	flags := flag.NewFlagSet("memory mcp", flag.ContinueOnError)
+	flags := flag.NewFlagSet(memoryMCPFlagSet, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var opts memory.AdapterOptions
-	flags.BoolVar(&opts.Crew, "crew", false, "relay to the crew path")
-	flags.StringVar(&opts.Workspace, "workspace", "", "workspace directory")
+	flags.BoolVar(&opts.Crew, memory.FlagCrew, false, texts.MemoryFlagCrewUsage)
+	flags.StringVar(&opts.Workspace, model.FlagWorkspace, model.Empty, texts.MemoryFlagWorkspaceUsage)
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New(texts.CLIMemoryMCPUsage)
 	}
@@ -81,9 +89,9 @@ func runMemoryMCP(args []string, stdin io.Reader, stdout io.Writer) error {
 }
 
 func runMemoryStart(args []string, stdout io.Writer) error {
-	flags := flag.NewFlagSet("memory start", flag.ContinueOnError)
+	flags := flag.NewFlagSet(memoryStartFlagSet, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	create := flags.Bool("init", false, "create the memory directory and store when absent")
+	create := flags.Bool(memory.FlagInit, false, texts.MemoryFlagInitUsage)
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New(texts.CLIMemoryStartUsage)
 	}
@@ -117,11 +125,11 @@ type memoryStartOutput struct {
 type exitCode int
 
 // Error renders the process exit status this error carries.
-func (c exitCode) Error() string { return fmt.Sprintf("exit status %d", int(c)) }
+func (c exitCode) Error() string { return fmt.Sprintf(texts.CLIExitStatusFmt, int(c)) }
 
 // runDefaultRequest prints the default setup request so scripts can feed `setup install --input`.
 func runDefaultRequest(args []string, stdout io.Writer) error {
-	flags := flag.NewFlagSet("setup default-request", flag.ContinueOnError)
+	flags := flag.NewFlagSet(setupFlagSetPrefix+setupDefaultRequest, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf(texts.CLIInvalidUsageFmt, err)

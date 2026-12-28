@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
@@ -19,9 +20,6 @@ const readBudgetBytes = 64 * 1024
 // of # stays body text and never opens a section.
 const maxHeadingLevel = 6
 
-// untitledSection names the text before the first heading in an outline.
-const untitledSection = "(no heading)"
-
 // section is one markdown section of a body: the single definition of what a section is.
 // Heading is empty for the text before the first heading; Text includes the heading line.
 type section struct {
@@ -32,13 +30,13 @@ type section struct {
 // headingOf returns an ATX heading's text, requiring whitespace after the
 // hashes, so a #hashtag is body text rather than a section boundary.
 func headingOf(line string) (string, bool) {
-	hashes := len(line) - len(strings.TrimLeft(line, "#"))
+	hashes := len(line) - len(strings.TrimLeft(line, headingMarker))
 	if hashes == 0 || hashes > maxHeadingLevel {
-		return "", false
+		return model.Empty, false
 	}
 	rest := line[hashes:]
-	if rest != "" && rest[0] != ' ' && rest[0] != '\t' {
-		return "", false
+	if rest != model.Empty && rest[0] != ' ' && rest[0] != '\t' {
+		return model.Empty, false
 	}
 	return strings.TrimSpace(rest), true
 }
@@ -53,16 +51,16 @@ func splitSections(body string) []section {
 	flush := func() {
 		cur.Text = text.String()
 		text.Reset()
-		if len(out) > 0 || cur.Heading != "" || strings.TrimSpace(cur.Text) != "" {
+		if len(out) > 0 || cur.Heading != model.Empty || strings.TrimSpace(cur.Text) != model.Empty {
 			out = append(out, cur)
 		}
 	}
-	for _, line := range strings.SplitAfter(body, "\n") {
+	for _, line := range strings.SplitAfter(body, model.Newline) {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+		if strings.HasPrefix(trimmed, fenceBacktick) || strings.HasPrefix(trimmed, fenceTilde) {
 			fenced = !fenced
 		}
-		if heading, ok := headingOf(strings.TrimRight(line, "\r\n")); ok && !fenced {
+		if heading, ok := headingOf(strings.TrimRight(line, lineEndCutset)); ok && !fenced {
 			flush()
 			cur = section{Heading: heading}
 		}
@@ -87,7 +85,7 @@ type OutlineEntry struct {
 // it asserts from what others assert about it.
 type RelationView struct {
 	// Kind is the relation kind.
-	Kind string
+	Kind Relation
 	// Outgoing is true when the entry is the source of the relation, false when it is the target.
 	Outgoing bool
 	// Other is the entry on the other end.
@@ -108,8 +106,8 @@ type SupplementView struct {
 // section and Body holds only Section; otherwise Outline is nil and Body is the complete body.
 type ReadResult struct {
 	ID        int64
-	Nature    string
-	Tier      string
+	Nature    Nature
+	Tier      Scope
 	Title     string
 	Author    string
 	Session   string
@@ -137,43 +135,17 @@ func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (Read
 		return ReadResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	r := ReadResult{ID: id}
-	err = tx.QueryRowContext(ctx, `SELECT e.nature, e.tier, e.title, e.author, e.session, e.evidence, e.user_order, e.created_at, e.body
-		FROM entries e WHERE e.id = ?`, id).
-		Scan(&r.Nature, &r.Tier, &r.Title, &r.Author, &r.Session, &r.Evidence, &r.UserOrder, &r.CreatedAt, &r.Body)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ReadResult{}, refusePrompt("refusal.memory.read_not_found", map[string]string{"id": strconv.FormatInt(id, 10)})
-	}
+	r, err := readEntry(ctx, tx, id)
 	if err != nil {
 		return ReadResult{}, err
 	}
 	sections := splitSections(r.Body)
-	picked := 0
-	if sectionHeading != "" {
-		picked = -1
-		for i, sec := range sections {
-			if sec.Heading == strings.TrimSpace(sectionHeading) {
-				picked = i
-				break
-			}
-		}
-		if picked < 0 {
-			return ReadResult{}, refusePrompt("refusal.memory.read_section_not_found", map[string]string{
-				"id":      strconv.FormatInt(id, 10),
-				"section": strconv.Quote(sectionHeading),
-				"outline": outlineHeadings(sections),
-			})
-		}
-	}
-	head, err := chainHead(ctx, tx, id)
+	picked, err := pickSection(sections, id, sectionHeading)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	if head != id {
-		r.CurrentID = head
-		if err := tx.QueryRowContext(ctx, `SELECT title FROM entries WHERE id = ?`, head).Scan(&r.CurrentTitle); err != nil {
-			return ReadResult{}, err
-		}
+	if err = r.loadCurrent(ctx, tx); err != nil {
+		return ReadResult{}, err
 	}
 	if r.Relations, err = loadRelations(ctx, tx, id); err != nil {
 		return ReadResult{}, err
@@ -194,22 +166,60 @@ func (s *Store) Read(ctx context.Context, id int64, sectionHeading string) (Read
 	r.Section = sections[picked].Heading
 	r.Body = sections[picked].Text
 	for i := range r.Supplements {
-		r.Supplements[i].Body = ""
+		r.Supplements[i].Body = model.Empty
 	}
 	return r, nil
+}
+
+// readEntry loads the entry row of a read; an unknown ID is refused.
+func readEntry(ctx context.Context, tx *sql.Tx, id int64) (ReadResult, error) {
+	r := ReadResult{ID: id}
+	err := tx.QueryRowContext(ctx, sqlReadEntry, id).
+		Scan(&r.Nature, &r.Tier, &r.Title, &r.Author, &r.Session, &r.Evidence, &r.UserOrder, &r.CreatedAt, &r.Body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ReadResult{}, refusePrompt(promptReadNotFound, map[string]string{prompts.VarID: strconv.FormatInt(id, 10)})
+	}
+	return r, err
+}
+
+// pickSection returns the index of the named section, or of the first one when
+// no heading is named; an unknown heading is refused with the outline.
+func pickSection(sections []section, id int64, heading string) (int, error) {
+	if heading == model.Empty {
+		return 0, nil
+	}
+	i := slices.IndexFunc(sections, func(sec section) bool { return sec.Heading == strings.TrimSpace(heading) })
+	if i < 0 {
+		return 0, refusePrompt(promptReadSectionNotFound, map[string]string{
+			prompts.VarID:      strconv.FormatInt(id, 10),
+			prompts.VarSection: strconv.Quote(heading),
+			prompts.VarOutline: outlineHeadings(sections),
+		})
+	}
+	return i, nil
+}
+
+// loadCurrent points a corrected or superseded entry at its current version.
+func (r *ReadResult) loadCurrent(ctx context.Context, tx *sql.Tx) error {
+	head, err := chainHead(ctx, tx, r.ID)
+	if err != nil || head == r.ID {
+		return err
+	}
+	r.CurrentID = head
+	return tx.QueryRowContext(ctx, sqlEntryTitle, head).Scan(&r.CurrentTitle)
 }
 
 func outlineHeadings(sections []section) string {
 	names := make([]string, len(sections))
 	for i, sec := range sections {
-		names[i] = fmt.Sprintf("%q", headingLabel(sec.Heading))
+		names[i] = strconv.Quote(headingLabel(sec.Heading))
 	}
-	return strings.Join(names, ", ")
+	return strings.Join(names, model.ListSeparator)
 }
 
 func headingLabel(heading string) string {
-	if heading == "" {
-		return untitledSection
+	if heading == model.Empty {
+		return prompts.Default().MustRender(promptReadUntitledSection, nil)
 	}
 	return heading
 }
@@ -220,8 +230,8 @@ func loadRelations(ctx context.Context, tx *sql.Tx, id int64) ([]RelationView, e
 		outgoing bool
 		sql      string
 	}{
-		{true, `SELECT r.kind, r.target, e.title FROM relations r JOIN entries e ON e.id = r.target WHERE r.source = ? ORDER BY r.target, r.kind`},
-		{false, `SELECT r.kind, r.source, e.title FROM relations r JOIN entries e ON e.id = r.source WHERE r.target = ? ORDER BY r.source, r.kind`},
+		{true, sqlRelationsOutgoing},
+		{false, sqlRelationsIncoming},
 	} {
 		rows, err := tx.QueryContext(ctx, q.sql, id)
 		if err != nil {
@@ -247,7 +257,7 @@ func artifactVersions(ctx context.Context, tx *sql.Tx, id int64) ([]int64, error
 	versions := []int64{id}
 	for {
 		var prior int64
-		err := tx.QueryRowContext(ctx, `SELECT target FROM relations WHERE source = ? AND kind IN (?, ?) LIMIT 1`,
+		err := tx.QueryRowContext(ctx, sqlChainPrior,
 			id, RelationCorrects, RelationSupersedes).Scan(&prior)
 		if errors.Is(err, sql.ErrNoRows) {
 			return versions, nil
@@ -270,7 +280,7 @@ func loadSupplements(ctx context.Context, tx *sql.Tx, id int64) ([]SupplementVie
 	var out []SupplementView
 	seen := map[int64]bool{}
 	for _, v := range versions {
-		rows, err := tx.QueryContext(ctx, `SELECT source FROM relations WHERE target = ? AND kind = ? ORDER BY source`, v, RelationSupplements)
+		rows, err := tx.QueryContext(ctx, sqlSupplementSources, v, RelationSupplements)
 		if err != nil {
 			return nil, err
 		}
@@ -295,7 +305,7 @@ func loadSupplements(ctx context.Context, tx *sql.Tx, id int64) ([]SupplementVie
 			}
 			seen[head] = true
 			sup := SupplementView{ID: head}
-			err = tx.QueryRowContext(ctx, `SELECT e.title, e.body FROM entries e WHERE e.id = ?`, head).
+			err = tx.QueryRowContext(ctx, sqlSupplementEntry, head).
 				Scan(&sup.Title, &sup.Body)
 			if err != nil {
 				return nil, err
@@ -311,61 +321,61 @@ func loadSupplements(ctx context.Context, tx *sql.Tx, id int64) ([]SupplementVie
 func (r ReadResult) Text() string {
 	reg := prompts.Default()
 	var b strings.Builder
-	b.WriteString(reg.MustRender("directive.memory.read_header", map[string]string{
-		"id":      strconv.FormatInt(r.ID, 10),
-		"nature":  r.Nature,
-		"tier":    r.Tier,
-		"title":   r.Title,
-		"author":  r.Author,
-		"session": r.Session,
-		"date":    formatDate(r.CreatedAt),
+	b.WriteString(reg.MustRender(promptReadHeader, map[string]string{
+		prompts.VarID:      strconv.FormatInt(r.ID, 10),
+		prompts.VarNature:  string(r.Nature),
+		prompts.VarTier:    string(r.Tier),
+		prompts.VarTitle:   r.Title,
+		prompts.VarAuthor:  r.Author,
+		prompts.VarSession: r.Session,
+		prompts.VarDate:    formatDate(r.CreatedAt),
 	}))
-	if r.Evidence != "" {
-		b.WriteString(reg.MustRender("directive.memory.read_evidence", map[string]string{
-			"evidence": r.Evidence,
+	if r.Evidence != model.Empty {
+		b.WriteString(reg.MustRender(promptReadEvidence, map[string]string{
+			prompts.VarEvidence: r.Evidence,
 		}))
 	}
 	if r.UserOrder {
-		b.WriteString(reg.MustRender("directive.memory.read_user_order", nil))
+		b.WriteString(reg.MustRender(promptReadUserOrder, nil))
 	}
 	if r.CurrentID != 0 {
-		b.WriteString(reg.MustRender("directive.memory.read_superseded", map[string]string{
-			"current_id":    strconv.FormatInt(r.CurrentID, 10),
-			"current_title": r.CurrentTitle,
+		b.WriteString(reg.MustRender(promptReadSuperseded, map[string]string{
+			prompts.VarCurrentID:    strconv.FormatInt(r.CurrentID, 10),
+			prompts.VarCurrentTitle: r.CurrentTitle,
 		}))
 	}
 	for _, rel := range r.Relations {
 		vars := map[string]string{
-			"kind":        rel.Kind,
-			"other_id":    strconv.FormatInt(rel.Other, 10),
-			"other_title": rel.OtherTitle,
+			prompts.VarKind:       string(rel.Kind),
+			prompts.VarOtherID:    strconv.FormatInt(rel.Other, 10),
+			prompts.VarOtherTitle: rel.OtherTitle,
 		}
 		if rel.Outgoing {
-			b.WriteString(reg.MustRender("directive.memory.read_relation_outgoing", vars))
+			b.WriteString(reg.MustRender(promptReadRelationOutgoing, vars))
 		} else {
-			b.WriteString(reg.MustRender("directive.memory.read_relation_incoming", vars))
+			b.WriteString(reg.MustRender(promptReadRelationIncoming, vars))
 		}
 	}
 	if r.Outline != nil {
 		var items strings.Builder
 		for _, o := range r.Outline {
-			items.WriteString(reg.MustRender("directive.memory.read_outline_item", map[string]string{
-				"heading": headingLabel(o.Heading),
-				"size":    strconv.Itoa(o.Size),
+			items.WriteString(reg.MustRender(promptReadOutlineItem, map[string]string{
+				prompts.VarHeading: headingLabel(o.Heading),
+				prompts.VarSize:    strconv.Itoa(o.Size),
 			}))
 		}
-		b.WriteString(reg.MustRender("directive.memory.read_outline", map[string]string{
-			"budget_bytes": strconv.Itoa(readBudgetBytes),
-			"items":        items.String(),
-			"section":      headingLabel(r.Section),
+		b.WriteString(reg.MustRender(promptReadOutline, map[string]string{
+			prompts.VarBudgetBytes: strconv.Itoa(readBudgetBytes),
+			prompts.VarItems:       items.String(),
+			prompts.VarSection:     headingLabel(r.Section),
 		}))
 	}
-	b.WriteString("\n")
+	b.WriteString(model.Newline)
 	b.WriteString(r.Body)
 	for _, sup := range r.Supplements {
-		b.WriteString(reg.MustRender("directive.memory.read_supplement_header", map[string]string{
-			"id":    strconv.FormatInt(sup.ID, 10),
-			"title": sup.Title,
+		b.WriteString(reg.MustRender(promptReadSupplementHeader, map[string]string{
+			prompts.VarID:    strconv.FormatInt(sup.ID, 10),
+			prompts.VarTitle: sup.Title,
 		}))
 		b.WriteString(sup.Body)
 	}

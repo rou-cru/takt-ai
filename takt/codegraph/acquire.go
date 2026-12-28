@@ -18,6 +18,8 @@ package codegraph
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -26,6 +28,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/internal/semver"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // CodegraphVersion pins the oldest release Takt accepts and installs, so
@@ -35,19 +38,89 @@ const CodegraphVersion = "1.6.7"
 const (
 	// codegraphDirectoryMode keeps the installed tool directory traversable by its owner.
 	codegraphDirectoryMode os.FileMode = 0o755
+	// codegraphFileMode keeps the install's project files readable and owner-writable.
+	codegraphFileMode os.FileMode = 0o644
 )
 
 // npmPackage names the distribution Acquire installs; its per-platform
 // optional dependency carries the native bundle.
 const npmPackage = "@colbymchenry/codegraph"
 
-// managedMarkerKey is a regular file inside the managed install; the ownership manifest tracks it
-// because it holds files, not directories, and the rest of the tree is removed with it.
-const managedMarkerKey = managedPrefixKey + "/node_modules/@colbymchenry/codegraph/npm-shim.js"
+// BinaryName is the CodeGraph executable looked up on PATH and linked by npm.
+const BinaryName = "codegraph"
 
-// managedPrefixKey keeps the manifest marker, resolution and uninstall
+// Managed install layout: npm's link directory and the project files `npm ci` reads.
+const (
+	nodeModulesDir  = "node_modules"
+	npmBinDir       = ".bin"
+	packageLockFile = "package-lock.json"
+)
+
+// npm command line of the managed install.
+const (
+	npmCommand     = "npm"
+	npmCI          = "ci"
+	npmPrefixFlag  = "--prefix"
+	npmNoFund      = "--no-fund"
+	npmNoAudit     = "--no-audit"
+	npmLogLevelErr = "--loglevel=error"
+)
+
+// package.json keys and values of the managed install project.
+const (
+	packageKeyName         = "name"
+	packageKeyPrivate      = "private"
+	packageKeyDependencies = "dependencies"
+	packageName            = "takt-codegraph"
+)
+
+// CodeGraph CLI subcommands and flags, the single home of its CLI tokens.
+const (
+	CommandInit     = "init"
+	CommandIndex    = "index"
+	CommandSync     = "sync"
+	CommandStatus   = "status"
+	CommandNode     = "node"
+	CommandImpact   = "impact"
+	CommandQuery    = "query"
+	CommandServe    = "serve"
+	FlagProject     = "-p"
+	FlagFile        = "-f"
+	FlagSymbolsOnly = "--symbols-only"
+	FlagJSON        = "-j"
+	FlagDepth       = "-d"
+	FlagLimit       = "-l"
+	QueryLimit      = "100"
+)
+
+// CodeGraph CLI arguments and the status output that marks a missing index.
+const (
+	yesFlag           = "--yes"
+	versionFlag       = "--version"
+	mcpFlag           = "--mcp"
+	notInitializedOut = "not initialized"
+)
+
+// pinnedLock is the npm lockfile for CodegraphVersion: the integrity digest of
+// the package and of every platform bundle it can pull. `npm ci` installs only
+// what it lists and refuses a tarball that does not match, and refuses a
+// lockfile that does not agree with the package.json written from
+// CodegraphVersion.
+//
+// Regenerate it with the new version, inside a container:
+//
+//	npm install --package-lock-only --ignore-scripts @colbymchenry/codegraph@<version>
+//
+//go:embed codegraph.package-lock.json
+var pinnedLock []byte
+
+// ManagedMarkerKey is a regular file inside the managed install; the ownership manifest tracks it
+// because it holds files, not directories, and the rest of the tree is removed with it.
+const ManagedMarkerKey = ManagedPrefixKey + "/node_modules/@colbymchenry/codegraph/npm-shim.js"
+
+// ManagedPrefixKey keeps the manifest marker, resolution and uninstall
 // agreeing on where the managed tree lives.
-const managedPrefixKey = model.CodegraphManagedPrefixKey
+const ManagedPrefixKey = model.CodegraphManagedPrefixKey
 
 // runCommand runs a CodeGraph command from the workspace, so status and init
 // see the project the agent will query.
@@ -57,13 +130,6 @@ func runCommand(ctx context.Context, binary, workspace string, args ...string) (
 	return cmd.CombinedOutput()
 }
 
-// ManagedMarkerKey returns the ownership-manifest key for the managed install, so tests assert the same slash-path lifecycle records.
-func ManagedMarkerKey() string { return managedMarkerKey }
-
-// ManagedPrefixKey exposes the managed location to callers that must record
-// or assert the same slash path.
-func ManagedPrefixKey() string { return managedPrefixKey }
-
 // ManagedPrefix is where Takt installs its own copy: <root>/.takt-ai/codegraph
 func ManagedPrefix(root string) string {
 	return model.CodegraphManagedPrefix(root)
@@ -72,14 +138,14 @@ func ManagedPrefix(root string) string {
 // ManagedBinaryPath names the launcher npm links, the absolute command
 // injection writes into the MCP entry.
 func ManagedBinaryPath(root string) string {
-	return filepath.Join(ManagedPrefix(root), "node_modules", ".bin", "codegraph")
+	return filepath.Join(ManagedPrefix(root), nodeModulesDir, npmBinDir, BinaryName)
 }
 
 // Resolve is read-only. Order: (1) `codegraph` on PATH whose `--version` >= CodegraphVersion,
 // (2) ManagedBinaryPath(root) if it exists and reports >= CodegraphVersion. Returns absolute path.
 func Resolve(root string) (string, bool) {
 	candidates := []string{}
-	if onPath, err := exec.LookPath("codegraph"); err == nil {
+	if onPath, err := exec.LookPath(BinaryName); err == nil {
 		candidates = append(candidates, onPath)
 	}
 	candidates = append(candidates, ManagedBinaryPath(root))
@@ -104,7 +170,7 @@ func resolveBinary(candidates []string, isCompatible func(absolute string) bool)
 			return absolute, true
 		}
 	}
-	return "", false
+	return model.Empty, false
 }
 
 // Acquire returns Resolve's path when found; otherwise installs the pinned npm package into
@@ -115,56 +181,78 @@ func Acquire(ctx context.Context, root string) (string, error) {
 	}
 	prefix := ManagedPrefix(root)
 	if err := os.MkdirAll(prefix, codegraphDirectoryMode); err != nil {
-		return "", fmt.Errorf("prepare codegraph install dir: %w", err)
+		return model.Empty, fmt.Errorf(texts.CodeGraphPrepareInstallDirFmt, err)
 	}
-	output, err := exec.CommandContext(ctx, "npm", "install", "--prefix", prefix, "--no-fund", "--no-audit", "--no-package-lock", "--loglevel=error", npmPackage+"@"+CodegraphVersion).CombinedOutput()
+	if err := writePinnedProject(prefix); err != nil {
+		return model.Empty, err
+	}
+	output, err := exec.CommandContext(ctx, npmCommand, npmCI, npmPrefixFlag, prefix, npmNoFund, npmNoAudit, npmLogLevelErr).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("install codegraph %s with npm: %w: %s", CodegraphVersion, err, strings.TrimSpace(string(output)))
+		return model.Empty, fmt.Errorf(texts.CodeGraphNpmInstallFmt, CodegraphVersion, err, strings.TrimSpace(string(output)))
 	}
 	path, found := Resolve(root)
 	if !found {
-		return "", fmt.Errorf("codegraph %s not usable after npm install at %s", CodegraphVersion, ManagedBinaryPath(root))
+		return model.Empty, fmt.Errorf(texts.CodeGraphNotUsableFmt, CodegraphVersion, ManagedBinaryPath(root))
 	}
 	return path, nil
+}
+
+// writePinnedProject writes the package.json and the lockfile `npm ci` installs
+// from into prefix, so what lands there is the locked release and nothing else.
+func writePinnedProject(prefix string) error {
+	manifest, err := json.Marshal(map[string]any{
+		packageKeyName:         packageName,
+		packageKeyPrivate:      true,
+		packageKeyDependencies: map[string]string{npmPackage: CodegraphVersion},
+	})
+	if err != nil {
+		return err
+	}
+	for name, content := range map[string][]byte{model.PackageJSONFile: manifest, packageLockFile: pinnedLock} {
+		if err := os.WriteFile(filepath.Join(prefix, name), content, codegraphFileMode); err != nil {
+			return fmt.Errorf(texts.CodeGraphWriteProjectFmt, name, err)
+		}
+	}
+	return nil
 }
 
 // EnsureIndexed initializes CodeGraph once for a workspace before its MCP
 // server is started. Existing indexes are validated and left to CodeGraph's
 // serve-time reconciliation; a broken existing index is reported, not reset.
 func EnsureIndexed(ctx context.Context, binary, workspace string) error {
-	if strings.TrimSpace(binary) == "" {
-		return fmt.Errorf("codegraph binary is required")
+	if strings.TrimSpace(binary) == model.Empty {
+		return fmt.Errorf(texts.CodeGraphBinaryRequired)
 	}
-	if strings.TrimSpace(workspace) == "" {
-		return fmt.Errorf("workspace directory is required")
+	if strings.TrimSpace(workspace) == model.Empty {
+		return fmt.Errorf(texts.CodeGraphWorkspaceRequired)
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return fmt.Errorf(texts.ResolveHomeDirFmt, err)
 	}
 	same, err := sameDirectory(workspace, home)
 	if err != nil {
-		return fmt.Errorf("compare CodeGraph workspace with home directory: %w", err)
+		return fmt.Errorf(texts.CodeGraphCompareHomeFmt, err)
 	}
 	if same {
-		return fmt.Errorf("refusing to initialize CodeGraph in home directory %s; open a specific project directory", home)
+		return fmt.Errorf(texts.CodeGraphHomeRefusedFmt, home)
 	}
-	output, err := runCommand(ctx, binary, workspace, "status", workspace)
+	output, err := runCommand(ctx, binary, workspace, CommandStatus, workspace)
 	if err != nil {
-		return fmt.Errorf("check CodeGraph index for %s: %w: %s", workspace, err, strings.TrimSpace(string(output)))
+		return fmt.Errorf(texts.CodeGraphCheckIndexFmt, workspace, err, strings.TrimSpace(string(output)))
 	}
-	needsInit := strings.Contains(strings.ToLower(string(output)), "not initialized")
+	needsInit := strings.Contains(strings.ToLower(string(output)), notInitializedOut)
 	if !needsInit {
 		return nil
 	}
-	output, err = runCommand(ctx, binary, workspace, "init", "--yes", workspace)
+	output, err = runCommand(ctx, binary, workspace, CommandInit, yesFlag, workspace)
 	if err != nil {
-		return fmt.Errorf("initialize CodeGraph index for %s: %w: %s", workspace, err, strings.TrimSpace(string(output)))
+		return fmt.Errorf(texts.CodeGraphInitIndexFmt, workspace, err, strings.TrimSpace(string(output)))
 	}
-	if output, err := runCommand(ctx, binary, workspace, "status", workspace); err != nil {
-		return fmt.Errorf("verify CodeGraph index for %s: %w: %s", workspace, err, strings.TrimSpace(string(output)))
-	} else if strings.Contains(strings.ToLower(string(output)), "not initialized") {
-		return fmt.Errorf("verify CodeGraph index for %s: CodeGraph still reports the workspace as not initialized", workspace)
+	if output, err := runCommand(ctx, binary, workspace, CommandStatus, workspace); err != nil {
+		return fmt.Errorf(texts.CodeGraphVerifyIndexFmt, workspace, err, strings.TrimSpace(string(output)))
+	} else if strings.Contains(strings.ToLower(string(output)), notInitializedOut) {
+		return fmt.Errorf(texts.CodeGraphStillUninitFmt, workspace)
 	}
 	return nil
 }
@@ -183,13 +271,13 @@ func sameDirectory(left, right string) (bool, error) {
 
 // VerifyVersion runs `<binary> --version` so broken installs fail fast with a clear error.
 func VerifyVersion(binary string) (string, error) {
-	out, err := exec.CommandContext(context.Background(), binary, "--version").Output()
+	out, err := exec.CommandContext(context.Background(), binary, versionFlag).Output()
 	if err != nil {
-		return "", fmt.Errorf("codegraph version command failed: %w", err)
+		return model.Empty, fmt.Errorf(texts.CodeGraphVersionFailedFmt, err)
 	}
 	version := strings.TrimSpace(string(out))
-	if version == "" {
-		return "", fmt.Errorf("codegraph version returned empty output")
+	if version == model.Empty {
+		return model.Empty, fmt.Errorf(texts.CodeGraphVersionEmpty)
 	}
 	return version, nil
 }

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/history"
 )
@@ -20,13 +21,40 @@ func TestAdmitSucceedsWithinBudget(t *testing.T) {
 	}
 }
 
+func TestAdmitWritesAccompanyingEntriesWithTheAdmission(t *testing.T) {
+	h := newHistory(t)
+	p := loadPolicy(t)
+	req := dispatch.AdmissionRequest{Event: "unit-1", Session: "session-1", Agent: "agent", Dispatch: "d-1"}
+	req.Accompany = func(attempt string) []history.Entry {
+		return []history.Entry{{Author: history.AuthorHarness, Kind: history.KindExecution, SessionID: "session-1", WorkUnitID: "unit-1", AttemptID: attempt, Dispatch: "d-1", Agent: "agent", Cause: history.CauseNone}}
+	}
+	if e := dispatch.Admit(h, p, "", req); e != nil {
+		t.Fatalf("admit: %v", e)
+	}
+	if _, ok := h.Project().Executions["d-1"]; !ok {
+		t.Fatalf("admission recorded without its execution: %+v", h.Entries())
+	}
+}
+
+func TestAdmitFailedAccompanyingWriteLeavesNoAdmission(t *testing.T) {
+	h := newHistory(t)
+	req := dispatch.AdmissionRequest{Event: "unit-1", Session: "session-1", Agent: "agent", Dispatch: "d-1"}
+	req.Accompany = func(string) []history.Entry { return []history.Entry{{Kind: history.KindExecution}} }
+	if dispatch.Admit(h, loadPolicy(t), "", req) == nil {
+		t.Fatal("expected the invalid accompanying entry to fail the write")
+	}
+	if entries := h.Entries(); len(entries) != 0 {
+		t.Fatalf("admission survived a failed write: %+v", entries)
+	}
+}
+
 func TestActivityLifecycleUsesSeparateIdentityAndProjection(t *testing.T) {
 	h := newHistory(t)
 	id := "direct-activity-31c8"
-	if err := dispatch.StartActivity(h, "root", id, history.NodeKindOrchestrator, ""); err != nil {
+	if err := dispatch.StartActivity(h, "root", id, ""); err != nil {
 		t.Fatalf("start activity: %v", err)
 	}
-	if err := dispatch.StartActivity(h, "root", id, history.NodeKindOrchestrator, ""); err != nil {
+	if err := dispatch.StartActivity(h, "root", id, ""); err != nil {
 		t.Fatalf("repeated start was not idempotent: %v", err)
 	}
 	p := h.Project()
@@ -37,10 +65,10 @@ func TestActivityLifecycleUsesSeparateIdentityAndProjection(t *testing.T) {
 	if entry.ActivityID != id || entry.WorkUnitID != "" || entry.AttemptID != "" {
 		t.Fatalf("activity record identities %+v; work identity must remain empty", entry)
 	}
-	if err := dispatch.FinishActivity(h, "root", id, history.NodeKindOrchestrator, history.OutcomeCompleted); err != nil {
+	if err := dispatch.FinishActivity(h, "root", id, history.OutcomeCompleted); err != nil {
 		t.Fatalf("finish activity: %v", err)
 	}
-	if err := dispatch.FinishActivity(h, "root", id, history.NodeKindOrchestrator, history.OutcomeCompleted); err != nil {
+	if err := dispatch.FinishActivity(h, "root", id, history.OutcomeCompleted); err != nil {
 		t.Fatalf("repeated finish was not idempotent: %v", err)
 	}
 	if activity := h.Project().Activities[id]; activity.State != history.StateSettled || activity.Outcome != history.OutcomeCompleted {
@@ -97,7 +125,7 @@ func TestReviseTacticalAddsUnconnectedUnit(t *testing.T) {
 	if e := dispatch.Commit(h, "", "session-1", "v1", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}); e != nil {
 		t.Fatalf("commit: %v", e)
 	}
-	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil); e != nil {
+	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil, "", ""); e != nil {
 		t.Fatalf("expected a tactical revision to succeed, got %v", e)
 	}
 	entries := h.Entries()
@@ -120,7 +148,7 @@ func TestReviseStrategicReconnectsRetainedUnit(t *testing.T) {
 	if e := dispatch.Commit(h, "", "session-1", "v1", units); e != nil {
 		t.Fatalf("commit: %v", e)
 	}
-	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "b", Contract: "c", Prerequisites: []string{"c"}}}, nil); e != nil {
+	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "b", Contract: "c", Prerequisites: []string{"c"}}}, nil, "", ""); e != nil {
 		t.Fatalf("expected a strategic revision to succeed, got %v", e)
 	}
 	entries := h.Entries()
@@ -138,7 +166,7 @@ func TestReviseRejectsStaleBaseVersion(t *testing.T) {
 	if e := dispatch.Commit(h, "", "session-1", "v1", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}); e != nil {
 		t.Fatalf("commit: %v", e)
 	}
-	if dispatch.Revise(h, "", "session-1", "stale", "v2", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil) == nil {
+	if dispatch.Revise(h, "", "session-1", "stale", "v2", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil, "", "") == nil {
 		t.Fatal("expected a stale base version to be rejected")
 	}
 	entries := h.Entries()
@@ -164,7 +192,7 @@ func TestReviseRejectsCycle(t *testing.T) {
 		{Unit: "x", Contract: "c", Prerequisites: []string{"y"}},
 		{Unit: "y", Contract: "c", Prerequisites: []string{"x"}},
 	}
-	if dispatch.Revise(h, "", "session-1", "v1", "v2", adds, nil) == nil {
+	if dispatch.Revise(h, "", "session-1", "v1", "v2", adds, nil, "", "") == nil {
 		t.Fatal("expected a cyclic revision to be rejected")
 	}
 	entries := h.Entries()
@@ -190,7 +218,7 @@ func TestReviseRejectsAlteringAnAdmittedUnit(t *testing.T) {
 	if e := dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Event: "a", Session: "session-1", Agent: "agent", Dispatch: ""}); e != nil {
 		t.Fatalf("admit: %v", e)
 	}
-	if dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "a", Contract: "c2"}}, nil) == nil {
+	if dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "a", Contract: "c2"}}, nil, "", "") == nil {
 		t.Fatal("expected a revision altering an admitted unit's contract to be rejected")
 	}
 	entries := h.Entries()
@@ -212,7 +240,7 @@ func TestReviseWithdrawalWithoutReconnectionPreservesReference(t *testing.T) {
 	if e := dispatch.Commit(h, "", "session-1", "v1", units); e != nil {
 		t.Fatalf("commit: %v", e)
 	}
-	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", nil, []string{"a"}); e != nil {
+	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", nil, []string{"a"}, "", ""); e != nil {
 		t.Fatalf("expected withdrawal without reconnection to succeed, got %v", e)
 	}
 	p := h.Project()
@@ -235,13 +263,13 @@ func TestPlanVersionTracksCommitThenRevisions(t *testing.T) {
 	if got := h.Project().Budgets("session-1").PlanVersion; got != "v1" {
 		t.Fatalf("plan version %q after commit; want v1", got)
 	}
-	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil); e != nil {
+	if e := dispatch.Revise(h, "", "session-1", "v1", "v2", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil, "", ""); e != nil {
 		t.Fatalf("revise to v2: %v", e)
 	}
 	if got := h.Project().Budgets("session-1").PlanVersion; got != "v2" {
 		t.Fatalf("plan version %q after first revision; want v2", got)
 	}
-	if e := dispatch.Revise(h, "", "session-1", "v2", "v3", []dispatch.PlanUnit{{Unit: "e", Contract: "c"}}, nil); e != nil {
+	if e := dispatch.Revise(h, "", "session-1", "v2", "v3", []dispatch.PlanUnit{{Unit: "e", Contract: "c"}}, nil, "", ""); e != nil {
 		t.Fatalf("revise to v3: %v", e)
 	}
 	if got := h.Project().Budgets("session-1").PlanVersion; got != "v3" {
@@ -250,7 +278,7 @@ func TestPlanVersionTracksCommitThenRevisions(t *testing.T) {
 }
 
 // settleWithoutResult admits a unit and ends its attempt without a result.
-func settleWithoutResult(t *testing.T, h *history.History, p dispatch.AdmissionPolicy, unit string) {
+func settleWithoutResult(t *testing.T, h *history.History, p catalog.AdmissionPolicy, unit string) {
 	t.Helper()
 	if e := dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Event: unit, Session: "session-1", Agent: "agent", Dispatch: "d-" + unit}); e != nil {
 		t.Fatalf("admit %s: %v", unit, e)
@@ -384,26 +412,26 @@ func TestAdmitDeniesUnitAlreadyInFlight(t *testing.T) {
 
 func TestDeclareCommitsFirstThenOnlyRevisesAgainstTheStandingVersion(t *testing.T) {
 	h := newHistory(t)
-	if dispatch.Declare(h, "", "session-1", "v1", "v0", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}, nil) == nil {
+	if dispatch.Declare(h, "", "session-1", "v1", "v0", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}, nil, "", "") == nil {
 		t.Fatal("a revision with no standing plan must be refused")
 	}
-	if e := dispatch.Declare(h, "", "session-1", "v1", "", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}, nil); e != nil {
+	if e := dispatch.Declare(h, "", "session-1", "v1", "", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}, nil, "", ""); e != nil {
 		t.Fatalf("first declaration must commit: %v", e)
 	}
 	before := len(h.Entries())
-	if dispatch.Declare(h, "", "session-1", "v2", "", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil) == nil {
+	if dispatch.Declare(h, "", "session-1", "v2", "", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil, "", "") == nil {
 		t.Fatal("a second declaration without its base version must be refused")
 	}
 	if len(h.Entries()) != before {
 		t.Fatal("a refused silent rewrite must record nothing")
 	}
-	if dispatch.Declare(h, "", "session-1", "v2", "stale", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil) == nil {
+	if dispatch.Declare(h, "", "session-1", "v2", "stale", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, nil, "", "") == nil {
 		t.Fatal("a stale base version must be refused")
 	}
 	if last := h.Entries()[len(h.Entries())-1]; last.Kind != history.KindInvalidRevision {
 		t.Fatalf("a stale revision is recorded as invalid, got %+v", last)
 	}
-	if e := dispatch.Declare(h, "", "session-1", "v2", "v1", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, []string{"a"}); e != nil {
+	if e := dispatch.Declare(h, "", "session-1", "v2", "v1", []dispatch.PlanUnit{{Unit: "d", Contract: "c"}}, []string{"a"}, "", ""); e != nil {
 		t.Fatalf("a revision against the standing version must apply: %v", e)
 	}
 	p := h.Project()

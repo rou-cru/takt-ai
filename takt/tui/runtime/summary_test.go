@@ -23,7 +23,7 @@ func TestPreviewSummaryCountsSkillsNotFiles(t *testing.T) {
 		}
 	}
 
-	plan, err := runtime.Adapter{}.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: t.TempDir(), Components: []string{"context7"}})
+	plan, err := runtime.PreviewPlan(t.Context(), runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: t.TempDir(), Components: []string{"context7"}})
 	if err != nil {
 		t.Fatalf("PreviewPlan() error = %v", err)
 	}
@@ -37,7 +37,7 @@ func TestPreviewSummaryCountsSkillsNotFiles(t *testing.T) {
 		t.Fatalf("Summary.Integrations = %v, Archify must not appear when deselected", plan.Summary.Integrations)
 	}
 
-	withArchify, err := runtime.Adapter{}.PreviewPlan(runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: t.TempDir(), Components: []string{string(model.ComponentContext7), string(model.ComponentArchify)}})
+	withArchify, err := runtime.PreviewPlan(t.Context(), runtime.PreviewRequest{Action: runtime.ActionInstall, RootDir: t.TempDir(), Components: []string{string(model.ComponentContext7), string(model.ComponentArchify)}})
 	if err != nil {
 		t.Fatalf("PreviewPlan(archify) error = %v", err)
 	}

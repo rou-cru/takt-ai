@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rou-cru/takt-ai/takt/history"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -68,7 +67,7 @@ func TestGCCoordinateRejectsBadInvocations(t *testing.T) {
 		"missing request flags": {[]string{"--workspace", s.root}, "--workspace --state --request required"},
 		"unknown flag":          {[]string{"--nope"}, "flag provided but not defined"},
 		"malformed json":        {[]string{"--workspace", s.root, "--state", s.state, "--request", "{"}, "unexpected end of JSON"},
-		"ordinary action":       {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"admit"}`}, "not a GC cycle action"},
+		"ordinary action":       {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"finish"}`}, "not a GC cycle action"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -150,20 +149,12 @@ func TestDispatchRejectsBadInvocations(t *testing.T) {
 		"missing flags":  {[]string{"--workspace", s.root}, "--workspace --request required"},
 		"unknown flag":   {[]string{"--nope"}, "flag provided but not defined"},
 		"malformed json": {[]string{"--workspace", s.root, "--state", s.state, "--request", "{"}, "unexpected end of JSON"},
-		"unknown action": {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"bogus"}`}, "GC cycle action"},
+		"unknown action": {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"bogus"}`}, "not a dispatch action"},
+		"admit":          {[]string{"--workspace", s.root, "--state", s.state, "--request", `{"action":"admit"}`}, "not a dispatch action"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			requireRefusal(t, s.run(append([]string{"dispatch"}, tc.args...)...), tc.want)
 		})
-	}
-}
-
-// TestDispatchActivityActionsOnlyAcceptOrchestratorNodes verifies an activity names only the orchestrator node kind.
-func TestDispatchActivityActionsOnlyAcceptOrchestratorNodes(t *testing.T) {
-	s := newSession(t, buildTaktAI(t))
-	for _, action := range []string{"activity_start", "activity_finish"} {
-		res := s.dispatch(request{Action: action, Session: rootSession, ActivityID: "a1", NodeKind: history.NodeKindDelegated})
-		requireRefusal(t, res, "only accepts node_kind orchestrator")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 )
 
@@ -45,8 +46,8 @@ func isClosed(lastClose, lastEntry int64) bool { return lastClose > 0 && lastClo
 // grants. A crew caller must be its own binding's root; an external caller
 // closes its own session. Nothing new to close is refused.
 func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state string) (RecordedClose, error) {
-	if strings.TrimSpace(objective) == "" || strings.TrimSpace(state) == "" {
-		return RecordedClose{}, refusePrompt("refusal.memory.close_fields_required", nil)
+	if strings.TrimSpace(objective) == model.Empty || strings.TrimSpace(state) == model.Empty {
+		return RecordedClose{}, refusePrompt(promptCloseFieldsRequired, nil)
 	}
 	var c RecordedClose
 	err := s.write(ctx, func(tx *sql.Tx) error {
@@ -54,20 +55,18 @@ func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state 
 		if err != nil {
 			return err
 		}
-		if err := requireRoot(id, w); err != nil {
+		if err := requireRoot(id, w.root); err != nil {
 			return err
 		}
 		var first, last sql.NullInt64
-		err = tx.QueryRowContext(ctx, `SELECT MIN(id), MAX(id) FROM entries WHERE session = ?
-			AND id > (SELECT COALESCE(MAX(last_sequence), 0) FROM closes WHERE session = ?)`, w.session, w.session).Scan(&first, &last)
+		err = tx.QueryRowContext(ctx, sqlCloseRange, w.session, w.session).Scan(&first, &last)
 		if err != nil {
 			return err
 		}
 		if !first.Valid {
-			return refusePrompt("refusal.memory.close_nothing_new", nil)
+			return refusePrompt(promptCloseNothingNew, nil)
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO closes (session, first_sequence, last_sequence, objective, state)
-			VALUES (?, ?, ?, ?, ?)`, w.session, first.Int64, last.Int64, objective, state)
+		res, err := tx.ExecContext(ctx, sqlInsertClose, w.session, first.Int64, last.Int64, objective, state)
 		if err != nil {
 			return err
 		}
@@ -75,10 +74,10 @@ func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO closes_fts (rowid, objective, state) VALUES (?, ?, ?)`, rowid, objective, state); err != nil {
+		if _, err := tx.ExecContext(ctx, sqlInsertCloseFTS, rowid, objective, state); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE bindings SET pending_grants = ? WHERE root = ?`, emptyGrants, w.root); err != nil {
+		if _, err := tx.ExecContext(ctx, sqlClearRootGrants, emptyGrants, w.root); err != nil {
 			return err
 		}
 		c = RecordedClose{Session: w.session, FirstSequence: first.Int64, LastSequence: last.Int64, Objective: objective, State: state}
@@ -89,9 +88,9 @@ func (s *Store) CloseSession(ctx context.Context, id Identity, objective, state 
 
 // requireRoot refuses a crew caller that is not the root of its own binding; an external
 // caller always acts on its own session.
-func requireRoot(id Identity, w writer) error {
-	if id.Principal == PrincipalCrew && w.root != id.HostSession {
-		return refusePrompt("tool.memory.root_only", nil)
+func requireRoot(id Identity, root string) error {
+	if id.Principal == PrincipalCrew && root != id.HostSession {
+		return refusePrompt(promptRootOnly, nil)
 	}
 	return nil
 }
@@ -108,30 +107,28 @@ func (s *Store) ContinueSession(ctx context.Context, id Identity, previousID str
 		if err != nil {
 			return err
 		}
-		if err := requireRoot(id, w); err != nil {
+		if err := requireRoot(id, w.root); err != nil {
 			return err
 		}
 		var exists int
-		err = tx.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE id = ?`, w.session).Scan(&exists)
+		err = tx.QueryRowContext(ctx, sqlSessionExists, w.session).Scan(&exists)
 		if err == nil {
-			return refusePrompt("refusal.memory.continue_already_fixed", nil)
+			return refusePrompt(promptContinueAlreadyFixed, nil)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if previousID != "" {
+		if previousID != model.Empty {
 			if err := checkContinuationTarget(ctx, tx, id, previousID); err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO bindings (host_session, root, agent, workspace, pending_continuity, pending_grants)
-			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (host_session) DO UPDATE SET pending_continuity = excluded.pending_continuity`,
+		_, err = tx.ExecContext(ctx, sqlUpsertContinuity,
 			w.host, w.root, w.agent, w.workspace, previousID, emptyGrants)
 		return err
 	})
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return previousID, nil
 }
@@ -145,7 +142,7 @@ func (s *Store) Continuations(ctx context.Context, root string) ([]string, error
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	crewPrefix := sessionKey(PrincipalCrew, "")
+	crewPrefix := sessionKey(PrincipalCrew, model.Empty)
 	seen := map[string]bool{root: true}
 	var chain []string
 	for current := root; ; {
@@ -168,40 +165,39 @@ func (s *Store) Continuations(ctx context.Context, root string) ([]string, error
 // so a declared link cannot change once the session has history.
 func continuityOf(ctx context.Context, tx *sql.Tx, root string) (string, error) {
 	var target string
-	err := tx.QueryRowContext(ctx, `SELECT continuity_target FROM sessions WHERE id = ?`, sessionKey(PrincipalCrew, root)).Scan(&target)
+	err := tx.QueryRowContext(ctx, sqlContinuityTarget, sessionKey(PrincipalCrew, root)).Scan(&target)
 	if err == nil {
 		return target, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+		return model.Empty, err
 	}
 	pending, _, err := loadBinding(ctx, tx, root)
 	return pending.continuity, err
 }
 
 func checkContinuationTarget(ctx context.Context, tx *sql.Tx, id Identity, target string) error {
-	if id.Principal == PrincipalExternal && strings.HasPrefix(target, sessionKey(PrincipalCrew, "")) {
-		return refusePrompt("refusal.memory.continue_crew_from_external", map[string]string{
-			"target": strconv.Quote(target),
-			"tool":   ToolSessions,
+	if id.Principal == PrincipalExternal && strings.HasPrefix(target, sessionKey(PrincipalCrew, model.Empty)) {
+		return refusePrompt(promptContinueCrewFromExternal, map[string]string{
+			prompts.VarTarget: strconv.Quote(target),
+			prompts.VarTool:   ToolSessions,
 		})
 	}
 	var lastClose, lastEntry int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT MAX(last_sequence) FROM closes WHERE session = ?), 0),
-		COALESCE((SELECT MAX(id) FROM entries WHERE session = ?), 0)`, target, target).Scan(&lastClose, &lastEntry)
+	err := tx.QueryRowContext(ctx, sqlCloseAndEntryHeads, target, target).Scan(&lastClose, &lastEntry)
 	if err != nil {
 		return err
 	}
 	if lastEntry == 0 {
-		return refusePrompt("refusal.memory.continue_target_missing", map[string]string{
-			"target": strconv.Quote(target),
-			"tool":   ToolSessions,
+		return refusePrompt(promptContinueTargetMissing, map[string]string{
+			prompts.VarTarget: strconv.Quote(target),
+			prompts.VarTool:   ToolSessions,
 		})
 	}
 	if !isClosed(lastClose, lastEntry) {
-		return refusePrompt("refusal.memory.continue_target_not_closed", map[string]string{
-			"target": strconv.Quote(target),
-			"tool":   ToolSessions,
+		return refusePrompt(promptContinueTargetNotClosed, map[string]string{
+			prompts.VarTarget: strconv.Quote(target),
+			prompts.VarTool:   ToolSessions,
 		})
 	}
 	return nil
@@ -218,7 +214,7 @@ type SessionClose struct {
 type SessionLine struct {
 	ID      int64
 	Title   string
-	Nature  string
+	Nature  Nature
 	Author  string
 	Current bool // false when a corrects or supersedes relation retired the entry
 }
@@ -284,27 +280,25 @@ func (s *Store) Sessions(ctx context.Context, id Identity, query string, allWork
 // top; columns are session, workspace, close-match flag, last entry.
 func sessionsQuery(query string, all bool, workspace string, limit int) (string, []any) {
 	words := strings.Fields(query)
-	hit := "0"
-	where := ""
+	hit := sqlNoHit
+	where := model.Empty
 	var args []any
 	args = append(args, all, workspace)
 	if len(words) > 0 {
 		titles := make([]string, len(words))
 		var likes []any
 		for i, word := range words {
-			titles[i] = `t.title LIKE ? ESCAPE '\'`
-			likes = append(likes, "%"+likeEscaper.Replace(word)+"%")
+			titles[i] = sqlTitleLike
+			likes = append(likes, likeWildcard+likeEscaper.Replace(word)+likeWildcard)
 		}
-		hit = `CASE WHEN s.id IN (SELECT c.session FROM closes c WHERE c.rowid IN
-			(SELECT rowid FROM closes_fts WHERE closes_fts MATCH ?)) THEN 1 ELSE 0 END`
-		where = ` AND (hit = 1 OR s.id = ? OR EXISTS (SELECT 1 FROM entries t WHERE t.session = s.id AND ` + strings.Join(titles, " AND ") + `))`
-		args = append([]any{ftsQuery(words, " AND ")}, args...)
+		hit = sqlCloseHit
+		where = sqlSessionMatchOpen + strings.Join(titles, andOperator) + sqlSessionMatchClose
+		args = append([]any{ftsQuery(words, andOperator)}, args...)
 		args = append(args, strings.TrimSpace(query))
 		args = append(args, likes...)
 	}
 	args = append(args, limit)
-	return `SELECT s.id, s.workspace, ` + hit + ` AS hit, MAX(e.id) AS last FROM sessions s JOIN entries e ON e.session = s.id
-		WHERE (? OR s.workspace = ?)` + where + ` GROUP BY s.id ORDER BY hit DESC, last DESC LIMIT ?`, args
+	return sqlSessionsSelect + hit + sqlSessionsFrom + where + sqlSessionsTail, args
 }
 
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
@@ -314,7 +308,7 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // needs to choose it.
 func fillSession(ctx context.Context, tx *sql.Tx, info *SessionInfo, lastEntry int64, own string) error {
 	var lastClose int64
-	rows, err := tx.QueryContext(ctx, `SELECT objective, state, last_sequence FROM closes WHERE session = ? ORDER BY rowid`, info.ID)
+	rows, err := tx.QueryContext(ctx, sqlSessionCloses, info.ID)
 	if err != nil {
 		return err
 	}
@@ -336,8 +330,7 @@ func fillSession(ctx context.Context, tx *sql.Tx, info *SessionInfo, lastEntry i
 	default:
 		info.State = SessionOpen
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT e.id, e.title, e.nature, e.author, c.entry_id IS NOT NULL
-		FROM entries e LEFT JOIN current c ON c.entry_id = e.id WHERE e.session = ? ORDER BY e.id DESC LIMIT ?`, info.ID, chronologyLimit)
+	rows, err = tx.QueryContext(ctx, sqlSessionChronology, info.ID, chronologyLimit)
 	if err != nil {
 		return err
 	}
@@ -352,7 +345,7 @@ func fillSession(ctx context.Context, tx *sql.Tx, info *SessionInfo, lastEntry i
 		return err
 	}
 	var total int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM entries WHERE session = ?`, info.ID).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, sqlSessionEntryCount, info.ID).Scan(&total); err != nil {
 		return err
 	}
 	info.Omitted = total - len(info.Chronology)
@@ -365,45 +358,45 @@ func fillSession(ctx context.Context, tx *sql.Tx, info *SessionInfo, lastEntry i
 func FormatSessions(list []SessionInfo) string {
 	reg := prompts.Default()
 	if len(list) == 0 {
-		return reg.MustRender("directive.memory.sessions_empty", nil)
+		return reg.MustRender(promptSessionsEmpty, nil)
 	}
 	var b strings.Builder
 	for _, info := range list {
-		workspace := ""
-		if info.Workspace != "" {
-			workspace = reg.MustRender("directive.memory.session_workspace", map[string]string{
-				"workspace": info.Workspace,
+		workspace := model.Empty
+		if info.Workspace != model.Empty {
+			workspace = reg.MustRender(promptSessionWorkspace, map[string]string{
+				prompts.VarWorkspace: info.Workspace,
 			})
 		}
-		b.WriteString(reg.MustRender("directive.memory.session_header", map[string]string{
-			"id":        info.ID,
-			"state":     info.State,
-			"workspace": workspace,
+		b.WriteString(reg.MustRender(promptSessionHeader, map[string]string{
+			prompts.VarID:        info.ID,
+			prompts.VarState:     info.State,
+			prompts.VarWorkspace: workspace,
 		}))
 		for _, c := range info.Closes {
-			b.WriteString(reg.MustRender("directive.memory.session_close_line", map[string]string{
-				"objective": c.Objective,
-				"state":     c.State,
+			b.WriteString(reg.MustRender(promptSessionCloseLine, map[string]string{
+				prompts.VarObjective: c.Objective,
+				prompts.VarState:     c.State,
 			}))
 		}
 		if info.Omitted > 0 {
-			b.WriteString(reg.MustRender("directive.memory.session_omitted", map[string]string{
-				"count": strconv.Itoa(info.Omitted),
+			b.WriteString(reg.MustRender(promptSessionOmitted, map[string]string{
+				prompts.VarCount: strconv.Itoa(info.Omitted),
 			}))
 		}
 		for _, l := range info.Chronology {
-			applicability := "current"
+			applicability := kindCurrent
 			if !l.Current {
-				applicability = "superseded"
+				applicability = kindSuperseded
 			}
-			b.WriteString(reg.MustRender("directive.memory.session_entry_line", map[string]string{
-				"id":            strconv.FormatInt(l.ID, 10),
-				"title":         l.Title,
-				"nature":        l.Nature,
-				"author":        l.Author,
-				"applicability": applicability,
+			b.WriteString(reg.MustRender(promptSessionEntryLine, map[string]string{
+				prompts.VarID:            strconv.FormatInt(l.ID, 10),
+				prompts.VarTitle:         l.Title,
+				prompts.VarNature:        string(l.Nature),
+				prompts.VarAuthor:        l.Author,
+				prompts.VarApplicability: applicability,
 			}))
 		}
 	}
-	return strings.TrimRight(b.String(), "\n")
+	return strings.TrimRight(b.String(), model.Newline)
 }

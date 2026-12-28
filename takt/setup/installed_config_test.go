@@ -33,8 +33,8 @@ func TestInstalledConfigSaveLoadRoundTrip(t *testing.T) {
 	request.OpenCode = setup.OpenCodePlanOptions{Model: "custom/model"}
 	request.OpenCodeModelOverrides = map[string]model.ModelAssignment{"one": {Model: "custom/override"}}
 
-	if err := setup.SaveInstalledConfig(root, request); err != nil {
-		t.Fatalf("SaveInstalledConfig() error = %v", err)
+	if err := setup.RecordInstallation(root, request); err != nil {
+		t.Fatalf("RecordInstallation() error = %v", err)
 	}
 	loaded, err := setup.LoadInstalledConfig(root)
 	if err != nil {

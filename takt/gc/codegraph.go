@@ -24,6 +24,9 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+
+	"github.com/rou-cru/takt-ai/takt/codegraph"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // reachDepth bounds how far outward the code graph is followed per symbol, so
@@ -43,14 +46,14 @@ func ExecRunner(binary, workspace string) Runner {
 	return func(ctx context.Context, args ...string) ([]byte, error) {
 		// These commands take the project as a positional path and reject -p.
 		switch args[0] {
-		case "init", "index", "sync", "status":
+		case codegraph.CommandInit, codegraph.CommandIndex, codegraph.CommandSync, codegraph.CommandStatus:
 			args = append(args, workspace)
 		default:
-			args = append(args, "-p", workspace)
+			args = append(args, codegraph.FlagProject, workspace)
 		}
 		out, err := exec.CommandContext(ctx, binary, args...).Output()
 		if err != nil {
-			return nil, fmt.Errorf("codegraph %s: %w", args[0], err)
+			return nil, fmt.Errorf(texts.GCCodegraphCommandFmt, args[0], err)
 		}
 		return out, nil
 	}
@@ -72,7 +75,7 @@ var symbolLine = regexp.MustCompile("(?m)^- `([^`]+)` \\(")
 // and deduplicated; an unresolvable file or symbol yields nothing rather than
 // failing, so one unindexed file cannot stop a cycle's closure.
 func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, error) {
-	listing, err := c.run(ctx, "node", "-f", path, "--symbols-only")
+	listing, err := c.run(ctx, codegraph.CommandNode, codegraph.FlagFile, path, codegraph.FlagSymbolsOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -89,21 +92,17 @@ func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, erro
 			return nil, err
 		}
 		for _, q := range qualified {
-			out, err := c.run(ctx, "impact", "-j", "-d", strconv.Itoa(reachDepth), q)
+			out, err := c.run(ctx, codegraph.CommandImpact, codegraph.FlagJSON, codegraph.FlagDepth, strconv.Itoa(reachDepth), q)
 			if err != nil {
 				return nil, err
 			}
 			// An unknown symbol prints a notice and exits 0; only JSON carries results.
-			if !bytes.HasPrefix(bytes.TrimSpace(out), []byte("{")) {
+			if !bytes.HasPrefix(bytes.TrimSpace(out), []byte(jsonObjectPrefix)) {
 				continue
 			}
-			var res struct {
-				Affected []struct {
-					FilePath string `json:"filePath"`
-				} `json:"affected"`
-			}
+			var res impactResult
 			if err := json.Unmarshal(out, &res); err != nil {
-				return nil, fmt.Errorf("codegraph impact: %w", err)
+				return nil, fmt.Errorf(texts.GCCodegraphImpactFmt, err)
 			}
 			for _, a := range res.Affected {
 				files = append(files, a.FilePath)
@@ -112,6 +111,18 @@ func (c *Codegraph) Dependents(ctx context.Context, path string) ([]string, erro
 	}
 	slices.Sort(files)
 	return slices.Compact(files), nil
+}
+
+// impactResult is the JSON codegraph impact prints: the files a symbol affects.
+type impactResult struct {
+	Affected []struct {
+		FilePath string `json:"filePath"`
+	} `json:"affected"`
+}
+
+// queryHit is one JSON codegraph query result.
+type queryHit struct {
+	Node symbol `json:"node"`
 }
 
 // symbol is one indexed node as `query -j` reports it; only the qualified
@@ -125,15 +136,13 @@ type symbol struct {
 // live in path, so an impact query names the right definition when the same
 // name exists in several files.
 func (c *Codegraph) symbolsIn(ctx context.Context, name, path string) ([]string, error) {
-	out, err := c.run(ctx, "query", "-j", "-l", "100", name)
+	out, err := c.run(ctx, codegraph.CommandQuery, codegraph.FlagJSON, codegraph.FlagLimit, codegraph.QueryLimit, name)
 	if err != nil {
 		return nil, err
 	}
-	var hits []struct {
-		Node symbol `json:"node"`
-	}
+	var hits []queryHit
 	if err := json.Unmarshal(bytes.TrimSpace(out), &hits); err != nil {
-		return nil, fmt.Errorf("codegraph query: %w", err)
+		return nil, fmt.Errorf(texts.GCCodegraphQueryFmt, err)
 	}
 	var names []string
 	for _, h := range hits {

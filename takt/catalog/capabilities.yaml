@@ -1,34 +1,50 @@
-version: 1
-# F1-4 versioned capability manifest (PR-SET-31): user-facing purpose,
+# F1-4 capability manifest (PR-SET-31): user-facing name and description,
 # core/optional partition, and dependencies.
 # Selection and dependency reconciliation (PR-SET-17) both resolve against
 # this manifest.
 components:
   - id: context7
-    purpose: Context7 — up-to-date library docs for agents
+    name: Context7
+    description: up-to-date library docs for agents
     core: false
     selectable: true
     deps: []
   - id: archify
-    purpose: Archify — interactive diagrams, explainers, and codebase architecture analysis
+    name: Archify
+    description: interactive diagrams, explainers, and codebase architecture analysis
     core: false
     selectable: true
     deps: []
   # Reserved, non-omittable core: always installed, never user-selectable.
   - id: skills
-    purpose: Takt skills — workflows and conventions agents load on demand
+    name: Takt skills
+    description: workflows and conventions agents load on demand
     core: true
     selectable: false
     deps: []
   - id: specialists
-    purpose: Takt specialists — the orchestrator and its specialist agents
+    name: Takt specialists
+    description: the orchestrator and its specialist agents
+    core: true
+    selectable: false
+    deps: []
+  - id: memory
+    name: Takt memory
+    description: the shared memory service for agents
+    core: true
+    selectable: false
+    deps: []
+  - id: embeddings
+    name: Takt embeddings
+    description: local inference assets for semantic memory search
     core: true
     selectable: false
     deps: []
   # Non-omittable: acquired via npm and wired by Takt with an absolute path
   # (takt/codegraph); not a rendered artifact.
   - id: codegraph
-    purpose: CodeGraph — codebase navigation for agents
+    name: CodeGraph
+    description: codebase navigation for agents
     core: true
     selectable: false
     deps: []

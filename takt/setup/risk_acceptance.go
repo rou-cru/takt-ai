@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // RiskAcceptanceFilename records uncertain conflicts the user chose to keep.
@@ -21,7 +24,7 @@ type RiskAcceptance struct {
 	// SHA256 is the digest of the reviewed content ("" when the file is missing).
 	SHA256 string `json:"sha256"`
 	// Impact is the assessed impact the user accepted.
-	Impact string `json:"impact"`
+	Impact Impact `json:"impact"`
 }
 
 // RecordRiskAcceptances upserts each accepted file by path, keyed to the
@@ -45,17 +48,17 @@ func saveRiskAcceptances(rootDir string, byPath map[string]RiskAcceptance) error
 		records = append(records, acceptance)
 	}
 	slices.SortFunc(records, func(a, b RiskAcceptance) int { return strings.Compare(a.Path, b.Path) })
-	content, err := json.MarshalIndent(records, "", "  ")
+	content, err := json.MarshalIndent(records, model.Empty, model.JSONIndent)
 	if err != nil {
-		return fmt.Errorf("marshal accepted risks: %w", err)
+		return fmt.Errorf(texts.SetupRiskMarshalFmt, err)
 	}
 	staged, err := stageFile(rootDir, append(content, '\n'), ManagedFileMode)
 	if err != nil {
-		return fmt.Errorf("write accepted risks: %w", err)
+		return fmt.Errorf(texts.SetupRiskWriteFmt, err)
 	}
 	if err := renameFile(staged, filepath.Join(rootDir, RiskAcceptanceFilename)); err != nil {
 		_ = os.Remove(staged)
-		return fmt.Errorf("write accepted risks: %w", err)
+		return fmt.Errorf(texts.SetupRiskWriteFmt, err)
 	}
 	return nil
 }

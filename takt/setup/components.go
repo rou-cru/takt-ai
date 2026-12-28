@@ -16,15 +16,20 @@ import (
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // AllComponents returns every selectable component in display and planning
 // order from the capability manifest. It is the single source of truth for
 // "install everything applicable"; skills are not selectable.
 func AllComponents() ([]model.ComponentID, error) {
-	order, err := catalog.SelectableOrder()
+	selectable, err := catalog.SelectableOrder()
 	if err != nil {
-		return nil, fmt.Errorf("load selectable component order: %w", err)
+		return nil, fmt.Errorf(texts.SetupComponentOrderLoadFmt, err)
+	}
+	order := make([]model.ComponentID, 0, len(selectable))
+	for _, capability := range selectable {
+		order = append(order, capability.ID)
 	}
 	return order, nil
 }
@@ -39,15 +44,15 @@ func ValidateComponents(names []string) ([]model.ComponentID, error) {
 	}
 	seen := make(map[model.ComponentID]struct{}, len(order))
 	for _, name := range names {
-		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("component name is empty")
+		if strings.TrimSpace(name) == model.Empty {
+			return nil, fmt.Errorf(texts.SetupComponentNameEmpty)
 		}
 		component := model.ComponentID(name)
 		if !slices.Contains(order, component) {
-			return nil, fmt.Errorf("unknown component %q", name)
+			return nil, fmt.Errorf(texts.SetupComponentUnknownFmt, name)
 		}
 		if _, exists := seen[component]; exists {
-			return nil, fmt.Errorf("duplicate component %q", name)
+			return nil, fmt.Errorf(texts.SetupComponentDuplicateFmt, name)
 		}
 		seen[component] = struct{}{}
 	}
@@ -69,19 +74,18 @@ func ResolveComponents(names []string) ([]model.ComponentID, []catalog.Removal, 
 	}
 	kept, removals, err := catalog.ReconcileSelection(components)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reconcile components: %w", err)
+		return nil, nil, fmt.Errorf(texts.SetupComponentReconcileFmt, err)
 	}
 	return kept, removals, nil
 }
 
 // openCodeComponentArtifacts applies the selected components to the OpenCode
 // plan: config merges plus the standalone DAG, memory and VFS plugin
-// artifacts. The artifacts are home-rooted.
+// artifacts and the helper module they import. The artifacts are home-rooted.
 func openCodeComponentArtifacts(components []model.ComponentID, config *opencode.ConfigRequest) ([]Artifact, error) {
-	config.Permissions = true
-	binary, err := taktAIExecutable()
+	binary, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("resolve takt-ai executable for the OpenCode memory and VFS plugins: %w", err)
+		return nil, fmt.Errorf(texts.SetupExecutableResolveFmt, err)
 	}
 	for _, component := range components {
 		switch component {
@@ -89,17 +93,14 @@ func openCodeComponentArtifacts(components []model.ComponentID, config *opencode
 			config.Context7 = true
 		case model.ComponentArchify:
 			config.Archify = true
+		case model.ComponentCodegraph:
+			// Mandatory core integration: it adds nothing to the OpenCode config here.
 		}
 	}
-	rendered := []opencode.Artifact{opencode.TaktDagPluginArtifact(binary), opencode.OpenCodePluginPackageArtifact(), opencode.TaktMemoryPluginArtifact(binary), opencode.TaktVFSPluginArtifact(binary, true)}
+	rendered := opencode.PluginArtifacts(binary)
 	artifacts := make([]Artifact, 0, len(rendered))
 	for _, r := range rendered {
 		artifacts = append(artifacts, Artifact{Path: r.Path, Content: r.Content})
 	}
 	return artifacts, nil
 }
-
-// taktAIExecutable is the absolute takt-ai path rendered into the
-// session-start hooks and plugins; resolving it once keeps every hook
-// pointing at the same installed binary, and tests replace the variable.
-var taktAIExecutable = os.Executable

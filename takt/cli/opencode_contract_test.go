@@ -70,25 +70,25 @@ func TestOpenCodeContracts(t *testing.T) {
 	check("inspect_page_limit", vfs.MaxJournalPageSize)
 	check("dispatch_null", any(nil))
 	check("dag_normal", history.BuildSnapshot([]history.Entry{
-		{Seq: 0, Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", NodeKind: history.NodeKindDelegated, Cause: history.CauseNone, PlanVersion: "plan-1", Contract: "Implement feature"},
-		{Seq: 1, Author: history.AuthorHarness, Kind: history.KindAdmitted, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", NodeKind: history.NodeKindDelegated, Cause: history.CauseNone},
-		{Seq: 2, Author: history.AuthorOrchestrator, Kind: history.KindActivityStarted, SessionID: "root-session", ActivityID: "activity-1", NodeKind: history.NodeKindOrchestrator, Cause: history.CauseNone},
+		{Seq: 0, Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", Cause: history.CauseNone, PlanVersion: "plan-1", Contract: "Implement feature"},
+		{Seq: 1, Author: history.AuthorHarness, Kind: history.KindAdmitted, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", Cause: history.CauseNone},
+		{Seq: 2, Author: history.AuthorOrchestrator, Kind: history.KindActivityStarted, SessionID: "root-session", ActivityID: "activity-1", Cause: history.CauseNone},
 	}))
 	// An unmonitored execution, a settled unit and a planned unit waiting on it: the flight
 	// names, layers and counts the TS decoder reads.
 	check("dag_states", history.BuildSnapshot([]history.Entry{
-		{Seq: 0, Author: history.AuthorHarness, Kind: history.KindAdmitted, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", NodeKind: history.NodeKindDelegated, Cause: history.CauseNone},
+		{Seq: 0, Author: history.AuthorHarness, Kind: history.KindAdmitted, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", Cause: history.CauseNone},
 		{Seq: 1, Author: history.AuthorHarness, Kind: history.KindLaunched, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", Cause: history.CauseNone},
 		{Seq: 2, Author: history.AuthorHarness, Kind: history.KindUnmonitored, SessionID: "root-session", WorkUnitID: "unit-1", AttemptID: "1", Cause: history.CauseNone},
-		{Seq: 3, Author: history.AuthorHarness, Kind: history.KindAdmitted, SessionID: "root-session", WorkUnitID: "unit-2", AttemptID: "1", NodeKind: history.NodeKindDelegated, Cause: history.CauseNone},
+		{Seq: 3, Author: history.AuthorHarness, Kind: history.KindAdmitted, SessionID: "root-session", WorkUnitID: "unit-2", AttemptID: "1", Cause: history.CauseNone},
 		{Seq: 4, Author: history.AuthorHarness, Kind: history.KindTerminated, SessionID: "root-session", WorkUnitID: "unit-2", AttemptID: "1", Cause: history.CauseNone, Outcome: history.OutcomeCompleted},
-		{Seq: 5, Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root-session", WorkUnitID: "unit-3", AttemptID: "1", NodeKind: history.NodeKindDelegated, Cause: history.CauseNone, PlanVersion: "plan-1", Contract: "Ship", Prerequisites: []string{"unit-2"}},
+		{Seq: 5, Author: history.AuthorOrchestrator, Kind: history.KindPlanned, SessionID: "root-session", WorkUnitID: "unit-3", AttemptID: "1", Cause: history.CauseNone, PlanVersion: "plan-1", Contract: "Ship", Prerequisites: []string{"unit-2"}},
 	}))
 	// An orchestrator activity whose capture was lost: still in flight, never
 	// settled, with the unmonitored flight the TS decoder reads.
 	check("dag_activity_unmonitored", history.BuildSnapshot([]history.Entry{
-		{Seq: 0, Author: history.AuthorOrchestrator, Kind: history.KindActivityStarted, SessionID: "root-session", ActivityID: "activity-1", NodeKind: history.NodeKindOrchestrator, Cause: history.CauseNone},
-		{Seq: 1, Author: history.AuthorHarness, Kind: history.KindUnmonitored, SessionID: "root-session", ActivityID: "activity-1", NodeKind: history.NodeKindOrchestrator, Cause: history.CauseNone},
+		{Seq: 0, Author: history.AuthorOrchestrator, Kind: history.KindActivityStarted, SessionID: "root-session", ActivityID: "activity-1", Cause: history.CauseNone},
+		{Seq: 1, Author: history.AuthorHarness, Kind: history.KindUnmonitored, SessionID: "root-session", ActivityID: "activity-1", Cause: history.CauseNone},
 	}))
 	check("dag_unavailable", struct {
 		Capture string `json:"capture"`
@@ -138,9 +138,9 @@ func TestOpenCodeDispatchContracts(t *testing.T) {
 	}
 }
 
-// TestOpenCodeVFSBindContract pins the shape of a bind answer: the fixture holds exactly the keys the
-// binary answers with.
-func TestOpenCodeVFSBindContract(t *testing.T) {
+// TestOpenCodeVFSAnswerContracts pins the shape of the claims, bind and op answers: each fixture holds
+// exactly the keys the binary answers with, and an empty list is answered as one.
+func TestOpenCodeVFSAnswerContracts(t *testing.T) {
 	bin := buildTaktAI(t)
 	fixture := contractFixture(t)
 	s := newSession(t, bin)
@@ -150,7 +150,7 @@ func TestOpenCodeVFSBindContract(t *testing.T) {
 		host = "host/dev/unit-1"
 	)
 	req := func(extra map[string]any) string {
-		body := map[string]any{"ipc_version": vfsIPCVersion, "session_id": root, "caller_session": root, "caller_agent": vfs.OrchestratorInstance, "work_unit_id": root}
+		body := map[string]any{"session_id": root, "caller_session": root, "caller_agent": vfs.OrchestratorInstance, "work_unit_id": root}
 		for k, v := range extra {
 			body[k] = v
 		}
@@ -160,16 +160,26 @@ func TestOpenCodeVFSBindContract(t *testing.T) {
 		}
 		return string(raw)
 	}
+	vfsAnswer := func(name, command string, extra map[string]any) {
+		t.Helper()
+		res := s.runIn(req(extra), "vfs", command, "--workspace", s.root, "--state", s.state)
+		if res.code != 0 {
+			t.Fatalf("%s: %s", command, res.stderr)
+		}
+		if got, want := jsonKeys(t, []byte(res.stdout)), jsonKeys(t, fixture[name]); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s keys = %v, want the fixture's %v", name, got, want)
+		}
+	}
 	s.must(request{Action: "inputs", Session: root, Event: unit})
+	claims := s.runIn(req(nil), "vfs", "claims", "--workspace", s.root, "--state", s.state)
+	if claims.code != 0 {
+		t.Fatalf("claims: %s", claims.stderr)
+	}
+	sameJSON(t, "vfs_claims", []byte(claims.stdout), fixture["vfs_claims"])
 	if res := s.runIn(req(map[string]any{"work_unit_id": unit, "agent_id": "dev", "specialist": "dev", "scope": []string{"a.txt"}}), "vfs", "assign", "--workspace", s.root, "--state", s.state); res.code != 0 {
 		t.Fatalf("assign: %s", res.stderr)
 	}
 	s.must(request{Action: "prepare", Owner: testOwnerInstance, Session: root, Event: unit, Dispatch: "call", Caller: root, Agent: "dev", Child: host})
-	bind := s.runIn(req(map[string]any{"caller_session": host, "caller_agent": "dev", "work_unit_id": unit, "scope": []string{"a.txt"}}), "vfs", "bind", "--workspace", s.root, "--state", s.state)
-	if bind.code != 0 {
-		t.Fatalf("bind: %s", bind.stderr)
-	}
-	if got, want := jsonKeys(t, []byte(bind.stdout)), jsonKeys(t, fixture["vfs_bind"]); !reflect.DeepEqual(got, want) {
-		t.Errorf("vfs_bind keys = %v, want the fixture's %v", got, want)
-	}
+	vfsAnswer("vfs_bind", "bind", map[string]any{"caller_session": host, "caller_agent": "dev", "work_unit_id": unit, "scope": []string{"a.txt"}})
+	vfsAnswer("vfs_op", "op", map[string]any{"caller_session": host, "caller_agent": "dev", "work_unit_id": unit, "call_id": "op-1", "action": "create", "path": "a.txt", "content": "x"})
 }

@@ -1,12 +1,15 @@
 package dispatch_test
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -32,12 +35,12 @@ func openRecoveryFS(t *testing.T) *vfs.FS {
 	return f
 }
 
-func admitUnit(t *testing.T, h *history.History, p dispatch.AdmissionPolicy, unit, from string) error {
+func admitUnit(t *testing.T, h *history.History, p catalog.AdmissionPolicy, unit, from string) error {
 	t.Helper()
 	return dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Event: unit, Session: recoverySession, Agent: "dev", Dispatch: from})
 }
 
-func mustAdmit(t *testing.T, h *history.History, p dispatch.AdmissionPolicy, unit, from string) {
+func mustAdmit(t *testing.T, h *history.History, p catalog.AdmissionPolicy, unit, from string) {
 	t.Helper()
 	if err := admitUnit(t, h, p, unit, from); err != nil {
 		t.Fatalf("Admit(%s) error = %v", unit, err)
@@ -65,7 +68,7 @@ func stagedUnits(f *vfs.FS) map[string]bool {
 // abandonedScope runs both units once with staged work, declares a recovery
 // over them with a single attempt, spends it, closes it without the result,
 // and returns the state after the harness abandoned the scope.
-func abandonedScope(t *testing.T) (*history.History, dispatch.AdmissionPolicy, *vfs.FS) {
+func abandonedScope(t *testing.T) (*history.History, catalog.AdmissionPolicy, *vfs.FS) {
 	t.Helper()
 	h, p, f := newHistory(t), loadPolicy(t), openRecoveryFS(t)
 	for _, unit := range recoveryUnits {
@@ -80,7 +83,7 @@ func abandonedScope(t *testing.T) (*history.History, dispatch.AdmissionPolicy, *
 		mustFinish(t, h, unit)
 	}
 	declaration := dispatch.RecoveryDeclaration{Objective: recoveryObjective, Result: "both units deliver", Scope: recoveryUnits, Actions: 10, Attempts: 1}
-	if err := dispatch.DeclareRecovery(h, p, "", "recover", recoverySession, declaration); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover", recoverySession, declaration); err != nil {
 		t.Fatalf("DeclareRecovery() error = %v", err)
 	}
 	mustAdmit(t, h, p, "a", "retry-a")
@@ -112,12 +115,12 @@ func namesAll(err error, tools ...string) bool {
 func TestSpentAttemptsCloseAsDemonstrated(t *testing.T) {
 	h, p := newHistory(t), loadPolicy(t)
 	declaration := dispatch.RecoveryDeclaration{Objective: recoveryObjective, Result: "r", Scope: recoveryUnits, Actions: 10, Attempts: 1}
-	if err := dispatch.DeclareRecovery(h, p, "", "recover", recoverySession, declaration); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover", recoverySession, declaration); err != nil {
 		t.Fatalf("DeclareRecovery() error = %v", err)
 	}
 	mustAdmit(t, h, p, "a", "retry-a")
 	mustFinish(t, h, "a")
-	if err := dispatch.Account(h, nil); err != nil {
+	if err := dispatch.Account(h, "", newControlBus(t).open); err != nil {
 		t.Fatalf("Account() error = %v", err)
 	}
 	if err := admitUnit(t, h, p, "b", "retry-b"); !namesAll(err, "dispatch_close_recovery", "dispatch_exception") {
@@ -131,6 +134,23 @@ func TestSpentAttemptsCloseAsDemonstrated(t *testing.T) {
 	}
 }
 
+// An abandoning closure keeps the budget it spent in its own field, so its cause
+// stays the causal reference to the declaration it closes (PR-DAG-REP-3).
+func TestAbandoningClosureNamesItsBoundAndReferencesItsDeclaration(t *testing.T) {
+	h, _, _ := abandonedScope(t)
+	entries := h.Entries()
+	closed := entries[len(entries)-1]
+	if closed.Kind != history.KindRecoveryClosed || closed.Outcome != history.OutcomeBacktracked || closed.Bound != history.BoundRecoveryAttempts {
+		t.Fatalf("last entry = %+v, want the abandoning closure naming %s as its bound", closed, history.BoundRecoveryAttempts)
+	}
+	if closed.Cause != history.CauseReferenced || closed.CauseRef == nil || entries[*closed.CauseRef].Kind != history.KindRecoveryDeclared {
+		t.Errorf("closure cause = %q ref %v, want its declaration referenced", closed.Cause, closed.CauseRef)
+	}
+	if cause := h.Project().Budgets(recoverySession).Recoveries[recoveryObjective].Cause; cause != history.BoundRecoveryAttempts {
+		t.Errorf("projected cause = %q, want the spent bound %s", cause, history.BoundRecoveryAttempts)
+	}
+}
+
 func TestAbandonedScopeGuidesToTheUsersDecision(t *testing.T) {
 	h, p, _ := abandonedScope(t)
 	exit := []string{"dispatch_exception", "dispatch_restore", history.BoundRecoveryAttempts}
@@ -138,7 +158,7 @@ func TestAbandonedScopeGuidesToTheUsersDecision(t *testing.T) {
 		t.Errorf("Admit() in an abandoned scope error = %v, want it to name %v", err, exit)
 	}
 	declaration := dispatch.RecoveryDeclaration{Objective: "other", Result: "r", Scope: recoveryUnits, Actions: 1, Attempts: 1}
-	if err := dispatch.DeclareRecovery(h, p, "", "recover", recoverySession, declaration); !namesAll(err, exit...) {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover", recoverySession, declaration); !namesAll(err, exit...) {
 		t.Errorf("DeclareRecovery() over an abandoned scope error = %v, want it to name %v", err, exit)
 	}
 	if err := dispatch.CloseRecovery(h, "", "recover", recoverySession, recoveryObjective, "", false); !namesAll(err, exit...) {
@@ -148,13 +168,24 @@ func TestAbandonedScopeGuidesToTheUsersDecision(t *testing.T) {
 
 func TestExceptionLiftsAnAbandonedScopeAndKeepsItsStagedWork(t *testing.T) {
 	h, p, f := abandonedScope(t)
-	if err := dispatch.Except(h, "", "", recoverySession, history.BoundRecoveryActions, recoveryObjective, 1); !namesAll(err, history.BoundRecoveryAttempts) {
+	// The check before the exception answers as the exception does and records nothing.
+	recorded := len(h.Entries())
+	if err := dispatch.ValidateExcept(h, recoverySession, history.BoundRecoveryActions, recoveryObjective); !namesAll(err, history.BoundRecoveryAttempts) {
+		t.Fatalf("ValidateExcept() on the bound that did not abandon the scope error = %v, want it to name %s", err, history.BoundRecoveryAttempts)
+	}
+	if err := dispatch.ValidateExcept(h, recoverySession, history.BoundRecoveryAttempts, ""); err == nil {
+		t.Fatal("ValidateExcept() on a recovery bound without its objective error = nil, want an error")
+	}
+	if err := dispatch.ValidateExcept(h, recoverySession, history.BoundRecoveryAttempts, recoveryObjective); err != nil || len(h.Entries()) != recorded {
+		t.Fatalf("ValidateExcept() on the right bound: error = %v, recorded %d entries; want it accepted and nothing recorded", err, len(h.Entries())-recorded)
+	}
+	if err := dispatch.Except(h, "", recoverySession, history.BoundRecoveryActions, recoveryObjective, 1); !namesAll(err, history.BoundRecoveryAttempts) {
 		t.Fatalf("Except() on the bound that did not abandon the scope error = %v, want it to name %s", err, history.BoundRecoveryAttempts)
 	}
-	if err := dispatch.Except(h, "", "", recoverySession, history.BoundRecoveryAttempts, "", 1); err == nil {
+	if err := dispatch.Except(h, "", recoverySession, history.BoundRecoveryAttempts, "", 1); err == nil {
 		t.Fatal("Except() on a recovery bound without its objective error = nil, want an error")
 	}
-	if err := dispatch.Except(h, "", "", recoverySession, history.BoundRecoveryAttempts, recoveryObjective, 1); err != nil {
+	if err := dispatch.Except(h, "", recoverySession, history.BoundRecoveryAttempts, recoveryObjective, 1); err != nil {
 		t.Fatalf("Except() on the bound that abandoned the scope error = %v", err)
 	}
 	if recovery := h.Project().Budgets(recoverySession).Recoveries[recoveryObjective]; !recovery.Open || recovery.Backtracked {
@@ -183,7 +214,7 @@ func TestRestoreRevertsTheStagedWorkOfTheWholeScope(t *testing.T) {
 		t.Error("Restore() of an already restored recovery error = nil, want an error")
 	}
 	declaration := dispatch.RecoveryDeclaration{Objective: "again", Result: "both units deliver", Scope: recoveryUnits, Actions: 10, Attempts: 2}
-	if err := dispatch.DeclareRecovery(h, p, "", "recover", recoverySession, declaration); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover", recoverySession, declaration); err != nil {
 		t.Errorf("DeclareRecovery() after the restoration error = %v", err)
 	}
 }
@@ -195,7 +226,7 @@ func TestRestoreNeedsNoStagedWork(t *testing.T) {
 		mustFinish(t, h, unit)
 	}
 	declaration := dispatch.RecoveryDeclaration{Objective: recoveryObjective, Result: "r", Scope: recoveryUnits, Actions: 10, Attempts: 1}
-	if err := dispatch.DeclareRecovery(h, p, "", "recover", recoverySession, declaration); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover", recoverySession, declaration); err != nil {
 		t.Fatalf("DeclareRecovery() error = %v", err)
 	}
 	mustAdmit(t, h, p, "a", "retry-a")
@@ -213,12 +244,14 @@ func TestRestoreWaitsForWorkThatCanStillAct(t *testing.T) {
 	mustAdmit(t, h, p, "a", "first-a")
 	mustFinish(t, h, "a")
 	declaration := dispatch.RecoveryDeclaration{Objective: recoveryObjective, Result: "r", Scope: recoveryUnits, Actions: 1, Attempts: 2}
-	if err := dispatch.DeclareRecovery(h, p, "", "recover", recoverySession, declaration); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover", recoverySession, declaration); err != nil {
 		t.Fatalf("DeclareRecovery() error = %v", err)
 	}
 	mustAdmit(t, h, p, "a", "retry-a")
 	// One governed call spends the action budget while the retry still runs.
-	if err := dispatch.Account(h, []vfs.JournalEntry{{Seq: 0, CallID: "call-1", WorkUnitID: "a", SessionID: recoverySession}}); err != nil {
+	bus := newControlBus(t)
+	bus.toolCall(recoverySession, "a", "call-1")
+	if err := dispatch.Account(h, "", bus.open); err != nil {
 		t.Fatalf("Account() error = %v", err)
 	}
 	if err := dispatch.Restore(h, f, "", recoverySession, recoveryObjective); !namesAll(err, "dispatch_restore") {
@@ -227,6 +260,93 @@ func TestRestoreWaitsForWorkThatCanStillAct(t *testing.T) {
 	mustFinish(t, h, "a")
 	if err := dispatch.Restore(h, f, "", recoverySession, recoveryObjective); err != nil {
 		t.Errorf("Restore() once the work ended error = %v", err)
+	}
+}
+
+// declaredRecovery opens a recovery over unit a with its first attempt running.
+func declaredRecovery(t *testing.T, h *history.History, p catalog.AdmissionPolicy, bus int64) {
+	t.Helper()
+	declaration := dispatch.RecoveryDeclaration{Objective: recoveryObjective, Result: "r", Scope: recoveryUnits, Actions: 5, Attempts: 3}
+	if err := dispatch.DeclareRecovery(h, p, "", bus, "recover", recoverySession, declaration); err != nil {
+		t.Fatalf("DeclareRecovery() error = %v", err)
+	}
+}
+
+// A control bus that cannot be read leaves consumption unestablished: the
+// uncertainty is recorded and budgeted admission waits, and the harness itself
+// reconciles it once the bus reads again, with no user decision (PR-OBS-PRG-2).
+func TestAccountReconcilesUnreadableConsumptionWithoutTheUser(t *testing.T) {
+	h, p, bus := newHistory(t), loadPolicy(t), newControlBus(t)
+	declaredRecovery(t, h, p, bus.head())
+	bus.toolCall(recoverySession, "a", "call-1")
+	unreadable := func() (*obs.Store, error) { return nil, errors.New("event store unreadable") }
+	recovery := func() history.Recovery { return h.Project().Budgets(recoverySession).Recoveries[recoveryObjective] }
+	for range 2 {
+		if err := dispatch.Account(h, "", unreadable); err != nil {
+			t.Fatalf("Account() with an unreadable bus error = %v, want the uncertainty recorded", err)
+		}
+	}
+	if r := recovery(); !r.Unreconciled || r.Used != 0 {
+		t.Fatalf("recovery after the failed reads = %+v, want it unreconciled with nothing consumed", r)
+	}
+	uncertain := 0
+	for _, e := range h.Entries() {
+		if e.Kind == history.KindActionsUncertain {
+			uncertain++
+		}
+	}
+	if uncertain != 1 {
+		t.Errorf("uncertainty recorded %d times, want once however often the read failed", uncertain)
+	}
+	if err := admitUnit(t, h, p, "a", "retry-a"); !namesAll(err, recoveryObjective, "reconciled") {
+		t.Fatalf("Admit() while consumption is unreconciled error = %v, want a refusal naming the pending reconciliation", err)
+	}
+	// An exception raising the actions bound grants allowance; it never reconciles.
+	if err := dispatch.Except(h, "", recoverySession, history.BoundRecoveryActions, recoveryObjective, 1); err != nil {
+		t.Fatalf("Except() error = %v", err)
+	}
+	if !recovery().Unreconciled {
+		t.Fatal("a user exception reconciled consumption, which only the harness does")
+	}
+
+	if err := dispatch.Account(h, "journal/7", bus.open); err != nil {
+		t.Fatalf("Account() once the bus reads error = %v", err)
+	}
+	entries := h.Entries()
+	reconciled := entries[len(entries)-1]
+	if reconciled.Kind != history.KindActionsReconciled || reconciled.Author != history.AuthorHarness || reconciled.BusPosition != bus.head() {
+		t.Fatalf("last entry = %+v, want the harness's reconciliation at the bus head %d", reconciled, bus.head())
+	}
+	if r := recovery(); r.Unreconciled || r.Cursor != bus.head() || r.Used != 1 {
+		t.Errorf("recovery after reconciliation = %+v, want it reconciled at the head with call-1 consumed", r)
+	}
+	if err := admitUnit(t, h, p, "a", "retry-a"); err != nil {
+		t.Errorf("Admit() after reconciliation error = %v", err)
+	}
+	// Counting resumes from the re-established position.
+	bus.toolCall(recoverySession, "a", "call-2")
+	if err := dispatch.Account(h, "", bus.open); err != nil || recovery().Used != 2 {
+		t.Errorf("Account() after reconciliation: err = %v, used = %d, want 2", err, recovery().Used)
+	}
+}
+
+// A bus that stands before the established position has lost what it recorded:
+// the harness records the uncertainty and re-establishes the position in one
+// step, so no admission ever sees a half-reconciled recovery.
+func TestAccountReconcilesABusThatLostItsHistory(t *testing.T) {
+	h, p, bus := newHistory(t), loadPolicy(t), newControlBus(t)
+	declaredRecovery(t, h, p, bus.head()+50)
+	bus.toolCall(recoverySession, "a", "call-1")
+	if err := dispatch.Account(h, "", bus.open); err != nil {
+		t.Fatalf("Account() error = %v", err)
+	}
+	entries := h.Entries()
+	last, before := entries[len(entries)-1], entries[len(entries)-2]
+	if before.Kind != history.KindActionsUncertain || last.Kind != history.KindActionsReconciled || last.BusPosition != bus.head() {
+		t.Fatalf("last entries = %v, %v; want the uncertainty then the reconciliation at the head", before.Kind, last.Kind)
+	}
+	if r := h.Project().Budgets(recoverySession).Recoveries[recoveryObjective]; r.Unreconciled || r.Cursor != bus.head() {
+		t.Errorf("recovery = %+v, want it reconciled at the bus head", r)
 	}
 }
 
@@ -246,7 +366,7 @@ func TestExceptionRaisesTheConcurrencyCeiling(t *testing.T) {
 	if err := admitUnit(t, h, p, "over", "d"); !namesAll(err, "dispatch_exception", history.BoundConcurrency) {
 		t.Fatalf("Admit() past the ceiling error = %v, want it to name the exception that raises it", err)
 	}
-	if err := dispatch.Except(h, "", "", recoverySession, history.BoundConcurrency, "", 1); err != nil {
+	if err := dispatch.Except(h, "", recoverySession, history.BoundConcurrency, "", 1); err != nil {
 		t.Fatalf("Except() error = %v", err)
 	}
 	if err := admitUnit(t, h, p, "over", "d"); err != nil {

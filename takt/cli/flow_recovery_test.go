@@ -1,30 +1,15 @@
 package main_test
 
 import (
-	"encoding/json"
 	"reflect"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/gc"
-	"github.com/rou-cru/takt-ai/takt/history"
 )
-
-// finishAttempt finishes the delegation of unit under dispatch, naming the
-// attempt the call settles.
-func finishAttempt(s *session, unit, dispatch, attempt string) {
-	s.t.Helper()
-	body, err := json.Marshal(map[string]any{"action": "finish", "session": rootSession, "event": unit, "dispatch": dispatch, "attempt": attempt})
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	if res := s.run("dispatch", "--workspace", s.root, "--state", s.state, "--request", string(body)); res.code != 0 {
-		s.t.Fatalf("finish %s/%s attempt %s refused (exit %d): %s", unit, dispatch, attempt, res.code, res.stderr)
-	}
-}
 
 func TestExecutionQueriesNeverPersistOrRebindCoordination(t *testing.T) {
 	s := newSession(t, buildTaktAI(t))
-	if err := saveCoordinator(t, s.root, s.state, &gc.Coordinator{Version: 1, Session: "bound-root", Cursor: 91, Units: 7, Mutations: 9, Since: 23}); err != nil {
+	if err := saveCoordinator(t, s.root, s.state, &gc.Coordinator{Session: "bound-root", Cursor: 91, Units: 7, Mutations: 9, Since: 23}); err != nil {
 		t.Fatal(err)
 	}
 	before := s.coordinator()
@@ -36,35 +21,10 @@ func TestExecutionQueriesNeverPersistOrRebindCoordination(t *testing.T) {
 	}
 }
 
-func TestAdmissionWithoutExecutionIsReconciledByExactAttempt(t *testing.T) {
-	s := newSession(t, buildTaktAI(t))
-	lost := call("admit", "unit")
-	lost.Dispatch = "root:lost"
-	s.must(lost)
-	var listed struct {
-		Executions map[string]history.Execution `json:"executions"`
-	}
-	s.must(request{Action: "executions", Session: rootSession}).decode(t, &listed)
-	d, ok := listed.Executions["root:lost"]
-	if !ok || d.Ready || d.Attempt != "1" || d.Caller != "root" {
-		t.Fatalf("missing admission diagnostic: %+v", listed)
-	}
-	if len(s.projection().Executions) != 0 {
-		t.Fatal("query manufactured durable execution authority")
-	}
-	finishAttempt(s, "unit", "root:lost", "1")
-	s.must(retry("unit"))
-	finishAttempt(s, "unit", "root:lost", "1")
-	u := s.unit("unit")
-	if u.State != history.StateInFlight || u.Dispatch != "retry" || u.AttemptID != "2" {
-		t.Fatalf("late callback affected retry: %+v", u)
-	}
-}
-
 func TestGCAdmissionWaitsForExactLaneTermination(t *testing.T) {
 	s := newSession(t, buildTaktAI(t))
-	cycle := func(phase string) gc.Coordinator {
-		return gc.Coordinator{Version: 1, Session: "root", Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "cycle"}}, Phase: phase}}
+	cycle := func(phase gc.Phase) gc.Coordinator {
+		return gc.Coordinator{Session: "root", Cycle: &gc.Cycle{Plan: gc.Plan{Request: gc.Request{SessionID: "root", CycleID: "cycle"}}, Phase: phase}}
 	}
 	stopped := func(attempt string) []map[string]string {
 		return []map[string]string{{"dispatch": "cycle/verifier", "attempt": attempt, "child": "lane"}}

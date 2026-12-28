@@ -29,17 +29,22 @@ import (
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // ApplyModelOverrideChanges reassigns every changed sub-agent in one
 // deployment, starting from the real installed configuration and redeploying
 // only the artifacts the changes touch. An empty Model clears an override.
-func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[string]model.ModelAssignment, runtime ProviderRuntime) (DeploymentResult, error) {
+func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[string]model.ModelAssignment) (DeploymentResult, error) {
 	request, err := LoadInstalledConfig(rootDir)
 	if err != nil {
 		return DeploymentResult{}, err
 	}
-	before, _, err := BuildTargetPlans(request)
+	components, _, err := ResolveComponents(request.Components)
+	if err != nil {
+		return DeploymentResult{}, err
+	}
+	before, err := BuildTargetPlans(request, components)
 	if err != nil {
 		return DeploymentResult{}, err
 	}
@@ -50,7 +55,7 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 
 	request.OpenCodeModelOverrides = mergedOverrides(request.OpenCodeModelOverrides, changes)
 
-	after, _, err := BuildTargetPlans(request)
+	after, err := BuildTargetPlans(request, components)
 	if err != nil {
 		return DeploymentResult{}, err
 	}
@@ -60,20 +65,8 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 		return DeploymentResult{}, err
 	}
 	changed := changedArtifactPathSet(before, after)
-	// The installed record can disagree with the file (edits made outside
-	// Takt), so a request the record already satisfies may still change it.
-	deployed, err := LoadDeployedModels(rootDir)
-	if err != nil {
+	if err := markDisagreeingModels(rootDir, request, changes, changed); err != nil {
 		return DeploymentResult{}, err
-	}
-	for id := range changes {
-		wanted, ok := request.OpenCodeModelOverrides[id]
-		if !ok {
-			wanted = model.ModelAssignment{Model: request.OpenCode.Model}
-		}
-		if deployed[id].Model != wanted.Model {
-			changed[opencode.ConfigPath()] = true
-		}
 	}
 	preserve := unchangedPaths(managedPaths, changed)
 
@@ -82,27 +75,12 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 	var wins map[string]filemerge.TaktWins
 	var snapshots map[string][]byte
 	if config := opencode.ConfigPath(); changed[config] {
-		entry, managed := manifest.Entries[config]
-		if !managed {
-			return DeploymentResult{}, fmt.Errorf("reassign models in %q: config is not managed by Takt", config)
-		}
-		live, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(config)))
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-		case err != nil:
-			return DeploymentResult{}, fmt.Errorf("read existing config %q: %w", config, err)
-		default:
-			if err := reassignableConfigFromBytes(config, after, changes, live); err != nil {
-				return DeploymentResult{}, err
-			}
-			if manifest, err = adoptRequestedModels(rootDir, manifest, entry, after, changes, live); err != nil {
-				return DeploymentResult{}, err
-			}
-			snapshots = map[string][]byte{config: live}
+		if manifest, snapshots, err = reassignInConfig(rootDir, manifest, after, changes); err != nil {
+			return DeploymentResult{}, err
 		}
 		wins = map[string]filemerge.TaktWins{config: nil}
 	}
-	result, err := applyPipelineSnapshots(ctx, rootDir, after, skipSet(preserve), manifest, runtime, nil, wins, snapshots)
+	result, err := applyPlans(ctx, rootDir, after, skipSet(preserve), manifest, nil, wins, snapshots)
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, err
@@ -115,47 +93,83 @@ func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[
 	return result, nil
 }
 
+// markDisagreeingModels marks the config as changed when the model the
+// installed record holds for a reassigned agent differs from the one the
+// request wants. The record can disagree with the file (edits made outside
+// Takt), so a request the record already satisfies may still change it.
+func markDisagreeingModels(rootDir string, request PlanRequest, changes map[string]model.ModelAssignment, changed map[string]bool) error {
+	deployed, err := LoadDeployedModels(rootDir)
+	if err != nil {
+		return err
+	}
+	for id := range changes {
+		wanted, ok := request.OpenCodeModelOverrides[id]
+		if !ok {
+			wanted = model.ModelAssignment{Model: request.OpenCode.Model}
+		}
+		if deployed[id].Model != wanted.Model {
+			changed[opencode.ConfigPath()] = true
+		}
+	}
+	return nil
+}
+
+// reassignInConfig prepares the managed config for a reassignment: it refuses
+// one the live file cannot take and returns the manifest adopting the
+// requested models, with the live bytes as the snapshot the merge starts from
+// (none when the file does not exist).
+func reassignInConfig(rootDir string, manifest *OwnershipManifest, after []TargetPlan, changes map[string]model.ModelAssignment) (*OwnershipManifest, map[string][]byte, error) {
+	config := opencode.ConfigPath()
+	entry, managed := manifest.Entries[config]
+	if !managed {
+		return nil, nil, fmt.Errorf(texts.SetupModelsUnmanagedFmt, config)
+	}
+	live, err := filemerge.ReadRegularFile(filepath.Join(rootDir, filepath.FromSlash(config)))
+	if errors.Is(err, os.ErrNotExist) {
+		return manifest, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf(texts.SetupConfigReadExistingFmt, config, err)
+	}
+	if err := reassignableConfigFromBytes(config, after, changes, live); err != nil {
+		return nil, nil, err
+	}
+	manifest, err = adoptRequestedModels(manifest, entry, changes, live)
+	if err != nil {
+		return nil, nil, err
+	}
+	return manifest, map[string][]byte{config: live}, nil
+}
+
 // adoptRequestedModels returns the ownership manifest with the fields Takt
 // recorded in the config taking each requested agent's model as it stands
 // in live, present or not: the request makes that field Takt's, so the merge
 // sets or removes it whatever the user did to it, while every other user
 // change stays.
-func adoptRequestedModels(rootDir string, manifest *OwnershipManifest, entry OwnershipEntry, plans []TargetPlan, changes map[string]model.ModelAssignment, live []byte) (*OwnershipManifest, error) {
+func adoptRequestedModels(manifest *OwnershipManifest, entry OwnershipEntry, changes map[string]model.ModelAssignment, live []byte) (*OwnershipManifest, error) {
 	config := opencode.ConfigPath()
-	var artifact Artifact
-	for _, plan := range plans {
-		if at := slices.IndexFunc(plan.Artifacts, func(candidate Artifact) bool { return candidate.Path == config }); at >= 0 {
-			artifact = plan.Artifacts[at]
-		}
-	}
-	baseline, _, err := deployBaseline(rootDir, artifact, entry, live)
-	if err != nil {
-		return nil, err
-	}
+	baseline := entry.Applied[DeployWriter]
 	agents := map[string]any{}
 	for id := range changes {
-		agents[id] = map[string]any{"model": true}
+		agents[id] = map[string]any{openCodeModelKey: true}
 	}
-	shape, err := json.Marshal(map[string]any{"agents": agents})
+	shape, err := json.Marshal(map[string]any{openCodeAgentsKey: agents})
 	if err != nil {
 		return nil, err
 	}
 	requested, err := filemerge.ProjectFields(live, shape)
 	if err != nil {
-		return nil, fmt.Errorf("read the requested models in %q: %w", config, err)
+		return nil, fmt.Errorf(texts.SetupModelsReadRequestedFmt, config, err)
 	}
 	recorded, err := filemerge.ProjectFields(baseline, shape)
 	if err != nil {
-		return nil, fmt.Errorf("read the recorded models in %q: %w", config, err)
+		return nil, fmt.Errorf(texts.SetupModelsReadRecordedFmt, config, err)
 	}
 	adopted, _, err := filemerge.ApplyFields(baseline, recorded, requested, func(filemerge.FieldConflict) bool { return true })
 	if err != nil {
-		return nil, fmt.Errorf("adopt the requested models in %q: %w", config, err)
+		return nil, fmt.Errorf(texts.SetupModelsAdoptFmt, config, err)
 	}
 	entry.Applied = maps.Clone(entry.Applied)
-	if entry.Applied == nil {
-		entry.Applied = map[string]json.RawMessage{}
-	}
 	entry.Applied[DeployWriter] = adopted
 	manifest.Entries[config] = entry
 	return manifest, nil
@@ -171,29 +185,29 @@ func reassignableConfigFromBytes(path string, after []TargetPlan, changes map[st
 		for _, artifact := range plan.Artifacts {
 			if artifact.Path == path {
 				if err := json.Unmarshal(artifact.Content, &rendered); err != nil {
-					return fmt.Errorf("read rendered config %q: %w", path, err)
+					return fmt.Errorf(texts.SetupRenderedConfigReadFmt, path, err)
 				}
 			}
 		}
 	}
-	renderedAgents, rendersAgents := rendered["agents"].(map[string]any)
+	renderedAgents, rendersAgents := rendered[openCodeAgentsKey].(map[string]any)
 	if !rendersAgents {
 		return nil
 	}
 	config, err := filemerge.ParseJSONObject(raw)
 	if err != nil {
-		return fmt.Errorf("reassign models in %q (file left untouched): %w", path, err)
+		return fmt.Errorf(texts.SetupModelsReassignFmt, path, err)
 	}
-	agents, hasAgents := config["agents"].(map[string]any)
+	agents, hasAgents := config[openCodeAgentsKey].(map[string]any)
 	for _, id := range slices.Sorted(maps.Keys(changes)) {
 		if _, rendersAgent := renderedAgents[id]; !rendersAgent {
 			continue
 		}
 		if !hasAgents {
-			return fmt.Errorf("reassign models in %q (file left untouched): agent %q is not an object", path, id)
+			return fmt.Errorf(texts.SetupModelsAgentNotObjectFmt, path, id)
 		}
 		if _, ok := agents[id].(map[string]any); !ok {
-			return fmt.Errorf("reassign models in %q (file left untouched): agent %q is not an object", path, id)
+			return fmt.Errorf(texts.SetupModelsAgentNotObjectFmt, path, id)
 		}
 	}
 	return nil
@@ -216,7 +230,7 @@ func mergedOverrides(existing, changes map[string]model.ModelAssignment) map[str
 	merged := make(map[string]model.ModelAssignment, len(existing)+len(changes))
 	maps.Copy(merged, existing)
 	for subAgentID, assignment := range changes {
-		if assignment.Model == "" {
+		if assignment.Model == model.Empty {
 			delete(merged, subAgentID)
 		} else {
 			merged[subAgentID] = assignment

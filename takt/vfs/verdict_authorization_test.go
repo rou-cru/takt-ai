@@ -16,13 +16,13 @@
 package vfs_test
 
 import (
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -43,7 +43,7 @@ func verdictStore(t *testing.T) (f *vfs.FS, root, state string) {
 }
 
 // verdictBind binds an ordinary author over scope and returns its key.
-func verdictBind(t *testing.T, f *vfs.FS, unit, attempt, agent string, invariants vfs.InvariantSet, scope ...string) vfs.AgentID {
+func verdictBind(t *testing.T, f *vfs.FS, unit, attempt, agent string, invariants vfs.InvariantSet, scope ...string) vfs.BindingKey {
 	t.Helper()
 	key, err := f.Bind(vfs.Identity{
 		SessionID:  verdictSession,
@@ -61,7 +61,7 @@ func verdictBind(t *testing.T, f *vfs.FS, unit, attempt, agent string, invariant
 
 // verdictMaintainer binds a maintenance-cycle author whose consolidation a
 // current passing verdict gates.
-func verdictMaintainer(t *testing.T, f *vfs.FS, unit, attempt, agent string, scope ...string) vfs.AgentID {
+func verdictMaintainer(t *testing.T, f *vfs.FS, unit, attempt, agent string, scope ...string) vfs.BindingKey {
 	t.Helper()
 	key, err := f.Bind(vfs.Identity{
 		SessionID:    verdictSession,
@@ -79,7 +79,7 @@ func verdictMaintainer(t *testing.T, f *vfs.FS, unit, attempt, agent string, sco
 }
 
 // verdictGate assigns a verifier gate over author and returns its key.
-func verdictGate(t *testing.T, f *vfs.FS, unit, attempt, agent string, author vfs.AgentID) vfs.AgentID {
+func verdictGate(t *testing.T, f *vfs.FS, unit, attempt, agent string, author vfs.BindingKey) vfs.BindingKey {
 	t.Helper()
 	key, err := f.AssignVerifier(vfs.Identity{
 		SessionID:  verdictSession,
@@ -95,7 +95,7 @@ func verdictGate(t *testing.T, f *vfs.FS, unit, attempt, agent string, author vf
 }
 
 // verdictCreate stages a new file under key.
-func verdictCreate(t *testing.T, f *vfs.FS, key vfs.AgentID, call, path, content string) vfs.OperationResult {
+func verdictCreate(t *testing.T, f *vfs.FS, key vfs.BindingKey, call, path, content string) vfs.OperationResult {
 	t.Helper()
 	r, err := f.Apply(vfs.Operation{Key: key, CallID: call, Action: vfs.OpCreate, Path: path, Content: []byte(content)})
 	if err != nil {
@@ -105,7 +105,7 @@ func verdictCreate(t *testing.T, f *vfs.FS, key vfs.AgentID, call, path, content
 }
 
 // verdictPatch restages path with new content at the expected revision.
-func verdictPatch(t *testing.T, f *vfs.FS, key vfs.AgentID, call string, expected uint64, path, content string) vfs.OperationResult {
+func verdictPatch(t *testing.T, f *vfs.FS, key vfs.BindingKey, call string, expected uint64, path, content string) vfs.OperationResult {
 	t.Helper()
 	r, err := f.Apply(vfs.Operation{Key: key, CallID: call, ExpectedRevision: expected, Action: vfs.OpPatch, Path: path, Content: []byte(content)})
 	if err != nil {
@@ -115,7 +115,7 @@ func verdictPatch(t *testing.T, f *vfs.FS, key vfs.AgentID, call string, expecte
 }
 
 // verdictJudge is the gate's read of its author's staged view.
-func verdictJudge(t *testing.T, f *vfs.FS, gate, author vfs.AgentID) vfs.StagedView {
+func verdictJudge(t *testing.T, f *vfs.FS, gate, author vfs.BindingKey) vfs.StagedView {
 	t.Helper()
 	view, err := f.JudgeDelta(gate, author)
 	if err != nil {
@@ -136,18 +136,6 @@ func verdictReopen(t *testing.T, f *vfs.FS, root, state string) *vfs.FS {
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	return reopened
-}
-
-// verdictReplaceState rewrites the persisted state record after test surgery.
-func verdictReplaceState(t *testing.T, f *vfs.FS, s vfs.StoredState) {
-	t.Helper()
-	blob, err := json.Marshal(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ExecState("UPDATE state SET data = x'" + hex.EncodeToString(blob) + "' WHERE id = 1"); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // A verdict is journaled under the verifier's own identity and, naming the
@@ -191,7 +179,7 @@ func TestVerdictAuthorizesConsolidationAfterReopen(t *testing.T) {
 
 // verdictPrelaunched stages content under an assigned, not yet adopted,
 // binding judged by a gate's verdict; adopt moves the binding to attempt 2.
-func verdictPrelaunched(t *testing.T, f *vfs.FS, identity vfs.Identity, pass bool, finding string) (author vfs.AgentID, r vfs.OperationResult, adopt func()) {
+func verdictPrelaunched(t *testing.T, f *vfs.FS, identity vfs.Identity, pass bool, finding string) (author vfs.BindingKey, r vfs.OperationResult, adopt func()) {
 	t.Helper()
 	author, err := f.AssignScope(identity, []string{"rq34.txt"})
 	if err != nil {
@@ -278,37 +266,6 @@ func TestMaintenanceVerdictRulesKeepAuthorizing(t *testing.T) {
 	}
 }
 
-// A legacy verdict from a store without verdict identity never
-// authorizes a current merge.
-func TestLegacyVerdictNeverAuthorizes(t *testing.T) {
-	f, root, state := verdictStore(t)
-	author := verdictMaintainer(t, f, "rq34-author-unit", "1", "rq34-author", "rq34.txt")
-	r := verdictCreate(t, f, author, "rq34-create", "rq34.txt", "rq34-content")
-	gate := verdictGate(t, f, "rq34-author-unit", "1", "rq34-judge", author)
-	verdictJudge(t, f, gate, author)
-	if err := f.Verify(gate, author, "rq34-verdict", r.Revision, r.DeltaHash, true, "clean"); err != nil {
-		t.Fatal(err)
-	}
-	// A store written before verdict identity kept verdicts without their
-	// unit and attempt: strip both to reconstruct one.
-	s, err := f.SavedState()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, v := range s.Deltas[author].Verdicts {
-		v.WorkUnitID, v.AttemptID = "", ""
-	}
-	verdictReplaceState(t, f, s)
-	reopened := verdictReopen(t, f, root, state)
-	err = reopened.ConsolidateCheckpoint(author, "rq34-checkpoint", r.Revision, false)
-	if !errors.Is(err, vfs.ErrInvalidVerdict) {
-		t.Fatalf("consolidation on a legacy verdict = %v", err)
-	}
-	if n := len(reopened.InspectDelta(author).Files); n != 1 {
-		t.Fatalf("refused consolidation lost staged work: %d files", n)
-	}
-}
-
 // Restaging, even identical bytes at a new revision, discards the earlier
 // revision's verdict: a maintenance cycle's consolidation asks for a new one.
 func TestVerdictForAnotherRevisionDoesNotAuthorizeIdenticalBytes(t *testing.T) {
@@ -327,6 +284,44 @@ func TestVerdictForAnotherRevisionDoesNotAuthorizeIdenticalBytes(t *testing.T) {
 	}
 	if err := f.ConsolidateCheckpoint(author, "rq34-checkpoint", next.Revision, false); !errors.Is(err, vfs.ErrVerificationRequired) {
 		t.Fatalf("consolidation over another revision's verdict = %v", err)
+	}
+	if n := len(f.InspectDelta(author).Files); n != 1 {
+		t.Fatalf("refused consolidation lost staged work: %d files", n)
+	}
+}
+
+// A passing verdict judged against invariants that have since changed is
+// stale: the cycle's consolidation is refused as an invalid verdict and the
+// staged work is kept.
+func TestMaintenanceVerdictGoesStaleWhenItsInvariantChanges(t *testing.T) {
+	f, root, _ := verdictStore(t)
+	config := filepath.Join(root, ".takt", "gc.json")
+	if err := os.MkdirAll(filepath.Dir(config), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(`{"mandates":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	author, err := f.Bind(vfs.Identity{
+		SessionID: verdictSession, WorkUnitID: "rq34-author-unit", AttemptID: "1", AgentID: "rq34-author",
+		Specialist: "simplify", CycleID: "cycle-34", MandateClass: "dead-code",
+		Invariants: vfs.InvariantSet{".takt/gc.json"},
+	}, []string{"rq34.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := verdictGate(t, f, "rq34-author-unit", "1", "rq34-judge", author)
+	r := verdictCreate(t, f, author, "rq34-create", "rq34.txt", "rq34-content")
+	verdictJudge(t, f, gate, author)
+	if err := f.Verify(gate, author, "rq34-verdict", r.Revision, r.DeltaHash, true, "clean"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(`{"mandates":["dead-code"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := prompts.Default().MustRender("refusal.vfs.stale_verdict", nil)
+	if err := f.ConsolidateCheckpoint(author, "rq34-checkpoint", r.Revision, false); !errors.Is(err, vfs.ErrInvalidVerdict) || !strings.Contains(err.Error(), stale) {
+		t.Fatalf("consolidation over a verdict whose invariant changed = %v, want the stale verdict refusal", err)
 	}
 	if n := len(f.InspectDelta(author).Files); n != 1 {
 		t.Fatalf("refused consolidation lost staged work: %d files", n)

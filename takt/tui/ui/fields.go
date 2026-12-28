@@ -5,6 +5,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
 
@@ -27,8 +28,8 @@ func Fields(fields []Field) string {
 	}
 	var out strings.Builder
 	for _, field := range fields {
-		pad := strings.Repeat(" ", width-lipgloss.Width(field.Label)+fieldGap)
-		out.WriteString(theme.Secondary.Render(field.Label) + pad + theme.Label.Render(field.Value) + "\n")
+		pad := strings.Repeat(model.Space, width-lipgloss.Width(field.Label)+fieldGap)
+		out.WriteString(theme.Secondary.Render(field.Label) + pad + theme.Label.Render(field.Value) + model.Newline)
 	}
 	return out.String()
 }
@@ -41,6 +42,17 @@ type Row struct {
 	Detail string
 }
 
+// TitledList renders a title followed by one indented line per item, joined by
+// newlines without trailing spacing, which each caller owns.
+func TitledList(title string, items []string) string {
+	lines := make([]string, 0, len(items)+1)
+	lines = append(lines, theme.Title.Render(title))
+	for _, item := range items {
+		lines = append(lines, theme.Label.Render(theme.Indent+item))
+	}
+	return strings.Join(lines, model.Newline)
+}
+
 // Group renders a titled group: the heading in the secondary role, then
 // each row with its Lead in one aligned column and its Detail muted after
 // it, so the facts read first and the qualifiers stay out of their way.
@@ -49,18 +61,18 @@ func Group(title string, rows []Row) string {
 	// column so it cannot push every detail to the right.
 	width := 0
 	for _, row := range rows {
-		if row.Detail != "" {
+		if row.Detail != model.Empty {
 			width = max(width, lipgloss.Width(row.Lead))
 		}
 	}
 	var out strings.Builder
-	out.WriteString(theme.Secondary.Render(title) + "\n")
+	out.WriteString(theme.Secondary.Render(title) + model.Newline)
 	for _, row := range rows {
 		line := theme.Label.Render(row.Lead)
-		if row.Detail != "" {
-			line += strings.Repeat(" ", width-lipgloss.Width(row.Lead)+fieldGap) + theme.Caption.Render(row.Detail)
+		if row.Detail != model.Empty {
+			line += strings.Repeat(model.Space, width-lipgloss.Width(row.Lead)+fieldGap) + theme.Caption.Render(row.Detail)
 		}
-		out.WriteString(line + "\n")
+		out.WriteString(line + model.Newline)
 	}
 	return out.String()
 }

@@ -10,16 +10,7 @@ Disposable, ready-to-use [Takt AI](https://github.com/rou-cru/takt-ai) + OpenCod
 
 This README documents the workspace image, which is a generic product artifact.
 
-`namespace.yaml` declares the `takt-workspaces` namespace with restricted Pod Security labels; it is the sole owner of the namespace. Neither it nor the chart names a cluster, account, domain, or any other environment-specific value. Create the namespace, then use standard Helm commands:
-
-```sh
-kubectl apply -f deploy/workspace/namespace.yaml
-helm install demo oci://ghcr.io/rou-cru/charts/takt-ai --namespace takt-workspaces
-helm upgrade demo oci://ghcr.io/rou-cru/charts/takt-ai --namespace takt-workspaces -f <your-values-file>.yaml
-helm uninstall demo --namespace takt-workspaces
-```
-
-The Helm chart, documented in [charts/takt-ai/README.md](../../charts/takt-ai/README.md), owns the release manifests.
+`namespace.yaml` declares the `takt-workspaces` namespace with restricted Pod Security labels; it is the sole owner of the namespace. Neither it nor the chart names a cluster, account, domain, or any other environment-specific value. The Helm chart owns the release manifests; install, upgrade and uninstall steps are in [charts/takt-ai/README.md](../../charts/takt-ai/README.md#get-the-chart).
 
 ## Run
 
@@ -39,7 +30,7 @@ OpenCode v2 always requires Basic Auth as user `opencode`. Without `OPENCODE_PAS
 | `TAKT_WORKSPACE_DIR` | `/workspace` | Project directory the session opens |
 | `TAKT_OPENCODE_PORT` | `4096` | Server port |
 
-On Kubernetes, use the Helm chart: `helm install demo oci://ghcr.io/rou-cru/charts/takt-ai --namespace takt-workspaces` after creating the namespace above.
+On Kubernetes, use the [Helm chart](../../charts/takt-ai/README.md#get-the-chart).
 
 ## Infrastructure access
 

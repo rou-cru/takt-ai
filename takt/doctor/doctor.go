@@ -42,12 +42,31 @@ import (
 	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
+	"github.com/rou-cru/takt-ai/takt/verify"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
 const (
 	// doctorCheckCapacity reserves the expected number of health checks.
 	doctorCheckCapacity = 3
+)
+
+// Check names the report lists, and the prefixes and suffixes composing per-target ones.
+const (
+	controlPlaneCheckName    = "control-plane:health"
+	sandboxCheckName         = "sandbox:confinement"
+	toolCheckPrefix          = "tool:"
+	deploymentCheckName      = "deployment:manifest"
+	deploymentCheckPrefix    = "deployment:"
+	binaryCheckSuffix        = ":binary"
+	versionCheckSuffix       = ":version"
+	codegraphCheckPrefix     = "codegraph"
+	archifyCheckName         = "archify:skill"
+	opencodeVersionCheckName = "opencode:version"
+	vfsPluginCheckName       = "opencode:vfs-plugin"
+	memoryPluginCheckName    = "opencode:memory-plugin"
+	dagPluginCheckName       = "opencode:dag-plugin"
+	sharedPluginCheckName    = "opencode:plugin-helpers"
 )
 
 // CheckStatus is the outcome of a single doctor check.
@@ -88,7 +107,7 @@ var doctorTools = []string{"takt-ai", "opencode"}
 // it is the control plane's record, and the only part of it that outlives a
 // session. A workspace without a store yet is healthy, not degraded.
 func controlPlaneCheck(workspace string) CheckResult {
-	const name = "control-plane:health"
+	const name = controlPlaneCheckName
 	path, _ := obs.StorePath(workspace)
 	health, err := obs.InspectStore(workspace)
 	switch {
@@ -108,6 +127,13 @@ func controlPlaneCheck(workspace string) CheckResult {
 			Detail: texts.DoctorEventStoreReadableByOthers,
 			Remedy: fmt.Sprintf(texts.DoctorEventStoreChmodRemedyFmt, path),
 		}
+	case health.Degradations > 0:
+		return CheckResult{
+			Name:   name,
+			Status: CheckStatusWarn,
+			Detail: fmt.Sprintf(texts.DoctorControlBusDegradedFmt, health.Degradations),
+			Remedy: texts.DoctorControlBusDegradedRemedy,
+		}
 	case health.Events == 0:
 		return CheckResult{Name: name, Status: CheckStatusPass, Detail: texts.DoctorEventStoreEmpty}
 	}
@@ -124,7 +150,7 @@ func controlPlaneCheck(workspace string) CheckResult {
 func Run(stdout io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return fmt.Errorf(texts.ResolveHomeDirFmt, err)
 	}
 	report := DoctorReport{Checks: toolChecks()}
 	workspace := workingDirOrHome(home)
@@ -136,13 +162,13 @@ func Run(stdout io.Writer) error {
 	if archifyInstalled(home) {
 		report.Checks = append(report.Checks, archifyChecks(home)...)
 	}
-	report.Checks = append(report.Checks, opencodeVersionCheck(), opencodeVFSPluginCheck(home), opencodeMemoryPluginCheck(home), opencodeDAGPluginCheck(home))
+	report.Checks = append(report.Checks, opencodeVersionCheck(), opencodeVFSPluginCheck(home), opencodeMemoryPluginCheck(home), opencodeDAGPluginCheck(home), opencodeSharedPluginCheck(home))
 	report.Checks = append(report.Checks, diskCheck(home))
 	return render(stdout, report)
 }
 
 func sandboxCheck(workspace string) CheckResult {
-	const name = "sandbox:confinement"
+	const name = sandboxCheckName
 	health := vfs.CheckSandbox(workspace)
 	status := CheckStatusPass
 	if !health.OK {
@@ -167,7 +193,7 @@ func toolChecks() []CheckResult {
 
 // toolCheck verifies a tool resolves in PATH and flags shadowed duplicates.
 func toolCheck(tool string) CheckResult {
-	name := "tool:" + tool
+	name := toolCheckPrefix + tool
 	path, err := exec.LookPath(tool)
 	if err != nil {
 		return CheckResult{
@@ -181,7 +207,7 @@ func toolCheck(tool string) CheckResult {
 		return CheckResult{
 			Name:   name,
 			Status: CheckStatusWarn,
-			Detail: fmt.Sprintf(texts.DoctorToolDuplicatesFmt, tool, path, len(copies), strings.Join(copies, ", ")),
+			Detail: fmt.Sprintf(texts.DoctorToolDuplicatesFmt, tool, path, len(copies), strings.Join(copies, model.ListSeparator)),
 			Remedy: fmt.Sprintf(texts.DoctorToolDuplicatesRemedyFmt, tool),
 		}
 	}
@@ -197,7 +223,7 @@ func toolCheck(tool string) CheckResult {
 func scanToolCopies(tool string) []string {
 	seen := make(map[string]bool)
 	var copies []string
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+	for _, dir := range filepath.SplitList(os.Getenv(model.EnvPath)) {
 		dir = filepath.Clean(dir)
 		if seen[dir] {
 			continue
@@ -214,7 +240,7 @@ func scanToolCopies(tool string) []string {
 // "deployment:<target>" check per seen target, counting missing
 // files per target instead of only globally.
 func deploymentChecks(home string) []CheckResult {
-	const name = "deployment:manifest"
+	const name = deploymentCheckName
 	manifest, err := setup.LoadOwnershipManifest(home)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -240,11 +266,11 @@ func deploymentChecks(home string) []CheckResult {
 	slices.Sort(targetNames)
 	global := deploymentResult(name, texts.DoctorDeploymentManagedLabel, total)
 	if total.missing == 0 && len(targetNames) > 0 {
-		global.Detail += fmt.Sprintf(texts.DoctorDeploymentTargetsFmt, strings.Join(targetNames, ", "))
+		global.Detail += fmt.Sprintf(texts.DoctorDeploymentTargetsFmt, strings.Join(targetNames, model.ListSeparator))
 	}
 	checks := []CheckResult{global}
 	for _, target := range targetNames {
-		checks = append(checks, deploymentResult("deployment:"+target, target, byTarget[setup.OwnershipTarget(target)]))
+		checks = append(checks, deploymentResult(deploymentCheckPrefix+target, target, byTarget[setup.OwnershipTarget(target)]))
 	}
 	return checks
 }
@@ -297,16 +323,16 @@ func binaryChecks(prefix, label, expectedVersion, managedPath, missingRemedy, bi
 	}
 	checks := make([]CheckResult, 0, doctorCheckCapacity)
 	checks = append(checks, CheckResult{
-		Name:   prefix + ":binary",
+		Name:   prefix + binaryCheckSuffix,
 		Status: checkStatusForError(binaryErr),
-		Detail: checkDetailOrRemedy(binaryErr, fmt.Sprintf(texts.DoctorBinaryFoundFmt, label, binary), missingRemedy),
+		Detail: checkDetailOrRemedy(binaryErr, fmt.Sprintf(texts.DoctorToolFoundFmt, label, binary), missingRemedy),
 	})
 	if binaryErr != nil {
 		return checks, false
 	}
 	version, versionErr := verifyVersion(binary)
 	return append(checks, CheckResult{
-		Name:   prefix + ":version",
+		Name:   prefix + versionCheckSuffix,
 		Status: checkStatusForError(versionErr),
 		Detail: checkDetailOrRemedy(versionErr, fmt.Sprintf(texts.DoctorBinaryVersionFmt, label, version), fmt.Sprintf(texts.DoctorBinaryReinstallRemedyFmt, label)),
 	}), true
@@ -316,7 +342,7 @@ func binaryChecks(prefix, label, expectedVersion, managedPath, missingRemedy, bi
 // managed copy) exists and answers its version, the two things its MCP entry needs.
 func codegraphChecks(home string) []CheckResult {
 	binary, found := codegraph.Resolve(home)
-	checks, _ := binaryChecks("codegraph", texts.CodeGraphLabel, codegraph.CodegraphVersion, codegraph.ManagedBinaryPath(home),
+	checks, _ := binaryChecks(codegraphCheckPrefix, texts.CodeGraphLabel, codegraph.CodegraphVersion, codegraph.ManagedBinaryPath(home),
 		texts.DoctorCodeGraphMissingRemedy,
 		binary, found, codegraph.VerifyVersion)
 	return checks
@@ -342,7 +368,7 @@ var archifyProbeTimeout = 30 * time.Second
 // the manifest first when it is unreadable, and Node.js when the managed tree
 // still matches.
 func archifyChecks(home string) []CheckResult {
-	const name = "archify:skill"
+	const name = archifyCheckName
 	fail := func(detail, remedy string) []CheckResult {
 		return []CheckResult{{Name: name, Status: CheckStatusFail, Detail: detail, Remedy: remedy}}
 	}
@@ -383,10 +409,10 @@ func archifyChecks(home string) []CheckResult {
 	case timedOut && manifestErr != nil:
 		// The stall says nothing about the copy, while the unreadable manifest
 		// already keeps Takt from telling who owns it: both steps stand.
-		return fail(detail, fmt.Sprintf(texts.DoctorArchifyStallSeparatelyFmt, texts.DoctorArchifyStallRemedy, strings.ToLower(repair[:1])+repair[1:]))
+		return fail(detail, fmt.Sprintf(texts.DoctorArchifyStallManifestFmt, filepath.Join(home, setup.OwnershipManifestFilename), manifestErr))
 	case timedOut && !managed:
 		// Takt cannot tell whether the runtime or the copy stalls, so both are named.
-		return fail(detail, fmt.Sprintf(texts.DoctorArchifyStallSuspectFmt, texts.DoctorArchifyStallRemedy, strings.ToLower(repair[:1])+repair[1:]))
+		return fail(detail, fmt.Sprintf(texts.DoctorArchifyStallUnmanagedFmt, model.ArchifySkillDir(home)))
 	case timedOut:
 		return fail(detail, repair)
 	}
@@ -419,10 +445,10 @@ func workingDirOrHome(home string) string {
 }
 
 // memoryServiceCheck probes the memory service's status and never starts it (PR-MSV-33): ready, not
-// ready with its reason, unreachable, malformed response, and newer store are each their own outcome.
+// ready with its reason, unreachable, and malformed response are each their own outcome.
 // A ready service with entries lacking a semantic vector is a coverage gap, reported as a warning.
 func memoryServiceCheck(ctx context.Context) CheckResult {
-	const name = "memory:service"
+	const name = verify.MemoryServiceCheckID
 	dir, err := memory.ResolveDir()
 	if err != nil {
 		return CheckResult{Name: name, Status: CheckStatusFail, Detail: fmt.Sprintf(texts.MemoryDirResolveFailedFmt, err)}
@@ -434,19 +460,35 @@ func memoryServiceCheck(ctx context.Context) CheckResult {
 	case memory.HealthMalformed:
 		return CheckResult{Name: name, Status: CheckStatusFail, Detail: fmt.Sprintf(texts.MemoryServiceMalformedFmt, dir, err),
 			Remedy: fmt.Sprintf(texts.DoctorMemorySocketRemedyFmt, filepath.Join(dir, memory.SocketFile))}
-	case memory.HealthNewerStore:
-		return CheckResult{Name: name, Status: CheckStatusFail, Detail: fmt.Sprintf(texts.MemoryServiceNewerStoreFmt, status.Reason),
-			Remedy: texts.DoctorMemoryUpdateRemedy}
 	case memory.HealthNotReady:
 		result := CheckResult{Name: name, Status: CheckStatusFail, Detail: fmt.Sprintf(texts.MemoryServiceNotReadyFmt, status.Version, status.State, status.Reason)}
 		if status.State == memory.StateNoStore {
 			result.Remedy = texts.DoctorMemoryStartInitRemedy
 		}
 		return result
-	case memory.HealthUncovered:
-		return CheckResult{Name: name, Status: CheckStatusWarn, Detail: fmt.Sprintf(texts.MemoryServiceUncoveredFmt, status.Version, status.Total-status.Covered, status.Total)}
+	case memory.HealthReady, memory.HealthUncovered:
+		// Reachable and ready: judged below by embedding state and vector coverage.
 	}
-	return CheckResult{Name: name, Status: CheckStatusPass, Detail: fmt.Sprintf(texts.MemoryServiceReadyFmt, status.Version, status.Total)}
+	if health == memory.HealthReady {
+		return CheckResult{Name: name, Status: CheckStatusPass, Detail: fmt.Sprintf(texts.MemoryServiceReadyFmt, status.Version, status.Total)}
+	}
+	return memoryCoverageWarning(name, status)
+}
+
+// memoryCoverageWarning reports entries without a semantic vector and, when the service gives one, the
+// embedding failure behind them, with the way to restore the model.
+func memoryCoverageWarning(name string, status memory.StatusOutput) CheckResult {
+	var details []string
+	if status.Covered < status.Total {
+		details = append(details, fmt.Sprintf(texts.MemoryServiceUncoveredFmt, status.Version, status.Total-status.Covered, status.Total))
+	}
+	result := CheckResult{Name: name, Status: CheckStatusWarn}
+	if status.EmbeddingError != model.Empty {
+		details = append(details, fmt.Sprintf(texts.MemoryServiceEmbeddingFailedFmt, status.Version, status.EmbeddingError))
+		result.Remedy = texts.DoctorMemoryEmbeddingRemedy
+	}
+	result.Detail = strings.Join(details, model.Space)
+	return result
 }
 
 func checkStatusForError(err error) CheckStatus {
@@ -461,7 +503,7 @@ func checkStatusForError(err error) CheckStatus {
 // Takt's plugins or lacks the session identity the memory tools rely on, without
 // an error of its own.
 func opencodeVersionCheck() CheckResult {
-	const name = "opencode:version"
+	const name = opencodeVersionCheckName
 	handshake, err := opencode.Handshake(context.Background())
 	if errors.Is(err, opencodeapi.ErrVersion) {
 		return CheckResult{
@@ -486,20 +528,26 @@ func opencodeVersionCheck() CheckResult {
 // with the native write tools denied, so OpenCode mutations go through the
 // durable core instead of the workspace.
 func opencodeVFSPluginCheck(home string) CheckResult {
-	return opencodePluginCheck(home, "opencode:vfs-plugin", model.VFSPluginFile, texts.DoctorPluginVFSLabel, texts.DoctorPluginVFSDeploys)
+	return opencodePluginCheck(home, vfsPluginCheckName, model.VFSPluginFile, texts.DoctorPluginVFSLabel, texts.DoctorPluginVFSDeploys)
 }
 
 // opencodeMemoryPluginCheck reports whether the memory plugin is deployed.
 // Without it nothing binds each crew call to its session and agent, so the
 // memory tools refuse every call.
 func opencodeMemoryPluginCheck(home string) CheckResult {
-	return opencodePluginCheck(home, "opencode:memory-plugin", "takt-memory.ts", texts.DoctorPluginMemoryLabel, texts.DoctorPluginMemoryDeploys)
+	return opencodePluginCheck(home, memoryPluginCheckName, opencode.MemoryPluginFile, texts.DoctorPluginMemoryLabel, texts.DoctorPluginMemoryDeploys)
 }
 
 // opencodeDAGPluginCheck reports whether the DAG view plugin is deployed at its
 // TUI discovery path, so the execution DAG is not silently missing from OpenCode.
 func opencodeDAGPluginCheck(home string) CheckResult {
-	return opencodePluginCheck(home, "opencode:dag-plugin", "takt-dag/tui.tsx", texts.DoctorPluginDAGLabel, texts.DoctorPluginDAGDeploys)
+	return opencodePluginCheck(home, dagPluginCheckName, opencode.DagPluginFile, texts.DoctorPluginDAGLabel, texts.DoctorPluginDAGDeploys)
+}
+
+// opencodeSharedPluginCheck reports whether the helper module the plugins
+// import is deployed: without it none of them loads.
+func opencodeSharedPluginCheck(home string) CheckResult {
+	return opencodePluginCheck(home, sharedPluginCheckName, opencode.SharedPluginFile, texts.DoctorPluginSharedLabel, texts.DoctorPluginSharedDeploys)
 }
 
 // opencodePluginCheck verifies one Takt-deployed OpenCode plugin is a regular file, so a
@@ -535,7 +583,7 @@ func checkDetailOrRemedy(err error, okDetail, remedy string) string {
 
 // diskCheck reports free space on the filesystem holding ~/.takt-ai.
 func diskCheck(home string) CheckResult {
-	dir := filepath.Join(home, ".takt-ai")
+	dir := filepath.Join(home, model.StateDirName)
 	free, err := statfsFreeBytes(dir)
 	if err != nil {
 		return CheckResult{
@@ -628,7 +676,7 @@ func render(w io.Writer, report DoctorReport) error {
 			failed++
 		}
 		fmt.Fprintf(&out, texts.DoctorCheckLineFmt, checkIcons[check.Status], check.Name, terminalText(check.Detail))
-		if check.Remedy != "" {
+		if check.Remedy != model.Empty {
 			fmt.Fprintf(&out, texts.DoctorRemedyLineFmt, terminalText(check.Remedy))
 		}
 	}
@@ -653,4 +701,4 @@ func render(w io.Writer, report DoctorReport) error {
 
 // ErrUnhealthy reports that at least one check failed, so scripts can act on
 // the exit status; the report itself was already written.
-var ErrUnhealthy = errors.New("doctor: unhealthy")
+var ErrUnhealthy = errors.New(texts.DoctorUnhealthy)

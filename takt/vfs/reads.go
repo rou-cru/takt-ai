@@ -20,9 +20,13 @@ import (
 	"io/fs"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Read selectors an assignment may state. all and free are the two that cover
@@ -33,8 +37,6 @@ const (
 	ReadAll = "all"
 	// ReadFree covers every path except those another unit in flight holds.
 	ReadFree = "free"
-	// recursiveSuffix marks a directory selector that includes its descendants.
-	recursiveSuffix = "/**"
 )
 
 // ValidateReads rejects a selector that names nothing it can match.
@@ -42,14 +44,14 @@ func ValidateReads(selectors []string) error {
 	for _, selector := range selectors {
 		switch {
 		case selector == ReadAll || selector == ReadFree:
-		case strings.HasPrefix(selector, "*."):
-			if strings.ContainsAny(selector[1:], "/*?[") || len(selector) == 2 {
-				return fmt.Errorf("%w: read selector %q is not an extension pattern", ErrInvalidPath, selector)
+		case strings.HasPrefix(selector, extSelectorStart):
+			if strings.ContainsAny(selector[1:], selectorMetaChars) || len(selector) == 2 {
+				return fmt.Errorf(texts.VFSReadSelectorNotExtensionFmt, ErrInvalidPath, selector)
 			}
 		default:
-			dir := strings.TrimSuffix(strings.TrimSuffix(selector, "/"), "/**")
-			if !fs.ValidPath(dir) || dir == "." || !lexicallyCanonical(dir) {
-				return fmt.Errorf("%w: read selector %q", ErrInvalidPath, selector)
+			dir := strings.TrimSuffix(strings.TrimSuffix(selector, model.Slash), model.GlobDescendants)
+			if !fs.ValidPath(dir) || dir == model.CurrentDir || !lexicallyCanonical(dir) {
+				return fmt.Errorf(texts.VFSReadSelectorFmt, ErrInvalidPath, selector)
 			}
 		}
 	}
@@ -63,12 +65,12 @@ func readCovers(selector, rel string) bool {
 	switch {
 	case selector == ReadAll || selector == ReadFree:
 		return true
-	case strings.HasPrefix(selector, "*."):
+	case strings.HasPrefix(selector, extSelectorStart):
 		return strings.HasSuffix(path.Base(rel), selector[1:])
-	case strings.HasSuffix(selector, recursiveSuffix):
-		return strings.HasPrefix(rel, strings.TrimSuffix(selector, "**"))
-	case strings.HasSuffix(selector, "/"):
-		return path.Dir(rel) == strings.TrimSuffix(selector, "/")
+	case strings.HasSuffix(selector, model.GlobDescendants):
+		return strings.HasPrefix(rel, strings.TrimSuffix(selector, recursiveGlob))
+	case strings.HasSuffix(selector, model.Slash):
+		return path.Dir(rel) == strings.TrimSuffix(selector, model.Slash)
 	}
 	return rel == selector
 }
@@ -89,7 +91,7 @@ func readsExplicitlyCover(selectors []string, rel string) bool {
 // awaiting launch, or its own attempt is the one its unit runs. A binding
 // released before adoption, or left by an earlier attempt, runs nothing, even
 // while its unit runs under another binding.
-func (f *FS) liveLocked(p history.Projection, key AgentID) bool {
+func (f *FS) liveLocked(p history.Projection, key BindingKey) bool {
 	b, ok := f.bindings[key]
 	if !ok {
 		return false
@@ -98,7 +100,7 @@ func (f *FS) liveLocked(p history.Projection, key AgentID) bool {
 		return true
 	}
 	u, known := p.Unit(b.SessionID, b.WorkUnitID)
-	return known && b.AttemptID != "" && u.State == history.StateInFlight && u.AttemptID == b.AttemptID
+	return known && b.AttemptID != model.Empty && u.State == history.StateInFlight && u.AttemptID == b.AttemptID
 }
 
 func sameUnit(a, b Identity) bool { return a.SessionID == b.SessionID && a.WorkUnitID == b.WorkUnitID }
@@ -121,13 +123,16 @@ func (f *FS) admitReadsLocked(identity Identity) error {
 		if sameUnit(f.bindings[owner], identity) || !readsExplicitlyCover(identity.Reads, rel) || !f.liveLocked(p, owner) {
 			continue
 		}
-		held = append(held, fmt.Sprintf("%s (unit %s)", rel, f.bindings[owner].WorkUnitID))
+		held = append(held, fmt.Sprintf(texts.VFSReadHeldItemFmt, rel, f.bindings[owner].WorkUnitID))
 	}
 	if len(held) == 0 {
 		return nil
 	}
 	slices.Sort(held)
-	return fmt.Errorf("%w: reads over %s collide with work in flight; wait for it to deliver, narrow reads away from those paths, or state %q to read all that is not in flight", ErrCollision, strings.Join(held, ", "), ReadFree)
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrCollision, prompts.Default().MustRender(promptReadsCollide, map[string]string{
+		prompts.VarPaths:    strings.Join(held, model.ListSeparator),
+		prompts.VarSelector: strconv.Quote(ReadFree),
+	}))
 }
 
 // guardReadersLocked is the writer's side of the mutex: an exclusive claim over
@@ -146,7 +151,10 @@ func (f *FS) guardReadersLocked(identity Identity, paths []string) error {
 		}
 		for _, rel := range paths {
 			if readsCover(reader.Reads, rel) {
-				return fmt.Errorf("%w: %q is being read by unit %s, which is in flight or awaiting launch; wait for it to deliver, or narrow its reads away from that path", ErrCollision, rel, reader.WorkUnitID)
+				return fmt.Errorf(texts.ErrorDetailFmt, ErrCollision, prompts.Default().MustRender(promptPathReadInFlight, map[string]string{
+					prompts.VarPath: strconv.Quote(rel),
+					prompts.VarUnit: reader.WorkUnitID,
+				}))
 			}
 		}
 	}
@@ -156,7 +164,7 @@ func (f *FS) guardReadersLocked(identity Identity, paths []string) error {
 // readViewLocked resolves whose view serves agent's read of rel and whether
 // its reads grant the path. A granted path another unit left staged is served
 // from that work; the claim and its staged delta stay as they were.
-func (f *FS) readViewLocked(agent AgentID, rel string) (AgentID, bool) {
+func (f *FS) readViewLocked(agent BindingKey, rel string) (BindingKey, bool) {
 	identity, ok := f.bindings[agent]
 	if !ok || len(identity.Reads) == 0 || !readsCover(identity.Reads, rel) {
 		return agent, false

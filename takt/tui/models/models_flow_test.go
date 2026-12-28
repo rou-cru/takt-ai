@@ -4,15 +4,14 @@ import (
 	"context"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/models"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/ui"
@@ -24,28 +23,11 @@ var (
 	downKey  = tea.KeyPressMsg{Code: tea.KeyDown}
 )
 
-// fakeOpenCodeModelsScript answers `opencode api GET /api/model` with two
-// real model choices, so a reassignment has something new to pick.
-const fakeOpenCodeModelsScript = `#!/bin/sh
-case "$*" in
-  'api GET /api/model') printf '%s' '{"location":{},"data":[{"providerID":"opencode","id":"big-pickle","modelID":"big-pickle","limit":{"context":1000,"output":100}},{"providerID":"provider","id":"other-model","modelID":"other-model","limit":{"context":2000,"output":200}}]}' ;;
-  *) echo "unexpected OpenCode invocation: $*" >&2; exit 1 ;;
-esac
-`
-
 func withFakeOpenCodeModels(t *testing.T) {
 	t.Helper()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(fakeOpenCodeModelsScript), 0o755); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
+	testutil.WriteFakeTool(t, bin, "opencode", testutil.FakeOpenCodeModelsScript)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
-func viewText(m models.Model) string {
-	sized, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	view, _ := sized.(models.Model)
-	return ansi.Strip(view.View().Content)
 }
 
 func TestModelsPasteFiltersPickerWhileOpen(t *testing.T) {
@@ -62,14 +44,14 @@ func TestModelsPasteFiltersPickerWhileOpen(t *testing.T) {
 		t.Fatal("Init() returned a nil command for an installed root")
 	}
 	next, _ := m.Update(cmd())
-	m = next.(models.Model)
+	m = testutil.As[models.Model](t, next)
 
 	// Open the model list for the first specialist, then paste a filter.
 	next, _ = m.Update(enterKey)
-	m = next.(models.Model)
+	m = testutil.As[models.Model](t, next)
 	next, _ = m.Update(tea.PasteMsg{Content: "pickle"})
-	m = next.(models.Model)
-	if got := viewText(m); !strings.Contains(got, "big-pickle") {
+	m = testutil.As[models.Model](t, next)
+	if got := testutil.ViewText(m); !strings.Contains(got, "big-pickle") {
 		t.Fatalf("picker View() after paste = %q, want it to still list the matching model", got)
 	}
 }
@@ -82,13 +64,13 @@ func TestModelsReassignFlow(t *testing.T) {
 	}
 
 	withFakeOpenCodeModels(t)
-	m := models.New(root)
+	m := sized(models.New(root))
 	cmd := m.Init()
 	if cmd == nil {
 		t.Fatal("Init() returned a nil command for an installed root")
 	}
 	next, _ := m.Update(cmd())
-	m = next.(models.Model)
+	m = testutil.As[models.Model](t, next)
 
 	if m.Dirty() {
 		t.Fatal("Dirty() before any selection = true, want false")
@@ -96,17 +78,17 @@ func TestModelsReassignFlow(t *testing.T) {
 
 	// Open the model list for the first specialist (cursor 0, focus body).
 	next, _ = m.Update(enterKey)
-	m = next.(models.Model)
-	if got := viewText(m); !strings.Contains(got, "big-pickle") {
+	m = testutil.As[models.Model](t, next)
+	if got := testutil.ViewText(m); !strings.Contains(got, "big-pickle") {
 		t.Fatalf("model list View() = %q, want it to list the discovered models", got)
 	}
 
 	// Move to the second model choice (index 1: the inherit label occupies
 	// index 0), then confirm it.
 	next, _ = m.Update(downKey)
-	m = next.(models.Model)
+	m = testutil.As[models.Model](t, next)
 	next, _ = m.Update(enterKey)
-	m = next.(models.Model)
+	m = testutil.As[models.Model](t, next)
 
 	if !m.Dirty() {
 		t.Fatal("Dirty() after choosing a real model = false, want true")
@@ -114,9 +96,9 @@ func TestModelsReassignFlow(t *testing.T) {
 
 	// Move focus to the footer's Apply action and confirm.
 	next, _ = m.Update(tabKey)
-	m = next.(models.Model)
+	m = testutil.As[models.Model](t, next)
 	restoring, cmd := m.Update(enterKey)
-	m = restoring.(models.Model)
+	m = testutil.As[models.Model](t, restoring)
 	if cmd == nil {
 		t.Fatal("confirming the reassignment produced no command")
 	}
@@ -133,29 +115,28 @@ func TestModelsReassignFlow(t *testing.T) {
 		t.Fatalf("request = %+v, want ActionReassignModels with at least one override", actionRequest)
 	}
 
-	result, err := (runtime.Adapter{}).Execute(actionRequest)
-	if err != nil {
-		t.Fatalf("Adapter.Execute() error = %v", err)
+	resultMsg, ok := (runtime.Adapter{}).Command(context.Background(), actionRequest)().(runtime.ActionResultMsg)
+	if !ok || resultMsg.Err != nil {
+		t.Fatalf("command message = %#v, want a successful runtime.ActionResultMsg", resultMsg)
 	}
-	resultMsg := runtime.ActionResultMsg{Request: actionRequest, Result: result, Err: err}
 	next, _ = m.Update(resultMsg)
-	m = next.(models.Model)
+	m = testutil.As[models.Model](t, next)
 
 	if m.Run().Busy() {
 		t.Error("model is still busy after the result was consumed")
 	}
-	if got := viewText(m); got == "" {
+	if got := testutil.ViewText(m); got == "" {
 		t.Error("result View() is empty")
 	}
 }
 
 func TestModelsUnavailableWithoutInstall(t *testing.T) {
 	m := models.New(t.TempDir())
-	if got := viewText(m); !strings.Contains(got, "Could not load the installed configuration") {
+	if got := testutil.ViewText(m); !strings.Contains(got, strings.TrimSpace(texts.ModelsLoadFail)) {
 		t.Errorf("View() on an uninstalled root = %q, want the load-failure message", got)
 	}
 	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	_ = next.(models.Model)
+	_ = testutil.As[models.Model](t, next)
 	if cmd == nil {
 		t.Fatal("Esc on the unavailable screen produced no command")
 	}

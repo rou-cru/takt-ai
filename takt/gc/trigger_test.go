@@ -1,15 +1,16 @@
-package gc
+package gc_test
 
 import (
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/gc"
 	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
-func testPolicy(t *testing.T) TriggerPolicy {
+func testPolicy(t *testing.T) gc.TriggerPolicy {
 	t.Helper()
-	p, err := LoadTriggerPolicy()
+	p, err := gc.LoadTriggerPolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,31 +23,31 @@ func TestDecide(t *testing.T) {
 	u, m := p.Cadence.UnitsPerCycle, p.Cadence.MutationsPerCycle
 	cases := []struct {
 		name       string
-		in         TriggerInput
-		wantOut    Outcome
-		wantTrig   TriggerKind
+		in         gc.TriggerInput
+		wantOut    gc.Outcome
+		wantTrig   gc.TriggerKind
 		wantReason string
 	}{
-		{"below both shares", TriggerInput{UnitsDispatched: 1, Mutations: 1}, OutcomeIdle, TriggerCadence, ""},
-		{"units alone fill budget", TriggerInput{UnitsDispatched: u, Mutations: 1}, OutcomeRun, TriggerCadence, ""},
-		{"mutations alone fill budget", TriggerInput{Mutations: m}, OutcomeRun, TriggerCadence, ""},
-		{"half of each is proportional", TriggerInput{UnitsDispatched: u / 2, Mutations: m / 2}, OutcomeRun, TriggerCadence, ""},
-		{"just under half of each stays idle", TriggerInput{UnitsDispatched: u/2 - 1, Mutations: m/2 - 1}, OutcomeIdle, TriggerCadence, ""},
-		{"due but cycle in flight", TriggerInput{Mutations: m, CycleInFlight: true}, OutcomeSkip, TriggerCadence, ReasonInFlight},
-		{"due by units but no mutations", TriggerInput{UnitsDispatched: u}, OutcomeSkip, TriggerCadence, ReasonNoDelta},
-		{"deferral limit aborts", TriggerInput{Mutations: m, Deferrals: p.Cadence.MaxDeferrals}, OutcomeAbort, TriggerCadence, ReasonDeferralLimit},
-		{"user request runs below cadence", TriggerInput{Mutations: 1, UserRequested: true}, OutcomeRun, TriggerUser, ""},
-		{"user request with cycle in flight skips", TriggerInput{Mutations: 1, UserRequested: true, CycleInFlight: true}, OutcomeSkip, TriggerUser, ReasonInFlight},
-		{"user request with empty delta skips", TriggerInput{UserRequested: true}, OutcomeSkip, TriggerUser, ReasonNoDelta},
-		{"user request past deferral limit aborts", TriggerInput{Mutations: 1, UserRequested: true, Deferrals: p.Cadence.MaxDeferrals}, OutcomeAbort, TriggerUser, ReasonDeferralLimit},
+		{"below both shares", gc.TriggerInput{UnitsDispatched: 1, Mutations: 1}, gc.OutcomeIdle, gc.TriggerCadence, ""},
+		{"units alone fill budget", gc.TriggerInput{UnitsDispatched: u, Mutations: 1}, gc.OutcomeRun, gc.TriggerCadence, ""},
+		{"mutations alone fill budget", gc.TriggerInput{Mutations: m}, gc.OutcomeRun, gc.TriggerCadence, ""},
+		{"half of each is proportional", gc.TriggerInput{UnitsDispatched: u / 2, Mutations: m / 2}, gc.OutcomeRun, gc.TriggerCadence, ""},
+		{"just under half of each stays idle", gc.TriggerInput{UnitsDispatched: u/2 - 1, Mutations: m/2 - 1}, gc.OutcomeIdle, gc.TriggerCadence, ""},
+		{"due but cycle in flight", gc.TriggerInput{Mutations: m, CycleInFlight: true}, gc.OutcomeSkip, gc.TriggerCadence, gc.ReasonInFlight},
+		{"due by units but no mutations", gc.TriggerInput{UnitsDispatched: u}, gc.OutcomeSkip, gc.TriggerCadence, gc.ReasonNoDelta},
+		{"deferral limit aborts", gc.TriggerInput{Mutations: m, Deferrals: p.Cadence.MaxDeferrals}, gc.OutcomeAbort, gc.TriggerCadence, gc.ReasonDeferralLimit},
+		{"user request runs below cadence", gc.TriggerInput{Mutations: 1, UserRequested: true}, gc.OutcomeRun, gc.TriggerUser, ""},
+		{"user request with cycle in flight skips", gc.TriggerInput{Mutations: 1, UserRequested: true, CycleInFlight: true}, gc.OutcomeSkip, gc.TriggerUser, gc.ReasonInFlight},
+		{"user request with empty delta skips", gc.TriggerInput{UserRequested: true}, gc.OutcomeSkip, gc.TriggerUser, gc.ReasonNoDelta},
+		{"user request past deferral limit aborts", gc.TriggerInput{Mutations: 1, UserRequested: true, Deferrals: p.Cadence.MaxDeferrals}, gc.OutcomeAbort, gc.TriggerUser, gc.ReasonDeferralLimit},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			d := Decide(c.in, p)
+			d := gc.Decide(c.in, p)
 			if d.Outcome != c.wantOut || d.Trigger != c.wantTrig || d.Reason != c.wantReason {
 				t.Fatalf("Decide(%+v)=%+v, want outcome=%s trigger=%s reason=%q", c.in, d, c.wantOut, c.wantTrig, c.wantReason)
 			}
-			if d.Units != c.in.UnitsDispatched || d.Mutations != c.in.Mutations || d.PolicyRef != TriggerPolicyRef {
+			if d.Units != c.in.UnitsDispatched || d.Mutations != c.in.Mutations || d.PolicyRef != gc.TriggerPolicyRef {
 				t.Fatalf("record fields not echoed: %+v", d)
 			}
 		})
@@ -56,12 +57,12 @@ func TestDecide(t *testing.T) {
 // TestDecideFollowsPolicy proves parameters come from policy data: doubling the budget doubles the pace needed.
 func TestDecideFollowsPolicy(t *testing.T) {
 	p := testPolicy(t)
-	in := TriggerInput{UnitsDispatched: p.Cadence.UnitsPerCycle, Mutations: 1}
-	if Decide(in, p).Outcome != OutcomeRun {
+	in := gc.TriggerInput{UnitsDispatched: p.Cadence.UnitsPerCycle, Mutations: 1}
+	if gc.Decide(in, p).Outcome != gc.OutcomeRun {
 		t.Fatal("expected run at base policy")
 	}
 	p.Cadence.UnitsPerCycle *= 2
-	if Decide(in, p).Outcome != OutcomeIdle {
+	if gc.Decide(in, p).Outcome != gc.OutcomeIdle {
 		t.Fatal("expected idle once policy doubles the unit budget")
 	}
 }
@@ -70,16 +71,16 @@ func TestDecideFollowsPolicy(t *testing.T) {
 func TestControlRecord(t *testing.T) {
 	p := testPolicy(t)
 	m := p.Cadence.MutationsPerCycle
-	if _, ok := Decide(TriggerInput{}, p).ControlRecord("harness"); ok {
+	if _, ok := gc.Decide(gc.TriggerInput{}, p).ControlRecord("harness"); ok {
 		t.Fatal("idle must not be recorded")
 	}
 	var got []obs.ControlRecord
-	for _, in := range []TriggerInput{
+	for _, in := range []gc.TriggerInput{
 		{Mutations: m},                      // run
 		{Mutations: m, CycleInFlight: true}, // skip
 		{Mutations: m, Deferrals: 99},       // abort
 	} {
-		rec, ok := Decide(in, p).ControlRecord("harness")
+		rec, ok := gc.Decide(in, p).ControlRecord("harness")
 		if !ok {
 			t.Fatalf("decision for %+v not recorded", in)
 		}
@@ -88,23 +89,10 @@ func TestControlRecord(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("recorded %d actions, want 3", len(got))
 	}
-	if !strings.Contains(got[1].TriggeringCondition, ReasonInFlight) || got[1].ActionClass != obs.ActionObserve {
+	if !strings.Contains(got[1].TriggeringCondition, gc.ReasonInFlight) || got[1].ActionClass != obs.ActionObserve {
 		t.Fatalf("skip record wrong: %+v", got[1])
 	}
-	if !strings.Contains(got[2].TriggeringCondition, ReasonDeferralLimit) || got[2].ActionClass != obs.ActionEscalate {
+	if !strings.Contains(got[2].TriggeringCondition, gc.ReasonDeferralLimit) || got[2].ActionClass != obs.ActionThrottle {
 		t.Fatalf("abort record wrong: %+v", got[2])
-	}
-}
-
-// TestParseTriggerPolicy rejects broken policy data.
-func TestParseTriggerPolicy(t *testing.T) {
-	for name, y := range map[string]string{
-		"bad version": "version: 2\ncadence: {units_per_cycle: 1, mutations_per_cycle: 1, max_deferrals: 1}",
-		"zero param":  "version: 1\ncadence: {units_per_cycle: 0, mutations_per_cycle: 1, max_deferrals: 1}",
-		"unknown key": "version: 1\ncadence: {units_per_cycle: 1, mutations_per_cycle: 1, max_deferrals: 1, error_rate: 1}",
-	} {
-		if _, err := parseTriggerPolicy([]byte(y)); err == nil {
-			t.Errorf("%s: expected error", name)
-		}
 	}
 }

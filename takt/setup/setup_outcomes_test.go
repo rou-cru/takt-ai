@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/setup"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // plantManifestSaveFailure returns a progress callback that obstructs the
@@ -37,7 +38,7 @@ func plantManifestSaveFailure(t *testing.T, root string) func(setup.DeploymentPr
 func TestManifestSaveFailureAfterCommitIsNonSuccess(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("hello")
-	result, err := setup.ApplyContextProgress(context.Background(), root, plans, setup.ProviderRuntime{}, plantManifestSaveFailure(t, root))
+	result, err := setup.ApplyContextProgress(context.Background(), root, plans, plantManifestSaveFailure(t, root))
 	if err == nil {
 		t.Fatal("ApplyContextProgress() error = nil, want the manifest save failure as non-success")
 	}
@@ -60,13 +61,13 @@ func TestManifestSaveFailureAfterCommitIsNonSuccess(t *testing.T) {
 func TestRetryAfterManifestFailureKeepsCommittedWork(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("hello")
-	if _, err := setup.ApplyContextProgress(context.Background(), root, plans, setup.ProviderRuntime{}, plantManifestSaveFailure(t, root)); err == nil {
+	if _, err := setup.ApplyContextProgress(context.Background(), root, plans, plantManifestSaveFailure(t, root)); err == nil {
 		t.Fatal("first ApplyContextProgress() error = nil, want the manifest save failure")
 	}
 	if err := os.Remove(filepath.Join(root, setup.OwnershipManifestFilename)); err != nil {
 		t.Fatalf("remove manifest obstruction: %v", err)
 	}
-	result, err := setup.ApplyContextProgress(context.Background(), root, plans, setup.ProviderRuntime{}, nil)
+	result, err := setup.ApplyContextProgress(context.Background(), root, plans, nil)
 	if err != nil {
 		t.Fatalf("retry ApplyContextProgress() error = %v", err)
 	}
@@ -98,7 +99,7 @@ func TestRetryAfterCancelledDeployReportsCompletedAndRemaining(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopAfterFirstCommit := func(progress setup.DeploymentProgress) {
-		if progress.Stage == "applied" && progress.Completed == 1 {
+		if progress.Message == texts.PhaseApplyingFiles && progress.Completed == 1 {
 			cancel()
 		}
 	}
@@ -132,7 +133,7 @@ func TestRetryAfterCancelledDeployReportsCompletedAndRemaining(t *testing.T) {
 func TestSyncReportsRetainedDriftAsSuccess(t *testing.T) {
 	root := t.TempDir()
 	plans := simplePlan("deployed")
-	if _, err := setup.ApplyContext(context.Background(), root, plans, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, plans); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 	edited := []byte("edited")
@@ -140,7 +141,7 @@ func TestSyncReportsRetainedDriftAsSuccess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, path), edited, setup.ManagedFileMode); err != nil {
 		t.Fatal(err)
 	}
-	result, err := setup.SyncContextProgress(context.Background(), root, plans, setup.ProviderRuntime{}, nil)
+	result, err := setup.SyncContextProgress(context.Background(), root, plans, nil)
 	if err != nil {
 		t.Fatalf("SyncContextProgress() error = %v, want success with retained drift", err)
 	}

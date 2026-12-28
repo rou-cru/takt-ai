@@ -13,10 +13,10 @@ Package drift shows which managed files differ from their installed definition a
 - [type Model](<#Model>)
   - [func New\(root string\) Model](<#New>)
   - [func \(m Model\) Dirty\(\) bool](<#Model.Dirty>)
+  - [func \(m Model\) Header\(\) ui.Header](<#Model.Header>)
   - [func \(m Model\) Init\(\) tea.Cmd](<#Model.Init>)
   - [func \(m Model\) Run\(\) runtime.Run](<#Model.Run>)
   - [func \(m Model\) State\(\) State](<#Model.State>)
-  - [func \(m Model\) Title\(\) string](<#Model.Title>)
   - [func \(m Model\) Update\(msg tea.Msg\) \(tea.Model, tea.Cmd\)](<#Model.Update>)
   - [func \(m Model\) View\(\) tea.View](<#Model.View>)
 - [type OpenUpgradeMsg](<#OpenUpgradeMsg>)
@@ -52,6 +52,15 @@ func (m Model) Dirty() bool
 
 Dirty reports a file selection that has not been applied yet.
 
+<a name="Model.Header"></a>
+### func \(Model\) Header
+
+```go
+func (m Model) Header() ui.Header
+```
+
+Header identifies the flow and current step for the stable header region.
+
 <a name="Model.Init"></a>
 ### func \(Model\) Init
 
@@ -78,15 +87,6 @@ func (m Model) State() State
 ```
 
 State reports the visible step.
-
-<a name="Model.Title"></a>
-### func \(Model\) Title
-
-```go
-func (m Model) Title() string
-```
-
-Title identifies the flow and current step for the stable header region.
 
 <a name="Model.Update"></a>
 ### func \(Model\) Update

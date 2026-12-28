@@ -10,6 +10,7 @@ Package verify collects functional evidence without invoking agent tools or auth
 
 ## Index
 
+- [Constants](<#constants>)
 - [type CheckResult](<#CheckResult>)
 - [type ReloadStatus](<#ReloadStatus>)
 - [type Report](<#Report>)
@@ -18,6 +19,17 @@ Package verify collects functional evidence without invoking agent tools or auth
   - [func \(r Report\) Failed\(\) bool](<#Report.Failed>)
 - [type State](<#State>)
 
+
+## Constants
+
+<a name="MemoryServiceCheckID"></a>Check IDs: one per probe the report lists.
+
+```go
+const (
+    // MemoryServiceCheckID names the memory service status probe.
+    MemoryServiceCheckID = "memory:service"
+)
+```
 
 <a name="CheckResult"></a>
 ## type CheckResult

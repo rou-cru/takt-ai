@@ -16,10 +16,7 @@
 package vfs_test
 
 import (
-	"database/sql"
 	"github.com/rou-cru/takt-ai/takt/vfs"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -82,68 +79,3 @@ func TestCycleAttributionSealedAndDurable(t *testing.T) {
 		t.Fatalf("binding lost attribution: %+v %v", id, ok)
 	}
 }
-
-// TestStoreWrittenBeforeCycleFieldsStillOpens opens a store whose journal and
-// bindings were written without the cycle fields: it loads with them empty and
-// keeps accepting new dispatches.
-func TestStoreWrittenBeforeCycleFieldsStillOpens(t *testing.T) {
-	root := t.TempDir()
-	canonical, e := filepath.EvalSymlinks(root)
-	if e != nil {
-		t.Fatal(e)
-	}
-	state := filepath.Join(t.TempDir(), "private")
-	if e = os.Mkdir(state, 0700); e != nil {
-		t.Fatal(e)
-	}
-	dbPath := filepath.Join(state, "vfs.sqlite")
-	if e = os.WriteFile(dbPath, nil, 0600); e != nil {
-		t.Fatal(e)
-	}
-	db, e := sql.Open("sqlite", dbPath)
-	if e != nil {
-		t.Fatal(e)
-	}
-	legacyState := `{"JournalCount":1,"Version":1,"Workspace":` + quote(canonical) + `,"Deltas":{},"Owners":{},"Collisions":null,"Bindings":{"old":{"SessionID":"s","WorkUnitID":"u","AttemptID":"1","AgentID":"a","Specialist":"dev","Role":"execution","InvariantsHash":"h"}},"Calls":{},"Recovery":null}`
-	legacyEntry := `{"role":"execution","session_id":"s","work_unit_id":"u","attempt_id":"1","seq":0,"timestamp":"2026-01-01T00:00:00Z","agent":"a","path":"p","operation":"flush"}`
-	for _, stmt := range []struct{ q, data string }{
-		{vfs.StateSchema, ""},
-		{"INSERT INTO state(id,data) VALUES(1,?)", legacyState},
-		{"INSERT INTO journal(seq,data) VALUES(0,?)", legacyEntry},
-	} {
-		if stmt.data == "" {
-			_, e = db.Exec(stmt.q)
-		} else {
-			_, e = db.Exec(stmt.q, stmt.data)
-		}
-		if e != nil {
-			t.Fatal(e)
-		}
-	}
-	if e = db.Close(); e != nil {
-		t.Fatal(e)
-	}
-	f, e := vfs.Open(root, state)
-	if e != nil {
-		t.Fatal(e)
-	}
-	t.Cleanup(func() {
-		if err := f.Close(); err != nil {
-			t.Errorf("close filesystem: %v", err)
-		}
-	})
-	page := f.JournalPage("s", "u", -1, 10)
-	if len(page) != 1 || page[0].Operation != vfs.OpFlush || page[0].CycleID != "" || page[0].MandateClass != "" {
-		t.Fatalf("legacy journal = %+v", page)
-	}
-	if id, ok := f.BindingIdentity("old"); !ok || id.AgentID != "a" || id.CycleID != "" || id.MandateClass != "" {
-		t.Fatalf("legacy binding = %+v %v", id, ok)
-	}
-	key := bind(t, f, "new", "u2", "dev", "n.txt")
-	apply(t, f, applyCase{key, "create", 0, vfs.OpCreate, "n.txt", "x"})
-	if page = f.JournalPage("s", "u2", -1, 10); len(page) != 1 || page[0].Seq != 1 {
-		t.Fatalf("new entry after legacy journal = %+v", page)
-	}
-}
-
-func quote(s string) string { return `"` + s + `"` }

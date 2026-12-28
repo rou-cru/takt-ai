@@ -7,7 +7,7 @@
 | ID | Requirement |
 | --- | --- |
 | PR-MNT-33 | GC acts on the workspace estimate (`PR-OBS-EST-1`) to remove accumulated structural entropy so crew capability stays sustainable. |
-| PR-MNT-34 | Cycle launches derive deterministically from the recorded estimate (`PR-OBS-EST-9`): entropy level, rate of change, route exposure (`PR-OBS-EST-7`), and capability alarms (`PR-MNT-9`, `PR-MNT-10`) rather than elapsed time or raw activity volume. Each decision records estimate, uncertainty, policy version, target region, mandate class, and authority mode. |
+| PR-MNT-34 | Cycle launches derive deterministically from the recorded estimate (`PR-OBS-EST-9`): entropy level, rate of change, route exposure (`PR-OBS-EST-7`), and capability alarms (`PR-MNT-9`, `PR-MNT-10`) rather than elapsed time or raw activity volume. Each decision records estimate, uncertainty, policy reference, target region, mandate class, and authority mode. |
 | PR-MNT-35 | The control law suppresses noise by ignoring variations within deadband, applying launch/release hysteresis, waiting to measure a prior cycle's effect on a region before re-launching there, and suppressing autonomous launches while uncertainty exceeds policy bounds. |
 | PR-MNT-36 | GC cycles run in isolated maintenance sessions only when no crew session is active on the workspace; decisions triggered mid-session wait and re-evaluate once idle. |
 | PR-MNT-37 | Launch authority follows user mode: **manual** (user triggers), **assisted** (harness proposes with evidence; user decides), or **autonomous** (harness launches). Estimation and control law remain identical across modes. |
@@ -40,7 +40,7 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-MNT-32 | A mandate class whose attributed reversions (`PR-MNT-31`) exceed the policy rate over the minimum work threshold is automatically demoted to proposal-only until re-authorized, recording counts, range, rate, threshold, and policy version deterministically. |
+| PR-MNT-32 | A mandate class whose attributed reversions (`PR-MNT-31`) exceed the policy rate over the minimum work threshold is automatically demoted to proposal-only until re-authorized, recording counts, range, rate, threshold, and policy reference deterministically. |
 
 ## 2. Failure Behavior
 

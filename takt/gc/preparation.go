@@ -16,6 +16,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // preparationFileMode keeps the persisted preparation state private.
@@ -28,14 +31,13 @@ const preparationFileName = "gc-preparation.json"
 // ProjectConfig is reviewed project configuration, never supplied by the collector.
 // Executables must already be installed by the project's ordinary preparation.
 type ProjectConfig struct {
-	Version   int        `json:"version"`
 	Locks     []string   `json:"locks"`
 	Checks    [][]string `json:"checks"`
 	Analyzers []Analyzer `json:"analyzers"`
-	// Durations use Go syntax (e.g. "20m"). Empty fields in v1 config/state
-	// retain defaults: checks 15m, analyzers 10m, versions/AST 30s.
-	CheckTimeout    string `json:"check_timeout,omitempty"`
-	AnalyzerTimeout string `json:"analyzer_timeout,omitempty"`
+	// Durations use Go syntax (e.g. "20m"). Empty fields take the defaults:
+	// checks 15m, analyzers 10m, versions/AST 30s.
+	CheckTimeout    Timeout `json:"check_timeout,omitempty"`
+	AnalyzerTimeout Timeout `json:"analyzer_timeout,omitempty"`
 }
 
 // Analyzer is one project-declared tool with the exact version and the
@@ -82,32 +84,32 @@ type CheckEvidence struct {
 
 func projectConfig(workspace string) (ProjectConfig, error) {
 	var cfg ProjectConfig
-	b, e := os.ReadFile(filepath.Join(workspace, ".takt/gc.json"))
+	b, e := os.ReadFile(filepath.Join(workspace, ProjectConfigPath))
 	if e != nil {
-		return cfg, fmt.Errorf("gc preparation: reviewed .takt/gc.json required: %w", e)
+		return cfg, fmt.Errorf(texts.GCConfigRequiredFmt, e)
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if e = d.Decode(&cfg); e != nil {
-		return cfg, fmt.Errorf("gc preparation: parse .takt/gc.json: %w", e)
+		return cfg, fmt.Errorf(texts.GCConfigParseFmt, e)
 	}
-	if cfg.Version != 1 || len(cfg.Locks) == 0 || len(cfg.Checks) == 0 || len(cfg.Analyzers) == 0 {
-		return cfg, errors.New("gc preparation: version 1, project locks, acceptance checks and analyzers required")
+	if len(cfg.Locks) == 0 || len(cfg.Checks) == 0 || len(cfg.Analyzers) == 0 {
+		return cfg, errors.New(texts.GCConfigIncomplete)
 	}
-	return cfg, validateTimeouts(cfg)
+	return cfg, nil
 }
 func digestFile(workspace, p string) (digest string, err error) {
 	if !filepath.IsLocal(p) {
-		return "", errors.New("gc: project path must be relative")
+		return model.Empty, errors.New(texts.GCProjectPathRelative)
 	}
 	root, e := os.OpenRoot(workspace)
 	if e != nil {
-		return "", e
+		return model.Empty, e
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
 	b, err := root.ReadFile(p)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:]), nil
@@ -134,7 +136,7 @@ func (l *lockedBuffer) String() string {
 func runPreparedWithTimeout(ctx context.Context, workspace string, argv []string, timeout time.Duration) CheckEvidence {
 	ev := CheckEvidence{Command: append([]string{}, argv...), Exit: -1, At: time.Now().UTC()}
 	if len(argv) == 0 {
-		ev.Output = "missing command"
+		ev.Output = texts.GCMissingCommand
 		return ev
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -145,7 +147,7 @@ func runPreparedWithTimeout(ctx context.Context, workspace string, argv []string
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	cmd.Dir = workspace
-	cmd.Env = append(os.Environ(), "GOPROXY=off", "GOSUMDB=off", "GOTOOLCHAIN=local", "npm_config_offline=true", "UV_OFFLINE=1", "PIP_NO_INDEX=1")
+	cmd.Env = append(os.Environ(), offlineToolEnv...)
 	var stdout bytes.Buffer
 	both := &lockedBuffer{}
 	cmd.Stdout = io.MultiWriter(&stdout, both)
@@ -154,7 +156,7 @@ func runPreparedWithTimeout(ctx context.Context, workspace string, argv []string
 	ev.Output, ev.Stdout = both.String(), stdout.String()
 	if ctx.Err() != nil {
 		ev.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
-		ev.Output += "\n" + ctx.Err().Error()
+		ev.Output += model.Newline + ctx.Err().Error()
 		return ev
 	}
 	if e == nil {
@@ -167,7 +169,7 @@ func runPreparedWithTimeout(ctx context.Context, workspace string, argv []string
 		ev.Exit = exit.ExitCode()
 		ev.Completed = true
 	} else {
-		ev.Output += "\n" + e.Error()
+		ev.Output += model.Newline + e.Error()
 	}
 	return ev
 }
@@ -194,7 +196,7 @@ func Prepare(ctx context.Context, workspace, state, session string) (Preparation
 			return p, e
 		}
 	}
-	p.Sources, e = preparationSources(ctx, workspace, state, session, cfg)
+	p.Sources, e = preparationSources(ctx, workspace, state, session)
 	if e != nil {
 		return p, e
 	}
@@ -208,7 +210,7 @@ func Prepare(ctx context.Context, workspace, state, session string) (Preparation
 
 func preparationDigests(workspace string, cfg ProjectConfig) (map[string]string, error) {
 	out := map[string]string{}
-	for _, path := range append(append([]string{}, cfg.Locks...), ".takt/gc.json") {
+	for _, path := range append(append([]string{}, cfg.Locks...), ProjectConfigPath) {
 		h, err := digestFile(workspace, path)
 		if err != nil {
 			return nil, err
@@ -218,7 +220,7 @@ func preparationDigests(workspace string, cfg ProjectConfig) (map[string]string,
 	return out, nil
 }
 
-func preparationSources(ctx context.Context, workspace, state, session string, cfg ProjectConfig) (map[string]SourceSnapshot, error) {
+func preparationSources(ctx context.Context, workspace, state, session string) (map[string]SourceSnapshot, error) {
 	// Preserve the original session baseline across idempotent preparation, so
 	// preparing again in the same session keeps the baseline the cycle started
 	// from.
@@ -237,8 +239,8 @@ func preparationSources(ctx context.Context, workspace, state, session string, c
 }
 
 func validateAnalyzer(a Analyzer) error {
-	if a.Version == "" || len(a.Command) == 0 || len(a.VersionCommand) == 0 {
-		return errors.New("gc preparation: analyzer commands and exact version required")
+	if a.Version == model.Empty || len(a.Command) == 0 || len(a.VersionCommand) == 0 {
+		return errors.New(texts.GCAnalyzerVersionRequired)
 	}
 	if err := validateAnalyzerCommand(a.Command); err != nil {
 		return err
@@ -246,7 +248,7 @@ func validateAnalyzer(a Analyzer) error {
 	if err := validateAnalyzerCommand(a.VersionCommand); err != nil {
 		return err
 	}
-	if a.Language == "go" && a.Mandate == MandateDeadCode {
+	if a.Language == langGo && a.Mandate == MandateDeadCode {
 		return validateProductionRTA(a)
 	}
 	return nil
@@ -254,15 +256,15 @@ func validateAnalyzer(a Analyzer) error {
 
 func validateProductionRTA(a Analyzer) error {
 	args := a.Command[1:]
-	if a.Command[0] == "go" {
-		if len(args) < 2 || args[0] != "tool" || args[1] != "deadcode" {
-			return errors.New("gc: Go death requires go tool deadcode")
+	if a.Command[0] == goBinary {
+		if len(args) < 2 || args[0] != goTool || args[1] != toolDeadcode {
+			return errors.New(texts.GCGoDeathRequiresDeadcode)
 		}
 		args = args[2:]
 	}
 	// Prevent tests from becoming roots or filters from silently hiding findings.
-	if a.Tool != "deadcode" || len(args) != 2 || args[0] != "-json" || args[1] != "./..." {
-		return errors.New("gc: production deadcode command must use exactly -json ./... (no -test or filters)")
+	if a.Tool != toolDeadcode || len(args) != 2 || args[0] != deadcodeJSONFlag || args[1] != goAllPackages {
+		return errors.New(texts.GCProductionDeadcodeCommand)
 	}
 	return nil
 }
@@ -270,22 +272,22 @@ func validateProductionRTA(a Analyzer) error {
 func verifyAnalyzer(ctx context.Context, workspace string, a Analyzer) error {
 	ev := runPreparedWithTimeout(ctx, workspace, a.VersionCommand, DefaultVersionTimeout)
 	if !ev.Completed || ev.Exit != 0 || !strings.Contains(ev.Output, a.Version) {
-		return fmt.Errorf("gc preparation: %s absent or incompatible (want %s): %s", a.Tool, a.Version, ev.Output)
+		return fmt.Errorf(texts.GCAnalyzerIncompatibleFmt, a.Tool, a.Version, ev.Output)
 	}
 	return nil
 }
 func validateAnalyzerCommand(argv []string) error {
 	if len(argv) == 0 {
-		return errors.New("gc: missing analyzer")
+		return errors.New(texts.GCMissingAnalyzer)
 	}
 	// `go tool` runs a module-pinned tool; `go list`/`go version` read the pinned version. None downloads under GOPROXY=off.
-	if argv[0] == "go" && len(argv) > 2 && (argv[1] == "tool" || argv[1] == "list" || argv[1] == "version") {
+	if argv[0] == goBinary && len(argv) > 2 && (argv[1] == goTool || argv[1] == goList || argv[1] == goVersion) {
 		return nil
 	}
-	if strings.HasPrefix(argv[0], "./") && filepath.IsLocal(argv[0]) {
+	if strings.HasPrefix(argv[0], localExecPrefix) && filepath.IsLocal(argv[0]) {
 		return nil
 	}
-	return errors.New("gc: analyzers must use project-local executables or go tool; global tools and package downloads are forbidden")
+	return errors.New(texts.GCAnalyzerNotLocal)
 }
 
 // LoadPreparation reloads persisted preparation after verifying its digests:
@@ -295,7 +297,7 @@ func LoadPreparation(workspace, state string) (Preparation, error) {
 	var p Preparation
 	b, e := os.ReadFile(filepath.Join(state, preparationFileName))
 	if e != nil {
-		return p, fmt.Errorf("gc: project not prepared: %w", e)
+		return p, fmt.Errorf(texts.GCNotPreparedFmt, e)
 	}
 	if e = json.Unmarshal(b, &p); e != nil {
 		return p, e
@@ -303,25 +305,21 @@ func LoadPreparation(workspace, state string) (Preparation, error) {
 	for path, want := range p.Digests {
 		got, e := digestFile(workspace, path)
 		if e != nil || got != want {
-			return p, fmt.Errorf("gc: prepared dependency/configuration changed: %s; ordinary preparation required", path)
+			return p, fmt.Errorf(texts.GCPreparationChangedFmt, path)
 		}
 	}
 	if len(p.Digests) == 0 {
-		return p, errors.New("gc: empty preparation evidence")
+		return p, errors.New(texts.GCEmptyPreparation)
 	}
-	return p, validateTimeouts(p.Config)
+	return p, nil
 }
 
 // RunChecks executes the project's acceptance checks and returns one evidence
-// record per check; a bad timeout configuration returns a failing record
-// instead of no evidence, so an acceptance check can never pass by omission.
+// record per check.
 func RunChecks(ctx context.Context, workspace string, p Preparation) []CheckEvidence {
-	if err := validateTimeouts(p.Config); err != nil {
-		return []CheckEvidence{{Exit: -1, Output: err.Error(), At: time.Now().UTC()}}
-	}
 	var out []CheckEvidence
 	for _, argv := range p.Config.Checks {
-		out = append(out, runPreparedWithTimeout(ctx, workspace, argv, durationOrDefault(p.Config.CheckTimeout, DefaultCheckTimeout)))
+		out = append(out, runPreparedWithTimeout(ctx, workspace, argv, p.Config.CheckTimeout.orDefault(DefaultCheckTimeout)))
 	}
 	return out
 }

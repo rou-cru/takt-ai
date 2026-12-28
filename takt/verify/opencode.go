@@ -5,7 +5,6 @@ package verify
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -20,6 +19,23 @@ import (
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/skills"
 	"github.com/rou-cru/takt-ai/takt/texts"
+)
+
+// Environment the inventory probe isolates from the caller's OpenCode config.
+const (
+	envXDGPrefix            = "XDG_"
+	envOpenCodeConfigPrefix = "OPENCODE_CONFIG"
+	envHomeAssign           = model.EnvHome + model.EnvAssign
+	envXDGConfigHome        = "XDG_CONFIG_HOME="
+	envXDGDataHome          = "XDG_DATA_HOME="
+	envXDGCacheHome         = "XDG_CACHE_HOME="
+	envXDGStateHome         = "XDG_STATE_HOME="
+	envNoColor              = "NO_COLOR=1"
+	xdgConfigDir            = ".config"
+	xdgLocalDir             = ".local"
+	xdgShareDir             = "share"
+	xdgCacheDir             = ".cache"
+	xdgStateDir             = "state"
 )
 
 func nativeOpenCodeClient(root string) *opencodeapi.Client {
@@ -42,13 +58,13 @@ func nativeOpenCodeChecks(ctx context.Context, root string) []CheckResult {
 }
 
 func nativeOrchestratorCheck(ctx context.Context, client *opencodeapi.Client) CheckResult {
-	id := "orchestrator:opencode:" + shared.OrchestratorID
+	id := orchestratorCheckIDPrefix + shared.OrchestratorID
 	agents, err := client.Agents(ctx)
 	if err != nil {
 		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyAgentInventoryQueryFailedFmt, err)}
 	}
 	for _, agent := range agents {
-		if agent.ID == shared.OrchestratorID && !agent.Hidden && (agent.Mode == "primary" || agent.Mode == "all") {
+		if agent.ID == shared.OrchestratorID && !agent.Hidden && (agent.Mode == opencodeapi.AgentModePrimary || agent.Mode == opencodeapi.AgentModeAll) {
 			return CheckResult{id, Verified, texts.VerifyOrchestratorExposed}
 		}
 	}
@@ -59,7 +75,7 @@ func nativeOrchestratorCheck(ctx context.Context, client *opencodeapi.Client) Ch
 // delegatable; the orchestrator is excluded because nativeOrchestratorCheck
 // covers it.
 func nativeAgentsCheck(ctx context.Context, client *opencodeapi.Client) CheckResult {
-	const id = "agents:opencode"
+	const id = agentsCheckID
 	expected, err := catalog.LoadNativeContent()
 	if err != nil {
 		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyAgentCatalogLoadFailedFmt, err)}
@@ -70,7 +86,7 @@ func nativeAgentsCheck(ctx context.Context, client *opencodeapi.Client) CheckRes
 	}
 	seen := make(map[string]bool, len(agents))
 	for _, agent := range agents {
-		seen[agent.ID] = agent.Mode == "subagent" || agent.Mode == "all"
+		seen[agent.ID] = agent.Mode == opencodeapi.AgentModeSubagent || agent.Mode == opencodeapi.AgentModeAll
 	}
 	var missing []string
 	for name := range expected {
@@ -80,13 +96,13 @@ func nativeAgentsCheck(ctx context.Context, client *opencodeapi.Client) CheckRes
 	}
 	if len(missing) > 0 {
 		slices.Sort(missing)
-		return CheckResult{id, NotVerified, texts.VerifyAgentsMissingPrefix + strings.Join(missing, ", ")}
+		return CheckResult{id, NotVerified, texts.VerifyAgentsMissingPrefix + strings.Join(missing, model.ListSeparator)}
 	}
 	return CheckResult{id, Verified, fmt.Sprintf(texts.VerifyAgentsRegisteredFmt, len(expected))}
 }
 
 func nativeDefaultModelCheck(ctx context.Context, client *opencodeapi.Client) CheckResult {
-	const id = "model:opencode:default"
+	const id = defaultModelCheckID
 	model, err := client.DefaultModel(ctx)
 	if err != nil {
 		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyDefaultModelResolveFailedFmt, err)}
@@ -98,18 +114,16 @@ func nativeDefaultModelCheck(ctx context.Context, client *opencodeapi.Client) Ch
 }
 
 func nativeSkillsCheck(ctx context.Context, root string, client *opencodeapi.Client) CheckResult {
-	const id = "skills:opencode:takt"
-	// A missing record is a legacy core-only installation; an unreadable or
-	// malformed one cannot say which optional skills belong to the inventory.
-	var components []model.ComponentID
+	const id = skillsCheckID
+	// Without a readable record nothing says which optional skills belong to
+	// the inventory.
 	cfg, err := setup.LoadInstalledConfig(root)
-	switch {
-	case err == nil:
-		for _, c := range cfg.Components {
-			components = append(components, model.ComponentID(c))
-		}
-	case !errors.Is(err, os.ErrNotExist):
+	if err != nil {
 		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyInstalledSelectionReadFailedFmt, err)}
+	}
+	var components []model.ComponentID
+	for _, c := range cfg.Components {
+		components = append(components, model.ComponentID(c))
 	}
 	expected, err := skills.LoadSkills(components...)
 	if err != nil {
@@ -140,25 +154,25 @@ func nativeSkillsCheck(ctx context.Context, root string, client *opencodeapi.Cli
 		}
 	}
 	if len(missing) > 0 {
-		return CheckResult{id, NotVerified, texts.VerifySkillsMissingPrefix + strings.Join(missing, ", ")}
+		return CheckResult{id, NotVerified, texts.VerifySkillsMissingPrefix + strings.Join(missing, model.ListSeparator)}
 	}
 	return CheckResult{id, Verified, fmt.Sprintf(texts.VerifySkillsDiscoveredFmt, len(names))}
 }
 
 func nativePluginsCheck(ctx context.Context, client *opencodeapi.Client) CheckResult {
-	const id = "plugins:opencode"
+	const id = pluginsCheckID
 	plugins, err := client.Plugins(ctx)
 	if err != nil {
 		return CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyPluginsQueryFailedFmt, err)}
 	}
 	for _, plugin := range plugins {
-		if plugin.Status == "failed" {
+		if plugin.Status == opencodeapi.PluginFailed {
 			message := plugin.ID
-			if message == "" {
+			if message == model.Empty {
 				message = plugin.Type
 			}
-			if plugin.Error != "" {
-				message += ": " + plugin.Error
+			if plugin.Error != model.Empty {
+				message += texts.DetailSep + plugin.Error
 			}
 			return CheckResult{id, NotVerified, texts.VerifyPluginFailedPrefix + message}
 		}
@@ -174,7 +188,7 @@ func nativePluginsCheck(ctx context.Context, client *opencodeapi.Client) CheckRe
 		}
 	}
 	if len(missing) > 0 {
-		return CheckResult{id, NotVerified, texts.VerifyPluginsMissingPrefix + strings.Join(missing, ", ")}
+		return CheckResult{id, NotVerified, texts.VerifyPluginsMissingPrefix + strings.Join(missing, model.ListSeparator)}
 	}
 	return CheckResult{id, Verified, fmt.Sprintf(texts.VerifyPluginsActiveFmt, len(plugins))}
 }
@@ -182,19 +196,19 @@ func nativePluginsCheck(ctx context.Context, client *opencodeapi.Client) CheckRe
 func inventoryEnvironment(root string) []string {
 	var env []string
 	for _, entry := range os.Environ() {
-		key, _, _ := strings.Cut(entry, "=")
+		key, _, _ := strings.Cut(entry, model.EnvAssign)
 		switch {
-		case key == "HOME", strings.HasPrefix(key, "XDG_"), strings.HasPrefix(key, "OPENCODE_CONFIG"):
+		case key == model.EnvHome, strings.HasPrefix(key, envXDGPrefix), strings.HasPrefix(key, envOpenCodeConfigPrefix):
 			continue
 		}
 		env = append(env, entry)
 	}
-	return append(env, "HOME="+root,
-		"XDG_CONFIG_HOME="+filepath.Join(root, ".config"),
-		"XDG_DATA_HOME="+filepath.Join(root, ".local", "share"),
-		"XDG_CACHE_HOME="+filepath.Join(root, ".cache"),
-		"XDG_STATE_HOME="+filepath.Join(root, ".local", "state"),
-		"NO_COLOR=1")
+	return append(env, envHomeAssign+root,
+		envXDGConfigHome+filepath.Join(root, xdgConfigDir),
+		envXDGDataHome+filepath.Join(root, xdgLocalDir, xdgShareDir),
+		envXDGCacheHome+filepath.Join(root, xdgCacheDir),
+		envXDGStateHome+filepath.Join(root, xdgLocalDir, xdgStateDir),
+		envNoColor)
 }
 
 func managedMCPStatus(ctx context.Context, root string) (map[string]opencodeapi.MCPServer, error) {
@@ -214,8 +228,8 @@ func mcpResult(id string, server opencodeapi.MCPServer) CheckResult {
 		return CheckResult{id, Verified, texts.VerifyMCPConnected}
 	}
 	detail := fmt.Sprintf(texts.VerifyMCPStateFmt, server.State)
-	if server.Error != "" {
-		detail += " " + server.Error
+	if server.Error != model.Empty {
+		detail += model.Space + server.Error
 	}
 	return CheckResult{id, NotVerified, detail}
 }

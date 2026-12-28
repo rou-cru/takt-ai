@@ -2,15 +2,11 @@ package uninstall_test
 
 import (
 	"context"
-	"maps"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/memory"
@@ -26,41 +22,17 @@ var (
 	tabKey   = tea.KeyPressMsg{Code: tea.KeyTab}
 )
 
-func viewText(m uninstall.Model) string {
-	sized, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	view, _ := sized.(uninstall.Model)
-	return ansi.Strip(view.View().Content)
-}
-
 // installedRootWithModifiedFile installs a real root then edits one
 // Takt-managed file, so the uninstall preview finds it as user-edited and
-// StateModified asks what to do with it.
+// StateModified asks what to do with it. The edited file is the first managed
+// path in sorted order, so every run edits the same one.
 func installedRootWithModifiedFile(t *testing.T) (string, string) {
 	t.Helper()
-	root := t.TempDir()
-	request := setuputil.TestPlanRequest()
-	if _, err := (lifecycle.Runtime{Model: testutil.FakeModel(t)}).Run(context.Background(), "install", root, request); err != nil {
-		t.Fatalf("Run(install) error = %v", err)
+	install := func(root string) error {
+		_, err := (lifecycle.Runtime{Model: testutil.FakeModel(t)}).Run(context.Background(), "install", root, setuputil.TestPlanRequest())
+		return err
 	}
-	manifest, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatalf("LoadOwnershipManifest() error = %v", err)
-	}
-	// The first managed path in sorted order, so every run edits the same file.
-	paths := slices.Sorted(maps.Keys(manifest.Entries))
-	if len(paths) == 0 {
-		t.Fatal("installed manifest has no managed entries to edit")
-	}
-	edited := paths[0]
-	full := filepath.Join(root, filepath.FromSlash(edited))
-	content, err := os.ReadFile(full)
-	if err != nil {
-		t.Fatalf("ReadFile(%q) error = %v", full, err)
-	}
-	if err := os.WriteFile(full, append(content, []byte("\n# tampered by test\n")...), 0o644); err != nil {
-		t.Fatalf("WriteFile(%q) error = %v", full, err)
-	}
-	return root, edited
+	return testutil.InstalledRootWithEdit(t, install, func(root string) string { return testutil.ManagedPaths(t, root)[0] })
 }
 
 func TestUninstallFullFlowKeepModifiedFile(t *testing.T) {
@@ -71,13 +43,13 @@ func TestUninstallFullFlowKeepModifiedFile(t *testing.T) {
 	if m.State() != uninstall.StateModified {
 		t.Fatalf("State() = %v, want StateModified", m.State())
 	}
-	if got := viewText(m); !strings.Contains(got, edited) {
+	if got := testutil.ViewText(m); !strings.Contains(got, edited) {
 		t.Fatalf("modified View() = %q, want it to list %q", got, edited)
 	}
 
 	// Decide the one modified file: Enter on row 0 (Keep mine).
 	next, _ := m.Update(enterKey)
-	m = next.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, next)
 	if !m.Dirty() {
 		t.Fatal("Dirty() after deciding a retention choice = false, want true")
 	}
@@ -89,19 +61,19 @@ func TestUninstallFullFlowKeepModifiedFile(t *testing.T) {
 
 	// Retain is preselected: Enter chooses it and advances to review.
 	next, _ = m.Update(enterKey)
-	m = next.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, next)
 	if m.State() != uninstall.StateReview {
 		t.Fatalf("State() after the memory question = %v, want StateReview", m.State())
 	}
-	if got := viewText(m); !strings.Contains(got, "Uninstall") {
+	if got := testutil.ViewText(m); !strings.Contains(got, "Uninstall") {
 		t.Errorf("review View() = %q, want it to mention the uninstall action", got)
 	}
 
 	// Focus starts on Back; the destructive action needs a deliberate move.
 	moved, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
-	m = moved.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, moved)
 	restoring, cmd := m.Update(enterKey)
-	m = restoring.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, restoring)
 	if cmd == nil {
 		t.Fatal("confirming the uninstall produced no command")
 	}
@@ -124,20 +96,19 @@ func TestUninstallFullFlowKeepModifiedFile(t *testing.T) {
 		t.Fatal("request.RetainMemory = false, want the default to retain")
 	}
 
-	result, err := (runtime.Adapter{}).Execute(request)
-	if err != nil {
-		t.Fatalf("Adapter.Execute() error = %v", err)
+	resultMsg, ok := (runtime.Adapter{}).Command(context.Background(), request)().(runtime.ActionResultMsg)
+	if !ok || resultMsg.Err != nil {
+		t.Fatalf("command message = %#v, want a successful runtime.ActionResultMsg", resultMsg)
 	}
-	resultMsg := runtime.ActionResultMsg{Request: request, Result: result, Err: err}
 	next, _ = m.Update(resultMsg)
-	m = next.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, next)
 	if m.State() != uninstall.StateResult {
 		t.Fatalf("State() after the result = %v, want StateResult", m.State())
 	}
 	if m.Run().Busy() {
 		t.Error("model is still busy after the result was consumed")
 	}
-	if got := viewText(m); got == "" {
+	if got := testutil.ViewText(m); got == "" {
 		t.Error("result View() is empty")
 	}
 	if setup.IsInstalled(root) {
@@ -146,26 +117,23 @@ func TestUninstallFullFlowKeepModifiedFile(t *testing.T) {
 }
 
 func TestUninstallReviewBackReturnsToMemory(t *testing.T) {
-	root := t.TempDir()
-	if err := setup.SaveInstalledConfig(root, setuputil.TestPlanRequest()); err != nil {
-		t.Fatalf("SaveInstalledConfig() error = %v", err)
-	}
+	root := testutil.InstalledRoot(t, setuputil.TestPlanRequest())
 	m := uninstall.New(root)
 	if m.State() != uninstall.StateMemory {
 		t.Fatalf("State() with nothing on disk = %v, want StateMemory (no modified files to ask about)", m.State())
 	}
 
 	next, _ := m.Update(tabKey)
-	m = next.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, next)
 	next, _ = m.Update(enterKey)
-	m = next.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, next)
 	if m.State() != uninstall.StateReview {
 		t.Fatalf("State() = %v, want StateReview", m.State())
 	}
 
 	// Footer starts on actionBack, never on the destructive action.
 	next, cmd := m.Update(enterKey)
-	m = next.(uninstall.Model)
+	m = testutil.As[uninstall.Model](t, next)
 	if cmd != nil {
 		t.Error("Back from review returned a command, want a plain state change")
 	}

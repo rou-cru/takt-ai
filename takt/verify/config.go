@@ -18,48 +18,70 @@ import (
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
-// serverConfig decodes the MCP fields Takt's installer emits, including the
-// legacy shapes validateServerConfig rejects.
+// serverConfig decodes the MCP fields validateServerConfig checks.
 type serverConfig struct {
-	Command     json.RawMessage   `json:"command"`
-	Args        json.RawMessage   `json:"args"`
-	URL         string            `json:"url"`
-	Type        string            `json:"type"`
-	Disabled    *bool             `json:"disabled"`
-	Enabled     json.RawMessage   `json:"enabled"`
-	Env         map[string]string `json:"env"`
-	Environment map[string]string `json:"environment"`
-	Headers     map[string]string `json:"headers"`
-	HTTPHeaders map[string]string `json:"http_headers"`
+	Command json.RawMessage `json:"command"`
+	Type    string          `json:"type"`
 }
 
+// Check IDs: one per probe the report lists.
 const (
-	// memoryServiceCheckID names the memory service status probe.
-	memoryServiceCheckID = "memory:service"
+	// MemoryServiceCheckID names the memory service status probe.
+	MemoryServiceCheckID = "memory:service"
+	// mcpCheckIDFmt names one managed MCP server probe by target and server.
+	mcpCheckIDFmt = "mcp:%s:%s"
+	// installationCheckID names the ownership manifest probe.
+	installationCheckID = "installation"
+	// reloadCheckID names the post-deployment OpenCode reload probe.
+	reloadCheckID = "reload:opencode"
+	// orchestratorCheckIDPrefix prefixes the native orchestrator probe with the orchestrator ID.
+	orchestratorCheckIDPrefix = "orchestrator:opencode:"
+	// orchestratorUnbuiltCheckID names the orchestrator probe when no OpenCode target is installed.
+	orchestratorUnbuiltCheckID = orchestratorCheckIDPrefix + "takt"
+	// agentsCheckID names the delegatable subagent inventory probe.
+	agentsCheckID = "agents:opencode"
+	// defaultModelCheckID names the default model probe.
+	defaultModelCheckID = "model:opencode:default"
+	// skillsCheckID names the skill inventory probe.
+	skillsCheckID = "skills:opencode:takt"
+	// pluginsCheckID names the server plugin inventory probe.
+	pluginsCheckID = "plugins:opencode"
 )
+
+// openCodeDocument is the slice of opencode.json openCodeServers reads.
+type openCodeDocument struct {
+	MCP json.RawMessage `json:"mcp"`
+}
 
 // memoryServiceCheck probes the memory service's status without starting it (PR-MSV-33), so an
 // unreachable service stays distinguishable from one that is not ready.
 func memoryServiceCheck(ctx context.Context) CheckResult {
 	dir, err := memory.ResolveDir()
 	if err != nil {
-		return CheckResult{memoryServiceCheckID, NotVerifiable, fmt.Sprintf(texts.MemoryDirResolveFailedFmt, err)}
+		return CheckResult{MemoryServiceCheckID, NotVerifiable, fmt.Sprintf(texts.MemoryDirResolveFailedFmt, err)}
 	}
 	status, health, err := memory.Assess(ctx, dir)
 	switch health {
 	case memory.HealthUnreachable:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceUnreachableFmt, dir)}
+		return CheckResult{MemoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceUnreachableFmt, dir)}
 	case memory.HealthMalformed:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceMalformedFmt, dir, err)}
-	case memory.HealthNewerStore:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceNewerStoreFmt, status.Reason)}
+		return CheckResult{MemoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceMalformedFmt, dir, err)}
 	case memory.HealthNotReady:
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceNotReadyFmt, status.Version, status.State, status.Reason)}
+		return CheckResult{MemoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceNotReadyFmt, status.Version, status.State, status.Reason)}
 	case memory.HealthUncovered:
-		// Setup has just acquired the model, so entries still without a vector mean the service did not get that capability.
-		return CheckResult{memoryServiceCheckID, NotVerified, fmt.Sprintf(texts.MemoryServiceUncoveredFmt, status.Version, status.Total-status.Covered, status.Total)}
+		// Setup has just acquired the model, so entries still without a vector, or a failed
+		// embedding run, mean the service did not get that capability.
+		var details []string
+		if status.Covered < status.Total {
+			details = append(details, fmt.Sprintf(texts.MemoryServiceUncoveredFmt, status.Version, status.Total-status.Covered, status.Total))
+		}
+		if status.EmbeddingError != model.Empty {
+			details = append(details, fmt.Sprintf(texts.MemoryServiceEmbeddingFailedFmt, status.Version, status.EmbeddingError))
+		}
+		return CheckResult{MemoryServiceCheckID, NotVerified, strings.Join(details, model.Space)}
+	case memory.HealthReady:
 	}
-	return CheckResult{memoryServiceCheckID, Verified, fmt.Sprintf(texts.MemoryServiceReadyFmt, status.Version, status.Total)}
+	return CheckResult{MemoryServiceCheckID, Verified, fmt.Sprintf(texts.MemoryServiceReadyFmt, status.Version, status.Total)}
 }
 
 func managedMCPChecks(ctx context.Context, root string, target setup.OwnershipTarget) []CheckResult {
@@ -69,8 +91,8 @@ func managedMCPChecks(ctx context.Context, root string, target setup.OwnershipTa
 	statusLoaded := false
 	// The memory server and Codegraph are unconditional; Context7 is the only selectable MCP component.
 	for _, name := range []string{memory.ServerKey, string(model.ComponentCodegraph), string(model.ComponentContext7)} {
-		id := fmt.Sprintf("mcp:%s:%s", target, name)
-		_, present, err := installedServer(root, target, name)
+		id := fmt.Sprintf(mcpCheckIDFmt, target, name)
+		present, err := serverInstalled(root, target, name)
 		switch {
 		case err != nil:
 			checks = append(checks, CheckResult{id, NotVerifiable, fmt.Sprintf(texts.VerifyMCPConfigReadFailedFmt, err)})
@@ -96,28 +118,26 @@ func managedMCPChecks(ctx context.Context, root string, target setup.OwnershipTa
 	return append(checks, memoryServiceCheck(ctx))
 }
 
-func installedServer(root string, target setup.OwnershipTarget, name string) (serverConfig, bool, error) {
+func serverInstalled(root string, target setup.OwnershipTarget, name string) (bool, error) {
 	if target != setup.TargetOpenCode {
-		return serverConfig{}, false, fmt.Errorf("unsupported MCP target %s", target)
+		return false, fmt.Errorf(texts.VerifyUnsupportedMCPTargetFmt, target)
 	}
 	servers, err := openCodeServers(root)
 	if err != nil {
-		return serverConfig{}, false, err
+		return false, err
 	}
-	config, present := servers[name]
-	return config, present, nil
+	_, present := servers[name]
+	return present, nil
 }
 
 // openCodeServers reads and validates the managed OpenCode MCP servers. A
-// config without an mcp section has no servers.
+// config without mcp.servers has no servers.
 func openCodeServers(root string) (map[string]serverConfig, error) {
 	data, err := os.ReadFile(model.OpenCodeConfigPath(root))
 	if err != nil {
 		return nil, err
 	}
-	var document struct {
-		MCP json.RawMessage `json:"mcp"`
-	}
+	var document openCodeDocument
 	if err := json.Unmarshal(data, &document); err != nil {
 		return nil, err
 	}
@@ -126,23 +146,18 @@ func openCodeServers(root string) (map[string]serverConfig, error) {
 	}
 	var mcp map[string]json.RawMessage
 	if err := json.Unmarshal(document.MCP, &mcp); err != nil {
-		return nil, fmt.Errorf("OpenCode mcp must be an object containing servers: %w", err)
+		return nil, fmt.Errorf(texts.VerifyMCPNotObjectFmt, err)
 	}
 	serversRaw, ok := mcp[model.MCPServersKeyOpenCode]
 	if !ok {
-		return nil, fmt.Errorf("OpenCode MCP servers must be nested under mcp.%s; flat MCP entries are not valid OpenCode V2", model.MCPServersKeyOpenCode)
+		return nil, nil
 	}
-	for key := range mcp {
-		if key != model.MCPServersKeyOpenCode {
-			return nil, fmt.Errorf("OpenCode MCP entry %q is flat; MCP servers must be nested under mcp.%s", key, model.MCPServersKeyOpenCode)
-		}
-	}
-	if bytes.Equal(bytes.TrimSpace(serversRaw), []byte("null")) {
-		return nil, fmt.Errorf("OpenCode mcp.%s must be an object", model.MCPServersKeyOpenCode)
+	if bytes.Equal(bytes.TrimSpace(serversRaw), []byte(model.JSONNull)) {
+		return nil, fmt.Errorf(texts.VerifyMCPServersNullFmt, model.MCPServersKeyOpenCode)
 	}
 	var servers map[string]serverConfig
 	if err := json.Unmarshal(serversRaw, &servers); err != nil {
-		return nil, fmt.Errorf("OpenCode mcp.%s must be an object: %w", model.MCPServersKeyOpenCode, err)
+		return nil, fmt.Errorf(texts.VerifyMCPServersNotObjectFmt, model.MCPServersKeyOpenCode, err)
 	}
 	for serverName, server := range servers {
 		if err := validateServerConfig(serverName, server); err != nil {
@@ -153,31 +168,25 @@ func openCodeServers(root string) (map[string]serverConfig, error) {
 }
 
 func validateServerConfig(name string, config serverConfig) error {
-	if strings.TrimSpace(config.Type) == "" {
-		return fmt.Errorf("OpenCode MCP server %q is missing required type", name)
+	if strings.TrimSpace(config.Type) == model.Empty {
+		return fmt.Errorf(texts.VerifyMCPServerMissingTypeFmt, name)
 	}
-	if len(config.Enabled) > 0 {
-		return fmt.Errorf("OpenCode MCP server %q uses legacy enabled; use disabled instead", name)
-	}
-	if len(config.Args) > 0 {
-		return fmt.Errorf("OpenCode MCP server %q uses legacy args; put arguments in the command array", name)
-	}
-	if config.Type != "local" {
+	if config.Type != model.MCPTypeLocal {
 		return nil
 	}
-	if len(config.Command) == 0 || bytes.Equal(bytes.TrimSpace(config.Command), []byte("null")) {
-		return fmt.Errorf("OpenCode local MCP server %q is missing required command array", name)
+	if len(config.Command) == 0 || bytes.Equal(bytes.TrimSpace(config.Command), []byte(model.JSONNull)) {
+		return fmt.Errorf(texts.VerifyMCPCommandMissingFmt, name)
 	}
 	var command []string
 	if err := json.Unmarshal(config.Command, &command); err != nil {
-		return fmt.Errorf("OpenCode local MCP server %q command must be an array: %w", name, err)
+		return fmt.Errorf(texts.VerifyMCPCommandNotArrayFmt, name, err)
 	}
 	if len(command) == 0 {
-		return fmt.Errorf("OpenCode local MCP server %q command array must not be empty", name)
+		return fmt.Errorf(texts.VerifyMCPCommandEmptyFmt, name)
 	}
 	for index, part := range command {
-		if strings.TrimSpace(part) == "" {
-			return fmt.Errorf("OpenCode local MCP server %q command[%d] must not be empty", name, index)
+		if strings.TrimSpace(part) == model.Empty {
+			return fmt.Errorf(texts.VerifyMCPCommandPartEmptyFmt, name, index)
 		}
 	}
 	return nil

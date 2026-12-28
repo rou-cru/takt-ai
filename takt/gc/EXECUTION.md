@@ -1,7 +1,7 @@
 # Prepared GC analysis
 
 `Findings(ctx, workspace, plan, preparation)` and `AnalyzePrepared` execute the
-same pipeline. CLI findings/refutation reads `LoadPreparation(workspace, state)`
+same pipeline. CLI findings/refute reads `LoadPreparation(workspace, state)`
 and requires the preparation's session to match. Ordinary project preparation
 must install/cache tools first. Analysis neither downloads dependencies nor
 initializes a CodeGraph index. CodeGraph computes causal closure in `Declare`;
@@ -30,7 +30,7 @@ invalidate those refutations. The pre-session declaration snapshot determines
 whether a symbol is new/pending; merely editing an old symbol's file does not
 protect it. Findings that cannot be matched to a declaration are proposal-only.
 
-## Execution budgets (version 1)
+## Execution budgets
 
 Optional top-level `.takt/gc.json` fields are positive Go duration strings:
 
@@ -38,12 +38,10 @@ Optional top-level `.takt/gc.json` fields are positive Go duration strings:
 |---|---|---|
 | `check_timeout` | `15m` | Each acceptance check |
 | `analyzer_timeout` | `10m` | Each analyzer invocation |
-| `version_timeout` | `30s` | Each tool version probe |
-| `ast_timeout` | `30s` | Each external AST parser invocation |
 
-An analyzer's optional `timeout` overrides `analyzer_timeout`. Empty/omitted
-fields use these defaults; zero, negative
-or malformed durations fail validation. A shorter caller context always wins.
+Omitted fields use these defaults; empty, zero, negative
+or malformed durations are rejected when the configuration is loaded. A shorter caller context always wins.
+Tool version probes and external AST parser runs have a fixed `30s` limit.
 Analyzer invocations use the configured `analyzer_timeout`, or the `10m` default; `RunChecks`
 uses the configured check budget. There is no additional two-minute ceiling.
 

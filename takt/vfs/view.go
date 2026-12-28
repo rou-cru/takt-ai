@@ -26,12 +26,15 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // heavyIgnoredDirs are dependency/build directories linked read-only into
@@ -73,8 +76,14 @@ type shellDelta struct {
 	OutOfScope  []string
 }
 
+// Kinds of entry a staged view's baseline records.
+const (
+	entryKindFile    = "file"
+	entryKindSymlink = "symlink"
+)
+
 type baselineEntry struct {
-	Kind    string `json:"kind"` // "file" or "symlink"
+	Kind    string `json:"kind"` // entryKindFile or entryKindSymlink
 	Ino     uint64 `json:"ino,omitempty"`
 	Size    int64  `json:"size,omitempty"`
 	MtimeNs int64  `json:"mtime_ns,omitempty"`
@@ -95,6 +104,80 @@ type viewBaseline struct {
 
 type copyViewFileFn func(src, dst, baseDst string, mode fs.FileMode, modTime time.Time) (crc32c uint32, hasCRC bool, err error)
 
+// pathSet returns the membership set of paths.
+func pathSet(paths []string) map[string]bool {
+	set := make(map[string]bool, len(paths))
+	for _, rel := range paths {
+		set[rel] = true
+	}
+	return set
+}
+
+// resolvesToDir reports whether the entry at p is a directory or a symbolic
+// link to one.
+func resolvesToDir(d fs.DirEntry, p string) bool {
+	if d.IsDir() {
+		return true
+	}
+	if d.Type()&os.ModeSymlink == 0 {
+		return false
+	}
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
+// skipEntry prunes d's subtree when it is a directory and skips it otherwise.
+func skipEntry(d fs.DirEntry) error {
+	if d.IsDir() {
+		return fs.SkipDir
+	}
+	return nil
+}
+
+// walkProjectedTree walks root, handing each entry other than root itself to
+// visit with its absolute path, native relative path and slash-separated
+// relative path, and pruning .git and the outbox, which views link or
+// isolate rather than project.
+func walkProjectedTree(root string, visit func(p, relPath, rel string, d fs.DirEntry) error) error {
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == root {
+			return err
+		}
+		relPath, relErr := filepath.Rel(root, p)
+		if relErr != nil {
+			return relErr
+		}
+		rel := filepath.ToSlash(relPath)
+		if rel == gitDirName || rel == model.OutboxDirName {
+			return skipEntry(d)
+		}
+		return visit(p, relPath, rel, d)
+	})
+}
+
+// projectedSymlinkIntact reports whether the symlink at p still matches the
+// symlink the baseline projected for rel.
+func projectedSymlinkIntact(baseline viewBaseline, rel, p string) bool {
+	base, ok := baseline.Entries[rel]
+	if !ok || base.Kind != entryKindSymlink {
+		return false
+	}
+	target, err := os.Readlink(p)
+	return err == nil && target == base.Target
+}
+
+// viewProjection carries the state of one syncViewTree walk of canonRoot into
+// stageDir.
+type viewProjection struct {
+	canonRoot, stageDir, baseDir string
+	excludes                     map[string]bool
+	scope                        []string
+	scopeSet                     map[string]bool
+	classifier                   sensitiveClassifier
+	copyFileFn                   copyViewFileFn
+	baseline                     viewBaseline
+}
+
 // syncViewTree populates a fresh per-call stageDir from rootDir, keeping .git
 // and un-scoped heavy dependency dirs linked read-only, omitting excludes,
 // materializing claimed paths from overlay via os.Root, and recording the
@@ -104,227 +187,242 @@ func syncViewTree(
 	excludes map[string]bool,
 	scope []string,
 	overlay map[string][]byte,
+	classifier sensitiveClassifier,
 	copyFileFn copyViewFileFn,
 ) (viewBaseline, error) {
-	canonRoot, err := canonicalPathInRoot("", rootDir)
+	canonRoot, err := canonicalPathInRoot(model.Empty, rootDir)
 	if err != nil {
 		return viewBaseline{}, err
 	}
-	if err := os.RemoveAll(stageDir); err != nil {
+	if err := resetViewDirs(canonRoot, stageDir, baseDir); err != nil {
 		return viewBaseline{}, err
 	}
-	if baseDir != "" {
+	v := &viewProjection{
+		canonRoot: canonRoot, stageDir: stageDir, baseDir: baseDir,
+		excludes: excludes, scope: scope, scopeSet: pathSet(scope),
+		classifier: classifier, copyFileFn: copyFileFn,
+		baseline: viewBaseline{Entries: make(map[string]baselineEntry), Ignore: newIgnoreRules(canonRoot)},
+	}
+	if err := walkProjectedTree(canonRoot, v.visit); err != nil {
+		return viewBaseline{}, err
+	}
+	if err := v.materializeOverlay(overlay); err != nil {
+		return viewBaseline{}, err
+	}
+	v.baseline.CreatedAtNs = time.Now().UnixNano()
+	return v.baseline, nil
+}
+
+// resetViewDirs recreates an empty stageDir holding the read-only .git link and
+// the writable outbox, and removes any stale baseDir.
+func resetViewDirs(canonRoot, stageDir, baseDir string) error {
+	if err := os.RemoveAll(stageDir); err != nil {
+		return err
+	}
+	if baseDir != model.Empty {
 		if err := os.RemoveAll(baseDir); err != nil {
-			return viewBaseline{}, err
+			return err
 		}
 	}
 	if err := os.MkdirAll(stageDir, shellDirMode); err != nil {
-		return viewBaseline{}, err
+		return err
 	}
 	if err := ensureReadOnlyGitLink(canonRoot, stageDir); err != nil {
-		return viewBaseline{}, err
+		return err
 	}
-	if err := os.MkdirAll(filepath.Join(stageDir, model.OutboxDirName), shellDirMode); err != nil {
-		return viewBaseline{}, err
-	}
+	return os.MkdirAll(filepath.Join(stageDir, model.OutboxDirName), shellDirMode)
+}
 
-	scopeSet := make(map[string]bool, len(scope))
-	for _, rel := range scope {
-		scopeSet[rel] = true
+// visit projects one canonRoot entry into stageDir, omitting excluded and
+// sensitive entries.
+func (v *viewProjection) visit(p, relPath, rel string, d fs.DirEntry) error {
+	if v.excludes[rel] || v.classifier.sensitiveInspection(rel, resolvesToDir(d, p)) {
+		return skipEntry(d)
 	}
-	baseline := viewBaseline{Entries: make(map[string]baselineEntry), Ignore: newIgnoreRules(canonRoot)}
+	dst := filepath.Join(v.stageDir, relPath)
+	switch {
+	case d.IsDir():
+		return v.projectDir(p, rel, dst, d)
+	case d.Type()&os.ModeSymlink != 0:
+		return v.projectSymlink(p, rel, dst)
+	default:
+		return v.projectFile(p, relPath, rel, dst, d)
+	}
+}
 
-	walkErr := filepath.WalkDir(canonRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == canonRoot {
+// projectDir creates the directory in the view, or links it read-only when it
+// is an unclaimed heavy dependency tree.
+func (v *viewProjection) projectDir(p, rel, dst string, d fs.DirEntry) error {
+	if heavyIgnoredDirs[d.Name()] && !intersectsScope(rel, v.scope) && !hasExcludedDescendant(rel, v.excludes) {
+		if err := ensureSymlink(p, dst); err != nil {
 			return err
 		}
-		relPath, relErr := filepath.Rel(canonRoot, p)
-		if relErr != nil {
-			return relErr
-		}
-		rel := filepath.ToSlash(relPath)
-		if rel == ".git" || rel == model.OutboxDirName {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if excludes[rel] || sensitiveInspection(rel, d.IsDir()) {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
+		v.baseline.Entries[rel] = baselineEntry{Kind: entryKindSymlink, Target: p}
+		return fs.SkipDir
+	}
+	return os.MkdirAll(dst, shellDirMode)
+}
 
-		dst := filepath.Join(stageDir, relPath)
-		if d.IsDir() {
-			if heavyIgnoredDirs[d.Name()] && !intersectsScope(rel, scope) && !hasExcludedDescendant(rel, excludes) {
-				if err := ensureSymlink(p, dst); err != nil {
-					return err
-				}
-				baseline.Entries[rel] = baselineEntry{Kind: "symlink", Target: p}
-				return fs.SkipDir
-			}
-			return os.MkdirAll(dst, shellDirMode)
-		}
-
-		if d.Type()&os.ModeSymlink != 0 {
-			if hasScopeDescendant(rel, scope) {
-				return fmt.Errorf("%w: claimed path ancestor %q is a symlink", ErrInvalidPath, rel)
-			}
-			if scopeSet[rel] {
-				return nil
-			}
-			target, readErr := os.Readlink(p)
-			if readErr != nil {
-				return readErr
-			}
-			if err := ensureSymlink(target, dst); err != nil {
-				return err
-			}
-			baseline.Entries[rel] = baselineEntry{Kind: "symlink", Target: target}
-			return nil
-		}
-
-		if !d.Type().IsRegular() || scopeSet[rel] {
-			return nil
-		}
-		if baseline.Ignore != nil && d.Name() == ".gitignore" {
-			rules, readErr := os.ReadFile(p)
-			if readErr != nil {
-				return readErr
-			}
-			baseline.Ignore.Files[rel] = string(rules)
-		}
-		info, statErr := d.Info()
-		if statErr != nil {
-			return statErr
-		}
-		if err := os.MkdirAll(filepath.Dir(dst), shellDirMode); err != nil {
-			return err
-		}
-		var baseDst string
-		if baseDir != "" {
-			baseDst = filepath.Join(baseDir, relPath)
-		}
-		crc, hasCRC, copyErr := copyFileFn(p, dst, baseDst, info.Mode().Perm(), info.ModTime())
-		if copyErr != nil {
-			return copyErr
-		}
-		dstInfo, lerr := os.Lstat(dst)
-		if lerr != nil {
-			return lerr
-		}
-		ino, ctimeNs := statInoCtime(dstInfo)
-		baseline.Entries[rel] = baselineEntry{
-			Kind:    "file",
-			Ino:     ino,
-			Size:    dstInfo.Size(),
-			MtimeNs: dstInfo.ModTime().UnixNano(),
-			CtimeNs: ctimeNs,
-			CRC32C:  crc,
-			HasCRC:  hasCRC,
-		}
+// projectSymlink recreates an unclaimed symlink in the view and refuses one
+// that is an ancestor of a claimed path.
+func (v *viewProjection) projectSymlink(p, rel, dst string) error {
+	if hasScopeDescendant(rel, v.scope) {
+		return fmt.Errorf(texts.VFSClaimedAncestorSymlinkFmt, ErrInvalidPath, rel)
+	}
+	if v.scopeSet[rel] {
 		return nil
-	})
-	if walkErr != nil {
-		return viewBaseline{}, walkErr
 	}
-
-	// Materialize every claimed path from VFS merged state via os.Root so no
-	// symlink can redirect writes outside stageDir.
-	stageRoot, err := os.OpenRoot(stageDir)
+	target, err := os.Readlink(p)
 	if err != nil {
-		return viewBaseline{}, err
+		return err
+	}
+	if err := ensureSymlink(target, dst); err != nil {
+		return err
+	}
+	v.baseline.Entries[rel] = baselineEntry{Kind: entryKindSymlink, Target: target}
+	return nil
+}
+
+// projectFile copies an unclaimed regular file into the view and records its
+// baseline stat and checksum.
+func (v *viewProjection) projectFile(p, relPath, rel, dst string, d fs.DirEntry) error {
+	if !d.Type().IsRegular() || v.scopeSet[rel] {
+		return nil
+	}
+	if d.Name() == gitIgnoreFile {
+		rules, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		v.baseline.Ignore.Files[rel] = string(rules)
+	}
+	info, err := d.Info()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), shellDirMode); err != nil {
+		return err
+	}
+	var baseDst string
+	if v.baseDir != model.Empty {
+		baseDst = filepath.Join(v.baseDir, relPath)
+	}
+	crc, hasCRC, err := v.copyFileFn(p, dst, baseDst, info.Mode().Perm(), info.ModTime())
+	if err != nil {
+		return err
+	}
+	dstInfo, err := os.Lstat(dst)
+	if err != nil {
+		return err
+	}
+	ino, ctimeNs := statInoCtime(dstInfo)
+	v.baseline.Entries[rel] = baselineEntry{
+		Kind:    entryKindFile,
+		Ino:     ino,
+		Size:    dstInfo.Size(),
+		MtimeNs: dstInfo.ModTime().UnixNano(),
+		CtimeNs: ctimeNs,
+		CRC32C:  crc,
+		HasCRC:  hasCRC,
+	}
+	return nil
+}
+
+// materializeOverlay writes every claimed path from VFS merged state via
+// os.Root so no symlink can redirect writes outside stageDir, recording the
+// withheld ones.
+func (v *viewProjection) materializeOverlay(overlay map[string][]byte) error {
+	stageRoot, err := os.OpenRoot(v.stageDir)
+	if err != nil {
+		return err
 	}
 	defer func() { _ = stageRoot.Close() }()
 	for rel, content := range overlay {
-		if excludes[rel] || sensitiveInspection(rel, false) || configCarriesCredentials(content) {
-			baseline.Withheld = append(baseline.Withheld, rel)
+		if v.excludes[rel] || v.classifier.sensitiveInspection(rel, false) || configCarriesCredentials(content) {
+			v.baseline.Withheld = append(v.baseline.Withheld, rel)
 			continue
 		}
 		if content == nil {
 			continue
 		}
-		if baseline.Ignore != nil && path.Base(rel) == ".gitignore" {
-			baseline.Ignore.Files[rel] = string(content)
+		if path.Base(rel) == gitIgnoreFile {
+			v.baseline.Ignore.Files[rel] = string(content)
 		}
-		relNative := filepath.FromSlash(rel)
-		if dir := filepath.Dir(relNative); dir != "." {
-			if err := stageRoot.MkdirAll(dir, shellDirMode); err != nil {
-				return viewBaseline{}, err
-			}
-		}
-		perm := shellFileMode
-		if baseInfo, lerr := os.Lstat(filepath.Join(canonRoot, relNative)); lerr == nil && baseInfo.Mode().IsRegular() {
-			perm = baseInfo.Mode().Perm()
-		}
-		if err := stageRoot.WriteFile(relNative, content, perm); err != nil {
-			return viewBaseline{}, err
-		}
-		if perm != shellFileMode {
-			if err := stageRoot.Chmod(relNative, perm); err != nil {
-				return viewBaseline{}, err
-			}
+		if err := v.writeClaimed(stageRoot, rel, content); err != nil {
+			return err
 		}
 	}
+	return nil
+}
 
-	baseline.CreatedAtNs = time.Now().UnixNano()
-	return baseline, nil
+// writeClaimed writes one claimed file into stageRoot, keeping the permission
+// of the canonical file it replaces.
+func (v *viewProjection) writeClaimed(stageRoot *os.Root, rel string, content []byte) error {
+	relNative := filepath.FromSlash(rel)
+	if dir := filepath.Dir(relNative); dir != model.CurrentDir {
+		if err := stageRoot.MkdirAll(dir, shellDirMode); err != nil {
+			return err
+		}
+	}
+	perm := shellFileMode
+	if baseInfo, err := os.Lstat(filepath.Join(v.canonRoot, relNative)); err == nil && baseInfo.Mode().IsRegular() {
+		perm = baseInfo.Mode().Perm()
+	}
+	if err := stageRoot.WriteFile(relNative, content, perm); err != nil {
+		return err
+	}
+	if perm != shellFileMode {
+		return stageRoot.Chmod(relNative, perm)
+	}
+	return nil
 }
 
 // prepareOutboxView populates a lightweight read-only workspace view in viewDir
 // via symlinks to non-sensitive entries of canonRoot, plus an isolated writable
 // .takt-outbox directory for eligible unbound producers (PR-VFS-STG-10).
-func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool) error {
+func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool, classifier sensitiveClassifier) error {
 	if err := os.RemoveAll(viewDir); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Join(viewDir, model.OutboxDirName), shellDirMode); err != nil {
 		return err
 	}
-	var linkDir func(srcDir, dstDir, relPrefix string) error
-	linkDir = func(srcDir, dstDir, relPrefix string) error {
-		entries, err := os.ReadDir(srcDir)
-		if err != nil {
-			return err
+	return linkOutboxViewDir(canonRoot, viewDir, model.Empty, excludes, classifier)
+}
+
+// linkOutboxViewDir symlinks the non-sensitive entries of srcDir into dstDir,
+// descending into directories that hold an excluded descendant so only their
+// permitted entries are linked.
+func linkOutboxViewDir(srcDir, dstDir, relPrefix string, excludes map[string]bool, classifier sensitiveClassifier) error {
+	entries, err := os.ReadDir(srcDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		rel := name
+		if relPrefix != model.Empty {
+			rel = relPrefix + model.Slash + name
 		}
-		for _, entry := range entries {
-			name := entry.Name()
-			rel := name
-			if relPrefix != "" {
-				rel = relPrefix + "/" + name
-			}
-			if rel == model.OutboxDirName {
-				continue
-			}
-			isDir := entry.IsDir()
-			srcPath := filepath.Join(srcDir, name)
-			if entry.Type()&os.ModeSymlink != 0 {
-				if info, serr := os.Stat(srcPath); serr == nil && info.IsDir() {
-					isDir = true
-				}
-			}
-			if excludes[rel] || sensitiveInspection(rel, isDir) {
-				continue
-			}
-			dstPath := filepath.Join(dstDir, name)
-			if entry.IsDir() && hasExcludedDescendant(rel, excludes) {
-				if err := os.MkdirAll(dstPath, shellDirMode); err != nil {
-					return err
-				}
-				if err := linkDir(srcPath, dstPath, rel); err != nil {
-					return err
-				}
-				continue
-			}
-			if err := os.Symlink(srcPath, dstPath); err != nil {
+		srcPath := filepath.Join(srcDir, name)
+		if rel == model.OutboxDirName || excludes[rel] || classifier.sensitiveInspection(rel, resolvesToDir(entry, srcPath)) {
+			continue
+		}
+		dstPath := filepath.Join(dstDir, name)
+		if entry.IsDir() && hasExcludedDescendant(rel, excludes) {
+			if err := os.MkdirAll(dstPath, shellDirMode); err != nil {
 				return err
 			}
+			if err := linkOutboxViewDir(srcPath, dstPath, rel, excludes, classifier); err != nil {
+				return err
+			}
+			continue
 		}
-		return nil
+		if err := os.Symlink(srcPath, dstPath); err != nil {
+			return err
+		}
 	}
-	return linkDir(canonRoot, viewDir, "")
+	return nil
 }
 
 // readRegularFile reads p, named rel in refusals, only if it is still a
@@ -333,7 +431,7 @@ func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool) erro
 func readRegularFile(p, rel string) ([]byte, error) {
 	file, err := os.OpenFile(p, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if errors.Is(err, unix.ELOOP) {
-		return nil, fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+		return nil, fmt.Errorf(texts.VFSProjectedNotRegularFmt, ErrInvalidPath, rel)
 	}
 	if err != nil {
 		return nil, err
@@ -344,7 +442,7 @@ func readRegularFile(p, rel string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+		return nil, fmt.Errorf(texts.VFSProjectedNotRegularFmt, ErrInvalidPath, rel)
 	}
 	return io.ReadAll(file)
 }
@@ -355,9 +453,9 @@ func readRegularFile(p, rel string) ([]byte, error) {
 // the last component, so each ancestor is checked as the filesystem resolves
 // it, which also catches an alias differing only in case.
 func refuseLinkedAncestor(stageDir, rel string, baseline viewBaseline) error {
-	parts := strings.Split(rel, "/")
+	parts := strings.Split(rel, model.Slash)
 	for i := 1; i < len(parts); i++ {
-		dir := strings.Join(parts[:i], "/")
+		dir := strings.Join(parts[:i], model.Slash)
 		p := filepath.Join(stageDir, filepath.FromSlash(dir))
 		info, err := os.Lstat(p)
 		if errors.Is(err, os.ErrNotExist) {
@@ -369,12 +467,10 @@ func refuseLinkedAncestor(stageDir, rel string, baseline viewBaseline) error {
 		if info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
-		if base, ok := baseline.Entries[dir]; ok && base.Kind == "symlink" {
-			if target, rerr := os.Readlink(p); rerr == nil && target == base.Target {
-				continue
-			}
+		if projectedSymlinkIntact(baseline, dir, p) {
+			continue
 		}
-		return fmt.Errorf("%w: claimed path %q is reached through the symbolic link %q", ErrInvalidPath, rel, dir)
+		return fmt.Errorf(texts.VFSClaimedPathViaSymlinkFmt, ErrInvalidPath, rel, dir)
 	}
 	return nil
 }
@@ -382,7 +478,7 @@ func refuseLinkedAncestor(stageDir, rel string, baseline viewBaseline) error {
 // harvestOutbox validates and reads regular non-sensitive files under
 // stageDir/.takt-outbox (including nested subdirectories). Callers read it
 // only once the shell that wrote it is confirmed terminated.
-func harvestOutbox(stageDir string) ([]outboxFile, error) {
+func harvestOutbox(stageDir string, classifier sensitiveClassifier) ([]outboxFile, error) {
 	outboxRoot := filepath.Join(stageDir, model.OutboxDirName)
 	info, err := os.Lstat(outboxRoot)
 	if errors.Is(err, os.ErrNotExist) {
@@ -391,10 +487,10 @@ func harvestOutbox(stageDir string) ([]outboxFile, error) {
 		return nil, err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%w: projected outbox path %q cannot be a symlink", ErrInvalidPath, model.OutboxDirName)
+		return nil, fmt.Errorf(texts.VFSProjectedOutboxSymlinkFmt, ErrInvalidPath, model.OutboxDirName)
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, model.OutboxDirName)
+		return nil, fmt.Errorf(texts.VFSProjectedNotRegularFmt, ErrInvalidPath, model.OutboxDirName)
 	}
 	var files []outboxFile
 	err = filepath.WalkDir(outboxRoot, func(p string, d fs.DirEntry, err error) error {
@@ -407,16 +503,16 @@ func harvestOutbox(stageDir string) ([]outboxFile, error) {
 		}
 		rel := filepath.ToSlash(relPath)
 		if d.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: projected outbox path %q cannot be a symlink", ErrInvalidPath, rel)
+			return fmt.Errorf(texts.VFSProjectedOutboxSymlinkFmt, ErrInvalidPath, rel)
 		}
 		if d.IsDir() {
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
+			return fmt.Errorf(texts.VFSProjectedNotRegularFmt, ErrInvalidPath, rel)
 		}
-		if sensitiveInspection(rel, false) || sensitiveInspection(rel, true) {
-			return fmt.Errorf("%w: %q is a sensitive path; use declared non-secret inputs", ErrScopeDenied, rel)
+		if classifier.sensitiveInspection(rel, false) {
+			return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptPathSensitive, map[string]string{prompts.VarPath: strconv.Quote(rel)}))
 		}
 		data, readErr := readRegularFile(p, rel)
 		if readErr != nil {
@@ -429,13 +525,13 @@ func harvestOutbox(stageDir string) ([]outboxFile, error) {
 }
 
 func ensureReadOnlyGitLink(canonRoot, stageDir string) error {
-	gitSrc := filepath.Join(canonRoot, ".git")
+	gitSrc := filepath.Join(canonRoot, gitDirName)
 	if _, err := os.Lstat(gitSrc); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err
 	}
-	return ensureSymlink(gitSrc, filepath.Join(stageDir, ".git"))
+	return ensureSymlink(gitSrc, filepath.Join(stageDir, gitDirName))
 }
 
 func ensureSymlink(target, dst string) error {
@@ -487,7 +583,7 @@ func fileCRC32C(p string) (uint32, error) {
 }
 
 func intersectsScope(dirRel string, scope []string) bool {
-	prefix := dirRel + "/"
+	prefix := dirRel + model.Slash
 	for _, s := range scope {
 		if s == dirRel || strings.HasPrefix(s, prefix) {
 			return true
@@ -497,7 +593,7 @@ func intersectsScope(dirRel string, scope []string) bool {
 }
 
 func hasScopeDescendant(dirRel string, scope []string) bool {
-	prefix := dirRel + "/"
+	prefix := dirRel + model.Slash
 	for _, s := range scope {
 		if strings.HasPrefix(s, prefix) {
 			return true
@@ -546,14 +642,14 @@ func matchesBaselineContent(stagedPath, relPath, baseDir string, base baselineEn
 		}
 		return crc == base.CRC32C, nil
 	}
-	if baseDir != "" {
+	if baseDir != model.Empty {
 		return filesEqual(stagedPath, filepath.Join(baseDir, relPath))
 	}
 	return false, nil
 }
 
 func hasExcludedDescendant(dirRel string, excludes map[string]bool) bool {
-	prefix := dirRel + "/"
+	prefix := dirRel + model.Slash
 	for ex := range excludes {
 		if ex == dirRel || strings.HasPrefix(ex, prefix) {
 			return true
@@ -565,7 +661,7 @@ func hasExcludedDescendant(dirRel string, excludes map[string]bool) bool {
 func baselineDirSet(baseline viewBaseline) map[string]bool {
 	dirs := make(map[string]bool)
 	for rel := range baseline.Entries {
-		for dir := path.Dir(rel); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		for dir := path.Dir(rel); dir != model.CurrentDir && dir != model.Slash; dir = path.Dir(dir) {
 			if dirs[dir] {
 				break
 			}
@@ -575,159 +671,184 @@ func baselineDirSet(baseline viewBaseline) map[string]bool {
 	return dirs
 }
 
+// deltaScan carries the state of one harvestDelta inspection of stageDir
+// against the prepare-time baseline.
+type deltaScan struct {
+	stageDir, baseDir  string
+	scope              []string
+	scopeSet           map[string]bool
+	baseline           viewBaseline
+	classifier         sensitiveClassifier
+	ignore             *ignoreClassifier
+	baseDirs           map[string]bool
+	withinCoarseWindow bool
+	oosSeen            map[string]bool
+	outOfScope         []string
+	newFiles           []string
+}
+
 // harvestDelta inspects stageDir against the prepare-time baseline after a
 // command exits, extracting valid .takt-outbox files, ignoring newly created
 // compiler/test caches, and listing out-of-scope edits or deletions, which
 // the discarded view reverts.
-func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaseline) (shellDelta, error) {
-	var res shellDelta
+func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaseline, classifier sensitiveClassifier) (shellDelta, error) {
 	if info, err := os.Lstat(stageDir); err != nil {
-		return res, fmt.Errorf("vfs: staged view unavailable: %w", err)
+		return shellDelta{}, fmt.Errorf(texts.VFSStagedViewUnavailableFmt, err)
 	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return res, fmt.Errorf("%w: staged view %q is not a directory", ErrInvalidPath, stageDir)
-	}
-	scopeSet := make(map[string]bool, len(scope))
-	for _, rel := range scope {
-		scopeSet[rel] = true
+		return shellDelta{}, fmt.Errorf(texts.VFSStagedViewNotDirFmt, ErrInvalidPath, stageDir)
 	}
 	ignore := &ignoreClassifier{rules: baseline.Ignore, parent: filepath.Dir(stageDir)}
 	defer ignore.close()
-	baseDirs := baselineDirSet(baseline)
-	oosSeen := make(map[string]bool)
-	addOutOfScope := func(rel string) {
-		if !oosSeen[rel] {
-			oosSeen[rel] = true
-			res.OutOfScope = append(res.OutOfScope, rel)
-		}
+	scan := &deltaScan{
+		stageDir: stageDir, baseDir: baseDir,
+		scope: scope, scopeSet: pathSet(scope),
+		baseline: baseline, classifier: classifier,
+		ignore:             ignore,
+		baseDirs:           baselineDirSet(baseline),
+		withinCoarseWindow: time.Now().UnixNano()-baseline.CreatedAtNs < int64(coarseStatGuard),
+		oosSeen:            make(map[string]bool),
 	}
 
-	outboxFiles, err := harvestOutbox(stageDir)
+	outboxFiles, err := harvestOutbox(stageDir, classifier)
 	if err != nil {
 		return shellDelta{}, err
 	}
-	res.OutboxFiles = outboxFiles
+	if err := walkProjectedTree(stageDir, scan.visit); err != nil {
+		return shellDelta{}, err
+	}
+	scan.reportNewFiles()
+	scan.reportDeletions()
+	slices.Sort(scan.outOfScope)
+	return shellDelta{OutboxFiles: outboxFiles, OutOfScope: scan.outOfScope}, nil
+}
 
-	var newFiles []string
-	withinCoarseWindow := time.Now().UnixNano()-baseline.CreatedAtNs < int64(coarseStatGuard)
+func (s *deltaScan) addOutOfScope(rel string) {
+	if !s.oosSeen[rel] {
+		s.oosSeen[rel] = true
+		s.outOfScope = append(s.outOfScope, rel)
+	}
+}
 
-	walkErr := filepath.WalkDir(stageDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || p == stageDir {
+// refuseClaimed fails when rel is a claimed path, which must stay a regular
+// file.
+func (s *deltaScan) refuseClaimed(rel string) error {
+	if s.scopeSet[rel] {
+		return fmt.Errorf(texts.VFSProjectedNotRegularFmt, ErrInvalidPath, rel)
+	}
+	return nil
+}
+
+// visit classifies one staged entry as unchanged, new or out of scope.
+func (s *deltaScan) visit(p, relPath, rel string, d fs.DirEntry) error {
+	switch {
+	case d.Type()&os.ModeSymlink != 0:
+		if err := s.refuseClaimed(rel); err != nil {
 			return err
 		}
-		relPath, relErr := filepath.Rel(stageDir, p)
-		if relErr != nil {
-			return relErr
+		if !projectedSymlinkIntact(s.baseline, rel, p) {
+			s.addOutOfScope(rel)
 		}
-		rel := filepath.ToSlash(relPath)
-		if rel == ".git" || rel == model.OutboxDirName {
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			if scopeSet[rel] {
-				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
-			}
-			if base, ok := baseline.Entries[rel]; ok && base.Kind == "symlink" {
-				if target, rerr := os.Readlink(p); rerr == nil && target == base.Target {
-					return nil
-				}
-			}
-			addOutOfScope(rel)
-			return nil
-		}
-		if d.IsDir() {
-			if scopeSet[rel] {
-				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
-			}
-			// Skip newly created ignored build/dependency trees (e.g. `npm ci` recreating node_modules).
-			if !intersectsScope(rel, scope) && !baseDirs[rel] && !sensitiveInspection(rel, true) {
-				if isEphemeralOutput(rel+"/") || ignore.ignored([]string{rel + "/"})[rel+"/"] {
-					return fs.SkipDir
-				}
-			}
-			return nil
-		}
-		if !d.Type().IsRegular() {
-			if scopeSet[rel] {
-				return fmt.Errorf("%w: projected path %q is not a regular file", ErrInvalidPath, rel)
-			}
-			addOutOfScope(rel)
-			return nil
-		}
-		if scopeSet[rel] {
-			return nil
-		}
-
-		base, ok := baseline.Entries[rel]
-		if !ok || base.Kind != "file" {
-			newFiles = append(newFiles, rel)
-			return nil
-		}
-		info, statErr := d.Info()
-		if statErr != nil {
-			return statErr
-		}
-		ino, ctimeNs := statInoCtime(info)
-		statMatch := ino == base.Ino && info.Size() == base.Size &&
-			info.ModTime().UnixNano() == base.MtimeNs && ctimeNs == base.CtimeNs
-		if statMatch {
-			if withinCoarseWindow {
-				same, matchErr := matchesBaselineContent(p, relPath, baseDir, base)
-				if matchErr != nil {
-					return matchErr
-				}
-				if !same {
-					addOutOfScope(rel)
-				}
-			}
-			return nil
-		}
-		if info.Size() == base.Size {
-			same, matchErr := matchesBaselineContent(p, relPath, baseDir, base)
-			if matchErr != nil {
-				return matchErr
-			}
-			if same {
-				return nil
-			}
-		}
-		addOutOfScope(rel)
 		return nil
-	})
-	if walkErr != nil {
-		return shellDelta{}, walkErr
-	}
-
-	if len(newFiles) > 0 {
-		var checkRels []string
-		for _, rel := range newFiles {
-			if !sensitiveInspection(rel, false) && !sensitiveInspection(rel, true) && !isEphemeralOutput(rel) {
-				checkRels = append(checkRels, rel)
-			}
+	case d.IsDir():
+		return s.visitDir(rel)
+	case !d.Type().IsRegular():
+		if err := s.refuseClaimed(rel); err != nil {
+			return err
 		}
-		gitIgnored := ignore.ignored(checkRels)
-		for _, rel := range newFiles {
-			if !sensitiveInspection(rel, false) && !sensitiveInspection(rel, true) && (isEphemeralOutput(rel) || gitIgnored[rel]) {
-				continue
-			}
-			addOutOfScope(rel)
+		s.addOutOfScope(rel)
+		return nil
+	case s.scopeSet[rel]:
+		return nil
+	}
+	return s.visitFile(p, relPath, rel, d)
+}
+
+// visitDir prunes newly created ignored build/dependency trees (e.g. `npm ci`
+// recreating node_modules).
+func (s *deltaScan) visitDir(rel string) error {
+	if err := s.refuseClaimed(rel); err != nil {
+		return err
+	}
+	if !intersectsScope(rel, s.scope) && !s.baseDirs[rel] && !s.classifier.sensitiveInspection(rel, true) {
+		if isEphemeralOutput(rel+model.Slash) || s.ignore.ignored([]string{rel + model.Slash})[rel+model.Slash] {
+			return fs.SkipDir
 		}
 	}
+	return nil
+}
 
-	// Detect out-of-scope deletions (regular files and projected symlinks) against the prepare-time baseline.
-	for rel := range baseline.Entries {
-		if scopeSet[rel] {
+// visitFile defers a file the baseline does not hold to reportNewFiles and
+// reports one whose content changed.
+func (s *deltaScan) visitFile(p, relPath, rel string, d fs.DirEntry) error {
+	base, ok := s.baseline.Entries[rel]
+	if !ok || base.Kind != entryKindFile {
+		s.newFiles = append(s.newFiles, rel)
+		return nil
+	}
+	info, err := d.Info()
+	if err != nil {
+		return err
+	}
+	changed, err := s.fileChanged(p, relPath, info, base)
+	if err != nil {
+		return err
+	}
+	if changed {
+		s.addOutOfScope(rel)
+	}
+	return nil
+}
+
+// fileChanged compares a staged file with its baseline entry, reading content
+// only when stat data cannot decide.
+func (s *deltaScan) fileChanged(p, relPath string, info fs.FileInfo, base baselineEntry) (bool, error) {
+	ino, ctimeNs := statInoCtime(info)
+	statMatch := ino == base.Ino && info.Size() == base.Size &&
+		info.ModTime().UnixNano() == base.MtimeNs && ctimeNs == base.CtimeNs
+	if statMatch && !s.withinCoarseWindow {
+		return false, nil
+	}
+	if !statMatch && info.Size() != base.Size {
+		return true, nil
+	}
+	same, err := matchesBaselineContent(p, relPath, s.baseDir, base)
+	return !same, err
+}
+
+// reportNewFiles reports new files that are neither ephemeral nor ignored;
+// an ignored file is still reported when sensitive.
+func (s *deltaScan) reportNewFiles() {
+	if len(s.newFiles) == 0 {
+		return
+	}
+	var checkRels []string
+	for _, rel := range s.newFiles {
+		if !s.classifier.sensitiveInspection(rel, false) && !isEphemeralOutput(rel) {
+			checkRels = append(checkRels, rel)
+		}
+	}
+	gitIgnored := s.ignore.ignored(checkRels)
+	// Ephemeral output goes with the view whatever it holds, as its pruned
+	// directories do.
+	for _, rel := range s.newFiles {
+		if isEphemeralOutput(rel) || (gitIgnored[rel] && !s.classifier.sensitiveInspection(rel, false)) {
 			continue
 		}
-		if _, lerr := os.Lstat(filepath.Join(stageDir, filepath.FromSlash(rel))); errors.Is(lerr, os.ErrNotExist) {
-			addOutOfScope(rel)
+		s.addOutOfScope(rel)
+	}
+}
+
+// reportDeletions reports out-of-scope deletions (regular files and projected
+// symlinks) against the prepare-time baseline.
+func (s *deltaScan) reportDeletions() {
+	for rel := range s.baseline.Entries {
+		if s.scopeSet[rel] {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(s.stageDir, filepath.FromSlash(rel))); errors.Is(err, os.ErrNotExist) {
+			s.addOutOfScope(rel)
 		}
 	}
-
-	slices.Sort(res.OutOfScope)
-	return res, nil
 }
 
 // revertedRoots names each reverted change by its shallowest ancestor holding
@@ -735,10 +856,10 @@ func harvestDelta(stageDir, baseDir string, scope []string, baseline viewBaselin
 func revertedRoots(paths, scope []string) []string {
 	var roots []string
 	for _, rel := range paths {
-		root, parts := rel, strings.Split(rel, "/")
+		root, parts := rel, strings.Split(rel, model.Slash)
 		for i := 1; i < len(parts); i++ {
-			if dir := strings.Join(parts[:i], "/"); !intersectsScope(dir, scope) {
-				root = dir + "/"
+			if dir := strings.Join(parts[:i], model.Slash); !intersectsScope(dir, scope) {
+				root = dir + model.Slash
 				break
 			}
 		}
@@ -750,10 +871,15 @@ func revertedRoots(paths, scope []string) []string {
 }
 
 func isEphemeralOutput(rel string) bool {
-	parts := strings.Split(rel, "/")
+	parts := strings.Split(rel, model.Slash)
+	for i := 0; i < len(parts)-1; i++ {
+		if heavyIgnoredDirs[parts[i]] {
+			return true
+		}
+	}
 	for _, raw := range defaultEphemeralPatterns {
-		dirOnly := strings.HasSuffix(raw, "/")
-		pat := strings.TrimSuffix(raw, "/")
+		dirOnly := strings.HasSuffix(raw, model.Slash)
+		pat := strings.TrimSuffix(raw, model.Slash)
 		if dirOnly {
 			for i := 0; i < len(parts)-1; i++ {
 				if ok, _ := path.Match(pat, parts[i]); ok {

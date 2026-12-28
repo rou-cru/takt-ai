@@ -12,9 +12,6 @@ import (
 	"github.com/rou-cru/takt-ai/takt/history"
 )
 
-// vfsIPCVersion is the request version the plugin and `takt-ai vfs` agree on.
-const vfsIPCVersion = 5
-
 // vfs runs one `takt-ai vfs` command with its request on stdin.
 func (s *session) vfs(command string, req map[string]any) result {
 	s.t.Helper()
@@ -43,13 +40,13 @@ func TestNativeInspectionAndQARoundCommands(t *testing.T) {
 	t.Run("native inspection commands answer the plugin", func(t *testing.T) {
 		s := newSession(t, bin)
 		// verify holds no VFS write grant, so its native reads reserve nothing.
-		req := map[string]any{"ipc_version": vfsIPCVersion, "session_id": rootSession, "caller_session": "verify-host", "caller_agent": "verify", "call_id": "read-1", "tool": "read", "path": "src"}
+		req := map[string]any{"session_id": rootSession, "caller_session": "verify-host", "caller_agent": "verify", "call_id": "read-1", "tool": "read", "path": "src"}
 		for _, command := range []string{"native-inspection-start", "native-inspection-end"} {
 			if res := s.vfs(command, req); res.code != 0 || !strings.Contains(res.stdout, `"ok":true`) {
 				t.Fatalf("%s: exit %d %s %s", command, res.code, res.stdout, res.stderr)
 			}
 		}
-		res := s.vfs("native-inspections", map[string]any{"ipc_version": vfsIPCVersion})
+		res := s.vfs("native-inspections", map[string]any{})
 		var listed struct {
 			OK          bool             `json:"ok"`
 			Inspections []map[string]any `json:"inspections"`

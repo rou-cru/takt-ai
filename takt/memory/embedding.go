@@ -65,7 +65,7 @@ func (s *Store) EmbedPending(ctx context.Context, model *embed.Model) error {
 		}
 		err = s.write(ctx, func(tx *sql.Tx) error {
 			for _, c := range chunks {
-				if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO chunks (entry_id, ordinal, model_identity, vector) VALUES (?, ?, ?, ?)`,
+				if _, err := tx.ExecContext(ctx, sqlInsertChunk,
 					c.entry, c.ordinal, embed.ModelIdentity, c.vector); err != nil {
 					return err
 				}
@@ -80,9 +80,7 @@ func (s *Store) EmbedPending(ctx context.Context, model *embed.Model) error {
 
 // pendingBodies returns up to embedBatch bodies of entries that have no chunk of the model.
 func (s *Store) pendingBodies(ctx context.Context) (out []pendingBody, err error) {
-	rows, err := s.reader.QueryContext(ctx, `SELECT e.id, e.body FROM entries e
-		WHERE NOT EXISTS (SELECT 1 FROM chunks c WHERE c.entry_id = e.id AND c.model_identity = ?)
-		LIMIT ?`, embed.ModelIdentity, embedBatch)
+	rows, err := s.reader.QueryContext(ctx, sqlPendingBodies, embed.ModelIdentity, embedBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -105,10 +103,9 @@ func (s *Store) Coverage(ctx context.Context) (covered, total int64, err error) 
 		return 0, 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM entries`).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, sqlCountEntries).Scan(&total); err != nil {
 		return 0, 0, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM entries e WHERE EXISTS (
-		SELECT 1 FROM chunks c WHERE c.entry_id = e.id AND c.model_identity = ?)`, embed.ModelIdentity).Scan(&covered)
+	err = tx.QueryRowContext(ctx, sqlCountCovered, embed.ModelIdentity).Scan(&covered)
 	return covered, total, err
 }

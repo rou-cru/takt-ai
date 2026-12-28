@@ -23,7 +23,7 @@ Package doctor implements the \`takt\-ai doctor\` system health check: tool avai
 <a name="ErrUnhealthy"></a>ErrUnhealthy reports that at least one check failed, so scripts can act on the exit status; the report itself was already written.
 
 ```go
-var ErrUnhealthy = errors.New("doctor: unhealthy")
+var ErrUnhealthy = errors.New(texts.DoctorUnhealthy)
 ```
 
 <a name="Run"></a>

@@ -15,18 +15,20 @@
 
 package vfs
 
+import "github.com/rou-cru/takt-ai/takt/model"
+
 // handOverLocked claims scope for identity under a new key, moving the paths
 // it names of key's work there with their staged content and base. The paths
 // it leaves out stay with key; a verdict over key no longer matches its delta.
-func (f *FS) handOverLocked(identity Identity, key AgentID, scope, added []string) (AgentID, error) {
+func (f *FS) handOverLocked(identity Identity, key BindingKey, scope, added []string) (BindingKey, error) {
 	if err := f.checkClaimScope(identity, added); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err := f.admitReadsLocked(identity); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err := f.guardReadersLocked(identity, added); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	transferredBases := make(map[string]baseFile, len(scope))
 	for _, path := range scope {
@@ -35,19 +37,19 @@ func (f *FS) handOverLocked(identity Identity, key AgentID, scope, added []strin
 		}
 		base, err := f.physical(path)
 		if err != nil {
-			return "", err
+			return model.Empty, err
 		}
 		transferredBases[path] = base
 	}
 	// Like any assignment, the claim awaits adoption by its target.
-	identity.AttemptID, identity.HostSession, identity.Prelaunch = "", "", true
+	identity.AttemptID, identity.HostSession, identity.Prelaunch = model.Empty, model.Empty, true
 	identity, err := f.bindableIdentity(identity, scope)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	next, err := f.claimLocked(identity, added)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	from, to := f.ensureDelta(key), f.ensureDelta(next)
 	for _, path := range scope {

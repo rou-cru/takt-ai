@@ -13,6 +13,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/catalog"
+	"github.com/rou-cru/takt-ai/takt/internal/opencodeapi"
 	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
@@ -49,7 +50,7 @@ func renderCatalog(t *testing.T) renderedCatalog {
 			}
 		}
 	}
-	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{Permissions: true, Agents: r.specs})
+	artifact, err := opencode.RenderConfig(opencode.ConfigRequest{Agents: r.specs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +58,9 @@ func renderCatalog(t *testing.T) renderedCatalog {
 	return r
 }
 
-var toolRegistration = regexp.MustCompile(`(?:name: |\bgc\(|\bdispatch\()"([a-z]+_[a-z_]+)"`)
+var toolRegistration = regexp.MustCompile(`(?:name: |\bgc\(|\bdispatch\()TOOL_NAMES\.([a-z]+_[a-z_]+)`)
 
-func memoryToolName(tool string) string { return memory.PrefixedToolName(tool) }
+func memoryToolName(tool string) string { return model.MemoryPrefixedToolName(tool) }
 
 // memoryToolNames lists the tools OpenCode exposes from the memory MCP server.
 func memoryToolNames() []string {
@@ -73,7 +74,7 @@ func memoryToolNames() []string {
 // pluginTools lists every tool the Takt plugins register.
 func pluginTools(t *testing.T) []string {
 	t.Helper()
-	source := string(opencode.TaktVFSPluginArtifact("/test/takt-ai", true).Content)
+	source := string(opencode.TaktVFSPluginArtifact("/test/takt-ai").Content)
 	// The memory tools are served by the memory MCP server, not registered by a plugin.
 	tools := memoryToolNames()
 	for _, m := range toolRegistration.FindAllStringSubmatch(source, -1) {
@@ -107,20 +108,75 @@ func TestNoEditAllowReopensASecret(t *testing.T) {
 		if effectOf(rules, "edit", "*") != "allow" {
 			continue
 		}
-		for _, glob := range model.SensitivePathGlobs {
-			if got := effectOf(rules, "edit", "**/"+glob); got != "deny" {
-				t.Errorf("%s may edit %s: effect %q", spec.ID, glob, got)
+		// Only the orchestrator edits sensitive data, once the user approves
+		// (PR-HAR-39); every other role is denied it.
+		want := "deny"
+		if spec.Role == model.RoleOrchestrator {
+			want = "ask"
+		}
+		for _, rule := range model.SensitivePathRules() {
+			if got := effectOf(rules, "edit", "**/"+rule.Glob); !rule.Exempt && got != want {
+				t.Errorf("%s (%s) edit %s: effect %q, want %q", spec.ID, spec.Role, rule.Glob, got, want)
+			}
+		}
+		for _, p := range []string{"/w/.env", "/w/app/.env.production", "/w/docs/settings.env.d/.env", "/w/docs/settings.env.d/prod.key", "/w/repo/.aws/token.env.example"} {
+			if got := pathEffect(rules, "edit", p); got != want {
+				t.Errorf("%s (%s) edit %s: effect %q, want %q", spec.ID, spec.Role, p, got, want)
+			}
+		}
+		for _, p := range []string{"/w/docs/settings.env.d/readme.md", "/w/config.env.example"} {
+			if got := pathEffect(rules, "edit", p); got != "allow" {
+				t.Errorf("%s cannot edit ordinary path %s: effect %q", spec.ID, p, got)
 			}
 		}
 	}
 }
 
-var toolMention = regexp.MustCompile(`\b([a-z]+_[a-z_]+)\b`)
+// Only the orchestrator may ask to read a sensitive path. Templates stay
+// readable for everyone outside credential stores.
+func TestSensitiveReadsFollowTheRole(t *testing.T) {
+	r := renderCatalog(t)
+	global := r.config.Permissions
+	for _, spec := range r.specs {
+		rules := append(slices.Clone(global), r.config.Agents[spec.ID].Permissions...)
+		want := "deny"
+		if spec.Role == model.RoleOrchestrator {
+			want = "ask"
+		}
+		for _, rule := range model.SensitivePathRules() {
+			ruleWant := want
+			if rule.Exempt {
+				ruleWant = "allow"
+			}
+			if got := effectOf(rules, "read", "**/"+rule.Glob); got != ruleWant {
+				t.Errorf("%s (%s) read %s: effect %q, want %q", spec.ID, spec.Role, rule.Glob, got, ruleWant)
+			}
+		}
+		// The rendered rules decide a concrete path as the model's matcher
+		// does, a template inside a credential store included.
+		for _, p := range []string{"/w/.env", "/w/config.env.example", "/w/docs/settings.env.d/readme.md", "/w/docs/settings.env.d/.env", "/w/repo/.aws/token.env.example", "/w/certs/cacert.pem", "/home/u/.ssh/id_rsa"} {
+			got := pathEffect(rules, "read", p)
+			if model.MatchesSensitivePath(p) != (got == want) || (got != want && got != "allow") {
+				t.Errorf("%s (%s) read %s: effect %q, model sensitive %v", spec.ID, spec.Role, p, got, model.MatchesSensitivePath(p))
+			}
+		}
+	}
+}
 
-// retiredTools are the GC tools the plugin no longer carries; prose naming one
-// sends its readers to a tool that does not exist.
-var retiredTools = []string{"gc_acceptance", "gc_authorize", "gc_baseline", "gc_collected", "gc_delta", "gc_findings",
-	"gc_investigate", "gc_no_change", "gc_prepare", "gc_request", "gc_verdict"}
+// pathEffect evaluates rules against a concrete resource with last-match-wins
+// wildcard matching, "*" spanning any characters as in OpenCode's patterns.
+func pathEffect(rules []rule, action, resource string) string {
+	effect := ""
+	for _, r := range rules {
+		pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(r.Resource), regexp.QuoteMeta("*"), ".*") + "$"
+		if r.Action == action && regexp.MustCompile(pattern).MatchString(resource) {
+			effect = r.Effect
+		}
+	}
+	return effect
+}
+
+var toolMention = regexp.MustCompile(`\b([a-z]+_[a-z_]+)\b`)
 
 // TestProseNamesOnlyToolsItsReadersMayCall fails when a text tells its readers
 // to use a plugin tool that any agent carrying that text is denied.
@@ -135,9 +191,6 @@ func TestProseNamesOnlyToolsItsReadersMayCall(t *testing.T) {
 		}
 		for _, m := range toolMention.FindAllStringSubmatch(string(text), -1) {
 			tool := m[1]
-			if slices.Contains(retiredTools, tool) {
-				t.Errorf("%s names retired tool %s", p, tool)
-			}
 			if !slices.Contains(tools, tool) {
 				continue
 			}
@@ -212,6 +265,12 @@ func resolveAudience(t *testing.T, r renderedCatalog, selectors []string) []stri
 					add(spec.ID)
 				}
 			}
+		case "subagents":
+			for _, spec := range r.specs {
+				if opencode.AgentMode(spec.Role) == opencodeapi.AgentModeSubagent {
+					add(spec.ID)
+				}
+			}
 		case "vfs_authors":
 			for _, id := range r.pack.VFSAuthors() {
 				add(id)
@@ -265,9 +324,6 @@ func TestHarnessPromptsNameOnlyPermittedToolsForAudience(t *testing.T) {
 		readers := resolveAudience(t, r, audience)
 		for _, m := range toolMention.FindAllStringSubmatch(text, -1) {
 			tool := m[1]
-			if slices.Contains(retiredTools, tool) {
-				t.Errorf("%s names retired tool %s", label, tool)
-			}
 			if slices.Contains(ignoreTools, tool) || !slices.Contains(tools, tool) {
 				continue
 			}
@@ -278,17 +334,8 @@ func TestHarnessPromptsNameOnlyPermittedToolsForAudience(t *testing.T) {
 			}
 		}
 	}
-	// Refusals that deliberately name a tool forbidden to the caller (either to
-	// explain why the caller cannot run it or to instruct returning to the
-	// orchestrator, which owns that tool).
-	crossRoleRefusalMentions := map[string][]string{
-		"refusal.vfs.vfs_bind_verifier":                {"vfs_bind"},
-		"refusal.vfs.held_with_other_scope":            {"claim_assign"},
-		"refusal.vfs.path_outside_scope":               {"claim_assign"},
-		"refusal.vfs.claim_mutation_orchestrator_only": {"claim_assign", "claim_release"},
-	}
 	for _, entry := range reg.Entries {
-		checkText("prompt "+entry.ID, entry.Audience, entry.Text, crossRoleRefusalMentions[entry.ID])
+		checkText("prompt "+entry.ID, entry.Audience, entry.Text, nil)
 	}
 	for _, tool := range reg.Tools {
 		if tool.Description != "" {
@@ -336,11 +383,33 @@ func readOwnerSources(t *testing.T, paths []string) string {
 	return b.String()
 }
 
+// pluginNameRef matches a plugin reference to a tool or parameter name through a constant record whose
+// keys are its values: TOOL_NAMES is rendered that way from Go, and TEXT_ID.param and NATIVE_INPUT are
+// checked to be by resolvePluginNames.
+var pluginNameRef = regexp.MustCompile(`\b(TOOL_NAMES|TEXT_ID\.param|NATIVE_INPUT)\.(\w+)`)
+
+// resolvePluginNames replaces each pluginNameRef in src with the quoted name it stands for.
+func resolvePluginNames(t *testing.T, src string) string {
+	t.Helper()
+	shared, err := os.ReadFile(filepath.Join("assets", "takt-lib", "shared.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pluginNameRef.ReplaceAllStringFunc(src, func(ref string) string {
+		m := pluginNameRef.FindStringSubmatch(ref)
+		if m[1] != "TOOL_NAMES" && !strings.Contains(src+string(shared), m[2]+`: "`+m[2]+`"`) {
+			t.Errorf("%s does not name %q", ref, m[2])
+		}
+		return `"` + m[2] + `"`
+	})
+}
+
 func TestEveryHarnessPromptHasAConsumer(t *testing.T) {
 	reg := prompts.Default()
 	ownerPaths := map[string][]string{
 		"opencode/layout":    {"layout.go"},
 		"dispatch":           {filepath.Join("..", "..", "dispatch")},
+		"history":            {filepath.Join("..", "..", "history")},
 		"cli/dispatch":       {filepath.Join("..", "..", "cli", "dispatch.go"), filepath.Join("..", "..", "cli", "execution.go")},
 		"cli/vfs":            {filepath.Join("..", "..", "cli", "vfs.go")},
 		"cli/gc":             {filepath.Join("..", "..", "cli", "gc_coordinate.go")},
@@ -349,11 +418,11 @@ func TestEveryHarnessPromptHasAConsumer(t *testing.T) {
 		"gc":                 {filepath.Join("..", "..", "gc")},
 		"plugin/takt-vfs":    {filepath.Join("assets", "takt-vfs.ts")},
 		"plugin/takt-memory": {filepath.Join("assets", "takt-memory.ts")},
-		"plugin/takt-dag":    {filepath.Join("assets", "takt-dag.tsx")},
+		"plugin/takt-dag":    {filepath.Join("assets", "takt-dag", "tui.tsx")},
 	}
 	sources := make(map[string]string, len(ownerPaths))
 	for owner, paths := range ownerPaths {
-		sources[owner] = readOwnerSources(t, paths)
+		sources[owner] = resolvePluginNames(t, readOwnerSources(t, paths))
 	}
 	for _, entry := range reg.Entries {
 		src, ok := sources[entry.Owner]

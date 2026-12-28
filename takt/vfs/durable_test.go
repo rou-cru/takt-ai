@@ -29,9 +29,9 @@ import (
 )
 
 // stagedCount is how many files key's staged work changes.
-func stagedCount(f *vfs.FS, key vfs.AgentID) int { return len(f.InspectDelta(key).Files) }
+func stagedCount(f *vfs.FS, key vfs.BindingKey) int { return len(f.InspectDelta(key).Files) }
 
-func gate(t *testing.T, f *vfs.FS, key vfs.AgentID, r vfs.OperationResult) {
+func gate(t *testing.T, f *vfs.FS, key vfs.BindingKey, r vfs.OperationResult) {
 	t.Helper()
 	id, _ := f.BindingIdentity(key)
 	v := bind(t, f, "independent", id.WorkUnitID, "verify")
@@ -285,7 +285,7 @@ func TestPathAliasesRejected(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, p := range []string{"link", "hard", "case"} {
-		if e := f.ValidatePath(p); !errors.Is(e, vfs.ErrInvalidPath) {
+		if e := validatePath(f, p); !errors.Is(e, vfs.ErrInvalidPath) {
 			t.Fatalf("%s: %v", p, e)
 		}
 	}
@@ -366,7 +366,7 @@ func TestRecoveryNeverOverwritesExternalChange(t *testing.T) {
 	if e := f.Recover(); !errors.Is(e, vfs.ErrBaseChanged) {
 		t.Fatal(e)
 	}
-	if !f.RecoveryPending() {
+	if !recoveryPending(f) {
 		t.Fatal("deleted backups after unconfirmed restoration")
 	}
 	data, _ := os.ReadFile(filepath.Join(root, "a"))
@@ -382,9 +382,7 @@ func TestPersistenceFailureDoesNotPublishSuccess(t *testing.T) {
 	f.OnJournal(func(vfs.JournalEntry) { count++ })
 	// SQLITE_FULL via an aborting trigger exercises the transaction failure
 	// boundary deterministically without filling the developer's disk.
-	if e := f.ExecState(`CREATE TRIGGER fail_state BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT,'disk full'); END;`); e != nil {
-		t.Fatal(e)
-	}
+	execState(t, state, `CREATE TRIGGER fail_state BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT,'disk full'); END;`)
 	if _, e := f.Apply(vfs.Operation{key, "write", 0, vfs.OpCreate, "a", []byte("x")}); !errors.Is(e, vfs.ErrStoreFailed) {
 		t.Fatal(e)
 	}
@@ -509,7 +507,7 @@ func TestRecoveryRetainsManifestOnRestorationFailure(t *testing.T) {
 	if f.Recover() == nil {
 		t.Fatal("no restoration failure")
 	}
-	if !f.RecoveryPending() {
+	if !recoveryPending(f) {
 		t.Fatal("discarded recovery manifest")
 	}
 	_ = f.Close()
@@ -534,8 +532,13 @@ func FuzzCanonicalPaths(f *testing.F) {
 	for _, p := range []string{"file", "nested/file", "../escape", "/absolute", "a//b", "a/../b", ".git/config", "a\\b"} {
 		f.Add(p)
 	}
+	fs, err := vfs.Open(f.TempDir(), filepath.Join(f.TempDir(), "state"))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = fs.Close() })
 	f.Fuzz(func(t *testing.T, p string) {
-		if vfs.ValidatePathIn(t.TempDir(), p) == nil {
+		if fs.ValidatePath(p) == nil {
 			if !filepath.IsLocal(p) || filepath.ToSlash(filepath.Clean(p)) != p {
 				t.Fatalf("accepted non-canonical path %q", p)
 			}

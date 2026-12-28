@@ -17,7 +17,7 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
 - [func ChecksPass\(checks \[\]CheckEvidence\) bool](<#ChecksPass>)
 - [func IsTest\(p string\) bool](<#IsTest>)
 - [func SaveCoordinator\(fs \*vfs.FS, c \*Coordinator\) error](<#SaveCoordinator>)
-- [func SaveRefutations\(state, cycleID string, refs \[\]Refutation\) error](<#SaveRefutations>)
+- [func SaveInvestigations\(state, cycleID string, rs \[\]Investigation\) error](<#SaveInvestigations>)
 - [type AcceptanceResult](<#AcceptanceResult>)
   - [func ParseAcceptanceResult\(value string\) \(AcceptanceResult, error\)](<#ParseAcceptanceResult>)
 - [type Analyzer](<#Analyzer>)
@@ -54,15 +54,20 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
   - [func \(d Decision\) Recorded\(\) bool](<#Decision.Recorded>)
 - [type EvidenceClass](<#EvidenceClass>)
 - [type Finding](<#Finding>)
-  - [func Actionable\(findings \[\]Finding, refs \[\]Refutation\) \[\]Finding](<#Actionable>)
+  - [func Actionable\(findings \[\]Finding, rs \[\]Investigation\) \[\]Finding](<#Actionable>)
 - [type Gap](<#Gap>)
 - [type Investigation](<#Investigation>)
   - [func Investigate\(plan Plan, report Report, prior \[\]Investigation, r Investigation\) \(\[\]Investigation, error\)](<#Investigate>)
+  - [func LoadInvestigations\(state, cycleID string\) \(\[\]Investigation, error\)](<#LoadInvestigations>)
+- [type InvestigationOutcome](<#InvestigationOutcome>)
+  - [func \(o \*InvestigationOutcome\) UnmarshalJSON\(b \[\]byte\) error](<#InvestigationOutcome.UnmarshalJSON>)
 - [type MandateClass](<#MandateClass>)
 - [type MandateRateDecision](<#MandateRateDecision>)
-  - [func EvaluateMandateReversionRate\(entries \[\]vfs.JournalEntry, bus \*obs.Bus, clock \*obs.Clock, in MandateReversionRateInput\) \(MandateRateDecision, error\)](<#EvaluateMandateReversionRate>)
+  - [func EvaluateMandateReversionRate\(entries \[\]vfs.JournalEntry, bus \*obs.Bus, in MandateReversionRateInput\) \(MandateRateDecision, error\)](<#EvaluateMandateReversionRate>)
 - [type MandateReversionRateInput](<#MandateReversionRateInput>)
 - [type Outcome](<#Outcome>)
+- [type Phase](<#Phase>)
+  - [func \(p \*Phase\) UnmarshalJSON\(b \[\]byte\) error](<#Phase.UnmarshalJSON>)
 - [type Plan](<#Plan>)
   - [func Declare\(ctx context.Context, entries \[\]vfs.JournalEntry, req Request, reach Reach\) \(Plan, error\)](<#Declare>)
 - [type Preparation](<#Preparation>)
@@ -70,9 +75,6 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
   - [func Prepare\(ctx context.Context, workspace, state, session string\) \(Preparation, error\)](<#Prepare>)
 - [type ProjectConfig](<#ProjectConfig>)
 - [type Reach](<#Reach>)
-- [type Refutation](<#Refutation>)
-  - [func LoadRefutations\(state, cycleID string\) \(\[\]Refutation, error\)](<#LoadRefutations>)
-  - [func Refute\(plan Plan, report Report, existing \[\]Refutation, r Refutation\) \(\[\]Refutation, error\)](<#Refute>)
 - [type Report](<#Report>)
   - [func AnalyzePrepared\(ctx context.Context, workspace string, plan Plan, p Preparation\) \(Report, error\)](<#AnalyzePrepared>)
   - [func IntegrityFindings\(ctx context.Context, workspace string, plan Plan, p Preparation\) \(Report, error\)](<#IntegrityFindings>)
@@ -81,6 +83,9 @@ Package gc computes and coordinates the workspace GC cycle: it decides when a cy
   - [func ExecRunner\(binary, workspace string\) Runner](<#ExecRunner>)
 - [type SourceSnapshot](<#SourceSnapshot>)
 - [type SymbolSnapshot](<#SymbolSnapshot>)
+- [type Timeout](<#Timeout>)
+  - [func \(t Timeout\) MarshalJSON\(\) \(\[\]byte, error\)](<#Timeout.MarshalJSON>)
+  - [func \(t \*Timeout\) UnmarshalJSON\(b \[\]byte\) error](<#Timeout.UnmarshalJSON>)
 - [type TriggerInput](<#TriggerInput>)
 - [type TriggerKind](<#TriggerKind>)
 - [type TriggerPolicy](<#TriggerPolicy>)
@@ -97,19 +102,6 @@ const (
     ReasonActiveUnits = "active_units"
     // ReasonPendingDeltas holds the cycle while unresolved ordinary VFS deltas remain.
     ReasonPendingDeltas = "pending_ordinary_deltas"
-)
-```
-
-<a name="CollectorSpecialistID"></a>Specialist identities used by the maintenance cycle. These are catalog instance IDs, centralized here so CLI and coordinator cannot drift.
-
-```go
-const (
-    CollectorSpecialistID = "simplify"
-    VerifierSpecialistID  = "verify"
-
-    // ProjectConfigPath is the reviewed project configuration a maintenance cycle
-    // is dispatched under and judged against.
-    ProjectConfigPath = ".takt/gc.json"
 )
 ```
 
@@ -175,6 +167,17 @@ const AcceptancePolicyRef = "gc.acceptance"
 const BarrierPolicyRef = "gc.barrier"
 ```
 
+<a name="ProjectConfigPath"></a>Maintenance cycle identifiers and configuration.
+
+```go
+const (
+
+    // ProjectConfigPath is the reviewed project configuration a maintenance cycle
+    // is dispatched under and judged against.
+    ProjectConfigPath = ".takt/gc.json"
+)
+```
+
 <a name="ReasonAcceptanceRegression"></a>ReasonAcceptanceRegression explains a cycle undone after it consolidated.
 
 ```go
@@ -189,15 +192,17 @@ const TriggerPolicyRef = "gc.trigger"
 
 ## Variables
 
-<a name="ErrUnknownFinding"></a>Refutation errors reject invalid refutation records.
+<a name="ErrUnknownFinding"></a>Investigation errors reject invalid investigation records.
 
 ```go
 var (
-    // ErrUnknownFinding rejects a refutation of an ID the analyzer never produced
+    // ErrUnknownFinding rejects an investigation of an ID the analyzer never produced
     // for the cycle: a record that matches nothing would hide a typo.
-    ErrUnknownFinding = errors.New("gc: refutation names a finding the cycle did not produce")
-    // ErrNoEvidence rejects a refutation that does not say what the analysis missed.
-    ErrNoEvidence = errors.New("gc: refutation needs an evidence class and the evidence found")
+    ErrUnknownFinding = errors.New(texts.GCUnknownFinding)
+    // ErrNoEvidence rejects an investigation that does not say what it found.
+    ErrNoEvidence = errors.New(texts.GCNoEvidence)
+    // ErrEvidenceClass rejects a refutation without one recognized class, or a class on another outcome.
+    ErrEvidenceClass = fmt.Errorf(texts.GCEvidenceClassFmt, joinClasses())
 )
 ```
 
@@ -205,8 +210,8 @@ var (
 
 ```go
 var DeclaredCoverage = Coverage{
-    Language: "go", Analyzer: "deadcode", Kinds: []string{"function", "method"},
-    Blind: prompts.Default().MustRender("gc.coverage.deadcode_blind", nil),
+    Language: langGo, Analyzer: toolDeadcode, Kinds: []string{kindFunction, kindMethod},
+    Blind: prompts.Default().MustRender(promptCoverageDeadcodeBlind, nil),
 }
 ```
 
@@ -255,14 +260,14 @@ func SaveCoordinator(fs *vfs.FS, c *Coordinator) error
 
 SaveCoordinator persists only the facts the coordinator owns; every projection LoadCoordinator rebuilds is blanked.
 
-<a name="SaveRefutations"></a>
-## func SaveRefutations
+<a name="SaveInvestigations"></a>
+## func SaveInvestigations
 
 ```go
-func SaveRefutations(state, cycleID string, refs []Refutation) error
+func SaveInvestigations(state, cycleID string, rs []Investigation) error
 ```
 
-SaveRefutations replaces the cycle's refutations. Callers serialize writers \(the CLI holds the workspace lock\); the rename keeps a crash from leaving a torn file.
+SaveInvestigations replaces the cycle's investigations. Callers serialize writers \(the CLI holds the workspace lock\); the rename keeps a crash from leaving a torn file.
 
 <a name="AcceptanceResult"></a>
 ## type AcceptanceResult
@@ -318,15 +323,11 @@ BarrierInput carries the A9 decision and the execution facts the barrier depends
 type BarrierInput struct {
     // Decision is the trigger result; only OutcomeRun is subject to the barrier.
     Decision Decision
-    // ActiveUnits counts all unfinished ordinary dispatches, even outside scope.
-    ActiveUnits int
-    // ActiveUnitIDs names the units ActiveUnits counts; diagnostics only, it
-    // never affects Proceed or Reason.
+    // ActiveUnitIDs names all unfinished ordinary dispatches, even outside
+    // scope; any holds the barrier.
     ActiveUnitIDs []string
-    // PendingOrdinaryDeltas counts ordinary VFS deltas not yet resolved.
-    PendingOrdinaryDeltas int
-    // PendingDeltaIdentities names the deltas PendingOrdinaryDeltas counts;
-    // diagnostics only, it never affects Proceed or Reason.
+    // PendingDeltaIdentities names the ordinary VFS deltas not yet resolved;
+    // any holds the barrier.
     PendingDeltaIdentities []string
     // Deferrals is the current consecutive-deferral count carried by the caller (TriggerInput.Deferrals).
     Deferrals int
@@ -438,7 +439,7 @@ type CheckEvidence struct {
 func RunChecks(ctx context.Context, workspace string, p Preparation) []CheckEvidence
 ```
 
-RunChecks executes the project's acceptance checks and returns one evidence record per check; a bad timeout configuration returns a failing record instead of no evidence, so an acceptance check can never pass by omission.
+RunChecks executes the project's acceptance checks and returns one evidence record per check.
 
 <a name="Closure"></a>
 ## type Closure
@@ -515,7 +516,6 @@ type Coordinator struct {
     // next cycle.
     Since int `json:"dispatch_after"`
 
-    Version     int  `json:"version"`
     Units       int  `json:"units"`
     Mutations   int  `json:"mutations"`
     Cursor      int  `json:"cursor"`
@@ -639,11 +639,11 @@ Cycle persists the declaration independently of mutations, so a cycle that chang
 ```go
 type Cycle struct {
     Plan           Plan              `json:"plan"`
-    Phase          string            `json:"phase"`
+    Phase          Phase             `json:"phase"`
     Scope          []string          `json:"scope"`
     Sessions       map[string]string `json:"sessions"`
-    AuthorKey      vfs.AgentID       `json:"author_key,omitempty"`
-    VerifierKey    vfs.AgentID       `json:"verifier_key,omitempty"`
+    AuthorKey      vfs.BindingKey    `json:"author_key,omitempty"`
+    VerifierKey    vfs.BindingKey    `json:"verifier_key,omitempty"`
     Baseline       []CheckEvidence   `json:"baseline,omitempty"`
     Acceptance     []CheckEvidence   `json:"acceptance,omitempty"`
     Report         Report            `json:"report"`
@@ -701,13 +701,13 @@ Recorded says whether the decision must land on the control bus.
 <a name="EvidenceClass"></a>
 ## type EvidenceClass
 
-EvidenceClass names a blind spot the analysis could not see; the closed set is what a refutation may cite, so a refutation always states a recognized reason.
+EvidenceClass names a blind spot the analysis could not see; the closed set is what a refuting investigation may cite, so a refutation always states a recognized reason.
 
 ```go
 type EvidenceClass string
 ```
 
-<a name="EvidenceDynamicDispatch"></a>Evidence classes are the closed set of blind spots a refutation may cite, so a refutation always states a recognized reason.
+<a name="EvidenceDynamicDispatch"></a>Evidence classes are the closed set of blind spots a refutation may cite.
 
 ```go
 const (
@@ -771,10 +771,10 @@ type Finding struct {
 ### func Actionable
 
 ```go
-func Actionable(findings []Finding, refs []Refutation) []Finding
+func Actionable(findings []Finding, rs []Investigation) []Finding
 ```
 
-Actionable returns findings judged dead and not refuted; only these may reach mutation, so a pending or refuted candidate never authorizes an edit.
+Actionable returns findings judged dead and not refuted: what the manual cycle still considers removable. It never authorizes an edit; that is AuthorizedFinding.
 
 <a name="Gap"></a>
 ## type Gap
@@ -796,14 +796,15 @@ Investigation records both successful and unsuccessful attempts to refute. A can
 
 ```go
 type Investigation struct {
-    FindingID string `json:"finding_id"`
-    CycleID   string `json:"cycle_id"`
-    SessionID string `json:"session_id"`
-    Instance  string `json:"instance"`
-    // Outcome is refuted, confirmed or proposal.
-    Outcome  string    `json:"outcome"`
-    Evidence string    `json:"evidence"`
-    At       time.Time `json:"at"`
+    FindingID string               `json:"finding_id"`
+    CycleID   string               `json:"cycle_id"`
+    SessionID string               `json:"session_id"`
+    Instance  string               `json:"instance"`
+    Outcome   InvestigationOutcome `json:"outcome"`
+    // Class names what the analysis missed; a refutation requires it and no other outcome carries it.
+    Class    EvidenceClass `json:"class,omitempty"`
+    Evidence string        `json:"evidence"`
+    At       time.Time     `json:"at"`
 }
 ```
 
@@ -815,6 +816,46 @@ func Investigate(plan Plan, report Report, prior []Investigation, r Investigatio
 ```
 
 Investigate validates r against the report, stamps it with the cycle identity and appends it to prior; conflicting evidence for the same finding is refused.
+
+<a name="LoadInvestigations"></a>
+### func LoadInvestigations
+
+```go
+func LoadInvestigations(state, cycleID string) ([]Investigation, error)
+```
+
+LoadInvestigations returns the investigations a manual cycle recorded. A missing file is an empty record, not an error.
+
+<a name="InvestigationOutcome"></a>
+## type InvestigationOutcome
+
+InvestigationOutcome is what an investigation concluded about a finding.
+
+```go
+type InvestigationOutcome string
+```
+
+<a name="InvestigationRefuted"></a>The investigation outcomes; the set is closed and checked where an investigation is acquired.
+
+```go
+const (
+    // InvestigationRefuted means the analysis missed a live use of the candidate.
+    InvestigationRefuted InvestigationOutcome = "refuted"
+    // InvestigationConfirmed means the finding stands and may authorize mutation.
+    InvestigationConfirmed InvestigationOutcome = "confirmed"
+    // InvestigationProposal means the finding is only proposed, never mutated.
+    InvestigationProposal InvestigationOutcome = "proposal"
+)
+```
+
+<a name="InvestigationOutcome.UnmarshalJSON"></a>
+### func \(\*InvestigationOutcome\) UnmarshalJSON
+
+```go
+func (o *InvestigationOutcome) UnmarshalJSON(b []byte) error
+```
+
+UnmarshalJSON rejects an outcome outside the closed set where it is acquired.
 
 <a name="MandateClass"></a>
 ## type MandateClass
@@ -861,7 +902,7 @@ type MandateRateDecision struct {
 ### func EvaluateMandateReversionRate
 
 ```go
-func EvaluateMandateReversionRate(entries []vfs.JournalEntry, bus *obs.Bus, clock *obs.Clock, in MandateReversionRateInput) (MandateRateDecision, error)
+func EvaluateMandateReversionRate(entries []vfs.JournalEntry, bus *obs.Bus, in MandateReversionRateInput) (MandateRateDecision, error)
 ```
 
 EvaluateMandateReversionRate counts distinct consolidated cycle/path pairs and their attributed re\-edits from the journal. Reads, repeated edits and unrelated work cannot change the denominator. No registered work publishes no rate, preserving the last measured value on the bus.
@@ -903,6 +944,40 @@ const (
     OutcomeAbort Outcome = "abort"
 )
 ```
+
+<a name="Phase"></a>
+## type Phase
+
+Phase is where a cycle stands; the set is closed and checked when a cycle is decoded.
+
+```go
+type Phase string
+```
+
+<a name="PhaseBaseline"></a>The phases of a cycle, in the order it normally passes through them; blocked and aborting hold a cycle that has to be stopped.
+
+```go
+const (
+    PhaseBaseline      Phase = "baseline"
+    PhaseInvestigate   Phase = "investigate"
+    PhaseCollect       Phase = model.GCPhaseCollect
+    PhaseVerify        Phase = "verify"
+    PhaseConsolidating Phase = "consolidating"
+    PhaseAcceptance    Phase = "acceptance"
+    PhaseBlocked       Phase = "blocked"
+    PhaseAborting      Phase = "aborting"
+    PhaseClosed        Phase = "closed"
+)
+```
+
+<a name="Phase.UnmarshalJSON"></a>
+### func \(\*Phase\) UnmarshalJSON
+
+```go
+func (p *Phase) UnmarshalJSON(b []byte) error
+```
+
+UnmarshalJSON rejects a phase outside the closed set where it is acquired.
 
 <a name="Plan"></a>
 ## type Plan
@@ -972,14 +1047,13 @@ ProjectConfig is reviewed project configuration, never supplied by the collector
 
 ```go
 type ProjectConfig struct {
-    Version   int        `json:"version"`
     Locks     []string   `json:"locks"`
     Checks    [][]string `json:"checks"`
     Analyzers []Analyzer `json:"analyzers"`
-    // Durations use Go syntax (e.g. "20m"). Empty fields in v1 config/state
-    // retain defaults: checks 15m, analyzers 10m, versions/AST 30s.
-    CheckTimeout    string `json:"check_timeout,omitempty"`
-    AnalyzerTimeout string `json:"analyzer_timeout,omitempty"`
+    // Durations use Go syntax (e.g. "20m"). Empty fields take the defaults:
+    // checks 15m, analyzers 10m, versions/AST 30s.
+    CheckTimeout    Timeout `json:"check_timeout,omitempty"`
+    AnalyzerTimeout Timeout `json:"analyzer_timeout,omitempty"`
 }
 ```
 
@@ -991,44 +1065,6 @@ Reach answers what lies outward from a file: it returns the files reachable from
 ```go
 type Reach func(ctx context.Context, path string) ([]string, error)
 ```
-
-<a name="Refutation"></a>
-## type Refutation
-
-Refutation records what an investigator found that the analysis missed; it is only accepted for a finding the cycle produced and with a stated class and evidence, so a typo cannot silently excuse a candidate.
-
-```go
-type Refutation struct {
-    FindingID string        `json:"finding_id"`
-    SessionID string        `json:"session_id"`
-    CycleID   string        `json:"cycle_id"`
-    Class     EvidenceClass `json:"class"`
-    // Evidence is where the specialist saw the use the analysis missed.
-    Evidence string `json:"evidence"`
-    // Instance is the refuting specialist instance.
-    Instance string `json:"instance"`
-    // At is injected by the caller so the rules stay clock-free.
-    At  time.Time `json:"at"`
-}
-```
-
-<a name="LoadRefutations"></a>
-### func LoadRefutations
-
-```go
-func LoadRefutations(state, cycleID string) ([]Refutation, error)
-```
-
-LoadRefutations returns the refutations attached to a cycle. A missing file is an empty record, not an error.
-
-<a name="Refute"></a>
-### func Refute
-
-```go
-func Refute(plan Plan, report Report, existing []Refutation, r Refutation) ([]Refutation, error)
-```
-
-Refute records r against plan's cycle and returns the cycle's refutations; a repeated refutation of the same finding changes nothing, so a retried call cannot duplicate evidence.
 
 <a name="Report"></a>
 ## type Report
@@ -1118,6 +1154,33 @@ type SymbolSnapshot struct {
 }
 ```
 
+<a name="Timeout"></a>
+## type Timeout
+
+Timeout is an execution time limit written in Go duration syntax \(e.g. "20m"\). Decoding accepts only positive durations, so a consumer never receives an invalid one; zero is an omitted field and takes the default.
+
+```go
+type Timeout time.Duration
+```
+
+<a name="Timeout.MarshalJSON"></a>
+### func \(Timeout\) MarshalJSON
+
+```go
+func (t Timeout) MarshalJSON() ([]byte, error)
+```
+
+MarshalJSON writes the duration back in Go syntax.
+
+<a name="Timeout.UnmarshalJSON"></a>
+### func \(\*Timeout\) UnmarshalJSON
+
+```go
+func (t *Timeout) UnmarshalJSON(b []byte) error
+```
+
+UnmarshalJSON decodes and validates the duration where the configuration is acquired.
+
 <a name="TriggerInput"></a>
 ## type TriggerInput
 
@@ -1165,8 +1228,7 @@ TriggerPolicy holds the cadence parameters so they live in policy data, never in
 
 ```go
 type TriggerPolicy struct {
-    Version int `yaml:"version"`
-    Limits  struct {
+    Limits struct {
         Findings int `yaml:"findings"`
         Files    int `yaml:"files"`
     }   `yaml:"limits"`

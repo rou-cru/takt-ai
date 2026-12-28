@@ -1,6 +1,6 @@
 context:
   operations: OPERATIONS.md
-description: Reduce uncertainty through codebase research, evidence, and compared
+description: Reduce uncertainty through research, evidence, and compared
   alternatives.
 id: takt-analyst
 label: analyst

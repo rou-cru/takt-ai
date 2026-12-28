@@ -551,6 +551,7 @@ func TestHandshakeGatesOnTheMinimumVersion(t *testing.T) {
 	}{
 		{"1.99.99", false},
 		{"2.0.28", false},
+		{"2.3.2", false},
 		{opencodeapi.MinimumVersion, true},
 	} {
 		t.Run(tc.version, func(t *testing.T) {

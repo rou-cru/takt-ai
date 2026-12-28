@@ -12,10 +12,10 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
 
 - [Constants](<#constants>)
 - [Variables](<#variables>)
+- [func AdoptedServers\(rootDir string\) \(\[\]string, error\)](<#AdoptedServers>)
 - [func AllComponents\(\) \(\[\]model.ComponentID, error\)](<#AllComponents>)
 - [func BackupsSince\(rootDir string, since time.Time\) string](<#BackupsSince>)
 - [func BeginOperation\(rootDir, action string\) \(func\(\), error\)](<#BeginOperation>)
-- [func DriftLabel\(reason string\) \(label, severity, explanation string\)](<#DriftLabel>)
 - [func ForgetInstallation\(rootDir string\) error](<#ForgetInstallation>)
 - [func InstalledVersion\(rootDir string\) string](<#InstalledVersion>)
 - [func IsCurrentVersion\(installed string\) bool](<#IsCurrentVersion>)
@@ -37,14 +37,17 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
   - [func DetectConflicts\(rootDir string, plans \[\]TargetPlan\) \(\[\]ConflictEntry, error\)](<#DetectConflicts>)
 - [type DeploymentProgress](<#DeploymentProgress>)
 - [type DeploymentResult](<#DeploymentResult>)
-  - [func ApplyContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, runtime ProviderRuntime, preserve ...string\) \(DeploymentResult, error\)](<#ApplyContext>)
-  - [func ApplyContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, runtime ProviderRuntime, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#ApplyContextProgress>)
-  - [func ApplyModelOverrideChanges\(ctx context.Context, rootDir string, changes map\[string\]model.ModelAssignment, runtime ProviderRuntime\) \(DeploymentResult, error\)](<#ApplyModelOverrideChanges>)
+  - [func ApplyContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, preserve ...string\) \(DeploymentResult, error\)](<#ApplyContext>)
+  - [func ApplyContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#ApplyContextProgress>)
+  - [func ApplyModelOverrideChanges\(ctx context.Context, rootDir string, changes map\[string\]model.ModelAssignment\) \(DeploymentResult, error\)](<#ApplyModelOverrideChanges>)
   - [func DeployContextProgress\(ctx context.Context, rootDir string, managedPaths \[\]string, artifacts \[\]Artifact, progress func\(DeploymentProgress\)\) \(DeploymentResult, error\)](<#DeployContextProgress>)
-  - [func SyncContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, runtime ProviderRuntime, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#SyncContextProgress>)
+  - [func SyncContextProgress\(ctx context.Context, rootDir string, plans \[\]TargetPlan, progress func\(DeploymentProgress\), preserve ...string\) \(DeploymentResult, error\)](<#SyncContextProgress>)
 - [type DriftCorrectionResult](<#DriftCorrectionResult>)
-  - [func CorrectDriftContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, selectedPaths \[\]string, runtime ProviderRuntime\) \(DriftCorrectionResult, error\)](<#CorrectDriftContext>)
+  - [func CorrectDriftContext\(ctx context.Context, rootDir string, plans \[\]TargetPlan, selectedPaths \[\]string\) \(DriftCorrectionResult, error\)](<#CorrectDriftContext>)
 - [type FileConflict](<#FileConflict>)
+- [type Impact](<#Impact>)
+- [type IncompleteItem](<#IncompleteItem>)
+  - [func \(item IncompleteItem\) String\(\) string](<#IncompleteItem.String>)
 - [type OpenCodePlanOptions](<#OpenCodePlanOptions>)
 - [type OperationRecord](<#OperationRecord>)
   - [func IncompleteOperation\(rootDir string\) \(OperationRecord, bool\)](<#IncompleteOperation>)
@@ -54,15 +57,14 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
 - [type OwnershipManifest](<#OwnershipManifest>)
   - [func LoadOwnershipManifest\(rootDir string\) \(\*OwnershipManifest, error\)](<#LoadOwnershipManifest>)
   - [func NewOwnershipManifest\(\) \*OwnershipManifest](<#NewOwnershipManifest>)
-  - [func \(m \*OwnershipManifest\) Add\(entries ...OwnershipEntry\) error](<#OwnershipManifest.Add>)
+  - [func \(m \*OwnershipManifest\) Add\(entries ...OwnershipEntry\)](<#OwnershipManifest.Add>)
   - [func \(m \*OwnershipManifest\) Save\(rootDir string\) error](<#OwnershipManifest.Save>)
 - [type OwnershipTarget](<#OwnershipTarget>)
-  - [func OwnershipTargetFor\(id string\) \(OwnershipTarget, error\)](<#OwnershipTargetFor>)
 - [type PlanRequest](<#PlanRequest>)
   - [func DefaultPlanRequest\(\) \(PlanRequest, error\)](<#DefaultPlanRequest>)
   - [func LoadInstalledConfig\(rootDir string\) \(PlanRequest, error\)](<#LoadInstalledConfig>)
-- [type ProviderAction](<#ProviderAction>)
-- [type ProviderRuntime](<#ProviderRuntime>)
+- [type Reason](<#Reason>)
+  - [func \(r Reason\) Label\(\) \(label, severity, explanation string\)](<#Reason.Label>)
 - [type RestoreResult](<#RestoreResult>)
   - [func Restore\(rootDir string, manifest \*OwnershipManifest\) \(RestoreResult, error\)](<#Restore>)
 - [type RetentionChoices](<#RetentionChoices>)
@@ -74,27 +76,14 @@ Package setup implements the install, sync, and uninstall lifecycle: it builds t
   - [func \(entry SetAsideEntry\) Backup\(\) Backup](<#SetAsideEntry.Backup>)
   - [func \(entry SetAsideEntry\) Restore\(\) error](<#SetAsideEntry.Restore>)
 - [type TargetPlan](<#TargetPlan>)
-  - [func BuildTargetPlans\(request PlanRequest\) \(\[\]TargetPlan, \[\]catalog.Removal, error\)](<#BuildTargetPlans>)
+  - [func BuildTargetPlans\(request PlanRequest, components \[\]model.ComponentID\) \(\[\]TargetPlan, error\)](<#BuildTargetPlans>)
 - [type UninstallResult](<#UninstallResult>)
-  - [func PreviewUninstall\(rootDir string, targets ...OwnershipTarget\) \(UninstallResult, error\)](<#PreviewUninstall>)
+  - [func PreviewUninstall\(rootDir string\) \(UninstallResult, error\)](<#PreviewUninstall>)
   - [func ReleasePaths\(ctx context.Context, rootDir string, paths ...string\) \(UninstallResult, error\)](<#ReleasePaths>)
-  - [func UninstallContext\(ctx context.Context, rootDir string, targets ...OwnershipTarget\) \(UninstallResult, error\)](<#UninstallContext>)
+  - [func UninstallContext\(ctx context.Context, rootDir string\) \(UninstallResult, error\)](<#UninstallContext>)
 
 
 ## Constants
-
-<a name="ImpactUnrelated"></a>Impact values rank what keeping local content means for ConflictEntry.Impact.
-
-```go
-const (
-    // ImpactUnrelated means the operation does not need this file; the external change is kept without asking.
-    ImpactUnrelated = "unrelated"
-    // ImpactUncertain means keeping the user's version works, but Takt cannot guarantee the affected capability.
-    ImpactUncertain = "uncertain"
-    // ImpactIncompatible means keeping the user's version cannot work; only restoring Takt's version is viable.
-    ImpactIncompatible = "incompatible"
-)
-```
 
 <a name="ManagedFileMode"></a>Deployment modes keep deployed artifacts user\-readable and traversable, so the user can inspect and edit what Takt installed.
 
@@ -144,6 +133,12 @@ const BackupDir = ".takt-backups"
 const DeployWriter = "deploy"
 ```
 
+<a name="DevVersion"></a>DevVersion is the version a build without a release version records.
+
+```go
+const DevVersion = "dev"
+```
+
 <a name="InstalledConfigFilename"></a>InstalledConfigFilename records the PlanRequest last applied, so later operations reapply real custom choices.
 
 ```go
@@ -166,12 +161,6 @@ const OperationRecordFilename = ".takt-operation.json"
 
 ```go
 const OwnershipManifestFilename = ".takt-manifest.json"
-```
-
-<a name="OwnershipManifestVersion"></a>OwnershipManifestVersion is the schema this build writes; other versions are never misread.
-
-```go
-const OwnershipManifestVersion = 1
 ```
 
 <a name="RetainedDirName"></a>RetainedDirName is the directory under the deployment root that receives content kept during uninstall. It is not a harness configuration directory and Takt never records it as managed.
@@ -197,8 +186,29 @@ const RiskAcceptanceFilename = ".takt-accepted-risks.json"
 <a name="BuildVersion"></a>BuildVersion is the version this build records on installation, so upgrade and drift decisions compare against the build that actually ran.
 
 ```go
-var BuildVersion = "dev"
+var BuildVersion = DevVersion
 ```
+
+<a name="ErrOperationBusy"></a>ErrOperationBusy is returned when another operation held the root for the whole wait.
+
+```go
+var ErrOperationBusy = errors.New(texts.SetupOperationBusy)
+```
+
+<a name="InjectedServers"></a>InjectedServers are the MCP servers install registers in the OpenCode config after deploying it, by the names Takt owns there. No planned artifact names them.
+
+```go
+var InjectedServers = []string{model.MemoryServerKey, codegraph.ServerKey}
+```
+
+<a name="AdoptedServers"></a>
+## func AdoptedServers
+
+```go
+func AdoptedServers(rootDir string) ([]string, error)
+```
+
+AdoptedServers names the injected servers the OpenCode config under rootDir holds with no record that Takt wrote them: those an injection would adopt. Plan and apply share it, so keeping the adoption conflict keeps exactly the servers it showed.
 
 <a name="AllComponents"></a>
 ## func AllComponents
@@ -225,16 +235,7 @@ BackupsSince returns rootDir's backup directory when it holds a copy written at 
 func BeginOperation(rootDir, action string) (func(), error)
 ```
 
-BeginOperation writes the record before the first change and returns the func that clears it, so a leftover record means the process ended mid\-operation and the caller knows to check files.
-
-<a name="DriftLabel"></a>
-## func DriftLabel
-
-```go
-func DriftLabel(reason string) (label, severity, explanation string)
-```
-
-DriftLabel maps a conflict reason to one display label, severity, and explanation. CLI and TUI render from here so drift reasons always read the same.
+BeginOperation takes the root's exclusive operation lock, writes the record before the first change and returns the func that clears the record and releases the lock, so a leftover record means the process ended mid\-operation and the caller knows to check files. Another operation on the root is waited for a bounded time, then refused with ErrOperationBusy: two operations never run on one root together.
 
 <a name="ForgetInstallation"></a>
 ## func ForgetInstallation
@@ -252,7 +253,7 @@ ForgetInstallation drops the installed record and the risk acceptances recorded 
 func InstalledVersion(rootDir string) string
 ```
 
-InstalledVersion returns rootDir's recorded Takt version; empty means no recorded version, so upgrade logic reads it as predating tracking.
+InstalledVersion returns rootDir's recorded Takt version, empty when no installation is recorded.
 
 <a name="IsCurrentVersion"></a>
 ## func IsCurrentVersion
@@ -360,7 +361,7 @@ SaveInstalledConfig persists request as the installed snapshot, keeping the reco
 func UpgradeAvailable(installed string) bool
 ```
 
-UpgradeAvailable reports whether this build is newer than installed, so an upgrade never downgrades. An unrecorded installed version predates version tracking, and one that is not semver \(a dev build\) cannot be ordered: both count as older. A non\-release build is never an upgrade.
+UpgradeAvailable reports whether this build is newer than installed, so an upgrade never downgrades. An installed version that cannot be ordered is never upgraded. A non\-release build is never an upgrade.
 
 <a name="ValidateComponents"></a>
 ## func ValidateComponents
@@ -410,12 +411,12 @@ type ConflictEntry struct {
     // Path is the artifact's root-relative path, suitable for passing back
     // into the preserve list of ApplyContext/SyncContext.
     Path string
-    // Reason is "pre-existing" (unmanaged content Takt would overwrite, including
-    // unmanaged JSON that does not parse as an object), "user-edited", or "missing".
-    Reason string
+    // Reason is ReasonPreExisting (unmanaged content Takt would overwrite, including
+    // unmanaged JSON that does not parse as an object), ReasonUserEdited, or ReasonMissing.
+    Reason Reason
     // Impact is ImpactUnrelated, ImpactUncertain or ImpactIncompatible; see
     // classifyConflict for the rule set.
-    Impact string
+    Impact Impact
     // Affects names the capability the file defines, in user terms.
     Affects string
     // Consequence explains, in one sentence, what keeping the file means.
@@ -456,7 +457,6 @@ DeploymentProgress reports one temporary staging or committed artifact. Applied 
 
 ```go
 type DeploymentProgress struct {
-    Stage     string
     Message   string
     Path      string
     Completed int
@@ -475,8 +475,6 @@ type DeploymentResult struct {
     Changed []string `json:"changed"`
     // Unchanged lists managed paths already matching deployed content.
     Unchanged []string `json:"unchanged"`
-    // Actions lists provider actions that completed after deployment.
-    Actions []string `json:"actions,omitempty"`
     // NotApplied lists planned changes a cancellation left unapplied; empty when the deployment completed.
     NotApplied []string `json:"notApplied,omitempty"`
     // Incomplete lists committed work the deployment could not finish, such
@@ -498,16 +496,16 @@ type DeploymentResult struct {
 ### func ApplyContext
 
 ```go
-func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, preserve ...string) (DeploymentResult, error)
+func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, preserve ...string) (DeploymentResult, error)
 ```
 
-ApplyContext applies plans with cooperative cancellation; see DeployContextProgress. Provider actions run only after a complete deployment.
+ApplyContext applies plans with cooperative cancellation; see DeployContextProgress.
 
 <a name="ApplyContextProgress"></a>
 ### func ApplyContextProgress
 
 ```go
-func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
+func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
 ```
 
 ApplyContextProgress applies plans and reports staging and commit progress; applied events are provisional until it returns nil, because a later commit failure rolls the transaction back.
@@ -516,7 +514,7 @@ ApplyContextProgress applies plans and reports staging and commit progress; appl
 ### func ApplyModelOverrideChanges
 
 ```go
-func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[string]model.ModelAssignment, runtime ProviderRuntime) (DeploymentResult, error)
+func ApplyModelOverrideChanges(ctx context.Context, rootDir string, changes map[string]model.ModelAssignment) (DeploymentResult, error)
 ```
 
 ApplyModelOverrideChanges reassigns every changed sub\-agent in one deployment, starting from the real installed configuration and redeploying only the artifacts the changes touch. An empty Model clears an override.
@@ -534,7 +532,7 @@ DeployContextProgress deploys with cooperative cancellation and optional staging
 ### func SyncContextProgress
 
 ```go
-func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
+func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error)
 ```
 
 SyncContextProgress syncs plans while preserving locally edited managed files, so a sync never overwrites a user change; it reports staging and commit progress.
@@ -556,7 +554,7 @@ type DriftCorrectionResult struct {
 ### func CorrectDriftContext
 
 ```go
-func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan, selectedPaths []string, runtime ProviderRuntime) (DriftCorrectionResult, error)
+func CorrectDriftContext(ctx context.Context, rootDir string, plans []TargetPlan, selectedPaths []string) (DriftCorrectionResult, error)
 ```
 
 CorrectDriftContext reapplies only the selected paths and preserves every other managed path, so correcting drift never reverts work the user did not select. Cancellation returns the restored work with ctx.Err\(\).
@@ -579,18 +577,58 @@ type FileConflict struct {
 }
 ```
 
+<a name="Impact"></a>
+## type Impact
+
+Impact ranks what keeping local content means for ConflictEntry.Impact.
+
+```go
+type Impact string
+```
+
+<a name="ImpactUnrelated"></a>The closed set of impacts.
+
+```go
+const (
+    // ImpactUnrelated means the operation does not need this file; the external change is kept without asking.
+    ImpactUnrelated Impact = "unrelated"
+    // ImpactUncertain means keeping the user's version works, but Takt cannot guarantee the affected capability.
+    ImpactUncertain Impact = "uncertain"
+    // ImpactIncompatible means keeping the user's version cannot work; only restoring Takt's version is viable.
+    ImpactIncompatible Impact = "incompatible"
+)
+```
+
+<a name="IncompleteItem"></a>
+## type IncompleteItem
+
+IncompleteItem is one piece of cleanup that did not finish: Subject is the path or component that stayed, Cause why.
+
+```go
+type IncompleteItem struct {
+    Subject string `json:"subject"`
+    Cause   string `json:"cause"`
+}
+```
+
+<a name="IncompleteItem.String"></a>
+### func \(IncompleteItem\) String
+
+```go
+func (item IncompleteItem) String() string
+```
+
+String reads as "subject: cause".
+
 <a name="OpenCodePlanOptions"></a>
 ## type OpenCodePlanOptions
 
-OpenCodePlanOptions contains explicit OpenCode global projection inputs, so a caller can project only models by leaving GlobalPrompt empty.
+OpenCodePlanOptions contains explicit OpenCode global projection inputs.
 
 ```go
 type OpenCodePlanOptions struct {
     // Model is the fallback model for sub-agents without an override.
     Model string `json:"model"`
-    // GlobalPrompt is the shared crew prompt every OpenCode agent reads. Empty
-    // skips the artifact so callers that only project models stay valid.
-    GlobalPrompt string `json:"global_prompt"`
 }
 ```
 
@@ -617,7 +655,7 @@ type OperationRecord struct {
 func IncompleteOperation(rootDir string) (OperationRecord, bool)
 ```
 
-IncompleteOperation returns the record an abruptly ended operation left under rootDir; an unreadable record still reports an unfinished operation, because a corrupt record is evidence of an interrupted write, not of no operation.
+IncompleteOperation returns the record an abruptly ended operation left under rootDir; an unreadable record still reports an unfinished operation, because a corrupt record is evidence of an interrupted write, not of no operation. A record is read only under the root's operation lock: while another process holds it, its record belongs to a live operation.
 
 <a name="OperationRecord.Notice"></a>
 ### func \(OperationRecord\) Notice
@@ -653,7 +691,7 @@ type OwnershipEntry struct {
     // name), the JSON fields Takt last wrote into this file. For a JSON config
     // Takt owns these fields, not the file: changes are decided per field
     // against them (filemerge.ApplyFields) and anything else is the user's.
-    // Empty for a file Takt owns whole, or one recorded before field ownership.
+    // Empty for a file Takt owns whole.
     Applied map[string]json.RawMessage `json:"applied,omitempty"`
 }
 ```
@@ -674,8 +712,6 @@ OwnershipManifest is the single source of truth for which files Takt owns beneat
 
 ```go
 type OwnershipManifest struct {
-    // Version is the schema version; only OwnershipManifestVersion loads.
-    Version int `json:"version"`
     // Entries maps slash-relative paths to their ownership records.
     Entries map[string]OwnershipEntry `json:"entries"`
 }
@@ -688,7 +724,7 @@ type OwnershipManifest struct {
 func LoadOwnershipManifest(rootDir string) (*OwnershipManifest, error)
 ```
 
-LoadOwnershipManifest reads and validates the manifest: a foreign version, malformed JSON, or an entry path that escapes the deployment root is an error, so later phases never act on paths outside root.
+LoadOwnershipManifest reads and validates the manifest: malformed JSON, or an entry path that escapes the deployment root is an error, so later phases never act on paths outside root.
 
 <a name="NewOwnershipManifest"></a>
 ### func NewOwnershipManifest
@@ -703,10 +739,10 @@ NewOwnershipManifest returns an empty manifest ready for Add calls.
 ### func \(\*OwnershipManifest\) Add
 
 ```go
-func (m *OwnershipManifest) Add(entries ...OwnershipEntry) error
+func (m *OwnershipManifest) Add(entries ...OwnershipEntry)
 ```
 
-Add inserts entries, replacing any entry already recorded for the same path. Entries must come from NewOwnershipEntry; only a mismatched manifest version is rejected.
+Add inserts entries, replacing any entry already recorded for the same path. Entries must come from NewOwnershipEntry.
 
 <a name="OwnershipManifest.Save"></a>
 ### func \(\*OwnershipManifest\) Save
@@ -726,7 +762,7 @@ OwnershipTarget names a deployment target that owns managed files.
 type OwnershipTarget string
 ```
 
-<a name="TargetOpenCode"></a>Supported ownership targets: the native agent targets plus the skills target, which owns deployed skill files under .opencode/skills/.
+<a name="TargetOpenCode"></a>Supported ownership targets: the native agent targets plus the skills target, which owns deployed skill files under .config/opencode/skills/.
 
 ```go
 const (
@@ -736,15 +772,6 @@ const (
     TargetSkills OwnershipTarget = "skills"
 )
 ```
-
-<a name="OwnershipTargetFor"></a>
-### func OwnershipTargetFor
-
-```go
-func OwnershipTargetFor(id string) (OwnershipTarget, error)
-```
-
-OwnershipTargetFor converts an agent or ownership target identifier to an ownership target. It returns an error for unsupported identifiers.
 
 <a name="PlanRequest"></a>
 ## type PlanRequest
@@ -780,37 +807,40 @@ func LoadInstalledConfig(rootDir string) (PlanRequest, error)
 
 LoadInstalledConfig reads the installed snapshot; a missing file wraps os.ErrNotExist for fallback logic.
 
-<a name="ProviderAction"></a>
-## type ProviderAction
+<a name="Reason"></a>
+## type Reason
 
-ProviderAction is a trusted external integration command executed without a shell.
-
-```go
-type ProviderAction struct {
-    // ID names the action in results and not-applied lists.
-    ID  string
-    // Program is the executable resolved without a shell.
-    Program string
-    // Args are the exact arguments passed to the program.
-    Args []string
-}
-```
-
-<a name="ProviderRuntime"></a>
-## type ProviderRuntime
-
-ProviderRuntime supplies the executable lookup and command execution seams, so a caller can run actions against a test double while a zero value still uses the real ones.
+Reason says why a managed or preserved file differs from what Takt deployed.
 
 ```go
-type ProviderRuntime struct {
-    // LookPath resolves the program; defaults to exec.LookPath.
-    LookPath func(string) (string, error)
-    // Run executes the program; defaults to a bounded-output runner.
-    Run func(context.Context, string, ...string) ([]byte, error)
-    // Timeout caps one action; non-positive means the default timeout.
-    Timeout time.Duration
-}
+type Reason string
 ```
+
+<a name="ReasonPreExisting"></a>The closed set of conflict and preservation reasons.
+
+```go
+const (
+    // ReasonPreExisting: unmanaged content Takt would overwrite, or a user file Takt never owned.
+    ReasonPreExisting Reason = "pre-existing"
+    // ReasonUserEdited: a managed file whose content changed after installation.
+    ReasonUserEdited Reason = "user-edited"
+    // ReasonMissing: a managed file deleted after installation.
+    ReasonMissing Reason = "missing"
+    // ReasonTaktAdditions: a user-edited file that still holds settings Takt added.
+    ReasonTaktAdditions Reason = "takt-additions"
+    // ReasonUserContent: a JSON config left with only the user's settings.
+    ReasonUserContent Reason = "user-content"
+)
+```
+
+<a name="Reason.Label"></a>
+### func \(Reason\) Label
+
+```go
+func (r Reason) Label() (label, severity, explanation string)
+```
+
+Label maps the reason to one display label, severity, and explanation. CLI and TUI render from here so drift reasons always read the same.
 
 <a name="RestoreResult"></a>
 ## type RestoreResult
@@ -869,9 +899,9 @@ type RetentionResult struct {
     Retained []string
     // RetainedDir is the timestamped directory holding kept content.
     RetainedDir string
-    // Incomplete holds "path: reason" for every choice that could not be
-    // carried out; the file stays where it was.
-    Incomplete []string
+    // Incomplete names every choice that could not be carried out; the file
+    // stays where it was.
+    Incomplete []IncompleteItem
     // NotApplied holds the choices a cancellation left untouched in place.
     NotApplied []string
 }
@@ -898,7 +928,7 @@ type RiskAcceptance struct {
     // SHA256 is the digest of the reviewed content ("" when the file is missing).
     SHA256 string `json:"sha256"`
     // Impact is the assessed impact the user accepted.
-    Impact string `json:"impact"`
+    Impact Impact `json:"impact"`
 }
 ```
 
@@ -943,18 +973,16 @@ Restore removes whatever now occupies the path, such as a partial replacement, a
 <a name="TargetPlan"></a>
 ## type TargetPlan
 
-TargetPlan is the plain setup input supplied by a native adapter. Target is opaque to setup; its manifest and artifacts define the target's ownership.
+TargetPlan is the plain setup input supplied by a native adapter; its manifest and artifacts define the target's ownership.
 
 ```go
 type TargetPlan struct {
-    // Target identifies the owning agent; setup treats it opaquely.
-    Target string
+    // Target identifies the owning target; flattenPlans refuses an unknown one.
+    Target OwnershipTarget
     // ManagedPaths are the normalized paths this target owns.
     ManagedPaths []string
     // Artifacts is the rendered content ready for deployment.
     Artifacts []Artifact
-    // Actions are provider commands that run after a complete deployment.
-    Actions []ProviderAction
 }
 ```
 
@@ -962,10 +990,10 @@ type TargetPlan struct {
 ### func BuildTargetPlans
 
 ```go
-func BuildTargetPlans(request PlanRequest) ([]TargetPlan, []catalog.Removal, error)
+func BuildTargetPlans(request PlanRequest, components []model.ComponentID) ([]TargetPlan, error)
 ```
 
-BuildTargetPlans validates the request and resolves the component selection before building OpenCode's plan, so an invalid or unsatisfiable selection is refused before deployment; the returned removals are dependencies dropped from it.
+BuildTargetPlans builds OpenCode's plan for components already resolved by ResolveComponents.
 
 <a name="UninstallResult"></a>
 ## type UninstallResult
@@ -984,9 +1012,11 @@ type UninstallResult struct {
     Released []string `json:"released,omitempty"`
     // NotApplied lists manifest entries a cancellation left installed.
     NotApplied []string `json:"notApplied,omitempty"`
-    // PreservedReasons maps a Preserved path to why it stayed: "pre-existing", "takt-additions", "user-edited", or "user-content" (a JSON config left with only the user's settings).
+    // Incomplete lists cleanup that was committed but could not be finished, apart from what the user chose to keep.
+    Incomplete []IncompleteItem `json:"incomplete,omitempty"`
+    // PreservedReasons maps a Preserved path to why it stayed: ReasonPreExisting, ReasonTaktAdditions, ReasonUserEdited, or ReasonUserContent (a JSON config left with only the user's settings).
     // Only PreviewUninstall populates this; Uninstall leaves it nil.
-    PreservedReasons map[string]string `json:"preservedReasons,omitempty"`
+    PreservedReasons map[string]Reason `json:"preservedReasons,omitempty"`
 }
 ```
 
@@ -994,7 +1024,7 @@ type UninstallResult struct {
 ### func PreviewUninstall
 
 ```go
-func PreviewUninstall(rootDir string, targets ...OwnershipTarget) (UninstallResult, error)
+func PreviewUninstall(rootDir string) (UninstallResult, error)
 ```
 
 PreviewUninstall classifies what Uninstall would do without touching disk. Callers present this plan before requiring explicit authorization to apply it.
@@ -1012,9 +1042,9 @@ ReleasePaths releases the managed files at paths for a component deselected whil
 ### func UninstallContext
 
 ```go
-func UninstallContext(ctx context.Context, rootDir string, targets ...OwnershipTarget) (UninstallResult, error)
+func UninstallContext(ctx context.Context, rootDir string) (UninstallResult, error)
 ```
 
-UninstallContext uninstalls every selected target with cooperative cancellation: ctx is checked between entries, handled entries are finalized, and the rest stay in NotApplied with ctx.Err\(\).
+UninstallContext uninstalls every managed entry with cooperative cancellation: ctx is checked between entries, handled entries are finalized, and the rest stay in NotApplied with ctx.Err\(\).
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

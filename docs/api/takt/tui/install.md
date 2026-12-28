@@ -14,10 +14,11 @@ Package install provides the focused install selection flow.
   - [func New\(rootDir string\) Model](<#New>)
   - [func NewUpgrade\(rootDir string\) Model](<#NewUpgrade>)
   - [func \(m Model\) Dirty\(\) bool](<#Model.Dirty>)
-  - [func \(Model\) Init\(\) tea.Cmd](<#Model.Init>)
+  - [func \(m Model\) Header\(\) ui.Header](<#Model.Header>)
+  - [func \(m Model\) Init\(\) tea.Cmd](<#Model.Init>)
   - [func \(m Model\) Run\(\) runtime.Run](<#Model.Run>)
   - [func \(m Model\) Step\(\) Step](<#Model.Step>)
-  - [func \(m Model\) Title\(\) string](<#Model.Title>)
+  - [func \(m Model\) Stop\(\)](<#Model.Stop>)
   - [func \(m Model\) Update\(message tea.Msg\) \(tea.Model, tea.Cmd\)](<#Model.Update>)
   - [func \(m Model\) View\(\) tea.View](<#Model.View>)
 - [type OpenModelsMsg](<#OpenModelsMsg>)
@@ -62,14 +63,23 @@ func (m Model) Dirty() bool
 
 Dirty reports unapplied selections that differ from the flow's baseline.
 
+<a name="Model.Header"></a>
+### func \(Model\) Header
+
+```go
+func (m Model) Header() ui.Header
+```
+
+Header identifies the task and current step for the stable header region.
+
 <a name="Model.Init"></a>
 ### func \(Model\) Init
 
 ```go
-func (Model) Init() tea.Cmd
+func (m Model) Init() tea.Cmd
 ```
 
-Init has no startup work.
+Init previews the plan the flow opens on; an unreadable installed record has none to preview.
 
 <a name="Model.Run"></a>
 ### func \(Model\) Run
@@ -89,14 +99,14 @@ func (m Model) Step() Step
 
 Step returns the visible screen.
 
-<a name="Model.Title"></a>
-### func \(Model\) Title
+<a name="Model.Stop"></a>
+### func \(Model\) Stop
 
 ```go
-func (m Model) Title() string
+func (m Model) Stop()
 ```
 
-Title identifies the task and current step for the stable header region.
+Stop cancels the preview still preparing the plan.
 
 <a name="Model.Update"></a>
 ### func \(Model\) Update

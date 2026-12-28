@@ -49,13 +49,16 @@ func TestCodegraphManagedPrefixAndMemoryPrefixedToolName(t *testing.T) {
 	if gotTool := model.MemoryPrefixedToolName(model.MemoryToolRead); gotTool != "takt_memory_read" {
 		t.Errorf("MemoryPrefixedToolName(read) = %q, want takt_memory_read", gotTool)
 	}
+	if gotPath := model.MemoryCodeModeToolPath(model.MemoryToolRead); gotPath != "tools.takt_memory.read" {
+		t.Errorf("MemoryCodeModeToolPath(read) = %q, want tools.takt_memory.read", gotPath)
+	}
 }
 
 func TestArchifyPaths(t *testing.T) {
-	if got, want := model.ArchifySkillDir("/home/user"), filepath.Join("/home/user", ".opencode", "skills", "archify"); got != want {
+	if got, want := model.ArchifySkillDir("/home/user"), filepath.Join("/home/user", ".config", "opencode", "skills", "archify"); got != want {
 		t.Errorf("ArchifySkillDir = %q, want %q", got, want)
 	}
-	if got, want := model.ArchifyBinaryPath("/home/user"), filepath.Join("/home/user", ".opencode", "skills", "archify", "bin", "archify.mjs"); got != want {
+	if got, want := model.ArchifyBinaryPath("/home/user"), filepath.Join("/home/user", ".config", "opencode", "skills", "archify", "bin", "archify.mjs"); got != want {
 		t.Errorf("ArchifyBinaryPath = %q, want %q", got, want)
 	}
 }

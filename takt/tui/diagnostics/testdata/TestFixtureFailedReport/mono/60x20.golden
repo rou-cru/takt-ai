@@ -1,0 +1,20 @@
+  Takt AI                                     Capabilities  
+                                                            
+                                                            
+                                                            
+  ┌──────────────────────────────────────────────────────┐  
+  │ Warning: Not ready to work: some capabilities failed │  
+  │ their check.                                         │  
+  │                                                      │  
+  │ Capabilities                                         │  
+  │ ✓ Memory                                             │  
+  │ ✗ Code navigation, not working                       │  
+  │   OpenCode reports the MCP server failed to start.   │  
+  │ ? Skills, not checked                                │  
+  │   Cannot query native OpenCode skills.               │  
+  └──────────────────────────────────────────────────────┘  
+                                                            
+                [ Repair ]    Back to menu                  
+                                                            
+                                                            
+                                                            

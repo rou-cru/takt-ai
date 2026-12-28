@@ -37,7 +37,7 @@ func recordHistory(t *testing.T, state, session, unit, attempt string, kind hist
 	}
 	dispatch := session + "/" + unit + "/" + attempt
 	if err := h.Append(history.Entry{Dispatch: dispatch, Agent: agent, Author: history.AuthorHarness, Kind: kind, SessionID: session, WorkUnitID: unit,
-		AttemptID: attempt, NodeKind: history.NodeKindDelegated, Cause: history.CauseUncaptured, Outcome: outcome}); err != nil {
+		AttemptID: attempt, Cause: history.CauseUncaptured, Outcome: outcome}); err != nil {
 		t.Fatal(err)
 	}
 	if kind == history.KindAdmitted {
@@ -82,16 +82,18 @@ func orchestrator(session string) vfs.Caller {
 // ensureAdmitted admits attempt 1 of unit unless a delegation of it is in flight.
 func ensureAdmitted(t *testing.T, f *vfs.FS, state, session, unit, agent string) {
 	t.Helper()
-	if attempt, err := f.AdmittedAttempt(session, unit); err != nil {
+	projection, err := history.ReadProjection(f.StateDirectory())
+	if err != nil {
 		t.Fatal(err)
-	} else if attempt == "" {
+	}
+	if u, _ := projection.Unit(session, unit); u.State != history.StateInFlight {
 		admit(t, state, session, unit, history.FirstAttempt, agent)
 	}
 }
 
 // delegate assigns scope to agent (specialist of the same name) on session's
 // unit, admits the unit and binds it from its delegation's host session.
-func delegate(t *testing.T, f *vfs.FS, state, session, agent, unit string, scope ...string) (vfs.Caller, vfs.AgentID) {
+func delegate(t *testing.T, f *vfs.FS, state, session, agent, unit string, scope ...string) (vfs.Caller, vfs.BindingKey) {
 	t.Helper()
 	if _, err := f.AssignScope(vfs.Identity{SessionID: session, WorkUnitID: unit, AgentID: vfs.AgentID(agent), Specialist: agent}, scope); err != nil {
 		t.Fatal(err)
@@ -107,7 +109,7 @@ func delegate(t *testing.T, f *vfs.FS, state, session, agent, unit string, scope
 
 // judge assigns judge (specialist of the same name) on session's unit a gate
 // over each author, admits the unit and adopts the gates.
-func judge(t *testing.T, f *vfs.FS, state, session, agent, unit string, authors ...vfs.AgentID) (vfs.Caller, []vfs.AdoptedGate) {
+func judge(t *testing.T, f *vfs.FS, state, session, agent, unit string, authors ...vfs.BindingKey) (vfs.Caller, []vfs.AdoptedGate) {
 	t.Helper()
 	ensureAdmitted(t, f, state, session, unit, agent)
 	for _, author := range authors {
@@ -139,7 +141,7 @@ func write(t *testing.T, f *vfs.FS, c vfs.Caller, call, path, content string) vf
 }
 
 // readAs reads path through c's binding, naming author when given.
-func readAs(t *testing.T, f *vfs.FS, c vfs.Caller, call, path string, author vfs.AgentID) vfs.OperationResult {
+func readAs(t *testing.T, f *vfs.FS, c vfs.Caller, call, path string, author vfs.BindingKey) vfs.OperationResult {
 	t.Helper()
 	r, err := f.Operate(c, vfs.CallerOperation{CallID: call, Action: vfs.OpRead, Path: path, AuthorKey: author})
 	if err != nil {

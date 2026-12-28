@@ -9,6 +9,7 @@ import (
 
 	progressbar "charm.land/bubbles/v2/progress"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
@@ -34,6 +35,8 @@ const (
 func Status(state State, message string) string {
 	style := theme.StatusInfo
 	switch state {
+	case StatePending:
+		// The info style already set.
 	case StateSuccess:
 		style = theme.StatusSuccess
 	case StatePartial, StateWarning:
@@ -41,7 +44,7 @@ func Status(state State, message string) string {
 	case StateFailed:
 		style = theme.StatusDanger
 	}
-	return style.Render(string(state)+":") + " " + theme.Label.Render(message)
+	return style.Render(string(state)+texts.StatusLabelEnd) + model.Space + theme.Label.Render(message)
 }
 
 // Progress is a running operation's phases: the ones already finished, the
@@ -52,7 +55,6 @@ type Progress struct {
 	Current   string
 	Completed int
 	Total     int
-	Frame     int
 }
 
 // maxVisibleDone bounds the finished phases shown, so the current phase stays
@@ -66,20 +68,20 @@ func Busy(operation string, marker string, progress Progress) string {
 	var body strings.Builder
 	done := progress.Done
 	if hidden := len(done) - maxVisibleDone; hidden > 0 {
-		body.WriteString(theme.Caption.Render(fmt.Sprintf(texts.EarlierPhasesFmt, hidden)) + "\n")
+		body.WriteString(theme.Caption.Render(fmt.Sprintf(texts.EarlierPhasesFmt, hidden)) + model.Newline)
 		done = done[hidden:]
 	}
 	for _, phase := range done {
-		body.WriteString(theme.SuccessText.Render(theme.Icon.Done) + " " + theme.Secondary.Render(phase) + "\n")
+		body.WriteString(theme.SuccessText.Render(theme.Icon.Done) + model.Space + theme.Secondary.Render(phase) + model.Newline)
 	}
 	current := cmp.Or(progress.Message, operation)
-	body.WriteString(theme.Focus.Render(marker) + " " + theme.Label.Render(current))
-	indent := strings.Repeat(" ", lipgloss.Width(marker)+1)
-	if bar := progressBar(progress); bar != "" {
-		body.WriteString("\n" + indent + bar)
+	body.WriteString(theme.Focus.Render(marker) + model.Space + theme.Label.Render(current))
+	indent := strings.Repeat(model.Space, lipgloss.Width(marker)+1)
+	if bar := progressBar(progress); bar != model.Empty {
+		body.WriteString(model.Newline + indent + bar)
 	}
-	if progress.Current != "" {
-		body.WriteString("\n" + indent + theme.Caption.Render(progress.Current))
+	if progress.Current != model.Empty {
+		body.WriteString(model.Newline + indent + theme.Caption.Render(progress.Current))
 	}
 	return body.String()
 }
@@ -103,7 +105,7 @@ const progressBarWidth = 40
 // come from the active glyph map, so an ASCII surface draws ASCII cells.
 func progressBar(progress Progress) string {
 	if progress.Total <= 0 {
-		return ""
+		return model.Empty
 	}
 	bar := progressbar.New(
 		progressbar.WithWidth(progressBarWidth),

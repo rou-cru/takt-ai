@@ -2,7 +2,6 @@ package install_test
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -26,15 +25,13 @@ func TestMain(m *testing.M) {
 func withoutOpenCode(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "codegraph"), testutil.FakeCodegraphScript(codegraph.CodegraphVersion), 0o755); err != nil {
-		t.Fatalf("WriteFile(codegraph) error = %v", err)
-	}
+	testutil.WriteFakeTool(t, dir, "codegraph", string(testutil.FakeCodegraphScript(codegraph.CodegraphVersion)))
 	t.Setenv("PATH", dir)
 }
 
 func openCodeNoticeShown(t *testing.T) bool {
 	t.Helper()
-	m := install.New(t.TempDir())
+	m := open(t, install.New(t.TempDir()))
 	if m.Step() != install.StepReview {
 		t.Fatalf("step = %v", m.Step())
 	}

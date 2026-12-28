@@ -17,7 +17,7 @@ Every entry and tool spec declares:
   `interlocutor_turn`, `tool_contract`, `tool_output_directive`,
   `refusal_guidance`).
 - `owner`: component that emits it (`opencode/layout`, `dispatch`,
-  `cli/dispatch`, `cli/vfs`, `cli/gc`, `vfs`, `memory/mcp`, `gc`,
+  `history`, `cli/dispatch`, `cli/vfs`, `cli/gc`, `vfs`, `memory/mcp`, `gc`,
   `plugin/takt-vfs`, `plugin/takt-memory`, `plugin/takt-dag`).
 - `audience`: catalog audience selector resolved against `takt/catalog`.
 - `correlates_with`: paths under `takt/catalog/assets/` defining the standing

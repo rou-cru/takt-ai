@@ -46,7 +46,6 @@ func TestVFSCommand(t *testing.T) {
 		{"assign with an author key keeps staged work", scenarioVFSAssignWithAuthorKeyKeepsStagedWork},
 		{"verifier preparation assigns only validated gates", scenarioVerifierPreparationAssignsOnlyValidatedGates},
 		{"governed write path", scenarioVFSMutationIPC},
-		{"a wire version mismatch is refused", scenarioVFSIPCVersionMismatch},
 		{"an uncataloged identity cannot bind", scenarioVFSBindRejectsUncatalogedIdentity},
 		{"a verdict passes only through a held gate", scenarioVFSVerifyOnlyThroughAHeldGate},
 		{"units of one session stay separate", scenarioVFSUnitsOfOneSessionAreSeparate},
@@ -104,7 +103,7 @@ func vfsHost(agent, unit string) string { return "host/" + agent + "/" + unit }
 // vfsReqIn builds a request as the plugin does for agent's delegation on unit
 // of root: the harness-delivered caller block plus the command's fields.
 func vfsReqIn(root, unit, agent string, extra map[string]any) map[string]any {
-	req := map[string]any{"ipc_version": vfsIPCVersion, "session_id": root, "caller_session": vfsHost(agent, unit),
+	req := map[string]any{"session_id": root, "caller_session": vfsHost(agent, unit),
 		"caller_agent": agent, "work_unit_id": unit}
 	maps.Copy(req, extra)
 	return req
@@ -118,7 +117,7 @@ func vfsReq(unit, agent string, extra map[string]any) map[string]any {
 // orchReq is a request from root's orchestrator: its host session is the root
 // itself, which the plugin also derives as its unit.
 func orchReq(root string, extra map[string]any) map[string]any {
-	req := map[string]any{"ipc_version": vfsIPCVersion, "session_id": root, "caller_session": root,
+	req := map[string]any{"session_id": root, "caller_session": root,
 		"caller_agent": vfs.OrchestratorInstance, "work_unit_id": root}
 	maps.Copy(req, extra)
 	return req
@@ -245,18 +244,37 @@ func (fx *vfsFixture) must(command string, req map[string]any) reply {
 	return resp
 }
 
-// dispatch records a delegation's admission or finish in the execution
-// history through the dispatch command.
+// dispatch records a delegation's preparation or finish in the execution
+// history through the dispatch command. Preparing declares the unit's inputs,
+// none, unless the orchestrator already has, and then attaches the delegation's host.
 func (fx *vfsFixture) dispatch(action, root, unit, agent string) {
 	fx.t.Helper()
-	if action == "admit" {
+	if action == "prepare" {
 		fx.dispatches[root+"/"+unit]++
+		if _, declared := fx.s.projection().Inputs[history.UnitKey(root, unit)]; !declared {
+			fx.declare(history.Entry{Author: history.AuthorOrchestrator, Kind: history.KindInputs, SessionID: root, WorkUnitID: unit, None: true, Cause: history.CauseNone})
+		}
 	}
-	fx.s.must(request{Action: action, Event: unit, Session: root, Agent: agent,
-		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit])})
-	if action != "admit" {
+	req := request{Action: action, Event: unit, Session: root, Agent: agent,
+		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit])}
+	if action == "prepare" {
+		req.Owner, req.Caller = testOwnerInstance, root
+	}
+	if action == "abandon" {
+		fx.s.idleHost()
+		active, _ := fx.s.projection().Unit(root, unit)
+		req.Attempt = active.AttemptID
+		req.Action = "cancel"
+		fx.s.must(req)
+		req.Action = action
+		req.Outcome = "idle"
+		req.Child = vfsHost(agent, unit)
+	}
+	fx.s.must(req)
+	if action != "prepare" {
 		return
 	}
+	// The host the delegation runs in is attached once its session exists.
 	h, err := history.Open(fx.state)
 	if err != nil {
 		fx.t.Fatal(err)
@@ -266,14 +284,7 @@ func (fx *vfsFixture) dispatch(action, root, unit, agent string) {
 			fx.t.Error(err)
 		}
 	}()
-	u, _ := h.Project().Unit(root, unit)
-	if err = h.Append(history.Entry{Author: history.AuthorHarness, Kind: history.KindExecution, SessionID: root, WorkUnitID: unit, AttemptID: u.AttemptID, Dispatch: u.Dispatch, Agent: agent, Caller: root, Cause: history.CauseNone}); err != nil {
-		fx.t.Fatal(err)
-	}
-	if err = h.ExecutionFact(h.Project().Executions[u.Dispatch], history.KindPrepared, "", "", nil); err != nil {
-		fx.t.Fatal(err)
-	}
-	if _, err = h.AttachChild(u.Dispatch, vfsHost(agent, unit), agent); err != nil {
+	if _, err = h.AttachChild(req.Dispatch, vfsHost(agent, unit), agent); err != nil {
 		fx.t.Fatal(err)
 	}
 }
@@ -283,7 +294,7 @@ func (fx *vfsFixture) dispatch(action, root, unit, agent string) {
 func (fx *vfsFixture) delegate(root, unit, agent string, scope ...string) string {
 	fx.t.Helper()
 	claim := fx.must("assign", claimReq(root, unit, agent, map[string]any{"scope": scope}))
-	fx.dispatch("admit", root, unit, agent)
+	fx.dispatch("prepare", root, unit, agent)
 	bound := fx.must("bind", vfsReqIn(root, unit, agent, map[string]any{"scope": scope}))
 	if bound.Key != claim.Key {
 		fx.t.Fatalf("bind = %s; want the assigned %s", bound.Key, claim.Key)
@@ -306,7 +317,7 @@ func (fx *vfsFixture) judge(root, unit, agent string, authors ...string) []vfs.A
 	r := request{Action: "prepare", Owner: testOwnerInstance, Session: root, Event: unit, Agent: agent, Caller: root,
 		Dispatch: fmt.Sprintf("call-%s-%s-%d", root, unit, fx.dispatches[root+"/"+unit]), Child: vfsHost(agent, unit)}
 	for _, author := range authors {
-		r.AuthorKeys = append(r.AuthorKeys, vfs.AgentID(author))
+		r.AuthorKeys = append(r.AuthorKeys, vfs.BindingKey(author))
 	}
 	fx.s.must(r)
 	gates, err := fx.adoptGates(root, unit, agent)
@@ -362,14 +373,14 @@ func scenarioVFSClaimControlCommands(t *testing.T, bin string) {
 	refused, err := fx.mutate("assign", claimReq(rootA, "u2", "fix", map[string]any{"scope": []string{"owned.go"}}))
 	assertVFSCollisionRefusal(t, refused, err, "dev", rootA, "u1")
 
-	fx.dispatch("admit", rootA, "u1", "dev")
+	fx.dispatch("prepare", rootA, "u1", "dev")
 	if bound := fx.must("bind", vfsReq("u1", "dev", nil)); bound.Key != assigned.Key {
 		t.Fatalf("target adopted %s; want the assigned %s", bound.Key, assigned.Key)
 	}
 	claims, err = fx.mutate("claims", orchReq(rootA, nil))
 	assertVFSActiveClaim(t, claims, err)
 	_, err = fx.mutate("release", orchReq(rootA, map[string]any{"key": assigned.Key}))
-	refusedWith(t, "release of a claim whose unit is running", err, "dispatch_abandon dispatch ", "claim_release")
+	refusedWith(t, "release of a claim whose unit is running", err, "dispatch_abandon unit ", "claim_release")
 	fx.dispatch("abandon", rootA, "u1", "dev")
 	fx.must("release", orchReq(rootB, map[string]any{"key": assigned.Key}))
 	if claims = fx.must("claims", orchReq(rootA, nil)); len(claims.Claims) != 0 {
@@ -448,18 +459,16 @@ func scenarioVFSAssignWithAuthorKeyKeepsStagedWork(t *testing.T, bin string) {
 func scenarioVerifierPreparationAssignsOnlyValidatedGates(t *testing.T, bin string) {
 	fx := newVFSFixture(t, bin)
 	author := fx.delegate(rootA, "u1", "dev", "owned.go")
-	_, err := fx.mutate("assign-verifier", claimReq(rootA, "review", "verify", map[string]any{"author_key": author}))
-	refusedWith(t, "the retired standalone gate writer", err, "unknown vfs command")
-	if _, err = fx.exec(request{Action: "inputs", Session: rootA, Event: "review"}); err != nil {
+	if _, err := fx.exec(request{Action: "inputs", Session: rootA, Event: "review"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		name    string
-		authors []vfs.AgentID
+		authors []vfs.BindingKey
 	}{
-		{name: "empty author keys", authors: []vfs.AgentID{}},
-		{name: "invalid author key", authors: []vfs.AgentID{"not-a-binding-key"}},
-		{name: "duplicate author key", authors: []vfs.AgentID{vfs.AgentID(author), vfs.AgentID(author)}},
+		{name: "empty author keys", authors: []vfs.BindingKey{}},
+		{name: "invalid author key", authors: []vfs.BindingKey{"not-a-binding-key"}},
+		{name: "duplicate author key", authors: []vfs.BindingKey{vfs.BindingKey(author), vfs.BindingKey(author)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The plugin sends author_keys as given, an empty list included.
@@ -480,9 +489,10 @@ func scenarioVerifierPreparationAssignsOnlyValidatedGates(t *testing.T, bin stri
 // orchestrator consolidation, and physical flush.
 func scenarioVFSMutationIPC(t *testing.T, bin string) {
 	fx := newVFSFixture(t, bin)
-	fx.dispatch("admit", rootA, "u1", "dev")
-	bound := fx.must("bind", vfsReq("u1", "dev", map[string]any{"scope": []string{"src/app.go"}, "invariants": []string{"AGENTS.md"}}))
-	// The attempt and the invariant set's version are issued here, not declared.
+	fx.must("assign", claimReq(rootA, "u1", "dev", map[string]any{"scope": []string{"src/app.go"}}))
+	fx.dispatch("prepare", rootA, "u1", "dev")
+	bound := fx.must("bind", vfsReq("u1", "dev", map[string]any{"scope": []string{"src/app.go"}}))
+	// The attempt and the invariant set's version are issued by the preparation, not declared.
 	if bound.Key == "" || bound.AttemptID != "1" || bound.InvariantsVersion == "" {
 		t.Fatalf("bind: %+v", bound)
 	}
@@ -513,15 +523,6 @@ func scenarioVFSMutationIPC(t *testing.T, bin string) {
 	if got := fx.disk("src/app.go"); got != "package main" {
 		t.Fatalf("consolidated file = %q", got)
 	}
-}
-
-// TestVFSIPCVersionMismatch rejects requests whose wire version differs so an
-// old plugin cannot drive a new binary with guessed semantics.
-func scenarioVFSIPCVersionMismatch(t *testing.T, bin string) {
-	fx := newVFSFixture(t, bin)
-	payload := `{"ipc_version":4,"session_id":"s1","caller_session":"s1","caller_agent":"dev","work_unit_id":"u1"}`
-	err := fx.callRaw("bind", payload, &reply{})
-	refusedWith(t, "a v4 request", err, "ipc_version 4", "setup sync")
 }
 
 // TestVFSBindRejectsUncatalogedIdentity refuses a bind for an identity that is
@@ -636,7 +637,7 @@ func scenarioVFSCrossSessionContinuation(t *testing.T, bin string) {
 					t.Fatalf("reassign = %s; want %s", again.Key, key)
 				}
 			}
-			fx.dispatch("admit", rootB, "continue", "dev")
+			fx.dispatch("prepare", rootB, "continue", "dev")
 			bound := fx.must("bind", vfsReqIn(rootB, "continue", "dev", map[string]any{"scope": scope}))
 			if bound.Key != key || bound.AttemptID != "1" || bound.Revision == nil || *bound.Revision != 1 {
 				t.Fatalf("continuation bind = %+v; want %s at the admitted attempt 1, revision 1", bound, key)
@@ -718,7 +719,7 @@ func scenarioVFSRepeatedReassignKeepsTheAdmittedAttempt(t *testing.T, bin string
 		for range 3 {
 			fx.must("assign", claimReq(rootB, "continue", "dev", map[string]any{"scope": []string{"a.go"}, "author_key": key}))
 		}
-		fx.dispatch("admit", rootB, "continue", "dev")
+		fx.dispatch("prepare", rootB, "continue", "dev")
 		bound := fx.must("bind", vfsReqIn(rootB, "continue", "dev", nil))
 		if bound.Key != key || bound.AttemptID != fmt.Sprint(want+1) {
 			t.Fatalf("bind = %+v; want %s at attempt %d", bound, key, want+1)
@@ -734,7 +735,7 @@ func scenarioVFSDelegatedBindWithoutAdmissionIsRefused(t *testing.T, bin string)
 	claim := fx.must("assign", claimReq(rootA, "u1", "dev", map[string]any{"scope": []string{"a.go"}}))
 	_, err := fx.mutate("bind", vfsReq("u1", "dev", nil))
 	refusedWith(t, "bind before admission", err, "work unit u1 has no admitted delegation", "the orchestrator delegates it")
-	fx.dispatch("admit", rootA, "u1", "dev")
+	fx.dispatch("prepare", rootA, "u1", "dev")
 	fx.dispatch("finish", rootA, "u1", "dev")
 	_, err = fx.mutate("bind", vfsReq("u1", "dev", nil))
 	refusedWith(t, "bind after the delegation returned", err, "has no admitted delegation")
@@ -791,7 +792,8 @@ func scenarioVFSDiscardReleasesRetainedWork(t *testing.T, bin string) {
 // Maintenance attribution is harness authority, not an ordinary bind argument.
 func scenarioVFSIPCRejectsForgedCycleAttribution(t *testing.T, bin string) {
 	fx := newVFSFixture(t, bin)
-	fx.dispatch("admit", rootA, "u1", "dev")
+	fx.must("assign", claimReq(rootA, "u1", "dev", map[string]any{"scope": []string{"a.go"}}))
+	fx.dispatch("prepare", rootA, "u1", "dev")
 	req := vfsReq("u1", "dev", map[string]any{"scope": []string{"a.go"}, "cycle_id": "forged", "mandate_class": "dead-code"})
 	_, err := fx.mutate("bind", req)
 	refusedWith(t, "ordinary bind with maintenance attribution", err, "gc:")

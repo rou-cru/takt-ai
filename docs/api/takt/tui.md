@@ -10,6 +10,7 @@ Package tui composes Takt's interactive lifecycle flows.
 
 ## Index
 
+- [func RouteTermination\(model tea.Model, message tea.Msg\) tea.Msg](<#RouteTermination>)
 - [func Run\(input io.Reader, output io.Writer\) error](<#Run>)
 - [type Model](<#Model>)
   - [func New\(root string\) Model](<#New>)
@@ -19,6 +20,15 @@ Package tui composes Takt's interactive lifecycle flows.
   - [func \(m Model\) View\(\) tea.View](<#Model.View>)
 - [type Route](<#Route>)
 
+
+<a name="RouteTermination"></a>
+## func RouteTermination
+
+```go
+func RouteTermination(model tea.Model, message tea.Msg) tea.Msg
+```
+
+RouteTermination is the program's event filter. It turns an end request that arrives while an action runs into terminateMsg, so the program never exits under a running action. Other end requests, including the program's own exit, pass through.
 
 <a name="Run"></a>
 ## func Run

@@ -13,10 +13,8 @@ Package catalog is the single declarative source of Takt's installable content: 
 - [Constants](<#constants>)
 - [Variables](<#variables>)
 - [func AssetFS\(\) fs.FS](<#AssetFS>)
-- [func ComponentPurpose\(id model.ComponentID\) string](<#ComponentPurpose>)
 - [func LoadNativeContent\(\) \(map\[string\]NativeSubAgentContent, error\)](<#LoadNativeContent>)
 - [func ResolvePolicyPlaceholders\(content \[\]byte\) \(\[\]byte, error\)](<#ResolvePolicyPlaceholders>)
-- [func SelectableOrder\(\) \(\[\]model.ComponentID, error\)](<#SelectableOrder>)
 - [func SkillActive\(component model.ComponentID, selected \[\]model.ComponentID\) bool](<#SkillActive>)
 - [type AdmissionPolicy](<#AdmissionPolicy>)
   - [func LoadAdmissionPolicy\(\) \(AdmissionPolicy, error\)](<#LoadAdmissionPolicy>)
@@ -28,6 +26,7 @@ Package catalog is the single declarative source of Takt's installable content: 
 - [type Capabilities](<#Capabilities>)
   - [func LoadCapabilities\(\) \(Capabilities, error\)](<#LoadCapabilities>)
 - [type Capability](<#Capability>)
+  - [func SelectableOrder\(\) \(\[\]Capability, error\)](<#SelectableOrder>)
 - [type Catalog](<#Catalog>)
   - [func LoadFS\(fsys fs.FS\) \(Catalog, error\)](<#LoadFS>)
   - [func LoadPackages\(\) \(Catalog, error\)](<#LoadPackages>)
@@ -44,6 +43,19 @@ Package catalog is the single declarative source of Takt's installable content: 
 
 
 ## Constants
+
+<a name="SkillsDir"></a>Catalog source tree layout: the package directories and the files every tree carries.
+
+```go
+const (
+    // SkillsDir holds one directory per skill package.
+    SkillsDir = "skills"
+    // AgentsDir holds one directory per agent definition.
+    AgentsDir = "agents"
+    // ReadmePath is the catalog's own README, required in every tree.
+    ReadmePath = "README.md"
+)
+```
 
 <a name="AdmissionPolicyRef"></a>AdmissionPolicyRef names the admission rule on every record, so a record names the rule without copying its values.
 
@@ -86,15 +98,6 @@ func AssetFS() fs.FS
 
 AssetFS exposes the single declarative source tree, without its embedding prefix.
 
-<a name="ComponentPurpose"></a>
-## func ComponentPurpose
-
-```go
-func ComponentPurpose(id model.ComponentID) string
-```
-
-ComponentPurpose explains a component in plain words, falling back to its ID when unknown.
-
 <a name="LoadNativeContent"></a>
 ## func LoadNativeContent
 
@@ -113,15 +116,6 @@ func ResolvePolicyPlaceholders(content []byte) ([]byte, error)
 
 ResolvePolicyPlaceholders replaces each \{\{policy.\<name\>\}\} marker in catalog prose with the admission policy's value. An unresolved marker is an error, because prose carrying a missing limit would hand an agent a rule that does not exist.
 
-<a name="SelectableOrder"></a>
-## func SelectableOrder
-
-```go
-func SelectableOrder() ([]model.ComponentID, error)
-```
-
-SelectableOrder lists user\-choosable components in manifest order so prompts stay stable.
-
 <a name="SkillActive"></a>
 ## func SkillActive
 
@@ -138,7 +132,6 @@ AdmissionPolicy holds the ceiling and the session budgets so every fixed value i
 
 ```go
 type AdmissionPolicy struct {
-    Version     int `yaml:"version"`
     Concurrency struct {
         Specialists int `yaml:"specialists"`
     }   `yaml:"concurrency"`
@@ -241,11 +234,10 @@ type AgentGroup string
 <a name="Capabilities"></a>
 ## type Capabilities
 
-Capabilities is the versioned install manifest installers reconcile user selections against; the version lets an installer refuse a manifest it does not understand instead of guessing.
+Capabilities is the install manifest installers reconcile user selections against.
 
 ```go
 type Capabilities struct {
-    Version    int          `yaml:"version"`
     Components []Capability `yaml:"components"`
 }
 ```
@@ -266,13 +258,23 @@ Capability describes one installable unit and its dependencies so installers can
 
 ```go
 type Capability struct {
-    ID         string   `yaml:"id"`
-    Purpose    string   `yaml:"purpose"`
-    Core       bool     `yaml:"core"`
-    Selectable bool     `yaml:"selectable"`
-    Deps       []string `yaml:"deps"`
+    ID          model.ComponentID `yaml:"id"`
+    Name        string            `yaml:"name"`
+    Description string            `yaml:"description"`
+    Core        bool              `yaml:"core"`
+    Selectable  bool              `yaml:"selectable"`
+    Deps        []string          `yaml:"deps"`
 }
 ```
+
+<a name="SelectableOrder"></a>
+### func SelectableOrder
+
+```go
+func SelectableOrder() ([]Capability, error)
+```
+
+SelectableOrder lists user\-choosable capabilities in manifest order so prompts stay stable.
 
 <a name="Catalog"></a>
 ## type Catalog
@@ -297,7 +299,7 @@ type Catalog struct {
 func LoadFS(fsys fs.FS) (Catalog, error)
 ```
 
-LoadFS validates the entire package before any deployment can be planned; skill executables are declared in frontmatter, not taken from file modes.
+LoadFS validates the entire package before any deployment can be planned.
 
 <a name="LoadPackages"></a>
 ### func LoadPackages
@@ -365,7 +367,7 @@ type NativeSubAgentContent struct {
 <a name="PackageFile"></a>
 ## type PackageFile
 
-PackageFile preserves binary bytes and an explicit deployment mode; carrying both means deployment writes exactly what the catalog authored, executables included.
+PackageFile preserves binary bytes, so deployment writes exactly what the catalog authored.
 
 ```go
 type PackageFile struct {
@@ -373,8 +375,6 @@ type PackageFile struct {
     Path string
     // Content holds the file's binary bytes, preserved as authored.
     Content []byte
-    // Mode is the deployment mode: 0755 only for scripts a skill declares executable.
-    Mode fs.FileMode
 }
 ```
 
@@ -419,7 +419,7 @@ type SkillPackage struct {
     ID  string
     // Component names the optional selectable component that owns this skill, or empty for core skills.
     Component model.ComponentID
-    // Files lists every file deployed for the skill, executables marked.
+    // Files lists every file deployed for the skill.
     Files []PackageFile
 }
 ```

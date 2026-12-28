@@ -36,7 +36,7 @@ func TestNudge(t *testing.T) {
 	km := keys.Default()
 
 	cursor := 1
-	if !ui.Nudge(&cursor, 5, km, tea.KeyPressMsg{Code: 'j', Text: "j"}) {
+	if !ui.Nudge(&cursor, 5, km.Up, km.Down, tea.KeyPressMsg{Code: 'j', Text: "j"}) {
 		t.Fatal("Nudge should match the Down binding")
 	}
 	if cursor != 2 {
@@ -44,7 +44,7 @@ func TestNudge(t *testing.T) {
 	}
 
 	cursor = 1
-	if !ui.Nudge(&cursor, 5, km, tea.KeyPressMsg{Code: 'k', Text: "k"}) {
+	if !ui.Nudge(&cursor, 5, km.Up, km.Down, tea.KeyPressMsg{Code: 'k', Text: "k"}) {
 		t.Fatal("Nudge should match the Up binding")
 	}
 	if cursor != 0 {
@@ -52,7 +52,7 @@ func TestNudge(t *testing.T) {
 	}
 
 	cursor = 1
-	if ui.Nudge(&cursor, 5, km, tea.KeyPressMsg{Code: 'x', Text: "x"}) {
+	if ui.Nudge(&cursor, 5, km.Up, km.Down, tea.KeyPressMsg{Code: 'x', Text: "x"}) {
 		t.Error("Nudge should not match an unbound key")
 	}
 	if cursor != 1 {
@@ -64,24 +64,24 @@ func TestNudgeHorizontal(t *testing.T) {
 	km := keys.Default()
 
 	cursor := 1
-	if !ui.NudgeHorizontal(&cursor, 5, km, tea.KeyPressMsg{Code: 'l', Text: "l"}) {
-		t.Fatal("NudgeHorizontal should match the Right binding")
+	if !ui.Nudge(&cursor, 5, km.Left, km.Right, tea.KeyPressMsg{Code: 'l', Text: "l"}) {
+		t.Fatal("Nudge should match the Right binding")
 	}
 	if cursor != 2 {
 		t.Errorf("cursor after right = %d, want 2", cursor)
 	}
 
 	cursor = 1
-	if !ui.NudgeHorizontal(&cursor, 5, km, tea.KeyPressMsg{Code: 'h', Text: "h"}) {
-		t.Fatal("NudgeHorizontal should match the Left binding")
+	if !ui.Nudge(&cursor, 5, km.Left, km.Right, tea.KeyPressMsg{Code: 'h', Text: "h"}) {
+		t.Fatal("Nudge should match the Left binding")
 	}
 	if cursor != 0 {
 		t.Errorf("cursor after left = %d, want 0", cursor)
 	}
 
 	cursor = 1
-	if ui.NudgeHorizontal(&cursor, 5, km, tea.KeyPressMsg{Code: 'j', Text: "j"}) {
-		t.Error("NudgeHorizontal should not match Down")
+	if ui.Nudge(&cursor, 5, km.Left, km.Right, tea.KeyPressMsg{Code: 'j', Text: "j"}) {
+		t.Error("Nudge should not match Down for a horizontal pair")
 	}
 }
 

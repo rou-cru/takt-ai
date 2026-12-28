@@ -114,10 +114,18 @@ func TestDagStatusPopulatedWorkspace(t *testing.T) {
 		t.Fatalf("edges = %+v; want 1", got["edges"])
 	}
 	// Nodes are sorted by id: api (planned, no agent), then storage.
-	if agent, has := nodes[0].(map[string]any)["agent"]; has {
+	api, ok := nodes[0].(map[string]any)
+	if !ok {
+		t.Fatalf("node 0 is %T, not an object", nodes[0])
+	}
+	if agent, has := api["agent"]; has {
 		t.Fatalf("planned api agent = %v; want none", agent)
 	}
-	if agent := nodes[1].(map[string]any)["agent"]; agent != "design" {
+	storage, ok := nodes[1].(map[string]any)
+	if !ok {
+		t.Fatalf("node 1 is %T, not an object", nodes[1])
+	}
+	if agent := storage["agent"]; agent != "design" {
 		t.Fatalf("admitted storage agent = %v; want the catalog label %q", agent, "design")
 	}
 }

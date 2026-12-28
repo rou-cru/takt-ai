@@ -63,7 +63,7 @@ func TestVFSShellUnboundPlanProtectsWorkspace(t *testing.T) {
 				t.Fatal(err)
 			}
 			plan := prepared.Shell
-			if !prepared.OK || plan == nil || plan.Decision != vfs.ShellAllow {
+			if !prepared.OK || plan == nil {
 				t.Fatalf("inspection plan = %+v", prepared)
 			}
 			if plan.Capture || !plan.Outbox || strings.HasPrefix(plan.Cwd, canonicalRoot) {
@@ -112,7 +112,7 @@ func TestVFSShellPlansOnlyForTheHeldBinding(t *testing.T) {
 		})
 	}
 	prepared := mustShellPrepare(fx, vfsReq("u1", "dev", map[string]any{"call_id": "inspect-owner", "command": "cat data.txt"}))
-	if prepared.Shell == nil || prepared.Shell.Decision != vfs.ShellAllow || !prepared.Shell.Capture {
+	if prepared.Shell == nil || !prepared.Shell.Capture {
 		t.Fatalf("holder's inspection = %+v", prepared.Shell)
 	}
 }
@@ -192,7 +192,7 @@ func TestVFSShellImportRefusesAConcurrentWrite(t *testing.T) {
 func prepareShell(t *testing.T, fx *vfsFixture, call, command string) *vfs.ShellPlan {
 	t.Helper()
 	plan := mustShellPrepare(fx, vfsReq("u1", "dev", map[string]any{"call_id": call, "command": command})).Shell
-	if plan == nil || plan.Decision != vfs.ShellAllow || !plan.Capture || plan.Cwd == "" {
+	if plan == nil || !plan.Capture || plan.Cwd == "" {
 		t.Fatalf("shell plan = %+v; want an allowed captured mutation with a projection", plan)
 	}
 	return plan
@@ -222,7 +222,7 @@ func TestVFSShellReadOnlyRoleBlocksWorkspaceWritesInKernel(t *testing.T) {
 		"call_id": "ro-block", "command": "printf mutated > data.txt",
 	}))
 	plan := prepared.Shell
-	if plan == nil || plan.Decision != vfs.ShellAllow || plan.Capture || plan.Mode != vfs.SandboxModeReadOnly || plan.SpecPath == "" {
+	if plan == nil || plan.Capture || plan.Mode != vfs.SandboxModeReadOnly || plan.SpecPath == "" {
 		t.Fatalf("shell plan = %+v; want readonly kernel-confined plan", plan)
 	}
 

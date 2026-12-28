@@ -7,7 +7,7 @@ Takt splits at runtime: the installer runs as a CLI, and the harness runs inside
 | Container | Technology | Responsibility | Evidence |
 | :--- | :--- | :--- | :--- |
 | takt-ai binary | Go, Bubble Tea | Setup, doctor, TUI and the harness subcommands (`codegraph`, `dag`, `dispatch`, `gc`, `memory`, `obs`, `vfs`). Single entry point. Embeds the catalog as a component, not a separate unit. | `takt/cli/main.go`, `takt/catalog/packages.go` |
-| OpenCode configuration | Files | Written by the binary, loaded by OpenCode: `opencode.json`, `AGENTS.md`, `plugins/` and the `takt/` package dir under `~/.config/opencode`, plus `.opencode/skills/`. | `takt/model/paths.go`, `takt/agents/opencode/layout.go`, `takt/skills/skills.go` |
+| OpenCode configuration | Files | Written by the binary, loaded by OpenCode: `opencode.json`, `AGENTS.md`, `plugins/` and the `takt/` package dir under `~/.config/opencode`, plus `skills/`. | `takt/model/paths.go`, `takt/agents/opencode/layout.go`, `takt/skills/skills.go` |
 | OpenCode plugins | TypeScript, Bun | VFS, DAG view and memory plugins; the VFS plugin supervises specialist shells itself. VFS and DAG spawn `takt-ai` subcommands. The memory plugin vets MCP calls and binds crew attribution through the service admin endpoint. | `takt/agents/opencode/assets/takt-vfs.ts`, `takt-memory.ts`, `takt-dag.tsx` |
 | Local state | SQLite, files | Execution history, event store and VFS staging under the private `.takt-ai` state directory. | `takt/history/history.go`, `takt/obs/store.go` |
 | Takt Memory service | Go, MCP over Unix socket | Independent `takt-ai memory serve` process; sole reader and writer of `memory.db`. `/crew` and `/external` expose the same six tools; `/admin` handles binding, readiness, backup and shutdown. Packaged with the installation; the interface is MCP, so it also runs as a separate process. | `takt/memory/serve.go`, `takt/memory/server.go` |
@@ -32,4 +32,4 @@ Takt splits at runtime: the installer runs as a CLI, and the harness runs inside
 
 - Plugins call into `takt-ai` subcommands for domain work. The VFS plugin itself holds the permission hooks and the orchestrator-only guards.
 - Multi-bend routes in the diagram are layout choices, not extra hops.
-- Policy files (`takt/dispatch/admission_policy.yaml`, `takt/gc/trigger_policy.yaml`) belong to the binary; [data and policy](../reference/data-and-policy.md) covers them.
+- Policy files (`takt/catalog/admission_policy.yaml`, `takt/gc/trigger_policy.yaml`) belong to the binary; [data and policy](../reference/data-and-policy.md) covers them.

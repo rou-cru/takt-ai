@@ -11,15 +11,17 @@ Package modelpicker edits one harness's specialist model drafts.
 ## Index
 
 - [type Change](<#Change>)
+- [type Discovery](<#Discovery>)
 - [type Model](<#Model>)
-  - [func New\(\) Model](<#New>)
+  - [func New\(installed map\[string\]model.ModelAssignment\) \(Model, error\)](<#New>)
   - [func \(p Model\) Changes\(\) int](<#Model.Changes>)
   - [func \(p Model\) Detail\(\) string](<#Model.Detail>)
   - [func \(p Model\) Frame\(\) ui.Frame](<#Model.Frame>)
   - [func \(p \*Model\) Paste\(text string\)](<#Model.Paste>)
   - [func \(p Model\) Pending\(\) \[\]Change](<#Model.Pending>)
-  - [func \(p \*Model\) Preload\(overrides map\[string\]model.ModelAssignment\)](<#Model.Preload>)
+  - [func \(p \*Model\) Resize\(width, height int\)](<#Model.Resize>)
   - [func \(p Model\) Searching\(\) bool](<#Model.Searching>)
+  - [func \(p \*Model\) SetDiscovery\(discovery Discovery\)](<#Model.SetDiscovery>)
   - [func \(p Model\) SparseOverrides\(\) map\[string\]model.ModelAssignment](<#Model.SparseOverrides>)
   - [func \(p \*Model\) Update\(key tea.KeyPressMsg\) \(done, back bool\)](<#Model.Update>)
 
@@ -35,6 +37,21 @@ type Change struct {
 }
 ```
 
+<a name="Discovery"></a>
+## type Discovery
+
+Discovery is what asking OpenCode for its models and provider names returned.
+
+```go
+type Discovery struct {
+    Models    []opencodeapi.Model
+    Providers map[string]string
+    // ModelsErr reports models that could not be listed; ProvidersErr, names
+    // that could not be read.
+    ModelsErr, ProvidersErr error
+}
+```
+
 <a name="Model"></a>
 ## type Model
 
@@ -42,23 +59,6 @@ Model is the specialist model/effort draft.
 
 ```go
 type Model struct {
-
-    // Available holds the discovered model references (provider/id); the
-    // caller runs discovery itself and fills these in, with Names mapping a
-    // reference to the display name OpenCode reports, Info to the metadata it
-    // states, and Providers a provider id to its display name.
-    Available []string
-    Names     map[string]string
-    Info      map[string]opencodeapi.Model
-    Providers map[string]string
-    // LoadErr reports a failed model discovery.
-    LoadErr error
-    // Loading marks model discovery still running.
-    Loading bool
-    // Height is the terminal height; the list window derives from it through
-    // the shell's own layout so the two never disagree. Width decides whether
-    // the detail pane fits beside the list.
-    Height, Width int
     // contains filtered or unexported fields
 }
 ```
@@ -67,10 +67,10 @@ type Model struct {
 ### func New
 
 ```go
-func New() Model
+func New(installed map[string]model.ModelAssignment) (Model, error)
 ```
 
-New creates a picker starting from no overrides.
+New creates a picker whose draft starts from the installed overrides and shows the models as loading until SetDiscovery answers. It fails when the agent catalog cannot be loaded.
 
 <a name="Model.Changes"></a>
 ### func \(Model\) Changes
@@ -117,14 +117,14 @@ func (p Model) Pending() []Change
 
 Pending lists the agents whose draft model differs from the installed baseline, in roster order, as their user\-facing labels.
 
-<a name="Model.Preload"></a>
-### func \(\*Model\) Preload
+<a name="Model.Resize"></a>
+### func \(\*Model\) Resize
 
 ```go
-func (p *Model) Preload(overrides map[string]model.ModelAssignment)
+func (p *Model) Resize(width, height int)
 ```
 
-Preload starts the draft from the installed overrides.
+Resize records the terminal size.
 
 <a name="Model.Searching"></a>
 ### func \(Model\) Searching
@@ -134,6 +134,15 @@ func (p Model) Searching() bool
 ```
 
 Searching reports that the search field owns printable keys.
+
+<a name="Model.SetDiscovery"></a>
+### func \(\*Model\) SetDiscovery
+
+```go
+func (p *Model) SetDiscovery(discovery Discovery)
+```
+
+SetDiscovery records OpenCode's answer: the models sorted by provider and id, their metadata and the provider names, or the reasons they are missing.
 
 <a name="Model.SparseOverrides"></a>
 ### func \(Model\) SparseOverrides

@@ -27,16 +27,21 @@ import {
   SidebarGraph as SidebarGraphOf,
   topologyError,
   topologyKey,
-} from "./takt-dag"
+} from "./takt-dag/tui"
+import { prompt } from "./test-support"
+
+// The header and the counts line read their words from the registry.
+const title = (detail: string) => prompt("dag.title_with_detail", { detail })
+const counted = (n: number, state: string) => `${n} ${prompt(`dag.count.${state}`)}`
 
 type Counts = DagSnapshot["counts"]
 /** A unit as a fixture declares it: Takt derives its layer from the edges. */
 type Unit = Omit<DagNode, "layer">
-const node = (overrides: Partial<Unit> = {}): Unit => ({ id: "unit-1", node_kind: "delegated", state: "planned", launched: false, ...overrides })
+const node = (overrides: Partial<Unit> = {}): Unit => ({ id: "unit-1", state: "planned", launched: false, ...overrides })
 // The glyph of a drawn unit in the given state.
 const glyph = (overrides: Partial<Omit<DrawnNode, "layer">>) =>
-  glyphFor({ id: "unit-1", node_kind: "delegated", state: "planned", launched: false, layer: 0, ...overrides })
-const activity = (overrides: Partial<DagActivity> = {}): DagActivity => ({ activity_id: "a", node_kind: "orchestrator", state: "in_flight", ...overrides })
+  glyphFor({ id: "unit-1", state: "planned", launched: false, layer: 0, ...overrides })
+const activity = (overrides: Partial<DagActivity> = {}): DagActivity => ({ activity_id: "a", state: "in_flight", ...overrides })
 const counts = (overrides: Partial<Counts> = {}): Counts =>
   ({ planned: 0, in_flight: 0, completed: 0, failed: 0, backtracked: 0, interrupted: 0, withdrawn: 0, ...overrides })
 
@@ -46,7 +51,7 @@ interface Fixture extends Omit<DagSnapshot, "nodes" | "counts"> {
   readonly nodes: readonly Unit[]
   readonly counts?: Counts
 }
-type FixtureBase = Pick<DagSnapshot, "schema_version" | "projection_revision" | "history_position" | "session_id" | "capture" | "edges" | "activities">
+type FixtureBase = Pick<DagSnapshot, "projection_revision" | "history_position" | "session_id" | "capture" | "edges" | "activities">
 function layered(fixture: Fixture): DagSnapshot {
   const layers = new Map<string, number>()
   const layerOf = (id: string): number => {
@@ -95,7 +100,7 @@ describe("activityError", () => {
 })
 
 describe("topologyError", () => {
-  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
+  const base: FixtureBase = { projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("accepts a valid acyclic snapshot", () => {
     const snapshot = unlayered({ ...base, nodes: [node({ id: "a" }), node({ id: "b" })], edges: [{ from: "a", to: "b" }] })
@@ -120,8 +125,8 @@ describe("topologyError", () => {
 })
 
 describe("topologyKey", () => {
-  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
-  test("is order-independent and reflects node kind and edges", () => {
+  const base: FixtureBase = { projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
+  test("is independent of node order", () => {
     const forward = layered({ ...base, nodes: [node({ id: "a" }), node({ id: "b" })], edges: [{ from: "a", to: "b" }] })
     const reordered = layered({ ...base, nodes: [node({ id: "b" }), node({ id: "a" })], edges: [{ from: "a", to: "b" }] })
     expect(topologyKey(forward)).toBe(topologyKey(reordered))
@@ -141,7 +146,7 @@ describe("topologyKey", () => {
 })
 
 describe("graph layout", () => {
-  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
+  const base: FixtureBase = { projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("lays out branching depth and layer-skipping edges with deterministic routes", () => {
     const graph = {
@@ -267,15 +272,24 @@ describe("graph layout", () => {
     }
   })
 
-  test("a turn into the next band leaves a box's bottom and enters a box's top when nothing is in the way", () => {
+  test("a turn into the next band enters a box's top when nothing is in the way", () => {
     const layout = computeLayout(chain(4), undefined, { width: 40, height: 100 })
     expect(layout.bands).toBeGreaterThan(1)
     const turn = layout.heads.find((head) => head.glyph === "▼")
     expect(turn).toBeDefined()
     const boxes = [...layout.nodes.values()]
-    // The arrowhead sits right above a box, and some path starts right below one.
+    // The arrowhead sits right above a box.
     expect(boxes.some((n) => turn && turn.y === n.y - 1 && turn.x >= n.x && turn.x < n.x + n.width)).toBe(true)
-    expect(layout.paths.some(([[x, y]]) => boxes.some((n) => y === n.y + 3 && x >= n.x && x < n.x + n.width))).toBe(true)
+  })
+
+  test("wrapping into bands adds no crossing: the links of one gutter nest", () => {
+    const crossings = (layout: ReturnType<typeof computeLayoutOf>) => [...edgeRows(layout).join("")].filter((cell) => cell === "╫").length
+    const unwrapped = crossings(computeLayoutOf(real))
+    for (const width of [100, 120, 160, 200]) {
+      const layout = computeLayoutOf(real, undefined, { width, height: 1000 })
+      expect(layout.bands).toBeGreaterThan(1)
+      expect(crossings(layout)).toBeLessThanOrEqual(unwrapped)
+    }
   })
 
   test("edges into one box share one arrowhead", () => {
@@ -284,15 +298,6 @@ describe("graph layout", () => {
     const heads = edgePorts(computeLayout(fanIn))
     expect(heads).toHaveLength(3)
     expect(new Set(heads.map((head) => `${head.x},${head.y}`)).size).toBe(1)
-  })
-
-  test("splits the columns into bands of even width", () => {
-    const layout = computeLayout(chain(7), undefined, { width: 60, height: 100 })
-    const perBand = new Map<number, number>()
-    for (const placed of layout.nodes.values()) perBand.set(placed.y, (perBand.get(placed.y) ?? 0) + 1)
-    const sizes = [...perBand.values()]
-    expect(sizes.length).toBeGreaterThan(1)
-    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1)
   })
 
   test("keeps a blank column at both edges and between parallel rails, and tells a crossing from a junction", () => {
@@ -436,7 +441,7 @@ describe("node presentation", () => {
   })
 
   test("renders activity-only and layered graph views in both layouts", async () => {
-    const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
+    const base: FixtureBase = { projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
     const review = activity({ activity_id: "review-1", flight: "observed_running" })
     const snapshots: Fixture[] = [
       { ...base, nodes: [], edges: [], activities: [review] },
@@ -492,7 +497,7 @@ describe("activity presentation", () => {
 })
 
 describe("sidebar rows", () => {
-  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
+  const base: FixtureBase = { projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
   const text = (fixture: Fixture) => sidebarRows(fixture).map((row) => row.text)
   const diamond = [{ from: "intent-pm", to: "experience-design" }, { from: "intent-pm", to: "structure-arch" },
     { from: "experience-design", to: "behavior-spec" }, { from: "structure-arch", to: "behavior-spec" }]
@@ -619,7 +624,7 @@ describe("sidebar rows", () => {
 })
 
 describe("hasContent / headerLine / sidebarDetail", () => {
-  const base: FixtureBase = { schema_version: 1, projection_revision: 3, history_position: 3, session_id: "s", capture: "current", edges: [], activities: [] }
+  const base: FixtureBase = { projection_revision: 3, history_position: 3, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("hasContent is true with nodes, activities, or neither", () => {
     expect(hasContent(layered({ ...base, nodes: [node()] }))).toBe(true)
@@ -629,27 +634,27 @@ describe("hasContent / headerLine / sidebarDetail", () => {
   })
 
   test("headerLine reports the failure health without a snapshot", () => {
-    expect(headerLine(undefined, "unavailable")).toBe("Takt DAG · unavailable")
+    expect(headerLine(undefined, "unavailable")).toBe(title("unavailable"))
   })
   const counts = (overrides: object = {}) => ({ planned: 0, in_flight: 0, completed: 0, failed: 0, backtracked: 0, interrupted: 0, withdrawn: 0, ...overrides })
 
   test("headerLine shows where the delegation stands, not internal revisions, for a current capture", () => {
-    expect(headerLine(layered({ ...base, nodes: [], counts: counts(), plan_version: "plan-9" }), "confirmed")).toBe("Takt DAG")
-    expect(headerLine(layered({ ...base, nodes: [], counts: counts({ completed: 7, in_flight: 1, planned: 2 }) }), "confirmed")).toBe("Takt DAG · 7 done · 1 in flight · 2 planned")
+    expect(headerLine(layered({ ...base, nodes: [], counts: counts(), plan_version: "plan-9" }), "confirmed")).toBe(prompt("dag.title"))
+    expect(headerLine(layered({ ...base, nodes: [], counts: counts({ completed: 7, in_flight: 1, planned: 2 }) }), "confirmed")).toBe(title(`${counted(7, "done")} · ${counted(1, "in_flight")} · ${counted(2, "planned")}`))
   })
   test("headerLine reports the view's health over the snapshot's capture when stale", () => {
     const snapshot = { ...base, nodes: [], counts: counts() }
-    expect(headerLine(snapshot, "stale")).toBe("Takt DAG · stale")
+    expect(headerLine(snapshot, "stale")).toBe(title("stale"))
   })
 
   test("countsLine leaves out a state with no unit and never counts a withdrawn one", () => {
-    expect(countsLine(counts({ completed: 3, failed: 1, backtracked: 2, interrupted: 1, withdrawn: 4 }))).toBe("3 done · 1 failed · 2 backtracked · 1 interrupted")
+    expect(countsLine(counts({ completed: 3, failed: 1, backtracked: 2, interrupted: 1, withdrawn: 4 }))).toBe(`${counted(3, "done")} · ${counted(1, "failed")} · ${counted(2, "backtracked")} · ${counted(1, "interrupted")}`)
   })
 
   test("the route and the sidebar read the same counts", () => {
     const snapshot = { ...base, nodes: [], counts: counts({ completed: 7, in_flight: 1, planned: 2, failed: 1 }) }
     expect(sidebarDetail(snapshot, "confirmed")).toBe("✓7 ●1 ◌2 ✗1")
-    expect(headerLine(snapshot, "confirmed")).toBe("Takt DAG · 7 done · 1 in flight · 2 planned · 1 failed")
+    expect(headerLine(snapshot, "confirmed")).toBe(title(`${counted(7, "done")} · ${counted(1, "in_flight")} · ${counted(2, "planned")} · ${counted(1, "failed")}`))
   })
 
   test("sidebarDetail shows the health that needs attention, otherwise the counts", () => {
@@ -664,7 +669,7 @@ describe("hasContent / headerLine / sidebarDetail", () => {
 // needs a <text> parent. These render the exact falsy branches that used to
 // crash — no activities, no problem, no snapshot yet.
 describe("crash regressions: falsy branches under a plain box", () => {
-  const base: FixtureBase = { schema_version: 1, projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
+  const base: FixtureBase = { projection_revision: 1, history_position: 1, session_id: "s", capture: "current", edges: [], activities: [] }
 
   test("GraphView renders without throwing when there are no activities", async () => {
     const build = (activities: readonly DagActivity[]): Fixture =>

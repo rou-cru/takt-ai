@@ -13,10 +13,10 @@ Package uninstall provides the target\-scoped managed\-file uninstall screen.
 - [type Model](<#Model>)
   - [func New\(rootDir string\) Model](<#New>)
   - [func \(model Model\) Dirty\(\) bool](<#Model.Dirty>)
+  - [func \(model Model\) Header\(\) ui.Header](<#Model.Header>)
   - [func \(Model\) Init\(\) tea.Cmd](<#Model.Init>)
   - [func \(m Model\) Run\(\) runtime.Run](<#Model.Run>)
   - [func \(model Model\) State\(\) State](<#Model.State>)
-  - [func \(model Model\) Title\(\) string](<#Model.Title>)
   - [func \(model Model\) Update\(message tea.Msg\) \(tea.Model, tea.Cmd\)](<#Model.Update>)
   - [func \(model Model\) View\(\) tea.View](<#Model.View>)
 - [type State](<#State>)
@@ -53,6 +53,15 @@ func (model Model) Dirty() bool
 
 Dirty reports answers that have not been applied yet.
 
+<a name="Model.Header"></a>
+### func \(Model\) Header
+
+```go
+func (model Model) Header() ui.Header
+```
+
+Header identifies the flow and current step for the stable header region.
+
 <a name="Model.Init"></a>
 ### func \(Model\) Init
 
@@ -79,15 +88,6 @@ func (model Model) State() State
 ```
 
 State returns the visible uninstall step.
-
-<a name="Model.Title"></a>
-### func \(Model\) Title
-
-```go
-func (model Model) Title() string
-```
-
-Title identifies the flow and current step for the stable header region.
 
 <a name="Model.Update"></a>
 ### func \(Model\) Update

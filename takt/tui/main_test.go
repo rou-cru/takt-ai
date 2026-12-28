@@ -1,0 +1,10 @@
+package tui_test
+
+import (
+	"os"
+	"testing"
+
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
+)
+
+func TestMain(m *testing.M) { os.Exit(testutil.RunWithFakeTools(m)) }

@@ -27,7 +27,7 @@ import (
 )
 
 // reader assigns unit a claim over scope with reads, admits it and binds it.
-func reader(t *testing.T, f *vfs.FS, state, unit string, reads []string, scope ...string) (vfs.AgentID, error) {
+func reader(t *testing.T, f *vfs.FS, state, unit string, reads []string, scope ...string) (vfs.BindingKey, error) {
 	t.Helper()
 	identity := vfs.Identity{SessionID: testSession, WorkUnitID: unit, AgentID: "dev", Specialist: "dev", Reads: reads}
 	if _, err := f.AssignScope(identity, scope); err != nil {
@@ -41,7 +41,7 @@ func reader(t *testing.T, f *vfs.FS, state, unit string, reads []string, scope .
 	return bound.Key, nil
 }
 
-func readOf(f *vfs.FS, key vfs.AgentID, call, path string) (string, error) {
+func readOf(f *vfs.FS, key vfs.BindingKey, call, path string) (string, error) {
 	res, err := f.Apply(vfs.Operation{Key: key, CallID: call, Action: vfs.OpRead, Path: path})
 	return string(res.Content), err
 }

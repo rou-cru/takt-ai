@@ -1,6 +1,7 @@
 package drift_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -10,11 +11,11 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui/drift"
 	"github.com/rou-cru/takt-ai/takt/tui/runtime"
 	"github.com/rou-cru/takt-ai/takt/tui/testutil"
@@ -27,38 +28,17 @@ var (
 
 // installedRootWithDrift installs a real root then edits one Takt-managed
 // file so a drift scan finds exactly one user-edited conflict; it returns
-// the root and the edited path.
+// the root and the edited path. The edited file is the longest managed path
+// (the first of them in order), so the views must show it even when it wraps.
 func installedRootWithDrift(t *testing.T) (string, string) {
 	t.Helper()
-	root := t.TempDir()
-	request := setuputil.TestPlanRequest()
-	if _, err := (lifecycle.Runtime{Model: testutil.FakeModel(t)}).Run(context.Background(), "install", root, request); err != nil {
-		t.Fatalf("Run(install) error = %v", err)
+	install := func(root string) error {
+		_, err := (lifecycle.Runtime{Model: testutil.FakeModel(t)}).Run(context.Background(), "install", root, setuputil.TestPlanRequest())
+		return err
 	}
-	manifest, err := setup.LoadOwnershipManifest(root)
-	if err != nil {
-		t.Fatalf("LoadOwnershipManifest() error = %v", err)
-	}
-	// The longest managed path, so the views must show it even when it wraps;
-	// ties break by name so every run edits the same file.
-	var edited string
-	for path := range manifest.Entries {
-		if len(path) > len(edited) || (len(path) == len(edited) && path < edited) {
-			edited = path
-		}
-	}
-	if edited == "" {
-		t.Fatal("installed manifest has no managed entries to edit")
-	}
-	full := filepath.Join(root, filepath.FromSlash(edited))
-	content, err := os.ReadFile(full)
-	if err != nil {
-		t.Fatalf("ReadFile(%q) error = %v", full, err)
-	}
-	if err := os.WriteFile(full, append(content, []byte("\n# tampered by test\n")...), 0o644); err != nil {
-		t.Fatalf("WriteFile(%q) error = %v", full, err)
-	}
-	return root, edited
+	return testutil.InstalledRootWithEdit(t, install, func(root string) string {
+		return slices.MaxFunc(testutil.ManagedPaths(t, root), func(a, b string) int { return cmp.Compare(len(a), len(b)) })
+	})
 }
 
 // scan drives Init()'s scan command to completion and feeds the result back
@@ -78,12 +58,6 @@ func scan(t *testing.T, m drift.Model) drift.Model {
 	return model
 }
 
-func viewText(m drift.Model) string {
-	sized, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
-	view, _ := sized.(drift.Model)
-	return ansi.Strip(view.View().Content)
-}
-
 func TestDriftReportsCleanWhenNothingDiffers(t *testing.T) {
 	root := t.TempDir()
 	request := setuputil.TestPlanRequest()
@@ -94,7 +68,7 @@ func TestDriftReportsCleanWhenNothingDiffers(t *testing.T) {
 	if model.State() != drift.StateReport {
 		t.Fatalf("State() = %v, want StateReport", model.State())
 	}
-	if got := viewText(model); !strings.Contains(got, "No drift") {
+	if got := testutil.ViewText(model); !strings.Contains(got, texts.DriftClean) {
 		t.Errorf("View() = %q, want the clean report", got)
 	}
 	if model.Dirty() {
@@ -106,42 +80,42 @@ func TestDriftFullSelectReviewRestoreFlow(t *testing.T) {
 	root, edited := installedRootWithDrift(t)
 	model := scan(t, drift.New(root))
 
-	if got := viewText(model); !testutil.Shows(got, edited) {
+	if got := testutil.ViewText(model); !testutil.Shows(got, edited) {
 		t.Fatalf("report View() = %q, want it to list the edited path %q", got, edited)
 	}
 
 	// StateReport -> StateSelect via the "Select files" action (Enter on
 	// action index 0).
 	next, _ := model.Update(enterKey)
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if model.State() != drift.StateSelect {
 		t.Fatalf("State() after selecting = %v, want StateSelect", model.State())
 	}
-	if got := viewText(model); !testutil.Shows(got, edited) {
+	if got := testutil.ViewText(model); !testutil.Shows(got, edited) {
 		t.Fatalf("select View() = %q, want it to list the conflicting path %q", got, edited)
 	}
 
 	// Toggle the one conflicting file on, then Enter to continue to review.
 	next, _ = model.Update(spaceKey)
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if !model.Dirty() {
 		t.Error("Dirty() after toggling a selection = false, want true")
 	}
 	next, _ = model.Update(enterKey)
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if model.State() != drift.StateReview {
 		t.Fatalf("State() after continuing = %v, want StateReview", model.State())
 	}
-	if got := viewText(model); !testutil.Shows(got, edited) {
+	if got := testutil.ViewText(model); !testutil.Shows(got, edited) {
 		t.Errorf("review View() = %q, want it to name %q", got, edited)
 	}
 
 	// StateReview -> restore: focus starts on the safe action, so Left
 	// reaches Restore; Enter starts the runtime action.
 	moved, _ := model.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
-	model = moved.(drift.Model)
+	model = testutil.As[drift.Model](t, moved)
 	restoring, cmd := model.Update(enterKey)
-	model = restoring.(drift.Model)
+	model = testutil.As[drift.Model](t, restoring)
 	if cmd == nil {
 		t.Fatal("restore confirmation produced no command")
 	}
@@ -156,26 +130,25 @@ func TestDriftFullSelectReviewRestoreFlow(t *testing.T) {
 	if !model.Run().Busy() {
 		t.Fatal("model is not busy after starting the restore action")
 	}
-	if got := viewText(model); !strings.Contains(got, "Drift correction") {
+	if got := testutil.ViewText(model); !strings.Contains(got, texts.DriftBusy) {
 		t.Errorf("busy View() = %q, want the busy screen naming the operation", got)
 	}
 
 	// Execute the action for real (no fakes: this is the same Adapter the
 	// production shell drives) and feed its result back in.
-	result, err := (runtime.Adapter{}).Execute(request)
-	if err != nil {
-		t.Fatalf("Adapter.Execute() error = %v", err)
+	resultMsg, ok := (runtime.Adapter{}).Command(context.Background(), request)().(runtime.ActionResultMsg)
+	if !ok || resultMsg.Err != nil {
+		t.Fatalf("command message = %#v, want a successful runtime.ActionResultMsg", resultMsg)
 	}
-	resultMsg := runtime.ActionResultMsg{Request: request, Result: result, Err: err}
 	next, _ = model.Update(resultMsg)
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if model.State() != drift.StateResult {
 		t.Fatalf("State() after the result = %v, want StateResult", model.State())
 	}
 	if model.Run().Busy() {
 		t.Error("model is still busy after the result was consumed")
 	}
-	if got := viewText(model); !testutil.Shows(got, edited) {
+	if got := testutil.ViewText(model); !testutil.Shows(got, edited) {
 		t.Errorf("result View() = %q, want it to name the restored path %q", got, edited)
 	}
 
@@ -196,15 +169,15 @@ func driveToRestoreRequest(t *testing.T, root string) (drift.Model, runtime.Acti
 	t.Helper()
 	model := scan(t, drift.New(root))
 	next, _ := model.Update(enterKey) // report -> select
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	next, _ = model.Update(spaceKey) // toggle the one conflicting file on
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	next, _ = model.Update(enterKey) // select -> review
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	moved, _ := model.Update(tea.KeyPressMsg{Code: tea.KeyLeft}) // reach Restore
-	model = moved.(drift.Model)
+	model = testutil.As[drift.Model](t, moved)
 	restoring, cmd := model.Update(enterKey) // review -> restore
-	model = restoring.(drift.Model)
+	model = testutil.As[drift.Model](t, restoring)
 	if cmd == nil {
 		t.Fatal("restore confirmation produced no command")
 	}
@@ -221,13 +194,13 @@ func TestDriftRestoreFailureShowsFailedBody(t *testing.T) {
 
 	// A failure after some files were already restored: failedBody must
 	// still list what changed alongside the error.
-	partial := runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{Changed: []string{edited}}, Err: errors.New("memory reinject failed")}
+	partial := runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{edited}}}}, Err: errors.New("memory reinject failed")}
 	next, _ := model.Update(partial)
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if model.State() != drift.StateResult {
 		t.Fatalf("State() after a failed result = %v, want StateResult", model.State())
 	}
-	got := viewText(model)
+	got := testutil.ViewText(model)
 	if !testutil.Shows(got, edited) || !strings.Contains(got, "memory reinject failed") {
 		t.Errorf("failed-partial View() = %q, want it to list %q and the error", got, edited)
 	}
@@ -241,11 +214,11 @@ func TestDriftRestoreFailureWithNothingChangedShowsFailedBody(t *testing.T) {
 	// failure state, not a partial one.
 	failed := runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{}, Err: errors.New("permission denied")}
 	next, _ := model.Update(failed)
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if model.State() != drift.StateResult {
 		t.Fatalf("State() after a failed result = %v, want StateResult", model.State())
 	}
-	if got := viewText(model); !strings.Contains(got, "permission denied") {
+	if got := testutil.ViewText(model); !strings.Contains(got, "permission denied") {
 		t.Errorf("failed View() = %q, want it to explain the error", got)
 	}
 }
@@ -255,16 +228,32 @@ func TestDriftSelectBackReturnsToReport(t *testing.T) {
 	model := scan(t, drift.New(root))
 
 	next, _ := model.Update(enterKey) // report -> select
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if model.State() != drift.StateSelect {
 		t.Fatalf("State() = %v, want StateSelect", model.State())
 	}
 	next, cmd := model.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	model = next.(drift.Model)
+	model = testutil.As[drift.Model](t, next)
 	if model.State() != drift.StateReport {
 		t.Fatalf("State() after Esc from select = %v, want StateReport", model.State())
 	}
 	if cmd != nil {
 		t.Error("Esc from a nested screen requested navigation out of the flow, want it to only step back a screen")
+	}
+}
+
+// A scan result that answers another screen's scan is ignored: the screen keeps
+// checking until its own arrives (PR-TUI-21).
+func TestScanOfAnotherScreenIsIgnored(t *testing.T) {
+	root := testutil.InstalledRoot(t, setuputil.TestPlanRequest())
+	model := drift.New(root)
+	other := drift.New(root).Init()()
+	next, _ := model.Update(other)
+	if got := testutil.ViewText(next); !strings.Contains(got, texts.DriftChecking) {
+		t.Fatalf("a scan of another screen was applied:\n%s", got)
+	}
+	next, _ = next.Update(model.Init()())
+	if got := testutil.ViewText(next); strings.Contains(got, texts.DriftChecking) {
+		t.Fatalf("the screen's own scan was not applied:\n%s", got)
 	}
 }

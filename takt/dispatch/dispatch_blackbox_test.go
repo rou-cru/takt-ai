@@ -1,13 +1,15 @@
 package dispatch_test
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/dispatch"
 	"github.com/rou-cru/takt-ai/takt/history"
-	"github.com/rou-cru/takt-ai/takt/vfs"
+	"github.com/rou-cru/takt-ai/takt/obs"
 )
 
 func newHistory(t *testing.T) *history.History {
@@ -24,9 +26,9 @@ func newHistory(t *testing.T) *history.History {
 	return h
 }
 
-func loadPolicy(t *testing.T) dispatch.AdmissionPolicy {
+func loadPolicy(t *testing.T) catalog.AdmissionPolicy {
 	t.Helper()
-	p, err := dispatch.LoadAdmissionPolicy()
+	p, err := catalog.LoadAdmissionPolicy()
 	if err != nil {
 		t.Fatalf("LoadAdmissionPolicy() error = %v", err)
 	}
@@ -158,33 +160,6 @@ func TestReconcileRequiresUncertainFlight(t *testing.T) {
 	}
 }
 
-func TestWithdrawStillPlannedUnit(t *testing.T) {
-	h := newHistory(t)
-	if err := dispatch.Commit(h, "", "s1", "v1", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}); err != nil {
-		t.Fatalf("Commit() error = %v", err)
-	}
-	if err := dispatch.Withdraw(h, "", "a", "s1"); err != nil {
-		t.Fatalf("Withdraw() error = %v", err)
-	}
-	if h.Project().Units[history.UnitKey("s1", "a")].State != history.StateWithdrawn {
-		t.Errorf("Withdraw() left state = %v, want withdrawn", h.Project().Units[history.UnitKey("s1", "a")].State)
-	}
-}
-
-func TestWithdrawRejectsAdmittedUnit(t *testing.T) {
-	h := newHistory(t)
-	p := loadPolicy(t)
-	if err := dispatch.Commit(h, "", "s1", "v1", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}); err != nil {
-		t.Fatalf("Commit() error = %v", err)
-	}
-	if err := dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Event: "a", Session: "s1", Agent: "agent", Dispatch: "d1"}); err != nil {
-		t.Fatalf("Admit() error = %v", err)
-	}
-	if err := dispatch.Withdraw(h, "", "a", "s1"); err == nil {
-		t.Fatal("Withdraw() on an admitted unit error = nil, want an error")
-	}
-}
-
 func recoveryDeclaration(objective string) dispatch.RecoveryDeclaration {
 	return dispatch.RecoveryDeclaration{Objective: objective, Result: "the fix works", Scope: []string{"a"}, Actions: 2, Attempts: 2}
 }
@@ -199,7 +174,7 @@ func TestDeclareRecoveryAndCloseRecovery(t *testing.T) {
 		t.Fatalf("Admit() error = %v", err)
 	}
 
-	if err := dispatch.DeclareRecovery(h, p, "", "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
 		t.Fatalf("DeclareRecovery() error = %v", err)
 	}
 	if !h.Project().Budgets("s1").Recoveries["obj1"].Open {
@@ -207,7 +182,7 @@ func TestDeclareRecoveryAndCloseRecovery(t *testing.T) {
 	}
 
 	before := len(h.Entries())
-	if err := dispatch.DeclareRecovery(h, p, "", "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
 		t.Fatalf("redeclaring an already-open recovery error = %v, want nil", err)
 	}
 	if len(h.Entries()) != before {
@@ -231,7 +206,7 @@ func TestDeclareRecoveryRejectsIncompleteDeclaration(t *testing.T) {
 	h := newHistory(t)
 	p := loadPolicy(t)
 	incomplete := dispatch.RecoveryDeclaration{Objective: "obj1"} // missing Result, Scope, budgets
-	if err := dispatch.DeclareRecovery(h, p, "", "recover-a", "s1", incomplete); err == nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover-a", "s1", incomplete); err == nil {
 		t.Fatal("DeclareRecovery() with an incomplete declaration error = nil, want an error")
 	}
 	entries := h.Entries()
@@ -250,7 +225,7 @@ func TestCloseRecoveryDemonstratedRequiresEvidence(t *testing.T) {
 	if err := dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Event: "a", Session: "s1", Agent: "agent", Dispatch: "d1"}); err != nil {
 		t.Fatalf("Admit() error = %v", err)
 	}
-	if err := dispatch.DeclareRecovery(h, p, "", "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
 		t.Fatalf("DeclareRecovery() error = %v", err)
 	}
 	if err := dispatch.CloseRecovery(h, "", "recover-a", "s1", "obj1", "", true); err == nil {
@@ -274,49 +249,86 @@ func TestAccountTracksScopedActionsAndForcesBacktrackAtExhaustion(t *testing.T) 
 		t.Fatalf("Admit() error = %v", err)
 	}
 	declaration := recoveryDeclaration("obj1")
-	if err := dispatch.DeclareRecovery(h, p, "", "recover-a", "s1", declaration); err != nil {
+	if err := dispatch.DeclareRecovery(h, p, "", 0, "recover-a", "s1", declaration); err != nil {
 		t.Fatalf("DeclareRecovery() error = %v", err)
 	}
 
-	entries := []vfs.JournalEntry{
-		{Seq: 0, CallID: "call-1", WorkUnitID: "a", SessionID: "s1"},
-	}
-	if err := dispatch.Account(h, entries); err != nil {
+	bus := newControlBus(t)
+	// Only the tool executions of the scope's units in this session consume, and
+	// a call counts once however many events report it.
+	bus.toolCall("s1", "a", "call-1")
+	bus.toolCall("s1", "a", "call-1")
+	bus.toolCall("s1", "elsewhere", "call-x")
+	bus.toolCall("other-session", "a", "call-y")
+	bus.toolCall("s1", "a", "")
+	if err := dispatch.Account(h, "", bus.open); err != nil {
 		t.Fatalf("Account() error = %v", err)
 	}
 	recovery := h.Project().Budgets("s1").Recoveries["obj1"]
 	if !recovery.Open {
 		t.Fatalf("Account() closed the recovery after only 1 of %d actions: %+v", declaration.Actions, recovery)
 	}
-	if recovery.Used != 1 {
-		t.Fatalf("Account() Used = %d, want 1", recovery.Used)
+	if recovery.Used != 1 || recovery.Cursor != bus.head() {
+		t.Fatalf("Account() = %+v, want 1 action used and the cursor at the bus head %d", recovery, bus.head())
+	}
+	if err := dispatch.Account(h, "", bus.open); err != nil || h.Project().Budgets("s1").Recoveries["obj1"].Used != 1 {
+		t.Fatalf("Account() again with nothing new: err = %v, recovery = %+v, want the same consumption", err, h.Project().Budgets("s1").Recoveries["obj1"])
 	}
 
-	// A second scoped call exhausts the 1-action budget and forces backtracking.
-	entries = append(entries, vfs.JournalEntry{Seq: 1, CallID: "call-2", WorkUnitID: "a", SessionID: "s1"})
-	if err := dispatch.Account(h, entries); err != nil {
+	// A second scoped call exhausts the 2-action budget and forces backtracking.
+	bus.toolCall("s1", "a", "call-2")
+	if err := dispatch.Account(h, "", bus.open); err != nil {
 		t.Fatalf("second Account() error = %v", err)
 	}
 	recovery = h.Project().Budgets("s1").Recoveries["obj1"]
-	if recovery.Open || !recovery.Backtracked {
-		t.Errorf("Account() at action exhaustion left recovery = %+v, want closed and backtracked", recovery)
+	if recovery.Open || !recovery.Backtracked || recovery.Cause != history.BoundRecoveryActions {
+		t.Errorf("Account() at action exhaustion left recovery = %+v, want closed and backtracked by %s", recovery, history.BoundRecoveryActions)
+	}
+	entries := h.Entries()
+	closed := entries[len(entries)-1]
+	if closed.Kind != history.KindRecoveryClosed || closed.Bound != history.BoundRecoveryActions || closed.Cause != history.CauseReferenced || closed.CauseRef == nil || entries[*closed.CauseRef].Kind != history.KindRecoveryDeclared {
+		t.Errorf("forced closure = %+v, want the spent bound in its own field and its declaration as its referenced cause", closed)
 	}
 }
 
-func TestAccountWithNoOpenRecoveriesIsNoop(t *testing.T) {
+// Tool executions before the declaration belong to no recovery: it counts from
+// the bus position it was declared at.
+func TestAccountCountsOnlyAfterTheDeclaredBusPosition(t *testing.T) {
+	h, p, bus := newHistory(t), loadPolicy(t), newControlBus(t)
+	bus.toolCall("s1", "a", "before")
+	if err := dispatch.DeclareRecovery(h, p, "", bus.head(), "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
+		t.Fatalf("DeclareRecovery() error = %v", err)
+	}
+	bus.toolCall("s1", "a", "after")
+	if err := dispatch.Account(h, "", bus.open); err != nil {
+		t.Fatalf("Account() error = %v", err)
+	}
+	if used := h.Project().Budgets("s1").Recoveries["obj1"].Used; used != 1 {
+		t.Errorf("Used = %d, want only the execution after the declaration", used)
+	}
+}
+
+func TestAccountWithNoOpenRecoveriesLeavesTheBusClosed(t *testing.T) {
 	h := newHistory(t)
-	if err := dispatch.Account(h, nil); err != nil {
-		t.Errorf("Account(nil) with no sessions error = %v, want nil", err)
+	opened := func() (*obs.Store, error) {
+		t.Error("Account() opened the control bus with no open recovery")
+		return nil, errors.New("unexpected")
+	}
+	if err := dispatch.Account(h, "", opened); err != nil {
+		t.Errorf("Account() with no sessions error = %v, want nil", err)
 	}
 }
 
 func TestExceptRecordsAllowance(t *testing.T) {
 	h := newHistory(t)
-	if err := dispatch.Except(h, "", "grant-1", "s1", history.BoundConcurrency, "", 3); err != nil {
+	if err := dispatch.Except(h, "", "s1", history.BoundConcurrency, "", 3); err != nil {
 		t.Fatalf("Except() error = %v", err)
 	}
 	entries := h.Entries()
 	last := entries[len(entries)-1]
+	if last.WorkUnitID != "" || last.AttemptID != "" {
+		t.Errorf("Except() recorded the unit %q attempt %q, want a session record that names neither", last.WorkUnitID, last.AttemptID)
+	}
 	if last.Kind != history.KindException || last.Bound != history.BoundConcurrency || last.Allowance != 3 {
 		t.Errorf("Except() last entry = %+v, want KindException Bound=%q Allowance=3", last, history.BoundConcurrency)
 	}
@@ -371,16 +383,6 @@ func TestSameUnitNameInTwoRootsNeverCrosses(t *testing.T) {
 	if a, b := unit("root-a"), unit("root-b"); a.AttemptID != "2" || b.AttemptID != history.FirstAttempt {
 		t.Fatalf("attempts shared across roots: a %+v, b %+v", a, b)
 	}
-	// Neither root can withdraw the other's still-planned unit.
-	if err := dispatch.Commit(h, "", "root-c", "v1", []dispatch.PlanUnit{{Unit: "later", Contract: "c"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := dispatch.Withdraw(h, "", "later", "root-a"); err == nil {
-		t.Fatal("root-a withdrew root-c's planned unit")
-	}
-	if u, _ := h.Project().Unit("root-c", "later"); u.State != history.StatePlanned {
-		t.Fatalf("root-c's planned unit changed: %+v", u)
-	}
 }
 
 // A revision sees only its own session's plan.
@@ -393,10 +395,10 @@ func TestRevisionSeesOnlyItsOwnPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	// root-b cannot depend on, nor withdraw, root-a's unit.
-	if err := dispatch.Revise(h, "", "root-b", "v1", "v2", []dispatch.PlanUnit{{Unit: "b2", Contract: "c", Prerequisites: []string{"a1"}}}, nil); err == nil {
+	if err := dispatch.Revise(h, "", "root-b", "v1", "v2", []dispatch.PlanUnit{{Unit: "b2", Contract: "c", Prerequisites: []string{"a1"}}}, nil, "", ""); err == nil {
 		t.Fatal("root-b's revision took root-a's unit as a prerequisite")
 	}
-	if err := dispatch.Declare(h, "", "root-b", "v3", "v1", nil, []string{"a1"}); err == nil {
+	if err := dispatch.Declare(h, "", "root-b", "v3", "v1", nil, []string{"a1"}, "", ""); err == nil {
 		t.Fatal("root-b's revision withdrew root-a's unit")
 	}
 	if u, _ := h.Project().Unit("root-a", "a1"); u.State != history.StatePlanned {
@@ -413,14 +415,32 @@ func TestReviseRejectsPrerequisitesThatAreNotSettled(t *testing.T) {
 		t.Fatalf("Commit() error = %v", err)
 	}
 	dependent := dispatch.PlanUnit{Unit: "d", Contract: "c", Prerequisites: []string{"b"}}
-	if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{dependent}, []string{"b"}); err == nil {
+	if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{dependent}, []string{"b"}, "", ""); err == nil {
 		t.Fatal("Revise() depending on a unit it withdraws error = nil, want an invalid revision")
 	}
-	if err := dispatch.Revise(h, "", "s1", "v1", "v2", nil, []string{"b"}); err != nil {
+	if err := dispatch.Revise(h, "", "s1", "v1", "v2", nil, []string{"b"}, "", ""); err != nil {
 		t.Fatalf("Revise() withdrawing b error = %v", err)
 	}
-	if err := dispatch.Revise(h, "", "s1", "v2", "v3", []dispatch.PlanUnit{dependent}, nil); err == nil {
+	if err := dispatch.Revise(h, "", "s1", "v2", "v3", []dispatch.PlanUnit{dependent}, nil, "", ""); err == nil {
 		t.Fatal("Revise() depending on a withdrawn unit error = nil, want an invalid revision")
+	}
+}
+
+// Admitted work is no longer planned, so no revision may withdraw it
+// (PR-DAG-TMP-3).
+func TestReviseRefusesWithdrawingAdmittedWork(t *testing.T) {
+	h, p := newHistory(t), loadPolicy(t)
+	if err := dispatch.Commit(h, "", "s1", "v1", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}, {Unit: "b", Contract: "c"}}); err != nil {
+		t.Fatalf("Commit() error = %v", err)
+	}
+	if err := dispatch.Admit(h, p, "", dispatch.AdmissionRequest{Event: "a", Session: "s1", Agent: "dev", Dispatch: "d1"}); err != nil {
+		t.Fatalf("Admit(a) error = %v", err)
+	}
+	if err := dispatch.Declare(h, "", "s1", "v2", "v1", nil, []string{"a"}, "", ""); err == nil {
+		t.Fatal("Declare() withdrawing admitted a error = nil, want a refusal")
+	}
+	if u, _ := h.Project().Unit("s1", "a"); u.State == history.StateWithdrawn {
+		t.Fatalf("a = %+v, want it still admitted", u)
 	}
 }
 
@@ -429,7 +449,7 @@ func TestReviseRejectsAUnitAddedAndWithdrawnTogether(t *testing.T) {
 	if err := dispatch.Commit(h, "", "s1", "v1", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}); err != nil {
 		t.Fatalf("Commit() error = %v", err)
 	}
-	err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}, []string{"a"})
+	err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}, []string{"a"}, "", "")
 	if err == nil {
 		t.Fatal("Revise() adding and withdrawing a error = nil, want an invalid revision")
 	}
@@ -452,11 +472,11 @@ func TestDeclareRecoveryRecordsTheRefusingCause(t *testing.T) {
 			t.Fatalf("Admit() error = %v", err)
 		}
 		if prior {
-			if err := dispatch.DeclareRecovery(h, p, "", "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
+			if err := dispatch.DeclareRecovery(h, p, "", 0, "recover-a", "s1", recoveryDeclaration("obj1")); err != nil {
 				t.Fatalf("DeclareRecovery() error = %v", err)
 			}
 		}
-		if err := dispatch.DeclareRecovery(h, p, "", "recover-b", "s1", declare(h)); err == nil {
+		if err := dispatch.DeclareRecovery(h, p, "", 0, "recover-b", "s1", declare(h)); err == nil {
 			t.Fatal("DeclareRecovery() error = nil, want a refusal")
 		}
 		last := h.Entries()[len(h.Entries())-1]
@@ -522,14 +542,14 @@ func TestReviseRejectsACycleClosedThroughSettledWork(t *testing.T) {
 		t.Fatalf("Finish() error = %v", err)
 	}
 	back := dispatch.PlanUnit{Unit: "x", Contract: "c", Prerequisites: []string{"s"}}
-	if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{back}, nil); err == nil {
+	if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{back}, nil, "", ""); err == nil {
 		t.Fatal("Revise() closing a cycle through settled work error = nil, want an invalid revision")
 	}
 	if last := h.Entries()[len(h.Entries())-1]; last.Kind != history.KindInvalidRevision {
 		t.Errorf("last entry = %+v, want the invalid revision recorded", last)
 	}
 	after := dispatch.PlanUnit{Unit: "y", Contract: "c", Prerequisites: []string{"s"}}
-	if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{after}, nil); err != nil {
+	if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{after}, nil, "", ""); err != nil {
 		t.Fatalf("Revise() depending on settled work error = %v", err)
 	}
 	layers := map[string]int{}
@@ -563,7 +583,7 @@ func TestUnitNameContractHoldsAtEveryEntryPoint(t *testing.T) {
 		if err := dispatch.Commit(h, "", "s1", "v1", []dispatch.PlanUnit{{Unit: "a", Contract: "c"}}); err != nil {
 			t.Fatalf("Commit() error = %v", err)
 		}
-		if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{{Unit: tooLong, Contract: "c"}}, nil); err == nil {
+		if err := dispatch.Revise(h, "", "s1", "v1", "v2", []dispatch.PlanUnit{{Unit: tooLong, Contract: "c"}}, nil, "", ""); err == nil {
 			t.Fatal("Revise() adding a name over the bound error = nil, want an invalid revision")
 		}
 		if last := h.Entries()[len(h.Entries())-1]; last.Kind != history.KindInvalidRevision {

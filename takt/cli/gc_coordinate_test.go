@@ -10,6 +10,7 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/gc"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
@@ -39,12 +40,12 @@ func TestGCCoordinatorFullAcceptanceAndRecovery(t *testing.T) {
 			initial := "package main\nfunc dead() {}\nfunc main() {}\n"
 			write("a.go", initial)
 			write("go.mod", "module fixture\n\ngo 1.25.0\n")
-			write("analyzer", `#!/bin/sh
+			testutil.WriteFakeTool(t, root, "analyzer", `#!/bin/sh
 if [ "$1" = version ]; then echo fixture-1; exit; fi
 printf '[{"Funcs":[{"Name":"fixture.dead","Position":{"File":"a.go","Line":2}}]}]'
 `)
-			write("check", "#!/bin/sh\n! grep -q BROKEN a.go\n")
-			cfg := gc.ProjectConfig{Version: 1, Locks: []string{"go.mod"}, Checks: [][]string{{"./check"}}, Analyzers: []gc.Analyzer{{Language: "go", Mandate: gc.MandateDeadCode, Tool: "deadcode", Version: "fixture-1", Command: []string{"./analyzer", "-json", "./..."}, VersionCommand: []string{"./analyzer", "version"}}}}
+			testutil.WriteFakeTool(t, root, "check", "#!/bin/sh\n! grep -q BROKEN a.go\n")
+			cfg := gc.ProjectConfig{Locks: []string{"go.mod"}, Checks: [][]string{{"./check"}}, Analyzers: []gc.Analyzer{{Language: "go", Mandate: gc.MandateDeadCode, Tool: "deadcode", Version: "fixture-1", Command: []string{"./analyzer", "-json", "./..."}, VersionCommand: []string{"./analyzer", "version"}}}}
 			b, e := json.Marshal(cfg)
 			if e != nil {
 				t.Fatal(e)
@@ -231,7 +232,7 @@ printf '[{"Funcs":[{"Name":"fixture.dead","Position":{"File":"a.go","Line":2}}]}
 					t.Fatal("cycle evidence lost")
 				}
 				for _, claim := range fs.OwnershipClaims("root") {
-					if binding, ok := fs.BindingIdentity(vfs.AgentID(claim.Key)); ok && binding.CycleID == cycleID {
+					if binding, ok := fs.BindingIdentity(vfs.BindingKey(claim.Key)); ok && binding.CycleID == cycleID {
 						t.Fatal("cycle ownership remains active")
 					}
 				}

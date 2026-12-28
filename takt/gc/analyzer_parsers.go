@@ -7,18 +7,20 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 func normalizeAnalyzer(a Analyzer, raw string) ([]Finding, error) {
 	parsers := map[string]func(string) ([]Finding, error){
-		"ruff": parseRuff, "eslint": parseESLint, "pylint": parsePylint,
-		"golangci-lint": parseGolangCI, "deadcode": parseDeadcode,
-		"knip": parseKnip, "jscpd": parseJSCPD, "vulture": parseVulture,
+		toolRuff: parseRuff, toolESLint: parseESLint, toolPylint: parsePylint,
+		toolGolangCI: parseGolangCI, toolDeadcode: parseDeadcode,
+		toolKnip: parseKnip, toolJSCPD: parseJSCPD, toolVulture: parseVulture,
 	}
 	parse, ok := parsers[a.Tool]
 	if !ok {
-		return nil, fmt.Errorf("unsupported analyzer %q", a.Tool)
+		return nil, fmt.Errorf(texts.GCUnsupportedAnalyzerFmt, a.Tool)
 	}
 	return parse(raw)
 }
@@ -55,9 +57,9 @@ func parseESLint(raw string) ([]Finding, error) {
 	for _, r := range rows {
 		for _, m := range r.Messages {
 			if m.Fatal {
-				return nil, fmt.Errorf("eslint parse failure: %s", m.Message)
+				return nil, fmt.Errorf(texts.GCESLintParseFailureFmt, m.Message)
 			}
-			if m.RuleID == "" {
+			if m.RuleID == model.Empty {
 				continue
 			} // directive notice, not a finding
 			out = append(out, Finding{Path: r.FilePath, Line: m.Line, Rule: m.RuleID, Evidence: m.Message})
@@ -66,20 +68,23 @@ func parseESLint(raw string) ([]Finding, error) {
 	return out, nil
 }
 
+// pylintRow is one pylint JSON diagnostic.
+type pylintRow struct {
+	Path            string
+	Line            int
+	Message, Symbol string
+	MessageID       string `json:"message-id"`
+}
+
 func parsePylint(raw string) ([]Finding, error) {
-	var rows []struct {
-		Path            string
-		Line            int
-		Message, Symbol string
-		MessageID       string `json:"message-id"`
-	}
+	var rows []pylintRow
 	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
 		return nil, err
 	}
 	out := []Finding{}
 	for _, r := range rows {
-		if strings.HasPrefix(r.MessageID, "F") || strings.HasPrefix(r.MessageID, "E") {
-			return nil, fmt.Errorf("pylint analysis failure: %s", r.Message)
+		if strings.HasPrefix(r.MessageID, pylintFatalPrefix) || strings.HasPrefix(r.MessageID, pylintErrorPrefix) {
+			return nil, fmt.Errorf(texts.GCPylintAnalysisFailureFmt, r.Message)
 		}
 		out = append(out, Finding{Path: r.Path, Line: r.Line, Rule: r.MessageID, Symbol: r.Symbol, Evidence: r.Message})
 	}
@@ -124,10 +129,10 @@ func parseDeadcode(raw string) ([]Finding, error) {
 	out := []Finding{}
 	for _, p := range packages {
 		for _, f := range p.Funcs {
-			if f.Name == "" || f.Position.File == "" || f.Position.Line < 1 {
-				return nil, fmt.Errorf("deadcode: missing function identity or position")
+			if f.Name == model.Empty || f.Position.File == model.Empty || f.Position.Line < 1 {
+				return nil, fmt.Errorf(texts.GCDeadcodeMissingIdentity)
 			}
-			out = append(out, Finding{Path: f.Position.File, Line: f.Position.Line, Symbol: f.Name, Rule: "unreachable", Evidence: prompts.Default().MustRender("gc.evidence.deadcode", nil)})
+			out = append(out, Finding{Path: f.Position.File, Line: f.Position.Line, Symbol: f.Name, Rule: ruleUnreachable, Evidence: prompts.Default().MustRender(promptEvidenceDeadcode, nil)})
 		}
 	}
 	return out, nil
@@ -151,7 +156,7 @@ func parseKnip(raw string) ([]Finding, error) {
 	}
 	out := []Finding{}
 	unusedFile := func(path string) {
-		out = append(out, Finding{Path: path, Line: 1, Rule: "unused-file", Evidence: prompts.Default().MustRender("gc.evidence.knip_unused_file", nil), ProposalOnly: true})
+		out = append(out, Finding{Path: path, Line: 1, Rule: ruleUnusedFile, Evidence: prompts.Default().MustRender(promptEvidenceKnipUnusedFile, nil), ProposalOnly: true})
 	}
 	for _, p := range result.Files {
 		unusedFile(p)
@@ -161,7 +166,7 @@ func parseKnip(raw string) ([]Finding, error) {
 			unusedFile(f.Name)
 		}
 		for _, f := range r.Exports {
-			out = append(out, Finding{Path: r.File, Line: f.Line, Symbol: f.Name, Rule: "unused-export", Evidence: prompts.Default().MustRender("gc.evidence.knip_unused_export", nil), Exported: true})
+			out = append(out, Finding{Path: r.File, Line: f.Line, Symbol: f.Name, Rule: ruleUnusedExport, Evidence: prompts.Default().MustRender(promptEvidenceKnipUnusedExport, nil), Exported: true})
 		}
 	}
 	return out, nil
@@ -183,10 +188,10 @@ func parseJSCPD(raw string) ([]Finding, error) {
 	}
 	out := []Finding{}
 	for _, r := range result.Duplicates {
-		out = append(out, Finding{Path: r.FirstFile.Name, Line: r.FirstFile.Start, Rule: "duplicate", Evidence: prompts.Default().MustRender("gc.evidence.jscpd_duplicate", map[string]string{
-			"path":     r.SecondFile.Name,
-			"line":     strconv.Itoa(r.SecondFile.Start),
-			"fragment": r.Fragment,
+		out = append(out, Finding{Path: r.FirstFile.Name, Line: r.FirstFile.Start, Rule: ruleDuplicate, Evidence: prompts.Default().MustRender(promptEvidenceJSCPDDuplicate, map[string]string{
+			prompts.VarPath:     r.SecondFile.Name,
+			prompts.VarLine:     strconv.Itoa(r.SecondFile.Start),
+			prompts.VarFragment: r.Fragment,
 		})})
 	}
 	return out, nil
@@ -198,16 +203,16 @@ var vulturePattern = regexp.MustCompile(`^(.+):(\d+): (.+)$`)
 
 func parseVulture(raw string) ([]Finding, error) {
 	out := []Finding{}
-	for line := range strings.SplitSeq(strings.TrimSpace(raw), "\n") {
-		if line == "" {
+	for line := range strings.SplitSeq(strings.TrimSpace(raw), model.Newline) {
+		if line == model.Empty {
 			continue
 		}
 		m := vulturePattern.FindStringSubmatch(line)
 		if m == nil {
-			return nil, fmt.Errorf("unrecognized vulture diagnostic: %s", line)
+			return nil, fmt.Errorf(texts.GCUnrecognizedVultureDiagnosticFmt, line)
 		}
 		n, _ := strconv.Atoi(m[2])
-		out = append(out, Finding{Path: m[1], Line: n, Rule: "unused", Evidence: m[3]})
+		out = append(out, Finding{Path: m[1], Line: n, Rule: ruleUnused, Evidence: m[3]})
 	}
 	return out, nil
 }

@@ -32,17 +32,13 @@ in Takt memory entries or in a repository artifact of equivalent rigor, and the 
 Without them this route does not fit: return control to Takt with that reason. Resolve other
 material gaps through the needed owners; do not require a PRD or a ceremonial document chain.
 Before implementation dispatch, the relevant acceptance and consumed interfaces must be
-settled. Takt compiles the execution DAG from these inputs; planning specialists do not own it.
-
-**How to read this skill.** Every rule states its own applicability test. Where a decision is genuine judgment, the section says so and
-supplies the deciding criterion. Judgment applies this skill to the case at hand; it never
-decides what a rule means.
+settled.
 
 ---
 
 ## 0. Operative Definitions
 
-These terms appear inside rules. They carry exactly these meanings and no others.
+These terms appear inside rules. They carry exactly these meanings and no others; `objective` alone keeps the meaning your PERSONA gives it.
 
 | Term | Definition |
 |---|---|
@@ -57,8 +53,8 @@ These terms appear inside rules. They carry exactly these meanings and no others
 | **Implementation edge** | The consumer needs the other node's file content written to disk, or shares mutable state with it. |
 | **Critical path** | The longest remaining downstream chain from a node to the terminal node, measured in nodes. |
 | **Vertical slice** | Everything one user story, or one split of it, needs across the layers, ending in a functional result its independent test demonstrates. A functional result the specifications name that no user story covers takes a story's place, here and wherever this guide says story. |
-| **Objective** | One layer's part of a slice's functionality. |
-| **Sub-objective** | A contract-aligned split of a voluminous objective. |
+| **Layer objective** | One layer's part of a slice's functionality. |
+| **Sub-objective** | A contract-aligned split of a voluminous layer objective. |
 
 ---
 
@@ -91,8 +87,8 @@ contracts. Resolve shared access before dispatch rather than relying on reverts 
    in-flight nodes never have overlapping writable paths.
 4. **Frozen Contracts Before Dispatch:** A node may run in parallel only if every type,
    signature, schema, and public interface it consumes is frozen in its contract.
-5. **One Integration Gate per Slice:** Appliers run no checks against staged work and never
-   invoke global test runners, full workspace builds, or whole-repo linters, as this causes
+5. **One Integration Gate per Slice:** Appliers run only bounded checks in their staged view (build, lint and the tests
+   covering the files they changed) and never invoke global test runners, full workspace builds, or whole-repo linters, as this causes
    tool, cache, and artifact collisions in a shared workspace. Full build, lint, and
    end-to-end tests run exclusively in one Verify unit per vertical slice, on the materialized
    workspace after that slice's writers finish, and it runs the slice's independent test, plus the story's own on a split story's last slice.
@@ -106,8 +102,7 @@ contracts. Resolve shared access before dispatch rather than relying on reverts 
 
 ## 3. Contracts — The Substitute For The Worktree
 
-**This is the mechanism that makes everything else possible.** A worktree isolates *after*
-the conflict exists. A contract makes the conflict *nonexistent beforehand*. Rule 4 is not
+Rule 4 is not
 one rule beside "no worktrees" — it is its counterpart. {{policy.concurrent_specialists}} agents can write into one
 workspace without colliding for exactly one reason: none of them needs to read what another
 is currently writing. That property is bought by freezing interfaces up front.
@@ -140,8 +135,7 @@ declared and its failure behavior stated — not "a function that computes the o
 ### 3.4 Contract Schema
 
 Behavior and interface contracts come from the relevant owners (`spec`,
-`architect`, and `product-designer` for experience rules). TPM assembles traceable
-assignment scopes from them; Takt validates and places them into its execution DAG. Every node
+`architect`, and `product-designer` for experience rules). Every node
 contract must declare (TPM's WBS names them Writable files, Consumed contracts, Allowed reads and Acceptance):
 
 - **`writable_set`**: Exact files the node may modify, existing or to be created.
@@ -182,23 +176,7 @@ grant — it is never assumed from silence.
 
 ## 4. Decomposition — Cutting By Story
 
-This lever operates before deciding which edges must serialize. A wrong cut delays value and,
-when it is by layer, makes the DAG serial by construction; no serialization matrix will save it.
-
-- **Cut into vertical slices, one per user story.** A story needing more than one slice gets
-  more than one, each ending in something functional; a story is never forced into one
-  overloaded slice, and no slice is called complete while its result does not work.
-- **Cut each slice into objectives and assign them by volume.** Small ones go together to one
-  agent; a voluminous one splits into sub-objectives across agents. Disjoint assignments run concurrently; a strong
-  dependency between them stays an edge (§6).
-- **Never cut a layer across stories.** "All the types", "the whole API layer", "all the
-  storage" delivers nothing until every layer is done; cut it into each story's fragment.
-
-**Orchestrator action:** return a cut to TPM when it bundles independently deliverable
-functional results that admit disjoint scopes and settled contracts, naming those results.
-Sharing a specialty, directory or agent, or avoiding coordination, does not justify bundling.
-Keep genuinely coupled work coherent; do not create shared files or dependencies to justify
-serializing otherwise independent work.
+The cut is TPM's. **Orchestrator action:** return a WBS to TPM naming the assignments and the rule each breaks; never re-cut it yourself.
 
 ---
 
@@ -265,19 +243,16 @@ No reason outside this list justifies an edge.
 
 ### Dispatch Logic
 
-1. Collect all READY nodes.
-2. Dispatch all READY nodes that fit the available slots under the {{policy.concurrent_specialists}}-specialist ceiling; queue the rest.
-3. When `ready_count > available_slots`, prioritize by **critical path** — longest
-   remaining downstream chain first.
+1. Read `ready` and `slots` from `dispatch_commit`'s `plan_status` or `dispatch_status` (`ready` is already ordered by remaining downstream chain, longest first).
+2. Dispatch ready units that fit `slots.available` under the {{policy.concurrent_specialists}}-specialist ceiling; queue the rest.
 
 ---
 
 ## 7. Specialist Routing
 
-Route by the need table in your OPERATIONS; this skill adds no second one. When interfaces prevent
+When interfaces prevent
 concurrency, return to Architect; behavioral gaps go to Spec and experience gaps to
-Designer. TPM revises decomposition when needed; Takt revises the graph. An owner that
-cannot run has its seat restored per OPERATIONS.
+Designer. TPM revises decomposition. Takt adjusts the graph: edges and order while planning, and during execution the tactical changes a result calls for; regrouping or re-cutting TPM's assignments is decomposition and goes back to TPM.
 
 ---
 
@@ -297,13 +272,12 @@ The following is an available route, not a procession required of every change:
 
 1. **Planning:** consume the specifications and contracts the route starts from. For gaps the
    DAG exposes, dispatch contract owners concurrently only where their inputs are settled and
-   scopes independent. Compare their results and return
-   conflicts to the owners before consuming them; escalate changes to intent or authority.
+   scopes independent.
 2. **Validation:** Takt runs the dependency and decomposition self-check before `dispatch_commit`, without manufacturing work just to
    fill concurrency slots.
 3. **Compilation:** TPM is the first node: it cuts the specifications into slices and their assignments
    with their hard dependencies. Takt compiles the DAG from its WBS, commits it with
-   `dispatch_commit` (each node a unit with its contract and prerequisites), and assigns each node's contract; no specialist silently changes another's
+   `dispatch_commit` (each WBS assignment a unit with its contract and prerequisites), and assigns each node's contract; no specialist silently changes another's
    judgment.
 4. **Execution:** dispatch READY nodes as dependencies clear, each delegation named with its
    node's committed unit identity. A returned delivery is complete in VFS and nothing more:

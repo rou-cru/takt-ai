@@ -76,7 +76,9 @@ Takt AI is built to avoid creating security gaps, within these limits:
 ## Local event record
 
 Takt AI keeps a record of its own activity for observability, in
-`.takt-ai/events.db` inside each workspace. It is a SQLite file created
+`<state>/workspaces/<hash>/events.db`, one per workspace and outside it:
+`<state>` is `$TAKT_STATE_DIR`, else `$XDG_STATE_HOME/takt-ai`, else
+`~/.local/state/takt-ai`. It is a SQLite file created
 readable and writable only by your user; if `doctor` warns that others can read
 it, restore those permissions. It never leaves your machine: nothing sends it
 anywhere.
@@ -97,7 +99,7 @@ anywhere.
   denied read and edit permission. A shell that runs natively, without the
   sandbox, is not covered by that permission.
 - **Retention.** Takt AI does not delete or rotate it. Remove it by deleting
-  `.takt-ai/events.db` when no session is running; it is recreated on demand.
+  that `events.db` when no session is running; it is recreated on demand.
 
 ## Limits
 

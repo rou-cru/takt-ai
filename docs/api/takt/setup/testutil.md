@@ -10,8 +10,28 @@ Package testutil provides shared test helpers for setup and CLI test suites.
 
 ## Index
 
+- [func Object\(t testing.TB, parent map\[string\]any, keys ...string\) map\[string\]any](<#Object>)
+- [func TargetPlans\(t testing.TB, request setup.PlanRequest\) \[\]setup.TargetPlan](<#TargetPlans>)
 - [func TestPlanRequest\(\) setup.PlanRequest](<#TestPlanRequest>)
 
+
+<a name="Object"></a>
+## func Object
+
+```go
+func Object(t testing.TB, parent map[string]any, keys ...string) map[string]any
+```
+
+Object returns the JSON object reached from parent by following keys, failing the test when a step is missing or is not an object.
+
+<a name="TargetPlans"></a>
+## func TargetPlans
+
+```go
+func TargetPlans(t testing.TB, request setup.PlanRequest) []setup.TargetPlan
+```
+
+TargetPlans resolves request's components and builds its target plans.
 
 <a name="TestPlanRequest"></a>
 ## func TestPlanRequest

@@ -24,6 +24,7 @@ import (
 	"github.com/rou-cru/takt-ai/takt/agents/opencode"
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/setup"
+	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
 )
 
 func TestOpenCodePlanDeploysGuidelinesAndRegistersThem(t *testing.T) {
@@ -31,10 +32,7 @@ func TestOpenCodePlanDeploysGuidelinesAndRegistersThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plans := setuputil.TargetPlans(t, request)
 	source, err := fs.ReadFile(catalog.AssetFS(), catalog.GuidelinesPath)
 	if err != nil {
 		t.Fatal(err)

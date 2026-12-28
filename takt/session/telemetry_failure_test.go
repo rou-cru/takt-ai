@@ -6,16 +6,23 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/session"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
 func TestBrokenTelemetryCannotPreventGovernedWork(t *testing.T) {
 	root := t.TempDir()
-	if err := os.Mkdir(filepath.Join(root, ".takt-ai"), 0700); err != nil {
+	t.Setenv(model.EnvStateDir, t.TempDir())
+	store, err := obs.StorePath(root)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".takt-ai", "events.db"), []byte("broken database"), 0600); err != nil {
+	if err := os.MkdirAll(filepath.Dir(store), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte("broken database"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s, err := session.NewDurable(root, filepath.Join(t.TempDir(), "private"), "session-1")

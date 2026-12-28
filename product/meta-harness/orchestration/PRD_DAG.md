@@ -27,8 +27,8 @@
 
 | ID | Requirement |
 | --- | --- |
-| PR-DAG-ACT-1 | Direct orchestrator work records under its own activity identity (session ID, activity ID, kind, history position, lifecycle state) without inventing work units or attempt fields. |
-| PR-DAG-ACT-2 | Direct activities record idempotently via `start` and `finish` (`completed`, `failed`, `interrupted`) naming root session, stable activity ID, and orchestrator kind. Completed activities carry no result event and remain unverified. Delegated work never records as an activity. |
+| PR-DAG-ACT-1 | Direct orchestrator work records under its own activity identity (session ID, activity ID, history position, lifecycle state) without inventing work units or attempt fields. |
+| PR-DAG-ACT-2 | Direct activities record idempotently via `start` and `finish` (`completed`, `failed`, `interrupted`) naming root session and stable activity ID. Completed activities carry no result event and remain unverified. Delegated work never records as an activity. |
 
 ### 1.4 Plan Commitment and Mutation Discipline
 

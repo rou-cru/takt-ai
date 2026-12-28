@@ -20,6 +20,7 @@ Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never m
   - [func New\(options ...Option\) \*Client](<#New>)
   - [func \(c \*Client\) Agents\(ctx context.Context\) \(\[\]Agent, error\)](<#Client.Agents>)
   - [func \(c \*Client\) DefaultModel\(ctx context.Context\) \(\*Model, error\)](<#Client.DefaultModel>)
+  - [func \(c \*Client\) DelegationJobs\(ctx context.Context, pid int, caller, child string, absent, stop bool\) \(bool, error\)](<#Client.DelegationJobs>)
   - [func \(c \*Client\) Handshake\(ctx context.Context\) \(Handshake, error\)](<#Client.Handshake>)
   - [func \(c \*Client\) Info\(ctx context.Context\) \(Info, error\)](<#Client.Info>)
   - [func \(c \*Client\) MCPStatus\(ctx context.Context\) \(\[\]MCPServer, error\)](<#Client.MCPStatus>)
@@ -39,7 +40,6 @@ Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never m
 - [type Option](<#Option>)
   - [func WithDir\(dir string\) Option](<#WithDir>)
   - [func WithEnv\(env \[\]string\) Option](<#WithEnv>)
-  - [func WithRunner\(r runner\) Option](<#WithRunner>)
 - [type Plugin](<#Plugin>)
 - [type Promotion](<#Promotion>)
 - [type Provider](<#Provider>)
@@ -48,16 +48,43 @@ Errors are typed so consumers fail visibly and differently \(PR\-ART\-2: never m
 
 ## Constants
 
+<a name="PluginActive"></a>Plugin loading statuses as reported by GET /api/plugin; the set is closed, so an unrecognized status fails parsing instead of reading as loaded.
+
+```go
+const (
+    // PluginActive means the plugin loaded.
+    PluginActive = "active"
+    // PluginFailed means the plugin could not load.
+    PluginFailed = "failed"
+)
+```
+
+<a name="AgentModePrimary"></a>OpenCode agent modes an Agent's Mode takes.
+
+```go
+const (
+    AgentModePrimary  = "primary"
+    AgentModeSubagent = "subagent"
+    AgentModeAll      = "all"
+)
+```
+
 <a name="DefaultTimeout"></a>DefaultTimeout bounds every single CLI call, mirroring the 10s budget used for "opencode models" in takt/agents/opencode.
 
 ```go
 const DefaultTimeout = 10 * time.Second
 ```
 
-<a name="MinimumVersion"></a>MinimumVersion is the oldest OpenCode release Takt supports: v2.0.29 is the first whose plugin context has permission.assert and agent.transform, which the plugins ask the user's consent through.
+<a name="MinimumVersion"></a>MinimumVersion is the oldest OpenCode release Takt supports: v2.4.0 is the first that emits experimental.job.updated and serves job cancellation, which the VFS plugin and the CLI settle background work through. It also carries permission.assert and agent.transform, which the plugins ask the user's consent through.
 
 ```go
-const MinimumVersion = "2.0.29"
+const MinimumVersion = "2.4.0"
+```
+
+<a name="VariantSeparator"></a>VariantSeparator joins a model reference and its reasoning variant.
+
+```go
+const VariantSeparator = "#"
 ```
 
 ## Variables
@@ -67,20 +94,20 @@ const MinimumVersion = "2.0.29"
 ```go
 var (
     // ErrBinaryMissing means no opencode binary could be located.
-    ErrBinaryMissing = errors.New("opencode binary not found")
+    ErrBinaryMissing = errors.New(texts.OpenCodeAPIBinaryMissing)
 
     // ErrUnavailable means the binary exists but the OpenCode API did not
     // answer as expected: server down, unreachable, call failed or timed out.
-    ErrUnavailable = errors.New("opencode API is not available")
+    ErrUnavailable = errors.New(texts.OpenCodeAPIUnavailable)
 
     // ErrVersion means the server answered but its version predates
     // MinimumVersion. Consumers must abort before mutating.
-    ErrVersion = errors.New("opencode version is too old for Takt")
+    ErrVersion = errors.New(texts.OpenCodeAPIVersionTooOld)
 
     // ErrInvalidResponse means the API answered but the body could not be
     // interpreted as the documented V2 shape. This signals drift between
     // OpenCode and this adapter, not a broken installation.
-    ErrInvalidResponse = errors.New("opencode API returned an unexpected response")
+    ErrInvalidResponse = errors.New(texts.OpenCodeAPIInvalidResponse)
 )
 ```
 
@@ -145,6 +172,15 @@ func (c *Client) DefaultModel(ctx context.Context) (*Model, error)
 ```
 
 DefaultModel returns the model used when a session has no explicit model selection, or nil when the server has no default configured. The nil is a meaningful answer, so a server without a default is reported instead of hidden.
+
+<a name="Client.DelegationJobs"></a>
+### func \(\*Client\) DelegationJobs
+
+```go
+func (c *Client) DelegationJobs(ctx context.Context, pid int, caller, child string, absent, stop bool) (bool, error)
+```
+
+DelegationJobs checks both halves of native execution: the caller owns the subagent job, but the child tree owns jobs that can outlive it. A stop only requests cancellation; a later observation must prove quiescence.
 
 <a name="Client.Handshake"></a>
 ### func \(\*Client\) Handshake
@@ -215,7 +251,7 @@ Route: GET /api/provider.
 func (c *Client) Reload(ctx context.Context) error
 ```
 
-Reload restarts the background server, then asks it to rebuild every loaded location; a failure is an error, never a silent success. A location reload alone is not enough after a deployment: a server that loaded plugins before their dependencies were installed keeps failing to resolve them until its process is replaced.
+Reload restarts the background server, then asks it to rebuild every loaded location; a failure is an error, never a silent success. A location reload alone is not enough after a deployment: the server process is replaced first so it loads the deployed plugins.
 
 <a name="Client.Skills"></a>
 ### func \(\*Client\) Skills
@@ -259,7 +295,9 @@ Info is the identity of the running OpenCode server; only the fields the handsha
 
 ```go
 type Info struct {
-    Version string
+    Version  string
+    PID      int
+    Hostname string
 }
 ```
 
@@ -378,15 +416,6 @@ func WithEnv(env []string) Option
 ```
 
 WithEnv adds environment overrides to every CLI call. The adapter keeps the caller's environment and replaces only variables named here.
-
-<a name="WithRunner"></a>
-### func WithRunner
-
-```go
-func WithRunner(r runner) Option
-```
-
-WithRunner replaces the process execution layer. It is a test\-support seam for callers that need to stub the CLI without shipping a fake binary.
 
 <a name="Plugin"></a>
 ## type Plugin

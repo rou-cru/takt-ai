@@ -1,6 +1,6 @@
 // Package theme is the single source of visual truth for the TUI: renderers ask
-// for a role (TextPrimary, SuccessFg, Caption), never a hex or palette name.
-// Dark is the only theme; without color every role degrades to plain text, and
+// for a role (TextPrimary, Caption), never a hex or palette name.
+// The dark palette is the only theme; without color every role degrades to plain text, and
 // without Unicode the glyph map degrades to ASCII while words and layout keep
 // the meaning, so no screen shows a replacement character (PR-UX-6).
 package theme
@@ -12,6 +12,44 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/rou-cru/takt-ai/takt/model"
+)
+
+// Text layout tokens every TUI renderer composes screens with, beyond the
+// shared separators in model.
+const (
+	// Paragraph separates two blocks with one blank row.
+	Paragraph = model.Newline + model.Newline
+	// Indent sets a detail under the line it belongs to.
+	Indent = "  "
+	// IndentedLine starts a new line indented under its item.
+	IndentedLine = model.Newline + Indent
+	// NestedLine starts a new line indented under an indented line.
+	NestedLine = IndentedLine + Indent
+	// BracketOpen and BracketClose enclose a reason label and, in
+	// monochrome, the focused button.
+	BracketOpen, BracketClose = "[", "]"
+	// SpinnerStill is the activity marker when animation is off.
+	SpinnerStill = "*"
+	// SearchCursorMono marks where typing lands when color is off.
+	SearchCursorMono = "_"
+)
+
+// Environment variables and values the rendering capability is read from.
+const (
+	envNoColor     = "NO_COLOR"
+	envTerm        = "TERM"
+	termDumb       = "dumb"
+	envNoAnimation = "TAKT_NO_ANIMATION"
+	envLCAll       = "LC_ALL"
+	envLCCtype     = "LC_CTYPE"
+	envLang        = "LANG"
+	// localeCodesetSep precedes a locale's codeset; localeModifierSep
+	// precedes its modifier ("en_US.UTF-8@euro").
+	localeCodesetSep  = "."
+	localeModifierSep = "@"
+	codesetUTF8       = "UTF-8"
+	codesetUTF8Short  = "UTF8"
 )
 
 // Mode names the rendering capability the surface targets.
@@ -22,7 +60,7 @@ const (
 	// ModeColor paints the single dark theme with true-color SGR sequences.
 	ModeColor Mode = iota
 	// ModeColor256 paints the dark theme through the declared xterm-256
-	// mapping (Dark256), whose contrast pairs are verified on the mapped values.
+	// mapping (dark256), whose contrast pairs are verified on the mapped values.
 	ModeColor256
 	// ModeMono renders plain text with no ANSI styling; markers and labels
 	// carry every semantic role so focus, selection and state stay readable.
@@ -40,7 +78,7 @@ func SetMode(m Mode) { mode = m; resolve() }
 // reported color profile (ModeFor) picks the palette, but NO_COLOR and
 // TERM=dumb always win over it.
 func DetectMode() Mode {
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+	if os.Getenv(envNoColor) != model.Empty || os.Getenv(envTerm) == termDumb {
 		return ModeMono
 	}
 	return ModeColor
@@ -56,9 +94,10 @@ func ModeFor(profile colorprofile.Profile) Mode {
 		return ModeColor
 	case colorprofile.ANSI256:
 		return ModeColor256
-	default:
-		return ModeMono
+	case colorprofile.Unknown, colorprofile.NoTTY, colorprofile.ASCII, colorprofile.ANSI:
+		// Below 256 colors: monochrome.
 	}
+	return ModeMono
 }
 
 // Mono reports whether the surface renders without color.
@@ -67,7 +106,7 @@ func Mono() bool { return mode == ModeMono }
 // Animation reports whether animated indicators may run. Set
 // TAKT_NO_ANIMATION to any non-empty value for the documented
 // animation-free mode; the ASCII baseline renders either way.
-func Animation() bool { return os.Getenv("TAKT_NO_ANIMATION") == "" }
+func Animation() bool { return os.Getenv(envNoAnimation) == model.Empty }
 
 // glyphsFromEnvironment picks the glyph map for the documented fallback
 // (PR-UX-6). TERM=dumb proves an ASCII-only surface and prevails over the
@@ -76,11 +115,11 @@ func Animation() bool { return os.Getenv("TAKT_NO_ANIMATION") == "" }
 // characters while a wrong ASCII guess only reads plainer. NO_COLOR says
 // nothing about glyphs.
 func glyphsFromEnvironment() Glyphs {
-	if os.Getenv("TERM") == "dumb" {
+	if os.Getenv(envTerm) == termDumb {
 		return asciiGlyphs
 	}
-	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
-		if locale := os.Getenv(name); locale != "" {
+	for _, name := range []string{envLCAll, envLCCtype, envLang} {
+		if locale := os.Getenv(name); locale != model.Empty {
 			if !localeDeclaresUTF8(locale) {
 				return asciiGlyphs
 			}
@@ -96,28 +135,28 @@ func glyphsFromEnvironment() Glyphs {
 // ("en_US.UTF-8", "C.utf8").
 func localeDeclaresUTF8(locale string) bool {
 	codeset := locale
-	if _, after, found := strings.Cut(locale, "."); found {
+	if _, after, found := strings.Cut(locale, localeCodesetSep); found {
 		codeset = after
 	}
-	codeset, _, _ = strings.Cut(codeset, "@")
+	codeset, _, _ = strings.Cut(codeset, localeModifierSep)
 	switch strings.ToUpper(codeset) {
-	case "UTF-8", "UTF8":
+	case codesetUTF8, codesetUTF8Short:
 		return true
 	}
 	return false
 }
 
-// Palette holds one theme's tokens so renderers ask for roles, never hex values.
-type Palette struct {
+// palette holds one theme's tokens so renderers ask for roles, never hex values.
+type palette struct {
 	Canvas, Surface, TextPrimary, TextSecondary, TextMuted, Signature,
 	FocusRing, InfoFg, BorderControl, BorderSubtle, SelectionFg, SelectionBg,
 	SuccessFg, WarningFg, DangerFg, DisabledBg, DisabledFg,
 	ActionDangerBg, ActionDangerFg color.Color
 }
 
-// Dark maps the brand's dark semantic tokens onto the terminal (brand.md
+// dark maps the brand's dark semantic tokens onto the terminal (brand.md
 // §5.2–5.3 dark column; canvas and signature per VDS_TUI.md §3).
-var Dark = Palette{
+var dark = palette{
 	// The terminal canvas is the VDS's neutral black, darker than bg.canvas.
 	Canvas:  lipgloss.Color("#0D0D0D"),
 	Surface: lipgloss.Color("#18262C"), // N900
@@ -133,10 +172,10 @@ var Dark = Palette{
 	ActionDangerBg: lipgloss.Color("#FCA5A5"), ActionDangerFg: lipgloss.Color("#450A0A"),
 }
 
-// Dark256 is the declared xterm-256 mapping of Dark: each token's nearest
+// dark256 is the declared xterm-256 mapping of dark: each token's nearest
 // palette index, kept only because every contrast pair still holds on the
-// mapped values (theme_test.go recomputes them).
-var Dark256 = Palette{
+// mapped values (theme_test.go recomputes them from the rendered roles).
+var dark256 = palette{
 	Canvas: lipgloss.ANSIColor(232), Surface: lipgloss.ANSIColor(235),
 	TextPrimary: lipgloss.ANSIColor(255), TextSecondary: lipgloss.ANSIColor(253), TextMuted: lipgloss.ANSIColor(250),
 	Signature: lipgloss.ANSIColor(73),
@@ -150,10 +189,10 @@ var Dark256 = Palette{
 
 // Role colors resolve from the active palette so screens never repeat tokens.
 var (
-	Canvas, Surface, TextPrimary, TextSecondary, TextMuted, Signature,
-	FocusRing, InfoFg, BorderControl, BorderSubtle, SelectionFg, SelectionBg,
-	SuccessFg, WarningFg, DangerFg, DisabledBg, DisabledFg,
-	ActionDangerBg, ActionDangerFg color.Color
+	Canvas, Surface, TextPrimary, textSecondary, textMuted, signature,
+	FocusRing, infoFg, borderControl, BorderSubtle, selectionFg, selectionBg,
+	successFg, warningFg, dangerFg, disabledBg, disabledFg,
+	actionDangerBg, actionDangerFg color.Color
 
 	// SignatureText marks the "Takt AI" wordmark.
 	SignatureText lipgloss.Style
@@ -167,6 +206,8 @@ var (
 	Caption lipgloss.Style
 	// Focus marks the focus gutter so the cursor has one color.
 	Focus lipgloss.Style
+	// FocusStrong marks the active tab: the focus color with weight, plain in mono.
+	FocusStrong lipgloss.Style
 	// Selected marks persistent selection so choice survives focus moves.
 	Selected lipgloss.Style
 	// Checked marks a checked checklist label; CheckMarker its [x]/[ ] marker.
@@ -193,11 +234,11 @@ var (
 )
 
 // active is the palette the current mode paints with.
-func active() Palette {
+func active() palette {
 	if mode == ModeColor256 {
-		return Dark256
+		return dark256
 	}
-	return Dark
+	return dark
 }
 
 // role resolves a raw color through the active mode so mono is plain text.
@@ -218,39 +259,40 @@ func init() {
 func resolve() {
 	p := active()
 	Canvas, Surface = role(p.Canvas), role(p.Surface)
-	TextPrimary, TextSecondary, TextMuted = role(p.TextPrimary), role(p.TextSecondary), role(p.TextMuted)
-	Signature, FocusRing, InfoFg = role(p.Signature), role(p.FocusRing), role(p.InfoFg)
-	BorderControl, BorderSubtle = role(p.BorderControl), role(p.BorderSubtle)
-	SelectionFg, SelectionBg = role(p.SelectionFg), role(p.SelectionBg)
-	SuccessFg, WarningFg, DangerFg = role(p.SuccessFg), role(p.WarningFg), role(p.DangerFg)
-	DisabledBg, DisabledFg = role(p.DisabledBg), role(p.DisabledFg)
-	ActionDangerBg, ActionDangerFg = role(p.ActionDangerBg), role(p.ActionDangerFg)
+	TextPrimary, textSecondary, textMuted = role(p.TextPrimary), role(p.TextSecondary), role(p.TextMuted)
+	signature, FocusRing, infoFg = role(p.Signature), role(p.FocusRing), role(p.InfoFg)
+	borderControl, BorderSubtle = role(p.BorderControl), role(p.BorderSubtle)
+	selectionFg, selectionBg = role(p.SelectionFg), role(p.SelectionBg)
+	successFg, warningFg, dangerFg = role(p.SuccessFg), role(p.WarningFg), role(p.DangerFg)
+	disabledBg, disabledFg = role(p.DisabledBg), role(p.DisabledFg)
+	actionDangerBg, actionDangerFg = role(p.ActionDangerBg), role(p.ActionDangerFg)
 
 	// Bold marks hierarchy; in mono only order and labels carry it.
 	bold := !Mono()
 	text := func(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
-	SignatureText = text(Signature).Bold(bold)
+	SignatureText = text(signature).Bold(bold)
 	Title = text(TextPrimary).Bold(bold)
 	Label = text(TextPrimary)
-	Secondary = text(TextSecondary)
-	Caption = text(TextMuted)
+	Secondary = text(textSecondary)
+	Caption = text(textMuted)
 	Focus = text(FocusRing)
-	Selected = text(SelectionFg).Background(SelectionBg)
-	Checked = text(SuccessFg)
-	CheckMarker = text(TextMuted)
-	StatusSuccess = text(SuccessFg).Bold(bold)
-	StatusWarning = text(WarningFg).Bold(bold)
-	StatusDanger = text(DangerFg).Bold(bold)
-	StatusInfo = text(InfoFg).Bold(bold)
-	SuccessText, WarningText, DangerText = text(SuccessFg), text(WarningFg), text(DangerFg)
+	FocusStrong = text(FocusRing).Bold(bold)
+	Selected = text(selectionFg).Background(selectionBg)
+	Checked = text(successFg)
+	CheckMarker = text(textMuted)
+	StatusSuccess = text(successFg).Bold(bold)
+	StatusWarning = text(warningFg).Bold(bold)
+	StatusDanger = text(dangerFg).Bold(bold)
+	StatusInfo = text(infoFg).Bold(bold)
+	SuccessText, WarningText, DangerText = text(successFg), text(warningFg), text(dangerFg)
 	Strong = text(TextPrimary).Bold(bold)
 	Panel = text(TextPrimary).Background(Surface).Padding(0, 1).
-		Border(Icon.Border).BorderForeground(BorderControl)
-	Button = text(TextSecondary)
+		Border(Icon.Border).BorderForeground(borderControl)
+	Button = text(textSecondary)
 	ButtonFocus = text(Canvas).Background(FocusRing).Bold(bold)
-	ButtonDanger = text(DangerFg)
-	ButtonDangerFocus = text(ActionDangerFg).Background(ActionDangerBg).Bold(bold)
-	ButtonDisabled = text(DisabledFg).Background(DisabledBg)
+	ButtonDanger = text(dangerFg)
+	ButtonDangerFocus = text(actionDangerFg).Background(actionDangerBg).Bold(bold)
+	ButtonDisabled = text(disabledFg).Background(disabledBg)
 }
 
 // Glyphs is the central glyph map: the one definition of every border, marker
@@ -264,6 +306,12 @@ type Glyphs struct {
 	// Chosen and Unchosen mark the selected and the unselected value of one
 	// single choice; CheckboxOn and CheckboxOff mark multiple selection.
 	Chosen, Unchosen, CheckboxOn, CheckboxOff string
+	// Separator joins inline summary tokens.
+	Separator string
+	// Ellipsis marks a cut or unfinished text; Arrow joins a source to its
+	// destination; Range joins the ends of a span; AtMost reads "up to";
+	// Backspace names the erase key.
+	Ellipsis, Arrow, Range, AtMost, Backspace string
 	// BarFill and BarEmpty draw a progress bar's completed and open cells.
 	BarFill, BarEmpty rune
 	// Border draws a panel.
@@ -282,6 +330,12 @@ var unicodeGlyphs = Glyphs{
 	CheckboxOn:  "[x]",
 	CheckboxOff: "[ ]",
 	FieldBar:    "┃ ",
+	Separator:   " · ",
+	Ellipsis:    "…",
+	Arrow:       "→",
+	Range:       "–",
+	AtMost:      "≤",
+	Backspace:   "⌫",
 	BarFill:     '█',
 	BarEmpty:    '░',
 	Border: lipgloss.Border{
@@ -303,6 +357,12 @@ var asciiGlyphs = Glyphs{
 	CheckboxOn:  "[x]",
 	CheckboxOff: "[ ]",
 	FieldBar:    "| ",
+	Separator:   " - ",
+	Ellipsis:    "...",
+	Arrow:       "->",
+	Range:       "-",
+	AtMost:      "<=",
+	Backspace:   "Bksp",
 	BarFill:     '#',
 	BarEmpty:    '.',
 	Border: lipgloss.Border{

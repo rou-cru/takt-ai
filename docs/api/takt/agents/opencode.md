@@ -12,56 +12,57 @@ Package opencode renders native OpenCode configuration from catalog references.
 
 ## Index
 
-- [Variables](<#variables>)
+- [Constants](<#constants>)
 - [func AgentMode\(role model.RoleClass\) string](<#AgentMode>)
 - [func ArchifyClause\(role model.RoleClass\) string](<#ArchifyClause>)
 - [func AutonomousConfigPath\(\) string](<#AutonomousConfigPath>)
+- [func AutonomousSandboxConfigPath\(\) string](<#AutonomousSandboxConfigPath>)
 - [func AvailableModels\(ctx context.Context\) \(\[\]opencodeapi.Model, error\)](<#AvailableModels>)
 - [func CLIConfigPath\(\) string](<#CLIConfigPath>)
 - [func ComposePrompt\(def catalog.AgentDefinition, instanceID string, components ...model.ComponentID\) string](<#ComposePrompt>)
 - [func ConfigDir\(\) string](<#ConfigDir>)
 - [func ConfigPath\(\) string](<#ConfigPath>)
+- [func DefaultPluginUI\(\) prompts.Registry](<#DefaultPluginUI>)
 - [func DeployPath\(rel string\) string](<#DeployPath>)
 - [func FileRef\(rel string\) string](<#FileRef>)
 - [func Handshake\(ctx context.Context\) \(opencodeapi.Handshake, error\)](<#Handshake>)
-- [func MemoryClause\(authorID string\) string](<#MemoryClause>)
+- [func MemoryClause\(memorySkill string\) string](<#MemoryClause>)
 - [func ProviderNames\(ctx context.Context\) \(map\[string\]string, error\)](<#ProviderNames>)
 - [func Reload\(ctx context.Context\) error](<#Reload>)
+- [func SandboxConfigPath\(\) string](<#SandboxConfigPath>)
 - [func TaktPluginIDs\(\) \[\]string](<#TaktPluginIDs>)
 - [type AgentSpec](<#AgentSpec>)
 - [type Artifact](<#Artifact>)
-  - [func OpenCodePluginPackageArtifact\(\) Artifact](<#OpenCodePluginPackageArtifact>)
+  - [func PluginArtifacts\(taktAIBinary string\) \[\]Artifact](<#PluginArtifacts>)
   - [func RenderAutonomousConfig\(specs \[\]AgentSpec\) \(Artifact, error\)](<#RenderAutonomousConfig>)
+  - [func RenderAutonomousSandboxConfig\(specs \[\]AgentSpec\) \(Artifact, error\)](<#RenderAutonomousSandboxConfig>)
   - [func RenderCLIConfig\(\) \(Artifact, error\)](<#RenderCLIConfig>)
   - [func RenderConfig\(request ConfigRequest\) \(Artifact, error\)](<#RenderConfig>)
+  - [func RenderSandboxConfig\(specs \[\]AgentSpec\) \(Artifact, error\)](<#RenderSandboxConfig>)
   - [func TaktDagPluginArtifact\(taktAIBinary string\) Artifact](<#TaktDagPluginArtifact>)
   - [func TaktMemoryPluginArtifact\(taktAIBinary string\) Artifact](<#TaktMemoryPluginArtifact>)
-  - [func TaktVFSPluginArtifact\(taktAIBinary string, shellEnforced bool\) Artifact](<#TaktVFSPluginArtifact>)
+  - [func TaktVFSPluginArtifact\(taktAIBinary string\) Artifact](<#TaktVFSPluginArtifact>)
 - [type ConfigRequest](<#ConfigRequest>)
-- [type PluginUIEntry](<#PluginUIEntry>)
-- [type PluginUIRegistry](<#PluginUIRegistry>)
-  - [func DefaultPluginUI\(\) PluginUIRegistry](<#DefaultPluginUI>)
-  - [func LoadPluginUI\(\) \(PluginUIRegistry, error\)](<#LoadPluginUI>)
-  - [func ParsePluginUI\(raw \[\]byte\) \(PluginUIRegistry, error\)](<#ParsePluginUI>)
-  - [func \(r PluginUIRegistry\) BundleForOwner\(owner string\) map\[string\]string](<#PluginUIRegistry.BundleForOwner>)
 
 
-## Variables
+## Constants
 
-<a name="OpenCodePluginSDKVersion"></a>OpenCodePluginSDKVersion pins the plugin SDK to the deployed OpenCode runtime.
+<a name="MemoryPluginFile"></a>Deployed plugin files, relative to the plugins directory.
 
 ```go
-var OpenCodePluginSDKVersion = pluginDevDependency("@opencode/plugin")
+const (
+    MemoryPluginFile = "takt-memory.ts"
+    DagPluginFile    = "takt-dag/tui.tsx"
+    SharedPluginFile = "takt-lib/shared.ts"
+)
 ```
 
-<a name="ValidPluginUIOwners"></a>ValidPluginUIOwners lists the OpenCode plugins permitted to own UI copy in plugin\_ui.yaml.
+<a name="ArchifyBridgeSkill"></a>
 
 ```go
-var ValidPluginUIOwners = []string{
-    "plugin/takt-dag",
-    "plugin/takt-vfs",
-    "plugin/takt-memory",
-}
+const (
+    ArchifyBridgeSkill = "takt-archify"
+)
 ```
 
 <a name="AgentMode"></a>
@@ -91,6 +92,15 @@ func AutonomousConfigPath() string
 
 AutonomousConfigPath returns the path of the config layer that grants the crew's consents, relative to the install root.
 
+<a name="AutonomousSandboxConfigPath"></a>
+## func AutonomousSandboxConfigPath
+
+```go
+func AutonomousSandboxConfigPath() string
+```
+
+AutonomousSandboxConfigPath returns the path of the config layer that combines autonomous approvals with sandbox workspace secret file rules, relative to the install root.
+
 <a name="AvailableModels"></a>
 ## func AvailableModels
 
@@ -116,7 +126,7 @@ CLIConfigPath returns the terminal client configuration's home\-relative path.
 func ComposePrompt(def catalog.AgentDefinition, instanceID string, components ...model.ComponentID) string
 ```
 
-ComposePrompt chains BASELINE, PERSONA, SOUL and OPERATIONS by file reference, then the memory clause, and Archify guidance when Archify is selected and the agent declares the Takt Archify skill.
+ComposePrompt chains BASELINE, PERSONA, SOUL and OPERATIONS by file reference, then the memory clause and the role's memory skill \(RET\-4\), and Archify guidance when Archify is selected and the agent declares the Takt Archify skill.
 
 <a name="ConfigDir"></a>
 ## func ConfigDir
@@ -135,6 +145,15 @@ func ConfigPath() string
 ```
 
 ConfigPath returns the OpenCode config file path relative to the install root.
+
+<a name="DefaultPluginUI"></a>
+## func DefaultPluginUI
+
+```go
+func DefaultPluginUI() prompts.Registry
+```
+
+DefaultPluginUI returns the validated embedded plugin UI registry, panicking if invalid because a build with broken UI templates must not run.
 
 <a name="DeployPath"></a>
 ## func DeployPath
@@ -167,10 +186,10 @@ Handshake proves that the local OpenCode installation is functional for Takt bef
 ## func MemoryClause
 
 ```go
-func MemoryClause(authorID string) string
+func MemoryClause(memorySkill string) string
 ```
 
-MemoryClause states how consumed entries are read \(CTX\-11\) and names the installed memory skills without injecting their content.
+MemoryClause states how consumed entries are read \(CTX\-11\), names the contract skill, and gives the deployed directory the role's memory skill, injected after it, resolves its relative paths under.
 
 <a name="ProviderNames"></a>
 ## func ProviderNames
@@ -189,6 +208,15 @@ func Reload(ctx context.Context) error
 ```
 
 Reload asks the user's OpenCode server to rebuild loaded locations after a deployment, using normal server resolution so the handoff affects the session the user will run.
+
+<a name="SandboxConfigPath"></a>
+## func SandboxConfigPath
+
+```go
+func SandboxConfigPath() string
+```
+
+SandboxConfigPath returns the path of the config layer that allows workspace secret file names inside a sandbox, relative to the install root.
 
 <a name="TaktPluginIDs"></a>
 ## func TaktPluginIDs
@@ -233,14 +261,14 @@ Artifact is a filesystem\-free OpenCode projection. Path is relative to the user
 type Artifact = shared.Artifact
 ```
 
-<a name="OpenCodePluginPackageArtifact"></a>
-### func OpenCodePluginPackageArtifact
+<a name="PluginArtifacts"></a>
+### func PluginArtifacts
 
 ```go
-func OpenCodePluginPackageArtifact() Artifact
+func PluginArtifacts(taktAIBinary string) []Artifact
 ```
 
-OpenCodePluginPackageArtifact returns the shared plugin directory's package manifest. OpenCode installs nothing for a local plugin and provides @opencode/plugin itself, so the plugins import no other package at runtime.
+PluginArtifacts returns every plugin file Takt deploys to OpenCode, bound to taktAIBinary: the DAG, memory and VFS plugins and the helper module they import.
 
 <a name="RenderAutonomousConfig"></a>
 ### func RenderAutonomousConfig
@@ -250,6 +278,15 @@ func RenderAutonomousConfig(specs []AgentSpec) (Artifact, error)
 ```
 
 RenderAutonomousConfig returns a config layer that grants every consent the Takt agents in specs would ask the user for. OpenCode appends a later layer's agent rules after opencode.json's, so loading it, for instance as OPENCODE\_CONFIG, runs the crew without asking and leaves opencode.json as it is.
+
+<a name="RenderAutonomousSandboxConfig"></a>
+### func RenderAutonomousSandboxConfig
+
+```go
+func RenderAutonomousSandboxConfig(specs []AgentSpec) (Artifact, error)
+```
+
+RenderAutonomousSandboxConfig returns a config layer combining autonomous approvals with sandbox workspace secret file rules.
 
 <a name="RenderCLIConfig"></a>
 ### func RenderCLIConfig
@@ -268,6 +305,15 @@ func RenderConfig(request ConfigRequest) (Artifact, error)
 ```
 
 RenderConfig returns the native OpenCode opencode.json artifact.
+
+<a name="RenderSandboxConfig"></a>
+### func RenderSandboxConfig
+
+```go
+func RenderSandboxConfig(specs []AgentSpec) (Artifact, error)
+```
+
+RenderSandboxConfig returns a config layer allowing workspace secret file names inside a sandbox while keeping credential stores and interactive approvals intact.
 
 <a name="TaktDagPluginArtifact"></a>
 ### func TaktDagPluginArtifact
@@ -291,10 +337,10 @@ TaktMemoryPluginArtifact returns the plugin that binds each crew memory call to 
 ### func TaktVFSPluginArtifact
 
 ```go
-func TaktVFSPluginArtifact(taktAIBinary string, shellEnforced bool) Artifact
+func TaktVFSPluginArtifact(taktAIBinary string) Artifact
 ```
 
-TaktVFSPluginArtifact returns the OpenCode plugin exposing the governed VFS tools; taktAIBinary is the absolute takt\-ai path the plugin spawns and shellEnforced decides whether it intercepts specialist shell commands.
+TaktVFSPluginArtifact returns the OpenCode plugin exposing the governed VFS tools; taktAIBinary is the absolute takt\-ai path the plugin spawns.
 
 <a name="ConfigRequest"></a>
 ## type ConfigRequest
@@ -308,72 +354,9 @@ type ConfigRequest struct {
     Context7 bool
     // Archify enables Archify skill visibility and role-scoped shell permissions.
     Archify bool
-    // Permissions adds the canonical bash/read permission rules.
-    Permissions bool
     // Agents are Takt instances registered natively in opencode.json.
     Agents []AgentSpec
 }
 ```
-
-<a name="PluginUIEntry"></a>
-## type PluginUIEntry
-
-PluginUIEntry is one human\-facing UI text template owned by an OpenCode plugin \(separate from LLM\-facing runtime prompts in takt/prompts\).
-
-```go
-type PluginUIEntry struct {
-    ID    string   `yaml:"id"`
-    Owner string   `yaml:"owner"`
-    Vars  []string `yaml:"vars,omitempty"`
-    Text  string   `yaml:"text"`
-}
-```
-
-<a name="PluginUIRegistry"></a>
-## type PluginUIRegistry
-
-PluginUIRegistry is the validated set of human\-facing OpenCode plugin UI copy templates.
-
-```go
-type PluginUIRegistry struct {
-    Entries []PluginUIEntry
-}
-```
-
-<a name="DefaultPluginUI"></a>
-### func DefaultPluginUI
-
-```go
-func DefaultPluginUI() PluginUIRegistry
-```
-
-DefaultPluginUI returns the validated embedded plugin UI registry, panicking if invalid because a build with broken UI templates must not run.
-
-<a name="LoadPluginUI"></a>
-### func LoadPluginUI
-
-```go
-func LoadPluginUI() (PluginUIRegistry, error)
-```
-
-LoadPluginUI parses and validates the embedded plugin\_ui.yaml registry.
-
-<a name="ParsePluginUI"></a>
-### func ParsePluginUI
-
-```go
-func ParsePluginUI(raw []byte) (PluginUIRegistry, error)
-```
-
-ParsePluginUI validates raw plugin\_ui.yaml content, rejecting unknown fields, duplicates, invalid owners, and undeclared or unused placeholders.
-
-<a name="PluginUIRegistry.BundleForOwner"></a>
-### func \(PluginUIRegistry\) BundleForOwner
-
-```go
-func (r PluginUIRegistry) BundleForOwner(owner string) map[string]string
-```
-
-BundleForOwner returns the flat key\-to\-template map for one OpenCode plugin.
 
 Generated by [gomarkdoc](<https://github.com/princjef/gomarkdoc>)

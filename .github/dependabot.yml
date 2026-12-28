@@ -29,8 +29,13 @@ updates:
     schedule:
       interval: weekly
     # @opentui/solid pins solid-js as an exact peer; it moves with that bump.
+    # @opencode/* pins effect and @opentui/core exactly, and @opentui/solid
+    # pins @opentui/core: the three move with the @opencode/* bump.
     ignore:
       - dependency-name: solid-js
+      - dependency-name: effect
+      - dependency-name: "@opentui/core"
+      - dependency-name: "@opentui/solid"
     commit-message:
       prefix: "chore(deps)"
     groups:
@@ -61,8 +66,8 @@ updates:
     target-branch: trunk
     schedule:
       interval: weekly
-    # Node's major is pinned by CONTRIBUTING.md and the Node 26 plugin tests;
-    # moving it is a deliberate change across CI, tests and docs.
+    # Node's major is pinned by CONTRIBUTING.md; moving it
+    # is a deliberate change across CI, tests and docs.
     ignore:
       - dependency-name: node
         update-types: ["version-update:semver-major"]
@@ -76,8 +81,8 @@ updates:
     target-branch: trunk
     schedule:
       interval: weekly
-    # Node's major is pinned by CONTRIBUTING.md and the Node 26 plugin tests;
-    # moving it is a deliberate change across CI, tests and docs.
+    # Node's major is pinned by CONTRIBUTING.md; moving it
+    # is a deliberate change across CI, tests and docs.
     ignore:
       - dependency-name: node
         update-types: ["version-update:semver-major"]

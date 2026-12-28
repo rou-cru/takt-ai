@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // InvariantSet is what the verification gate judges a staged delta against, in
@@ -52,22 +53,22 @@ func (f *FS) invariantsVersionLocked(set InvariantSet) (string, error) {
 		if strings.HasPrefix(invariant, memoryInvariantPrefix) {
 			id, perr := strconv.ParseInt(strings.TrimPrefix(invariant, memoryInvariantPrefix), 10, 64)
 			if perr != nil || id <= 0 {
-				return "", fmt.Errorf("%w: invariant %q is not a valid Takt memory entry reference", ErrIdentity, invariant)
+				return model.Empty, fmt.Errorf(texts.VFSInvariantRefInvalidFmt, ErrIdentity, invariant)
 			}
 			pinned = append(pinned, MemoryInvariant(id))
 			continue
 		}
 		base, err := f.physical(invariant)
 		if err != nil {
-			return "", fmt.Errorf("%w: invariant document %q: %w", ErrIdentity, invariant, err)
+			return model.Empty, fmt.Errorf(texts.VFSInvariantDocumentFmt, ErrIdentity, invariant, err)
 		}
-		pinned = append(pinned, invariant+"\x00"+hashOf(base.Content, base.Present))
+		pinned = append(pinned, invariant+keySeparator+hashOf(base.Content, base.Present))
 	}
-	return hashOf([]byte(strings.Join(pinned, "\n")), true), nil
+	return hashOf([]byte(strings.Join(pinned, model.Newline)), true), nil
 }
 
 // Verify attaches a verification gate to an exact revision and delta hash.
-func (f *FS) Verify(verifier, author AgentID, callID string, expected uint64, deltaHash string, pass bool, finding string) (err error) {
+func (f *FS) Verify(verifier, author BindingKey, callID string, expected uint64, deltaHash string, pass bool, finding string) (err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -78,12 +79,10 @@ func (f *FS) Verify(verifier, author AgentID, callID string, expected uint64, de
 
 // verifyLocked attaches the verdict of gate verifier over author at the stated
 // revision and delta hash, bound to the identity of the work it evaluates.
-func (f *FS) verifyLocked(verifier, author AgentID, callID string, expected uint64, deltaHash string, pass bool, finding string) (err error) {
+func (f *FS) verifyLocked(verifier, author BindingKey, callID string, expected uint64, deltaHash string, pass bool, finding string) (err error) {
 	start := len(f.journal)
 	defer func() {
-		if err != nil && len(f.journal) == start {
-			f.appendJournalLocked(JournalEntry{Agent: verifier, Operation: OpVerdict, Outcome: "denied"})
-		}
+		f.denyUnjournaledLocked(start, err, verifier, OpVerdict)
 		// The verdict is about the author's staged work: it carries that revision.
 		f.correlateLocked(start, verifier, author, callID)
 		f.finishLocked(&err)
@@ -116,11 +115,11 @@ func (f *FS) verifyLocked(verifier, author AgentID, callID string, expected uint
 	d.verdicts[v.AgentID] = &VerificationVerdict{Pass: pass, Finding: finding, VerifierID: v.AgentID, VerifierRole: v.Role, Revision: expected, DeltaHash: deltaHash, Invariants: a.Invariants, InvariantsHash: version, WorkUnitID: a.WorkUnitID, AttemptID: a.AttemptID}
 	// Findings may contain sensitive source excerpts: retain in private state,
 	// never export them in the content-free journal.
-	outcome := "rejected"
+	outcome := outcomeRejected
 	if pass {
-		outcome = "passed"
+		outcome = outcomePassed
 	}
-	f.appendJournalLocked(JournalEntry{Agent: verifier, Operation: OpVerdict, Outcome: outcome, AfterHash: deltaHash})
+	f.appendJournalLocked(JournalEntry{Key: verifier, Operation: OpVerdict, Outcome: outcome, AfterHash: deltaHash})
 	// A failing ordinary gate retains the delta for correction. A GC gate's
 	// coordinator owns the full-cycle discard after this verdict is recorded.
 	return nil
@@ -131,13 +130,13 @@ func (f *FS) verifyLocked(verifier, author AgentID, callID string, expected uint
 func validVerdict(d *agentDelta, expected uint64, actualHash, deltaHash string, pass bool, finding string) error {
 	switch {
 	case d == nil:
-		return fmt.Errorf("%w: the author has no staged work to judge; verify once it stages work", ErrInvalidVerdict)
+		return fmt.Errorf(texts.VFSVerdictNothingStagedFmt, ErrInvalidVerdict)
 	case d.revision != expected:
-		return fmt.Errorf("%w: the verdict names revision %d but the staged work is at revision %d; re-verify at revision %d", ErrInvalidVerdict, expected, d.revision, d.revision)
+		return fmt.Errorf(texts.VFSVerdictRevisionFmt, ErrInvalidVerdict, expected, d.revision, d.revision)
 	case actualHash != deltaHash:
-		return fmt.Errorf("%w: the verdict names a delta hash the staged work no longer has; re-verify with the current hash", ErrInvalidVerdict)
-	case !pass && strings.TrimSpace(finding) == "":
-		return fmt.Errorf("%w: a failing verdict states its finding; attach it again with the finding", ErrInvalidVerdict)
+		return fmt.Errorf(texts.VFSVerdictHashFmt, ErrInvalidVerdict)
+	case !pass && strings.TrimSpace(finding) == model.Empty:
+		return fmt.Errorf(texts.VFSVerdictNoFindingFmt, ErrInvalidVerdict)
 	}
 	return nil
 }
@@ -145,11 +144,11 @@ func validVerdict(d *agentDelta, expected uint64, actualHash, deltaHash string, 
 // admitVerifierLocked resolves both bindings: the verifier must be the current
 // gate entitled to judge the author, and never the author itself. The caller
 // spends callID once the verdict is valid.
-func (f *FS) admitVerifierLocked(verifier, author AgentID, callID string) (v, a Identity, err error) {
+func (f *FS) admitVerifierLocked(verifier, author BindingKey, callID string) (v, a Identity, err error) {
 	v, vok := f.bindings[verifier]
 	a, aok := f.bindings[author]
-	if !vok || !aok || callID == "" {
-		return v, a, fmt.Errorf("%w: a verdict names a bound verifier, a bound author and a call", ErrIdentity)
+	if !vok || !aok || callID == model.Empty {
+		return v, a, fmt.Errorf(texts.VFSVerdictIncompleteFmt, ErrIdentity)
 	}
 	// The grant decides first: a caller without verify is told so, whatever
 	// binding it names.
@@ -157,10 +156,10 @@ func (f *FS) admitVerifierLocked(verifier, author AgentID, callID string) (v, a 
 		return v, a, err
 	}
 	if !v.verifies(author, a) {
-		return v, a, fmt.Errorf("%w: verifier %q is not assigned to judge author %q", ErrIdentity, verifier, author)
+		return v, a, fmt.Errorf(texts.VFSVerifierNotAssignedFmt, ErrIdentity, verifier, author)
 	}
 	if v.Superseded {
-		return v, a, fmt.Errorf("%w: a later delegation of %q replaced gate %q over author %q; only that delegation attaches its verdict", ErrIdentity, v.AgentID, verifier, author)
+		return v, a, fmt.Errorf(texts.VFSGateReplacedFmt, ErrIdentity, v.AgentID, verifier, author)
 	}
 	if v.AgentID == a.AgentID {
 		return v, a, ErrSelfVerification
@@ -170,9 +169,9 @@ func (f *FS) admitVerifierLocked(verifier, author AgentID, callID string) (v, a 
 
 // verdictDescribesLocked reports whether v was attached to the work key's
 // binding holds now: the same work unit, attempt and revision. A verdict on
-// another attempt, or one recorded without its unit and attempt, stays
-// retained and inspectable but neither passes nor refuses.
-func (f *FS) verdictDescribesLocked(key AgentID, v *VerificationVerdict) bool {
+// another attempt stays retained and inspectable but neither passes nor
+// refuses.
+func (f *FS) verdictDescribesLocked(key BindingKey, v *VerificationVerdict) bool {
 	binding, ok := f.bindings[key]
 	d := f.staged[key]
 	return ok && d != nil && v.WorkUnitID == binding.WorkUnitID && v.AttemptID == binding.AttemptID && v.Revision == d.revision
@@ -182,7 +181,7 @@ func (f *FS) verdictDescribesLocked(key AgentID, v *VerificationVerdict) bool {
 // work: the same delta, invariant set, unit, attempt and revision as when
 // judged. A verdict whose invariants can no longer be read cannot be shown
 // current.
-func (f *FS) currentVerdictsLocked(key AgentID) []VerdictSummary {
+func (f *FS) currentVerdictsLocked(key BindingKey) []VerdictSummary {
 	d := f.staged[key]
 	if d == nil {
 		return nil
@@ -207,7 +206,7 @@ func (f *FS) currentVerdictsLocked(key AgentID) []VerdictSummary {
 
 // consolidationAcceptedLocked lets ordinary work through unless a current
 // verdict failed and the user has not accepted consolidating it anyway.
-func (f *FS) consolidationAcceptedLocked(key AgentID, acceptFailing bool) error {
+func (f *FS) consolidationAcceptedLocked(key BindingKey, acceptFailing bool) error {
 	if acceptFailing {
 		return nil
 	}
@@ -216,15 +215,15 @@ func (f *FS) consolidationAcceptedLocked(key AgentID, acceptFailing bool) error 
 
 // failingVerdictsLocked refuses with every current failing finding, so the
 // orchestrator and the user see each judge's report.
-func (f *FS) failingVerdictsLocked(key AgentID) error {
+func (f *FS) failingVerdictsLocked(key BindingKey) error {
 	var findings []string
 	for _, v := range f.currentVerdictsLocked(key) {
 		if !v.Pass {
-			findings = append(findings, fmt.Sprintf("%s: %s", v.VerifierKey, v.Finding))
+			findings = append(findings, fmt.Sprintf(texts.LabelDetailFmt, v.VerifierKey, v.Finding))
 		}
 	}
 	if len(findings) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %s", ErrFailingVerdict, strings.Join(findings, "; "))
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrFailingVerdict, strings.Join(findings, texts.ProblemListSep))
 }

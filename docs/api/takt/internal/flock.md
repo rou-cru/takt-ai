@@ -28,7 +28,7 @@ const PollInterval = 20 * time.Millisecond
 <a name="ErrTimeout"></a>ErrTimeout is returned when the wait ended before the lock was free; it wraps the context error that ended it.
 
 ```go
-var ErrTimeout = errors.New("lock wait ended")
+var ErrTimeout = errors.New(texts.FlockTimeout)
 ```
 
 <a name="Exclusive"></a>

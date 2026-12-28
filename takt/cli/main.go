@@ -31,13 +31,13 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/rou-cru/takt-ai/takt/doctor"
+	"github.com/rou-cru/takt-ai/takt/internal/semver"
 	"github.com/rou-cru/takt-ai/takt/lifecycle"
 	"github.com/rou-cru/takt-ai/takt/memory"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/setup"
 	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/tui"
-	"github.com/rou-cru/takt-ai/takt/tui/runtime"
-	"github.com/rou-cru/takt-ai/takt/verify"
 )
 
 const cancelledExitStatus = 130
@@ -57,61 +57,67 @@ func (e usageError) Error() string { return string(e) }
 // usageExitStatus is the exit status for a command line that names no command.
 const usageExitStatus = 2
 
-// publicCommands are the commands a person runs; anything else that is not an
-// internal command is a usage mistake.
-var publicCommands = map[string]bool{"setup": true, "restore": true, "doctor": true, "version": true, "--version": true, "-v": true}
+// goDevelVersion is Go's untagged module version.
+const goDevelVersion = "(devel)"
+
+// Setup command line: the command, its subcommands, flags and the stdin path.
+const (
+	setupCommand        = "setup"
+	setupDefaultRequest = "default-request"
+	setupImage          = "image"
+	restoreCommand      = "restore"
+	helpFlag            = "--help"
+	helpShortFlag       = "-h"
+	setupFlagRoot       = "root"
+	setupFlagInput      = "input"
+	setupFlagPlanOnly   = "plan-only"
+	setupFlagYes        = "yes"
+	setupFlagJSON       = "json"
+	setupFlagSetPrefix  = setupCommand + " "
+	stdinPath           = "-"
+)
 
 // version holds the release version so users can report what they run.
-var version = "dev"
-
-// runTUI runs the interactive UI so tests can replace it without a terminal.
-var runTUI = tui.Run
+var version = setup.DevVersion
 
 // isTerminal reports whether r is a terminal. On one, a missing --input means
 // the recorded installation, or the recommended setup when none exists, rather
 // than a request to read.
-var isTerminal = func(r io.Reader) bool {
+func isTerminal(r io.Reader) bool {
 	file, ok := r.(*os.File)
 	return ok && term.IsTerminal(file.Fd())
 }
 
 // isInteractive checks both streams so the TUI never starts where no one can
 // see it.
-var isInteractive = func(in io.Reader, out io.Writer) bool {
+func isInteractive(in io.Reader, out io.Writer) bool {
 	inFile, inOK := in.(*os.File)
 	outFile, outOK := out.(*os.File)
 	return inOK && outOK && term.IsTerminal(inFile.Fd()) && term.IsTerminal(outFile.Fd())
 }
 
-// buildInfoReader reads build metadata so tests can fake a release version.
-var buildInfoReader = debug.ReadBuildInfo
-
 // interruptContext listens for Ctrl+C so a setup change stops safely instead of leaving broken files.
-var interruptContext = func() (context.Context, context.CancelFunc) {
+func interruptContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt)
 }
 
-var runLifecycle = func(ctx context.Context, command, root string, request setup.PlanRequest, preserve ...string) (lifecycle.LifecycleResult, error) {
-	return lifecycle.NewRuntime().Run(ctx, command, root, request, preserve...)
-}
-
 // errCancelled marks user cancellation so main can exit with status 130.
-var errCancelled = errors.New("setup cancelled")
+var errCancelled = errors.New(texts.CLISetupCancelled)
 
 // resolveVersion picks the release version so version output stays correct in dev and release builds.
 func resolveVersion(ldflagsVersion string) string {
-	if ldflagsVersion != "dev" {
+	if ldflagsVersion != setup.DevVersion {
 		return ldflagsVersion
 	}
-	info, ok := buildInfoReader()
+	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "dev"
+		return setup.DevVersion
 	}
 	v := info.Main.Version
-	if v == "" || v == "(devel)" {
-		return "dev"
+	if v == model.Empty || v == goDevelVersion {
+		return setup.DevVersion
 	}
-	return strings.TrimPrefix(v, "v")
+	return strings.TrimPrefix(v, semver.Prefix)
 }
 
 // main runs the CLI.
@@ -147,7 +153,7 @@ func dispatch(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		return dispatchInteractive(stdin, stdout)
 	}
-	if args[0] == "setup" && len(args) >= 2 && args[1] == "default-request" {
+	if args[0] == setupCommand && len(args) >= 2 && args[1] == setupDefaultRequest {
 		return runDefaultRequest(args[2:], stdout)
 	}
 	return dispatchCommand(args, stdin, stdout, stderr)
@@ -157,49 +163,62 @@ func dispatchInteractive(stdin io.Reader, stdout io.Writer) error {
 	if !isInteractive(stdin, stdout) {
 		return usageError(texts.CLINonInteractiveNotice)
 	}
-	return runTUI(stdin, stdout)
+	return tui.Run(stdin, stdout)
+}
+
+// commandRunner runs one command; args exclude the command name.
+type commandRunner func(args []string, stdin io.Reader, stdout, stderr io.Writer) error
+
+// commands are the commands with a runner of their own; setup is every other
+// public command.
+var commands = map[string]commandRunner{
+	"help": printUsage, "--help": printUsage, "-h": printUsage,
+	"version": printVersion, "--version": printVersion, "-v": printVersion,
+	"doctor":            func(args []string, _ io.Reader, stdout, _ io.Writer) error { return runDoctor(args, stdout) },
+	"restore":           func(args []string, _ io.Reader, stdout, _ io.Writer) error { return runRestore(args, stdout) },
+	model.IPCCommandVFS: runVFS,
+	model.IPCCommandObs: runObs,
+	"gc":                func(args []string, _ io.Reader, stdout, stderr io.Writer) error { return runGC(args, stdout, stderr) },
+	model.IPCCommandDispatch: func(args []string, _ io.Reader, stdout, stderr io.Writer) error {
+		return runDispatch(args, stdout, stderr)
+	},
+	model.IPCCommandDag:       func(args []string, _ io.Reader, stdout, stderr io.Writer) error { return runDag(args, stdout, stderr) },
+	"memory":                  func(args []string, stdin io.Reader, stdout, _ io.Writer) error { return runMemory(args, stdin, stdout) },
+	model.IPCCommandCodegraph: func(args []string, _ io.Reader, _, _ io.Writer) error { return runCodegraph(args) },
+}
+
+func printUsage(_ []string, _ io.Reader, stdout, _ io.Writer) error {
+	_, err := fmt.Fprintln(stdout, usage)
+	return err
+}
+
+func printVersion(_ []string, _ io.Reader, stdout, _ io.Writer) error {
+	_, err := fmt.Fprintf(stdout, texts.CLIVersionFmt, resolveVersion(version))
+	return err
+}
+
+// runDoctor reports the installation's health; it takes no arguments.
+func runDoctor(args []string, stdout io.Writer) error {
+	if len(args) > 0 {
+		if args[0] == helpFlag || args[0] == helpShortFlag {
+			return usageError(usage)
+		}
+		return fmt.Errorf(texts.CLIUnexpectedArgFmt, args[0])
+	}
+	if err := doctor.Run(stdout); errors.Is(err, doctor.ErrUnhealthy) {
+		// The report already says what failed; the status lets scripts act.
+		return exitCode(1)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 func dispatchCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	switch args[0] {
-	case "help", "--help", "-h":
-		_, err := fmt.Fprintln(stdout, usage)
-		return err
-	case "version", "--version", "-v":
-		_, err := fmt.Fprintf(stdout, texts.CLIVersionFmt, resolveVersion(version))
-		return err
-	case "doctor":
-		if len(args) > 1 {
-			if args[1] == "--help" || args[1] == "-h" {
-				return usageError(usage)
-			}
-			return fmt.Errorf(texts.CLIUnexpectedArgFmt, args[1])
-		}
-		if err := doctor.Run(stdout); errors.Is(err, doctor.ErrUnhealthy) {
-			// The report already says what failed; the status lets scripts act.
-			return exitCode(1)
-		} else if err != nil {
-			return err
-		}
-		return nil
-	case "restore":
-		return runRestore(args[1:], stdout)
-	case "vfs":
-		return runVFS(args[1:], stdin, stdout, stderr)
-	case "obs":
-		return runObs(args[1:], stdin, stdout, stderr)
-	case "gc":
-		return runGC(args[1:], stdout, stderr)
-	case "dispatch":
-		return runDispatch(args[1:], stdout, stderr)
-	case "dag":
-		return runDag(args[1:], stdout, stderr)
-	case "memory":
-		return runMemory(args[1:], stdin, stdout)
-	case "codegraph":
-		return runCodegraph(args[1:])
+	if run, ok := commands[args[0]]; ok {
+		return run(args[1:], stdin, stdout, stderr)
 	}
-	if !publicCommands[args[0]] {
+	if args[0] != setupCommand {
 		if _, err := fmt.Fprintf(stderr, texts.CLIUnknownCommandFmt, args[0]); err != nil {
 			return err
 		}
@@ -217,7 +236,7 @@ func runSetup(args []string, stdin io.Reader, stdout, stderr io.Writer) (err err
 	// Run by hand without --input, stdin is the terminal, not a request: what a
 	// person means is the recorded installation when there is one, so its
 	// choices are preserved, and the recommended setup otherwise.
-	if invocation.inputPath == "-" && !invocation.inputSet && isTerminal(stdin) {
+	if invocation.inputPath == stdinPath && !invocation.inputSet && isTerminal(stdin) {
 		request, err := setup.LoadInstalledConfig(invocation.root)
 		if errors.Is(err, os.ErrNotExist) {
 			request, err = setup.DefaultPlanRequest()
@@ -229,7 +248,7 @@ func runSetup(args []string, stdin io.Reader, stdout, stderr io.Writer) (err err
 	}
 	input, closeInput, err := openRequestInput(invocation.inputPath, stdin)
 	if err != nil {
-		return fmt.Errorf("open input: %w", err)
+		return fmt.Errorf(texts.CLIOpenInputFmt, err)
 	}
 	defer func() { err = errors.Join(err, closeInput()) }()
 	request, err := decodeStrict[setup.PlanRequest](input)
@@ -256,8 +275,8 @@ func continueSetup(invocation setupInvocation, request setup.PlanRequest, stdout
 		return err
 	}
 	if len(preserve) > 0 {
-		if _, err := fmt.Fprintf(invocation.notices(stdout, stderr), texts.CLILeftAsIsNoticeFmt, strings.Join(preserve, ", ")); err != nil {
-			return fmt.Errorf("write notice: %w", err)
+		if _, err := fmt.Fprintf(invocation.notices(stdout, stderr), texts.CLILeftAsIsNoticeFmt, strings.Join(preserve, model.ListSeparator)); err != nil {
+			return fmt.Errorf(texts.CLIWriteNoticeFmt, err)
 		}
 	}
 	return applySetup(invocation, request, preserve, stdout, stderr)
@@ -270,7 +289,7 @@ func emitIncompleteNotice(invocation setupInvocation, stdout, stderr io.Writer) 
 	}
 	for _, line := range record.Notice(invocation.root) {
 		if _, err := fmt.Fprintln(invocation.notices(stdout, stderr), texts.CLIWarningPrefix+line); err != nil {
-			return fmt.Errorf("write warning: %w", err)
+			return fmt.Errorf(texts.CLIWriteWarningFmt, err)
 		}
 	}
 	return nil
@@ -283,7 +302,7 @@ func planSetup(invocation setupInvocation, request setup.PlanRequest, stdout io.
 	}
 	return emit(invocation, stdout, plan, func() error {
 		if preview, ok := plan.(lifecycle.InstallPreview); ok {
-			summary, err := runtime.Summarize(invocation.root, request, preview)
+			summary, err := lifecycle.Summarize(request, preview)
 			if err != nil {
 				return err
 			}
@@ -297,17 +316,17 @@ func planSetup(invocation setupInvocation, request setup.PlanRequest, stdout io.
 func previewSetup(invocation setupInvocation, request setup.PlanRequest) (any, error) {
 	plan, err := lifecycle.PreviewLifecycle(invocation.command, invocation.root, request)
 	if err != nil {
-		return nil, fmt.Errorf("plan %s: %w", invocation.command, err)
+		return nil, fmt.Errorf(texts.CLIPlanFailedFmt, invocation.command, err)
 	}
 	return plan, nil
 }
 
 // requireNoOpenDecisions returns the paths to leave as is, or an error when a decision is required.
 func requireNoOpenDecisions(invocation setupInvocation, request setup.PlanRequest) ([]string, error) {
-	if invocation.command != "install" && invocation.command != "uninstall" {
+	if invocation.command != lifecycle.ActionInstall && invocation.command != lifecycle.ActionUninstall {
 		return nil, nil
 	}
-	if invocation.command == "uninstall" {
+	if invocation.command == lifecycle.ActionUninstall {
 		if err := blockOnMemoryStore(); err != nil {
 			return nil, err
 		}
@@ -340,18 +359,18 @@ func blockOnMemoryStore() error {
 	// A memory an earlier uninstall set aside needs the same decision as the live store.
 	stores, err := lifecycle.SetAsideMemoryDirs(dir)
 	if err != nil {
-		return fmt.Errorf("setup uninstall: inspect memory directories beside %s: %w", dir, err)
+		return fmt.Errorf(texts.CLIUninstallInspectMemoryDirsFmt, dir, err)
 	}
 	store := filepath.Join(dir, memory.StoreFile)
 	if _, err := os.Stat(store); err == nil {
 		stores = append([]string{store}, stores...)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("setup uninstall: inspect memory store %s: %w", store, err)
+		return fmt.Errorf(texts.CLIUninstallInspectMemoryStoreFmt, store, err)
 	}
 	if len(stores) == 0 {
 		return nil
 	}
-	return fmt.Errorf(texts.CLIUninstallMemoryDecisionFmt, strings.Join(stores, ", "))
+	return fmt.Errorf(texts.CLIUninstallMemoryDecisionFmt, strings.Join(stores, model.ListSeparator))
 }
 
 // applySetup executes the authorized operation and emits its outcome.
@@ -367,7 +386,7 @@ func applySetup(invocation setupInvocation, request setup.PlanRequest, preserve 
 				return emitErr
 			}
 		}
-		return fmt.Errorf("setup %s: %w", invocation.command, err)
+		return fmt.Errorf(texts.CLISetupFailedFmt, invocation.command, err)
 	}
 	if outcome.Outcome != lifecycle.OutcomeCompleted {
 		if err := emit(invocation, stdout, result, func() error { return nil }); err != nil {
@@ -383,7 +402,7 @@ func applySetup(invocation setupInvocation, request setup.PlanRequest, preserve 
 	}
 	// Committed work with unfinished parts is reported, then exits nonzero;
 	// retained drift alone stays a success.
-	if len(outcome.Incomplete) > 0 {
+	if outcome.HasIncomplete() {
 		return exitCode(1)
 	}
 	return nil
@@ -395,7 +414,7 @@ func emit(invocation setupInvocation, stdout io.Writer, value any, text func() e
 		return text()
 	}
 	if err := json.NewEncoder(stdout).Encode(value); err != nil {
-		return fmt.Errorf("write output: %w", err)
+		return fmt.Errorf(texts.CLIWriteOutputFmt, err)
 	}
 	return nil
 }
@@ -411,9 +430,9 @@ func (i setupInvocation) notices(stdout, stderr io.Writer) io.Writer {
 
 // runRestore restores pre-existing content so a deploy can be undone safely.
 func runRestore(args []string, stdout io.Writer) error {
-	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
+	flags := flag.NewFlagSet(restoreCommand, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	root := flags.String("root", "", "")
+	root := flags.String(setupFlagRoot, model.Empty, model.Empty)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return usageError(usage)
@@ -427,9 +446,14 @@ func runRestore(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	end, err := setup.BeginOperation(resolvedRoot, restoreCommand)
+	if err != nil {
+		return err
+	}
+	defer end()
 	manifest, err := setup.LoadOwnershipManifest(resolvedRoot)
 	if err != nil {
-		return fmt.Errorf("load ownership manifest: %w", err)
+		return fmt.Errorf(texts.SetupOwnershipManifestLoadFmt, err)
 	}
 	// A partial restore still reports what it restored, kept and left untouched.
 	result, err := setup.Restore(resolvedRoot, manifest)
@@ -437,13 +461,13 @@ func runRestore(args []string, stdout io.Writer) error {
 		return errors.Join(err, encodeErr)
 	}
 	if err != nil {
-		return fmt.Errorf("restore: %w", err)
+		return fmt.Errorf(texts.CLIRestoreFailedFmt, err)
 	}
 	return nil
 }
 
 // setupCommands lists valid setup actions so invalid commands fail with usage.
-var setupCommands = map[string]bool{"install": true, "sync": true, "uninstall": true, "image": true}
+var setupCommands = map[string]bool{lifecycle.ActionInstall: true, lifecycle.ActionSync: true, lifecycle.ActionUninstall: true, setupImage: true}
 
 // setupInvocation carries one validated setup request so execution never rechecks flags.
 type setupInvocation struct {
@@ -459,16 +483,16 @@ type setupInvocation struct {
 
 // parseSetupInvocation validates setup flags so bad input fails before touching files.
 func parseSetupInvocation(args []string) (setupInvocation, error) {
-	if len(args) < 2 || args[0] != "setup" || !setupCommands[args[1]] {
+	if len(args) < 2 || args[0] != setupCommand || !setupCommands[args[1]] {
 		return setupInvocation{}, usageError(usage)
 	}
-	flags := flag.NewFlagSet("setup "+args[1], flag.ContinueOnError)
+	flags := flag.NewFlagSet(setupFlagSetPrefix+args[1], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	root := flags.String("root", "", "")
-	inputPath := flags.String("input", "-", "")
-	planOnly := flags.Bool("plan-only", false, "")
-	yes := flags.Bool("yes", false, "")
-	jsonOutput := flags.Bool("json", false, "")
+	root := flags.String(setupFlagRoot, model.Empty, model.Empty)
+	inputPath := flags.String(setupFlagInput, stdinPath, model.Empty)
+	planOnly := flags.Bool(setupFlagPlanOnly, false, model.Empty)
+	yes := flags.Bool(setupFlagYes, false, model.Empty)
+	jsonOutput := flags.Bool(setupFlagJSON, false, model.Empty)
 	if err := flags.Parse(args[2:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return setupInvocation{}, usageError(usage)
@@ -483,7 +507,7 @@ func parseSetupInvocation(args []string) (setupInvocation, error) {
 		return setupInvocation{}, err
 	}
 	inputSet := false
-	flags.Visit(func(f *flag.Flag) { inputSet = inputSet || f.Name == "input" })
+	flags.Visit(func(f *flag.Flag) { inputSet = inputSet || f.Name == setupFlagInput })
 	return setupInvocation{
 		command:   args[1],
 		root:      resolvedRoot,
@@ -497,19 +521,19 @@ func parseSetupInvocation(args []string) (setupInvocation, error) {
 
 // resolveRoot defaults to home so users can skip --root for personal installs.
 func resolveRoot(root string) (string, error) {
-	if root != "" {
+	if root != model.Empty {
 		return root, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve home directory: %w", err)
+		return model.Empty, fmt.Errorf(texts.ResolveHomeDirFmt, err)
 	}
 	return home, nil
 }
 
 // openRequestInput opens stdin or a file so requests work in pipes and scripts.
 func openRequestInput(inputPath string, stdin io.Reader) (io.Reader, func() error, error) {
-	if inputPath == "-" {
+	if inputPath == stdinPath {
 		return stdin, func() error { return nil }, nil
 	}
 	file, err := os.Open(inputPath)
@@ -521,34 +545,28 @@ func openRequestInput(inputPath string, stdin io.Reader) (io.Reader, func() erro
 
 // executeSetup applies one setup change so completion and readiness stay separate.
 func executeSetup(ctx context.Context, command, root string, request setup.PlanRequest, preserve ...string) (any, lifecycle.LifecycleResult, error) {
-	if command == "image" {
+	if command == setupImage {
 		// Image assembly applies the normal managed artifacts, without probing or
 		// reloading an OpenCode process that is not running during a build.
-		result, err := (lifecycle.Runtime{}).Run(ctx, "install", root, request, preserve...)
-		deployed := setup.DeploymentResult{Changed: result.Changed, Unchanged: result.Unchanged, NotApplied: result.NotApplied, Incomplete: result.Incomplete, Retained: result.Retained}
-		return deployed, result, err
+		result, err := (lifecycle.Runtime{}).Run(ctx, lifecycle.ActionInstall, root, request, preserve...)
+		return result.DeploymentResult, result, err
 	}
-	result, err := runLifecycle(ctx, command, root, request, preserve...)
-	if command == "uninstall" {
-		out := setup.UninstallResult{Removed: result.Removed, Preserved: result.Preserved, Restored: result.Restored, NotApplied: result.NotApplied}
-		return out, result, err
+	result, err := lifecycle.NewRuntime().Run(ctx, command, root, request, preserve...)
+	if command == lifecycle.ActionUninstall {
+		return result.Uninstall, result, err
 	}
-	deployed := setup.DeploymentResult{Changed: result.Changed, Unchanged: result.Unchanged, NotApplied: result.NotApplied, Incomplete: result.Incomplete, Retained: result.Retained}
 	if err != nil {
-		return deployed, result, err
+		return result.DeploymentResult, result, err
 	}
 	if result.Outcome != lifecycle.OutcomeCompleted {
-		return deployed, result, nil
+		return result.DeploymentResult, result, nil
 	}
-	report := verify.CollectWithReload(ctx, root, verify.ReloadStatus{
-		Attempted: result.ReloadAttempted,
-		Err:       result.ReloadError,
-	})
-	return deploymentResult{DeploymentResult: deployed, Verify: &report}, result, nil
+	report := lifecycle.VerifyDeployment(ctx, root, result)
+	return deploymentResult{DeploymentResult: result.DeploymentResult, Verify: &report}, result, nil
 }
 
 func hasAppliedResult(result lifecycle.LifecycleResult) bool {
-	return len(result.Changed)+len(result.Removed)+len(result.Restored)+len(result.Actions) > 0
+	return len(result.Changed)+len(result.Uninstall.Released)+len(result.Uninstall.Removed)+len(result.Uninstall.Restored)+len(result.Actions) > 0
 }
 
 // decodeStrict reads exactly one JSON value into T, rejecting unknown fields.
@@ -562,7 +580,7 @@ func decodeStrict[T any](input io.Reader) (T, error) {
 	var extra json.RawMessage
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return zero, errors.New("multiple JSON values")
+			return zero, errors.New(texts.CLIMultipleJSONValues)
 		}
 		return zero, err
 	}

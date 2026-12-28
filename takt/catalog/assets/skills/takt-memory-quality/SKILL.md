@@ -15,8 +15,6 @@ metadata:
   its criterion, method, evidence with commands and environment, and result as verified,
   failed or unverified. As the acceptance verdict, each non-functional acceptance criterion with its result.
 - A later report on the same deliverable is a complete new entry that `supersedes` your earlier one.
-- An `observation` that `corrects` a recorded fact the analysis proved wrong, or that
-  `disputes` a decision it contradicts.
 
 ## When
 
@@ -24,6 +22,4 @@ metadata:
 
 ## Never records
 
-- Characteristics the brief does not name.
-- Raw measurement or scan output dumps.
-- What to do next about the findings.
+- Characteristics neither the test plan nor the brief names.

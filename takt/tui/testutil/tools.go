@@ -8,11 +8,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,6 +32,19 @@ import (
 
 // executableFileMode is the mode required by fake command fixtures on PATH.
 const executableFileMode os.FileMode = 0o755
+
+// WriteFakeTool writes an executable fake command named name into dir, creating dir, and returns its path.
+func WriteFakeTool(t testing.TB, dir, name, script string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(script), executableFileMode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
 
 // FakeCodegraphScript is the single fake `codegraph --version` stub, so a
 // CodegraphVersion bump cannot leave a stale fixture below the minimum.
@@ -51,6 +66,17 @@ case "$*" in
 esac
 `)
 }
+
+// FakeOpenCodeModelsScript answers the model and provider listings with two
+// real model choices of two providers, so a reassignment has something new to
+// pick, and fails any other OpenCode invocation.
+const FakeOpenCodeModelsScript = `#!/bin/sh
+case "$*" in
+  'api GET /api/model') printf '%s' '{"location":{},"data":[{"providerID":"opencode","id":"big-pickle","modelID":"big-pickle","limit":{"context":1000,"output":100}},{"providerID":"provider","id":"other-model","modelID":"other-model","limit":{"context":2000,"output":200}}]}' ;;
+  'api GET /api/provider') printf '%s' '{"location":{},"data":[{"id":"opencode","name":"opencode"},{"id":"provider","name":"provider"}]}' ;;
+  *) echo "unexpected OpenCode invocation: $*" >&2; exit 1 ;;
+esac
+`
 
 // fakeNpmScript stands in for npm so no test reaches the network: an install it is asked for
 // succeeds without leaving anything behind.
@@ -238,4 +264,56 @@ func WriteTinyModel(t *testing.T, dir string) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// InstalledWithMemory installs into a fresh root through install, then starts
+// the memory service in a private directory, so tests can record entries and
+// uninstall.
+func InstalledWithMemory(t *testing.T, install func(root string) error) (root, dir string) {
+	t.Helper()
+	dir = MemoryDir(t)
+	root = t.TempDir()
+	if err := install(root); err != nil {
+		t.Fatalf("install error = %v", err)
+	}
+	if _, err := memory.Start(context.Background(), dir, true); err != nil {
+		t.Fatalf("memory.Start: %v", err)
+	}
+	return root, dir
+}
+
+// ManagedPaths lists the paths an installed root's ownership manifest records,
+// sorted.
+func ManagedPaths(t *testing.T, root string) []string {
+	t.Helper()
+	manifest, err := setup.LoadOwnershipManifest(root)
+	if err != nil {
+		t.Fatalf("LoadOwnershipManifest() error = %v", err)
+	}
+	paths := slices.Sorted(maps.Keys(manifest.Entries))
+	if len(paths) == 0 {
+		t.Fatal("installed manifest has no managed entries")
+	}
+	return paths
+}
+
+// InstalledRootWithEdit installs into a fresh root through install, then
+// appends a line to the managed file pick chooses, so a scan finds exactly one
+// user-edited file; it returns the root and the edited path.
+func InstalledRootWithEdit(t *testing.T, install func(root string) error, pick func(root string) string) (root, edited string) {
+	t.Helper()
+	root = t.TempDir()
+	if err := install(root); err != nil {
+		t.Fatalf("install error = %v", err)
+	}
+	edited = pick(root)
+	full := filepath.Join(root, filepath.FromSlash(edited))
+	content, err := os.ReadFile(full)
+	if err != nil {
+		t.Fatalf("ReadFile(%q) error = %v", full, err)
+	}
+	if err := os.WriteFile(full, append(content, "\n# tampered by test\n"...), 0o644); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", full, err)
+	}
+	return root, edited
 }

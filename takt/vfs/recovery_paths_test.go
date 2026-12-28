@@ -16,6 +16,8 @@
 package vfs_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 	"os"
@@ -31,12 +33,30 @@ const (
 	newFileMode os.FileMode = 0o644
 	// executableMode is a base mode a flush must preserve.
 	executableMode os.FileMode = 0o751
+	// directoryMode is the mode a flush gives the parent directories it creates.
+	directoryMode os.FileMode = 0o755
+	// stateFileMode and stateDirectoryMode are the modes of the private store.
+	stateFileMode      os.FileMode = 0o600
+	stateDirectoryMode os.FileMode = 0o700
 )
 
 var errInjected = errors.New("injected failure")
 
+// recoveryPending reports whether an incomplete consolidation's manifest is
+// retained: RecoveryRepair answers nil with no error exactly when none is.
+func recoveryPending(f *vfs.FS) bool {
+	repair, err := f.RecoveryRepair()
+	return repair != nil || err != nil
+}
+
+// sha256Hex is the content hash the journal records for a present file.
+func sha256Hex(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
 // stagedAndGated stages content for rel under a fresh binding and passes its gate.
-func stagedAndGated(t *testing.T, f *vfs.FS, rel, content string, action vfs.OperationType) (vfs.AgentID, vfs.OperationResult) {
+func stagedAndGated(t *testing.T, f *vfs.FS, rel, content string, action vfs.OperationType) (vfs.BindingKey, vfs.OperationResult) {
 	t.Helper()
 	key := bind(t, f, "author", "unit", "dev", rel)
 	r := apply(t, f, applyCase{key, "stage", 0, action, rel, content})
@@ -82,7 +102,7 @@ func TestConsolidateCreatesMissingDirectoriesAndDeletesFiles(t *testing.T) {
 			flushed[e.Path] = e.AfterHash
 		}
 	}
-	if len(flushed) != 2 || flushed["old.txt"] != "" || flushed["deep/er/new.txt"] != vfs.HashOf([]byte("fresh"), true) {
+	if len(flushed) != 2 || flushed["old.txt"] != "" || flushed["deep/er/new.txt"] != sha256Hex("fresh") {
 		t.Fatalf("flush journal = %v; want a hash for the new file and none for the deletion", flushed)
 	}
 }
@@ -99,7 +119,7 @@ func TestConsolidateRefusesWhenBaseChangedAfterStaging(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(data) != externalContent {
 		t.Fatalf("the refused flush overwrote the external edit: %q", data)
 	}
-	if f.RecoveryPending() {
+	if recoveryPending(f) {
 		t.Fatal("a flush refused before any write demanded recovery")
 	}
 	if stagedCount(f, key) != 1 {
@@ -132,11 +152,9 @@ func TestFlushDetectsForeignContentWrittenDuringFlush(t *testing.T) {
 }
 
 func TestCheckpointPersistenceFailureFaultsTheStore(t *testing.T) {
-	f, root, _ := newStore(t)
+	f, root, state := newStore(t)
 	key, r := stagedAndGated(t, f, "a.txt", "staged", vfs.OpCreate)
-	if err := f.ExecState(`CREATE TRIGGER fail_state BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT,'disk full'); END;`); err != nil {
-		t.Fatal(err)
-	}
+	execState(t, state, `CREATE TRIGGER fail_state BEFORE UPDATE ON state BEGIN SELECT RAISE(ABORT,'disk full'); END;`)
 	err := f.ConsolidateCheckpoint(key, "cp", r.Revision, false)
 	if !errors.Is(err, vfs.ErrStoreFailed) || !errors.Is(err, vfs.ErrFlushPartial) {
 		t.Fatalf("ConsolidateCheckpoint() = %v; want ErrStoreFailed and ErrFlushPartial", err)
@@ -163,7 +181,7 @@ func TestRecoverJournalsTheRestoration(t *testing.T) {
 	if err := f.Recover(); err != nil {
 		t.Fatal(err)
 	}
-	if f.RecoveryPending() {
+	if recoveryPending(f) {
 		t.Fatal("recovery manifest survived a completed restoration")
 	}
 	data, _ := os.ReadFile(filepath.Join(root, "a.txt"))
@@ -204,7 +222,7 @@ func TestRecoverRefusesATouchedPathTurnedSymlink(t *testing.T) {
 	if err := f.Recover(); !errors.Is(err, vfs.ErrInvalidPath) {
 		t.Fatalf("Recover() = %v; want ErrInvalidPath", err)
 	}
-	if !f.RecoveryPending() {
+	if !recoveryPending(f) {
 		t.Fatal("refused recovery dropped the manifest")
 	}
 	if data, _ := os.ReadFile(target); string(data) != "safe" {
@@ -223,7 +241,7 @@ func TestRecoverRetriesAfterACheckpointFailure(t *testing.T) {
 	if err := f.Recover(); !errors.Is(err, errInjected) {
 		t.Fatalf("Recover() = %v; want the injected failure", err)
 	}
-	if !f.RecoveryPending() {
+	if !recoveryPending(f) {
 		t.Fatal("a failed restoration dropped the manifest")
 	}
 	f.SetFailpoint(nil)
@@ -235,16 +253,23 @@ func TestRecoverRetriesAfterACheckpointFailure(t *testing.T) {
 	}
 }
 
+// validatePath is the verdict of the store's canonical workspace-path check
+// on path: Bind admits a claim's scope path only through it.
+func validatePath(f *vfs.FS, path string) error {
+	_, err := f.Bind(vfs.Identity{SessionID: "s", WorkUnitID: path, AttemptID: "1", AgentID: "validator", Specialist: "dev", InvariantsHash: "h"}, []string{path})
+	return err
+}
+
 func TestValidatePathAcceptsMissingAndPlainPaths(t *testing.T) {
 	f, root, _ := newStore(t)
-	if err := os.MkdirAll(filepath.Join(root, "dir"), vfs.RecoveryDirectoryMode); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "dir"), directoryMode); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "dir", "file.txt"), nil, newFileMode); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"dir/file.txt", "dir/absent.txt", "no/such/deep/file.txt", "plain.txt"} {
-		if err := f.ValidatePath(p); err != nil {
+		if err := validatePath(f, p); err != nil {
 			t.Errorf("validatePath(%q) = %v; want accepted", p, err)
 		}
 	}
@@ -253,7 +278,7 @@ func TestValidatePathAcceptsMissingAndPlainPaths(t *testing.T) {
 func TestValidatePathRejectsUnsafeExistingEntries(t *testing.T) {
 	f, root, _ := newStore(t)
 	real := filepath.Join(root, "real")
-	if err := os.Mkdir(real, vfs.RecoveryDirectoryMode); err != nil {
+	if err := os.Mkdir(real, directoryMode); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, newFileMode); err != nil {
@@ -269,7 +294,7 @@ func TestValidatePathRejectsUnsafeExistingEntries(t *testing.T) {
 		"decomposed unicode name":   "é.txt",
 		"case alias of a directory": "REAL/x",
 	} {
-		if err := f.ValidatePath(p); !errors.Is(err, vfs.ErrInvalidPath) {
+		if err := validatePath(f, p); !errors.Is(err, vfs.ErrInvalidPath) {
 			t.Errorf("%s: validatePath(%q) = %v; want ErrInvalidPath", name, p, err)
 		}
 	}
@@ -300,7 +325,7 @@ func TestCaptureBaseKeepsTheFirstSnapshot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("first"), newFileMode); err != nil {
 		t.Fatal(err)
 	}
-	const agent = vfs.AgentID("capturer")
+	const agent = vfs.BindingKey("capturer")
 	if err := f.CaptureBaseLocked(agent, "a.txt"); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +348,7 @@ func TestCaptureBaseKeepsTheFirstSnapshot(t *testing.T) {
 
 func TestParentHelpersRefuseUnsafeParents(t *testing.T) {
 	f, root, _ := newStore(t)
-	if err := os.Mkdir(filepath.Join(root, "real"), vfs.RecoveryDirectoryMode); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "real"), directoryMode); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, newFileMode); err != nil {

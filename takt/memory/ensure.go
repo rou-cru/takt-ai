@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/rou-cru/takt-ai/takt/internal/flock"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 const (
@@ -38,7 +40,7 @@ type UnavailableError struct {
 }
 
 func (e *UnavailableError) Error() string {
-	return "Takt memory service is unavailable: " + e.Reason
+	return texts.MemoryUnavailablePrefix + e.Reason
 }
 
 func unavailable(format string, args ...any) *UnavailableError {
@@ -51,7 +53,7 @@ func unavailable(format string, args ...any) *UnavailableError {
 // is an *UnavailableError.
 func Ensure(ctx context.Context, dir string) (StatusOutput, error) {
 	if _, err := os.Stat(dir); err != nil {
-		return StatusOutput{}, &UnavailableError{Reason: fmt.Sprintf("Takt memory directory is not available: %v; create it with `takt-ai memory start --init`", err)}
+		return StatusOutput{}, &UnavailableError{Reason: fmt.Sprintf(texts.MemoryEnsureDirUnavailableFmt, err)}
 	}
 	if _, err := SocketPath(dir); err != nil {
 		return StatusOutput{}, &UnavailableError{Reason: err.Error()}
@@ -63,7 +65,7 @@ func Ensure(ctx context.Context, dir string) (StatusOutput, error) {
 	case errors.Is(err, ErrUnreachable):
 		return launch(ctx, dir)
 	}
-	return StatusOutput{}, unavailable("%v", err)
+	return StatusOutput{}, &UnavailableError{Reason: err.Error()}
 }
 
 func probeWithin(ctx context.Context, dir string) (StatusOutput, error) {
@@ -81,11 +83,10 @@ const (
 	HealthUnreachable Health = iota
 	// HealthMalformed means something answered that is not a valid memory service.
 	HealthMalformed
-	// HealthNewerStore means the store is newer than this build.
-	HealthNewerStore
 	// HealthNotReady means the service reports any other state than ready, no store among them.
 	HealthNotReady
-	// HealthUncovered means the service is ready but some entries have no semantic vector.
+	// HealthUncovered means the service is ready but some entries have no semantic vector
+	// or its last embedding run failed.
 	HealthUncovered
 	// HealthReady means the service is ready, with every entry covered.
 	HealthReady
@@ -100,11 +101,9 @@ func Assess(ctx context.Context, dir string) (StatusOutput, Health, error) {
 		return status, HealthUnreachable, err
 	case err != nil:
 		return status, HealthMalformed, err
-	case status.State == StateNewerStore:
-		return status, HealthNewerStore, nil
 	case status.State != StateReady:
 		return status, HealthNotReady, nil
-	case status.Covered < status.Total:
+	case status.Covered < status.Total, status.EmbeddingError != model.Empty:
 		return status, HealthUncovered, nil
 	}
 	return status, HealthReady, nil
@@ -120,7 +119,7 @@ func StopOwner(ctx context.Context, dir string) (err error) {
 	lockPath := filepath.Join(dir, LockFile)
 	lock, err := os.OpenFile(lockPath, os.O_RDWR, ownerFileMode)
 	if err != nil {
-		return unavailable("open %s: %v", lockPath, err)
+		return unavailable(texts.MemoryOpenLockFmt, lockPath, err)
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	// A lock nobody holds means no owner runs, whatever PID a crashed owner left in the file.
@@ -128,16 +127,16 @@ func StopOwner(ctx context.Context, dir string) (err error) {
 	case err == nil:
 		return nil
 	case ctx.Err() != nil:
-		return unavailable("stop the Takt memory service: %v", ctx.Err())
+		return unavailable(texts.MemoryStopFmt, ctx.Err())
 	case !errors.Is(err, flock.ErrTimeout):
-		return unavailable("check the lock %s: %v", lockPath, err)
+		return unavailable(texts.MemoryCheckLockFmt, lockPath, err)
 	}
 	if err := requestShutdown(ctx, dir, lock); err != nil {
 		// An owner that exited on its own meanwhile released the lock: that is the stop asked for.
 		if flock.Exclusive(ctx, lock, flock.PollInterval) == nil {
 			return nil
 		}
-		return unavailable("the Takt memory service (pid %s) holds %s but did not accept a stop: %v", lockOwner(lockPath), lockPath, err)
+		return unavailable(texts.MemoryStopRefusedFmt, lockOwner(lockPath), lockPath, err)
 	}
 	deadline := time.Now().Add(stopWait)
 	for {
@@ -146,7 +145,7 @@ func StopOwner(ctx context.Context, dir string) (err error) {
 			return nil
 		}
 		if !errors.Is(err, flock.ErrTimeout) || ctx.Err() != nil || time.Now().After(deadline) {
-			return unavailable("the Takt memory service (pid %s) did not stop: %v", lockOwner(lockPath), err)
+			return unavailable(texts.MemoryStopTimeoutFmt, lockOwner(lockPath), err)
 		}
 	}
 }
@@ -188,16 +187,16 @@ func shutdownOnce(ctx context.Context, dir string) (err error) {
 func launch(ctx context.Context, dir string) (StatusOutput, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return StatusOutput{}, unavailable("locate executable: %v", err)
+		return StatusOutput{}, unavailable(texts.MemoryLocateExecutableFmt, err)
 	}
-	cmd := exec.Command(exe, "memory", "serve")
-	cmd.Env = append(os.Environ(), EnvDir+"="+dir)
+	cmd := exec.Command(exe, CommandName, CommandServe)
+	cmd.Env = append(os.Environ(), EnvDir+model.EnvAssign+dir)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// A launched process that fails to start reports its cause on stderr; this is read only once it exits.
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return StatusOutput{}, unavailable("launch %s: %v", exe, err)
+		return StatusOutput{}, unavailable(texts.MemoryLaunchFmt, exe, err)
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
@@ -206,18 +205,18 @@ func launch(ctx context.Context, dir string) (StatusOutput, error) {
 	defer deadline.Stop()
 	tick := time.NewTicker(launchPoll)
 	defer tick.Stop()
-	exitNote := ""
+	exitNote := model.Empty
 	for {
 		if st, err := probeWithin(ctx, dir); err == nil {
 			return st, nil
 		}
 		select {
 		case err := <-exited:
-			exitNote = fmt.Sprintf(" (the launched process exited: %v: %s)", err, strings.TrimSpace(stderr.String()))
+			exitNote = fmt.Sprintf(texts.MemoryLaunchExitNoteFmt, err, strings.TrimSpace(stderr.String()))
 		case <-deadline.C:
-			return StatusOutput{}, unavailable("the Takt memory service did not answer within %s%s", launchWait, exitNote)
+			return StatusOutput{}, unavailable(texts.MemoryLaunchTimeoutFmt, launchWait, exitNote)
 		case <-ctx.Done():
-			return StatusOutput{}, unavailable("waiting for the Takt memory service: %v", ctx.Err())
+			return StatusOutput{}, unavailable(texts.MemoryLaunchWaitFmt, ctx.Err())
 		case <-tick.C:
 		}
 	}
@@ -250,11 +249,11 @@ func Start(ctx context.Context, dir string, create bool) (_ StatusOutput, err er
 		}
 	}
 	if st.State != StateReady {
-		hint := ""
+		hint := model.Empty
 		if st.State == StateNoStore {
-			hint = "; create it with `takt-ai memory start --init`"
+			hint = texts.MemoryCreateHint
 		}
-		return st, fmt.Errorf("memory service is not ready (%s): %s%s", st.State, st.Reason, hint)
+		return st, fmt.Errorf(texts.MemoryNotReadyFmt, st.State, st.Reason, hint)
 	}
 	return st, nil
 }

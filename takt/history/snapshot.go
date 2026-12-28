@@ -10,12 +10,9 @@ package history
 import (
 	"encoding/json"
 	"slices"
-)
 
-// SnapshotSchemaVersion is the wire shape version every snapshot reports, so a
-// future breaking change to the contract is visible to a caller instead of
-// silently changing shape under it.
-const SnapshotSchemaVersion = 1
+	"github.com/rou-cru/takt-ai/takt/model"
+)
 
 // Capture states the snapshot contract distinguishes (PRD_DAG_TUI.md §7.4,
 // §11). CaptureUnavailable names a control-plane read failure and never appears
@@ -51,6 +48,29 @@ var (
 	}
 )
 
+// WireNames returns, keyed by itself, every name the plugins compare in
+// history answers: snapshot states, flights, outcomes and capture states as
+// the JSON carries them, and the authors and authority a request's origin names.
+func WireNames() map[string]string {
+	names := []string{
+		string(StatePlanned), string(StateSettled), string(StateWithdrawn), string(FlightSuspended),
+		string(OutcomeCompleted), string(OutcomeFailed), string(OutcomeBacktracked), string(OutcomeInterrupted),
+		CaptureCurrent, CaptureEmpty, CaptureUncertain, CaptureUnavailable,
+		string(AuthorOrchestrator), string(AuthorHarness), string(AuthorityUser),
+	}
+	for _, w := range stateWire {
+		names = append(names, w)
+	}
+	for _, w := range flightWire {
+		names = append(names, w)
+	}
+	record := make(map[string]string, len(names))
+	for _, n := range names {
+		record[n] = n
+	}
+	return record
+}
+
 // MarshalJSON emits the state's snake_case wire name, so the JSON contract
 // stays stable while in-memory comparisons keep the projection's prose
 // values.
@@ -72,17 +92,13 @@ func (f Flight) MarshalJSON() ([]byte, error) {
 }
 
 // Node is one work unit's content-free projection. Temporal fields and declared
-// prerequisites map Project's own state; NodeKind carries the recorded
-// classification.
+// prerequisites map Project's own state.
 type Node struct {
-	ID string `json:"id"`
-	// Work-unit nodes are delegated only; direct records live in the separate
-	// Activities array.
-	NodeKind  NodeKind `json:"node_kind"`
-	SessionID string   `json:"session_id,omitempty"`
-	AttemptID string   `json:"attempt_id,omitempty"`
-	State     State    `json:"state"`
-	Flight    Flight   `json:"flight,omitempty"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id,omitempty"`
+	AttemptID string `json:"attempt_id,omitempty"`
+	State     State  `json:"state"`
+	Flight    Flight `json:"flight,omitempty"`
 	// Outcome is set only once the unit is settled.
 	Outcome       Outcome  `json:"outcome,omitempty"`
 	Launched      bool     `json:"launched"`
@@ -100,11 +116,10 @@ type Node struct {
 // ActivityID retains the source identity (for GC, the exact CycleID) and is
 // never used as a work-unit ID or edge endpoint.
 type ActivityNode struct {
-	ActivityID string   `json:"activity_id"`
-	NodeKind   NodeKind `json:"node_kind"`
-	State      State    `json:"state"`
-	Flight     Flight   `json:"flight,omitempty"`
-	Outcome    Outcome  `json:"outcome,omitempty"`
+	ActivityID string  `json:"activity_id"`
+	State      State   `json:"state"`
+	Flight     Flight  `json:"flight,omitempty"`
+	Outcome    Outcome `json:"outcome,omitempty"`
 }
 
 // Edge is one declared prerequisite, directed from the prerequisite to its
@@ -119,7 +134,6 @@ type Edge struct {
 // contracts: identities, states and structural references only, never
 // prompts, responses, or other free-text content.
 type Snapshot struct {
-	SchemaVersion      int    `json:"schema_version"`
 	ProjectionRevision int    `json:"projection_revision"`
 	HistoryPosition    int    `json:"history_position"`
 	SessionID          string `json:"session_id"`
@@ -171,7 +185,6 @@ func BuildSnapshot(entries []Entry, continued ...string) Snapshot {
 		scope = continued
 	}
 	s := Snapshot{
-		SchemaVersion:      SnapshotSchemaVersion,
 		ProjectionRevision: len(entries),
 		HistoryPosition:    len(entries),
 		SessionID:          session,
@@ -213,7 +226,7 @@ func BuildSnapshot(entries []Entry, continued ...string) Snapshot {
 			s.Capture = CaptureUncertain
 		}
 		s.Nodes = append(s.Nodes, Node{
-			ID: id, NodeKind: NodeKindDelegated, SessionID: u.SessionID, AttemptID: u.AttemptID,
+			ID: id, SessionID: u.SessionID, AttemptID: u.AttemptID,
 			State: u.State, Flight: u.Flight, Outcome: u.Outcome,
 			Launched: u.Launched, Contract: u.Contract, Prerequisites: u.Prerequisites, Agent: u.Agent,
 		})
@@ -234,7 +247,7 @@ func BuildSnapshot(entries []Entry, continued ...string) Snapshot {
 			continue
 		}
 		s.Activities = append(s.Activities, ActivityNode{
-			ActivityID: a.ActivityID, NodeKind: a.NodeKind, State: a.State,
+			ActivityID: a.ActivityID, State: a.State,
 			Flight: a.Flight, Outcome: a.Outcome,
 		})
 	}
@@ -245,7 +258,7 @@ func BuildSnapshot(entries []Entry, continued ...string) Snapshot {
 // because a plan is scoped to the root that declared it.
 func rootSession(entries []Entry) string {
 	if len(entries) == 0 {
-		return ""
+		return model.Empty
 	}
 	return entries[0].SessionID
 }

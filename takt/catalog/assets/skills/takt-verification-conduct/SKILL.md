@@ -9,9 +9,6 @@ metadata:
 
 # Verification conduct
 
-Every verifier and judge acts on code the same way; only the objective of the assignment
-differs. This is the common ground each variant starts from.
-
 ## Where the work lives
 
 | Assignment | How you see the work |

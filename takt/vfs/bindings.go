@@ -19,10 +19,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 // Identity is supplied by the trusted coordinator's dispatch.
@@ -50,7 +53,7 @@ type Identity struct {
 	MandateClass string
 	// GateAuthorKey links a preassigned verifier binding to the exact author's
 	// binding/staged view. Empty for ordinary work.
-	GateAuthorKey AgentID
+	GateAuthorKey BindingKey
 	// Prelaunch marks an orchestrator-assigned binding that the target has not
 	// adopted yet. It is persisted with the binding, not inferred from age.
 	Prelaunch bool
@@ -58,8 +61,7 @@ type Identity struct {
 	// judge over the same author replaced: it no longer attaches verdicts.
 	Superseded bool
 	// HostSession is the host session holding the binding. Adoption stamps it;
-	// a reassignment, a supersession or a release clears it. Empty in stores
-	// written before it existed.
+	// a reassignment, a supersession or a release clears it.
 	HostSession string `json:",omitempty"`
 	// JudgedRevision, JudgedHash and JudgedPaths record a gate's last read of
 	// its author's staged view: the author's revision and delta hash at that
@@ -92,7 +94,7 @@ type Caller struct {
 // attempt, and not prelaunch, so a caller acts only through the binding its
 // own execution received.
 func (c Caller) holds(b Identity) bool {
-	return c.HostSession != "" && b.HostSession == c.HostSession && b.SessionID == c.SessionID && b.AgentID == c.Agent && b.WorkUnitID == c.WorkUnitID && b.AttemptID == c.AttemptID && !b.Prelaunch
+	return c.HostSession != model.Empty && b.HostSession == c.HostSession && b.SessionID == c.SessionID && b.AgentID == c.Agent && b.WorkUnitID == c.WorkUnitID && b.AttemptID == c.AttemptID && !b.Prelaunch
 }
 
 // sameUnit reports whether both identities belong to one work unit.
@@ -109,18 +111,18 @@ func (a Identity) sameAttempt(b Identity) bool {
 // judging the same frozen invariants. A verifier is always a preassigned gate
 // linked by author key, so it runs as its own work unit; the explicit verify
 // grant is checked at admission.
-func (v Identity) verifies(aKey AgentID, a Identity) bool {
+func (v Identity) verifies(aKey BindingKey, a Identity) bool {
 	return v.GateAuthorKey == aKey && v.SessionID == a.SessionID && v.InvariantsHash == a.InvariantsHash
 }
 
 // Bind registers a dispatch identity and acquires its explicit file scope.
 // Role metadata comes from canonical content; VFS access comes only from the
 // instance's explicit catalog capabilities.
-func (f *FS) Bind(identity Identity, scope []string) (key AgentID, err error) {
+func (f *FS) Bind(identity Identity, scope []string) (key BindingKey, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	defer f.finishLocked(&err)
 	return f.bindLocked(identity, scope)
@@ -128,7 +130,7 @@ func (f *FS) Bind(identity Identity, scope []string) (key AgentID, err error) {
 
 // bindLocked adopts identity's prelaunch assignment, answers the binding its
 // attempt already holds, or claims scope under a fresh key.
-func (f *FS) bindLocked(identity Identity, scope []string) (AgentID, error) {
+func (f *FS) bindLocked(identity Identity, scope []string) (BindingKey, error) {
 	// Adopt a prelaunch assignment without letting the target replace its scope.
 	if key, adopted, err := f.adoptPrelaunchLocked(identity, scope); adopted || err != nil {
 		return key, err
@@ -139,17 +141,17 @@ func (f *FS) bindLocked(identity Identity, scope []string) (AgentID, error) {
 	}
 	grants, declared, grantErr := instanceVFSCapabilities(identity.Specialist)
 	if grantErr != nil {
-		return "", grantErr
+		return model.Empty, grantErr
 	}
 	if declared && slices.Contains(grants, model.VFSCapabilityVerify) {
-		return "", fmt.Errorf("%w: verifier %q must adopt an orchestrator preassignment linked to author_key", ErrScopeDenied, identity.Specialist)
+		return model.Empty, fmt.Errorf(texts.VFSVerifierPreassignmentFmt, ErrScopeDenied, identity.Specialist)
 	}
 	identity, err := f.bindableIdentity(identity, scope)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err = f.checkScope(identity, scope); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return f.claimLocked(identity, scope)
 }
@@ -157,37 +159,48 @@ func (f *FS) bindLocked(identity Identity, scope []string) (AgentID, error) {
 // adoptPrelaunchLocked adopts the prelaunch assignment matching identity for
 // its host session. A delegated assignment carries no attempt, so adoption
 // stamps the one the execution history issued.
-func (f *FS) adoptPrelaunchLocked(identity Identity, scope []string) (AgentID, bool, error) {
+func (f *FS) adoptPrelaunchLocked(identity Identity, scope []string) (BindingKey, bool, error) {
 	for assignedKey, assigned := range f.bindings {
-		if !assigned.Prelaunch || assigned.SessionID != identity.SessionID || assigned.WorkUnitID != identity.WorkUnitID || assigned.AgentID != identity.AgentID {
+		if !assigned.addressedTo(identity) {
 			continue
 		}
-		// A verifier unit holds one gate per author it judges; a gate preassigned
-		// to another author, or a bind that names no author, is not this gate's
-		// adoption.
-		if assigned.GateAuthorKey != "" && assigned.GateAuthorKey != identity.GateAuthorKey {
-			continue
-		}
-		if assigned.Specialist != identity.Specialist || assigned.GateAuthorKey != identity.GateAuthorKey ||
-			(assigned.CycleID != "" && identity.AttemptID != "" && assigned.AttemptID != identity.AttemptID) ||
-			(len(identity.Invariants) > 0 && !slices.Equal(assigned.Invariants, identity.Invariants)) ||
-			(len(scope) > 0 && !sameScope(f.ownedScopeLocked(assignedKey), scope)) {
-			return "", true, ErrScopeDenied
+		if f.adoptionDivergesLocked(assignedKey, assigned, identity, scope) {
+			return model.Empty, true, ErrScopeDenied
 		}
 		if err := f.requireAdoptionGrantsLocked(assigned); err != nil {
-			return "", true, err
+			return model.Empty, true, err
 		}
-		if assigned.CycleID == "" {
+		if assigned.CycleID == model.Empty {
 			assigned.AttemptID = identity.AttemptID
 			if f.duplicateIdentity(assigned, assignedKey) {
-				return "", true, fmt.Errorf("%w: agent %q already holds a binding for attempt %q of unit %q", ErrIdentity, identity.AgentID, identity.AttemptID, identity.WorkUnitID)
+				return model.Empty, true, fmt.Errorf(texts.VFSAgentHoldsAttemptFmt, ErrIdentity, identity.AgentID, identity.AttemptID, identity.WorkUnitID)
 			}
 		}
 		assigned.Prelaunch, assigned.HostSession = false, identity.HostSession
 		f.bindings[assignedKey] = assigned
 		return assignedKey, true, nil
 	}
-	return "", false, nil
+	return model.Empty, false, nil
+}
+
+// addressedTo reports whether a is a prelaunch assignment for the unit and agent
+// identity names. A verifier unit holds one gate per author it judges; a gate
+// preassigned to another author, or a bind that names no author, is not this
+// gate's adoption.
+func (a Identity) addressedTo(identity Identity) bool {
+	if !a.Prelaunch || a.SessionID != identity.SessionID || a.WorkUnitID != identity.WorkUnitID || a.AgentID != identity.AgentID {
+		return false
+	}
+	return a.GateAuthorKey == model.Empty || a.GateAuthorKey == identity.GateAuthorKey
+}
+
+// adoptionDivergesLocked reports whether the adopting identity differs from the
+// assignment in specialist, author, attempt, invariants or scope.
+func (f *FS) adoptionDivergesLocked(assignedKey BindingKey, assigned, identity Identity, scope []string) bool {
+	return assigned.Specialist != identity.Specialist || assigned.GateAuthorKey != identity.GateAuthorKey ||
+		(assigned.CycleID != model.Empty && identity.AttemptID != model.Empty && assigned.AttemptID != identity.AttemptID) ||
+		(len(identity.Invariants) > 0 && !slices.Equal(assigned.Invariants, identity.Invariants)) ||
+		(len(scope) > 0 && !sameScope(f.ownedScopeLocked(assignedKey), scope))
 }
 
 // requireAdoptionGrantsLocked checks the catalog grants an adopted assignment
@@ -197,7 +210,7 @@ func (f *FS) requireAdoptionGrantsLocked(assigned Identity) error {
 	if err := RequireVFSCapability(assigned.Specialist, model.VFSCapabilityBind); err != nil {
 		return err
 	}
-	if assigned.GateAuthorKey == "" {
+	if assigned.GateAuthorKey == model.Empty {
 		return RequireVFSCapability(assigned.Specialist, model.VFSCapabilityWrite)
 	}
 	if err := RequireVFSCapability(assigned.Specialist, model.VFSCapabilityRead); err != nil {
@@ -212,29 +225,29 @@ func (f *FS) requireAdoptionGrantsLocked(assigned Identity) error {
 // AssignVerifier reserves an empty-scope verifier binding linked to one
 // already-issued author key. The harness prepares it for the admitted attempt
 // before launching the verifier; identity and author key are harness-owned inputs.
-func (f *FS) AssignVerifier(identity Identity, authorKey AgentID) (key AgentID, err error) {
+func (f *FS) AssignVerifier(identity Identity, authorKey BindingKey) (key BindingKey, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	defer f.finishLocked(&err)
 	return f.assignVerifierLocked(identity, authorKey)
 }
 
-func (f *FS) assignVerifierLocked(identity Identity, authorKey AgentID) (key AgentID, err error) {
-	if !completeIdentity(identity) || identity.Specialist == "" || authorKey == "" {
-		return "", fmt.Errorf("%w: a verifier gate names its session, unit, agent and specialist, and the author_key it judges", ErrIdentity)
+func (f *FS) assignVerifierLocked(identity Identity, authorKey BindingKey) (key BindingKey, err error) {
+	if !completeIdentity(identity) || identity.Specialist == model.Empty || authorKey == model.Empty {
+		return model.Empty, fmt.Errorf(texts.VFSVerifierGateIncompleteFmt, ErrIdentity)
 	}
 	for _, capability := range []model.VFSCapability{model.VFSCapabilityRead, model.VFSCapabilityVerify} {
 		if err = RequireVFSCapability(identity.Specialist, capability); err != nil {
-			return "", err
+			return model.Empty, err
 		}
 	}
 	identity.GateAuthorKey = authorKey
-	identity.Prelaunch, identity.HostSession = true, ""
+	identity.Prelaunch, identity.HostSession = true, model.Empty
 
-	if identity.AttemptID != "" {
+	if identity.AttemptID != model.Empty {
 		if pending, ok := f.pendingGateLocked(identity, authorKey); ok {
 			return pending, nil
 		}
@@ -245,16 +258,16 @@ func (f *FS) assignVerifierLocked(identity Identity, authorKey AgentID) (key Age
 		identity.Invariants = author.Invariants
 	}
 	if identity, err = f.bindableIdentity(identity, nil); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	if err = f.validateVerifierAuthorLocked(identity, authorKey); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return f.issueVerifierLocked(identity, authorKey), nil
 }
 
-func (f *FS) issueVerifierLocked(identity Identity, authorKey AgentID) AgentID {
-	if identity.AttemptID != "" {
+func (f *FS) issueVerifierLocked(identity Identity, authorKey BindingKey) BindingKey {
+	if identity.AttemptID != model.Empty {
 		if key, ok := f.pendingGateLocked(identity, authorKey); ok {
 			return key
 		}
@@ -267,43 +280,43 @@ func (f *FS) issueVerifierLocked(identity Identity, authorKey AgentID) AgentID {
 	for previousKey, previous := range f.bindings {
 		if previous.SessionID == identity.SessionID && previous.AgentID == identity.AgentID &&
 			previous.GateAuthorKey == authorKey && !previous.Superseded {
-			previous.Prelaunch, previous.Superseded, previous.HostSession = false, true, ""
+			previous.Prelaunch, previous.Superseded, previous.HostSession = false, true, model.Empty
 			f.bindings[previousKey] = previous
 		}
 	}
-	key := AgentID(fmt.Sprintf("%x", randomID()))
+	key := BindingKey(fmt.Sprintf(hexIDFmt, randomID()))
 	f.bindings[key] = identity
 	f.ensureDelta(key)
 	return key
 }
 
-func (f *FS) pendingGateLocked(identity Identity, authorKey AgentID) (AgentID, bool) {
+func (f *FS) pendingGateLocked(identity Identity, authorKey BindingKey) (BindingKey, bool) {
 	for key, gate := range f.bindings {
-		if gate.Prelaunch && !gate.Superseded && gate.sameUnit(identity) && gate.AgentID == identity.AgentID && gate.Specialist == identity.Specialist && gate.GateAuthorKey == authorKey && (identity.AttemptID == "" || gate.AttemptID == identity.AttemptID) {
+		if gate.Prelaunch && !gate.Superseded && gate.sameUnit(identity) && gate.AgentID == identity.AgentID && gate.Specialist == identity.Specialist && gate.GateAuthorKey == authorKey && (identity.AttemptID == model.Empty || gate.AttemptID == identity.AttemptID) {
 			return key, true
 		}
 	}
-	return "", false
+	return model.Empty, false
 }
 
 // errVerifierInvariants marks a mismatch between the author's pinned invariants
 // and the verifier's declared set, so execution guidance distinguishes it from
 // ownership or same-agent rejections.
-var errVerifierInvariants = errors.New("verifier invariants mismatch")
+var errVerifierInvariants = errors.New(texts.VFSVerifierInvariantsMismatch)
 
 // validateVerifierAuthorLocked requires authorKey to name a writer in the
 // verifier's session issued the same invariant set, so a gate can never judge
 // work outside the contract it was given.
-func (f *FS) validateVerifierAuthorLocked(verifier Identity, authorKey AgentID) error {
+func (f *FS) validateVerifierAuthorLocked(verifier Identity, authorKey BindingKey) error {
 	author, ok := f.bindings[authorKey]
 	if !ok || author.SessionID != verifier.SessionID || author.AgentID == verifier.AgentID {
-		return fmt.Errorf("%w: verifier author_key %q does not name another binding in the target session", ErrIdentity, authorKey)
+		return fmt.Errorf(texts.VFSVerifierAuthorUnknownFmt, ErrIdentity, authorKey)
 	}
 	if err := RequireVFSCapability(author.Specialist, model.VFSCapabilityWrite); err != nil {
 		return err
 	}
 	if author.InvariantsHash != verifier.InvariantsHash {
-		return fmt.Errorf("%w: %w: verifier author_key %q is not judged against the same invariant set", ErrIdentity, errVerifierInvariants, authorKey)
+		return fmt.Errorf(texts.VFSVerifierInvariantsDifferFmt, ErrIdentity, errVerifierInvariants, authorKey)
 	}
 	return nil
 }
@@ -314,11 +327,11 @@ func (f *FS) validateVerifierAuthorLocked(verifier Identity, authorKey AgentID) 
 func SpecialistRole(instance string) (model.RoleClass, error) {
 	definitions, err := catalog.LoadNativeContent()
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	definition, ok := definitions[instance]
 	if !ok {
-		return "", fmt.Errorf("%w: %q is not a catalog specialist instance", ErrIdentity, instance)
+		return model.Empty, fmt.Errorf(texts.VFSNotSpecialistInstanceFmt, ErrIdentity, instance)
 	}
 	return definition.Role, nil
 }
@@ -335,10 +348,10 @@ func RequireVFSCapability(instance string, capability model.VFSCapability) error
 		return err
 	}
 	if !declared {
-		return fmt.Errorf("%w: instance %q has no explicit VFS capability declaration", ErrIdentity, instance)
+		return fmt.Errorf(texts.VFSNoCapabilityDeclarationFmt, ErrIdentity, instance)
 	}
 	if !slices.Contains(grants, capability) {
-		return fmt.Errorf("%w: instance %q lacks VFS capability %q", ErrScopeDenied, instance, capability)
+		return fmt.Errorf(texts.VFSCapabilityMissingFmt, ErrScopeDenied, instance, capability)
 	}
 	return nil
 }
@@ -355,7 +368,7 @@ func instanceVFSCapabilities(instance string) ([]model.VFSCapability, bool, erro
 		grants, declared := definition.VFSCapabilities(instance)
 		return grants, declared, nil
 	}
-	return nil, false, fmt.Errorf("%w: %q is not a catalog specialist instance", ErrIdentity, instance)
+	return nil, false, fmt.Errorf(texts.VFSNotSpecialistInstanceFmt, ErrIdentity, instance)
 }
 
 // bindableIdentity completes an identity's role metadata and enforces its
@@ -382,8 +395,8 @@ func (f *FS) bindableIdentity(identity Identity, scope []string) (Identity, erro
 	if identity.InvariantsHash, err = f.invariantsVersionLocked(identity.Invariants); err != nil {
 		return identity, err
 	}
-	if f.duplicateIdentity(identity, "") {
-		return identity, fmt.Errorf("%w: agent %q already holds a binding for this attempt of unit %q", ErrIdentity, identity.AgentID, identity.WorkUnitID)
+	if f.duplicateIdentity(identity, model.Empty) {
+		return identity, fmt.Errorf(texts.VFSAgentHoldsThisAttemptFmt, ErrIdentity, identity.AgentID, identity.WorkUnitID)
 	}
 	return identity, nil
 }
@@ -391,7 +404,7 @@ func (f *FS) bindableIdentity(identity Identity, scope []string) (Identity, erro
 // attemptInvariantsLocked inherits invariant references from the same issued
 // attempt. The attempt itself is always supplied by execution history.
 func (f *FS) attemptInvariantsLocked(identity Identity) InvariantSet {
-	if identity.AttemptID != "" {
+	if identity.AttemptID != model.Empty {
 		if existing, ok := f.joinedAttempt(identity); ok {
 			return existing.Invariants
 		}
@@ -411,50 +424,69 @@ func (f *FS) joinedAttempt(identity Identity) (Identity, bool) {
 }
 
 // errNoBinding refuses a key no binding holds.
-func errNoBinding(key AgentID) error {
-	return fmt.Errorf("%w: key %q has no active binding; its claim was released or its work discarded, so the orchestrator assigns the scope again with claim_assign and delegates the unit again", ErrIdentity, key)
+func errNoBinding(key BindingKey) error {
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrIdentity, prompts.Default().MustRender(promptNoActiveBinding, map[string]string{prompts.VarKey: strconv.Quote(string(key))}))
 }
 
 // errIncompleteIdentity refuses an identity the coordinator should have filled in.
-var errIncompleteIdentity = fmt.Errorf("%w: a binding names its session, work unit and agent", ErrIdentity)
+var errIncompleteIdentity = fmt.Errorf(texts.VFSIncompleteIdentityFmt, ErrIdentity)
 
 // heldBindingLocked finds the binding identity's attempt already holds. The same
 // scope answers with its key; another one is refused with the key that
 // reassigns it. held is false when the attempt holds nothing yet.
-func (f *FS) heldBindingLocked(identity Identity, scope []string) (AgentID, bool, error) {
+func (f *FS) heldBindingLocked(identity Identity, scope []string) (BindingKey, bool, error) {
 	if !completeIdentity(identity) {
-		return "", false, nil
+		return model.Empty, false, nil
 	}
 	for key, existing := range f.bindings {
 		if !f.sameLiveIdentityLocked(key, existing, identity) {
 			continue
 		}
 		if existing.Specialist != identity.Specialist {
-			return "", true, fmt.Errorf("%w: unit %q holds %q for specialist %q, not %q; reassign it with claim_assign and that author_key", ErrScopeDenied, identity.WorkUnitID, key, existing.Specialist, identity.Specialist)
+			promptID := promptUnitHoldsOtherSpecialist
+			if !identity.Prelaunch {
+				promptID = promptUnitHoldsOtherSpecialistAuthor
+			}
+			return model.Empty, true, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptID, map[string]string{
+				prompts.VarUnit:                strconv.Quote(identity.WorkUnitID),
+				prompts.VarKey:                 strconv.Quote(string(key)),
+				prompts.VarSpecialist:          strconv.Quote(existing.Specialist),
+				prompts.VarRequestedSpecialist: strconv.Quote(identity.Specialist),
+			}))
 		}
 		if err := RequireVFSCapability(identity.Specialist, model.VFSCapabilityBind); err != nil {
-			return "", true, err
+			return model.Empty, true, err
 		}
 		if len(scope) > 0 {
 			if err := RequireVFSCapability(identity.Specialist, model.VFSCapabilityWrite); err != nil {
-				return "", true, err
+				return model.Empty, true, err
 			}
 		}
 		if !sameScope(f.ownedScopeLocked(key), scope) || !sameScope(existing.Reads, identity.Reads) {
-			return "", true, fmt.Errorf("%w: unit %q already holds %q for this attempt with another scope; reassign it with claim_assign and that author_key", ErrScopeDenied, identity.WorkUnitID, key)
+			if !identity.Prelaunch {
+				return model.Empty, true, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptUnitHoldsOtherScopeAuthor, map[string]string{
+					prompts.VarUnit:  strconv.Quote(identity.WorkUnitID),
+					prompts.VarKey:   strconv.Quote(string(key)),
+					prompts.VarScope: strings.Join(f.ownedScopeLocked(key), model.ListSeparator),
+				}))
+			}
+			return model.Empty, true, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptUnitHoldsOtherScope, map[string]string{
+				prompts.VarUnit: strconv.Quote(identity.WorkUnitID),
+				prompts.VarKey:  strconv.Quote(string(key)),
+			}))
 		}
 		return key, true, nil
 	}
-	return "", false, nil
+	return model.Empty, false, nil
 }
 
 func completeIdentity(identity Identity) bool {
-	return identity.SessionID != "" && identity.WorkUnitID != "" && identity.AgentID != ""
+	return identity.SessionID != model.Empty && identity.WorkUnitID != model.Empty && identity.AgentID != model.Empty
 }
 
 // duplicateIdentity reports whether a binding other than self already holds
 // identity's attempt for the same agent and author link.
-func (f *FS) duplicateIdentity(identity Identity, self AgentID) bool {
+func (f *FS) duplicateIdentity(identity Identity, self BindingKey) bool {
 	for key, existing := range f.bindings {
 		if key != self && f.sameLiveIdentityLocked(key, existing, identity) {
 			return true
@@ -467,19 +499,19 @@ func (f *FS) duplicateIdentity(identity Identity, self AgentID) bool {
 // attempt for the same agent and author link. An attempt that is neither
 // prelaunch nor owning paths was released before adoption and holds nothing,
 // and a superseded gate holds nothing either.
-func (f *FS) sameLiveIdentityLocked(key AgentID, existing, identity Identity) bool {
+func (f *FS) sameLiveIdentityLocked(key BindingKey, existing, identity Identity) bool {
 	if !existing.sameAttempt(identity) || existing.AgentID != identity.AgentID || existing.GateAuthorKey != identity.GateAuthorKey || existing.Superseded {
 		return false
 	}
-	if identity.Prelaunch && identity.CycleID == "" && identity.GateAuthorKey != "" {
+	if identity.Prelaunch && identity.CycleID == model.Empty && identity.GateAuthorKey != model.Empty {
 		return false
 	}
-	return existing.AttemptID != "" || existing.Prelaunch || len(f.ownedScopeLocked(key)) > 0
+	return existing.AttemptID != model.Empty || existing.Prelaunch || len(f.ownedScopeLocked(key)) > 0
 }
 
 // BindingIdentity returns the identity a binding key was issued for, so a
 // transport can check that a caller is the actor the key belongs to.
-func (f *FS) BindingIdentity(key AgentID) (Identity, bool) {
+func (f *FS) BindingIdentity(key BindingKey) (Identity, bool) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	id, ok := f.bindings[key]

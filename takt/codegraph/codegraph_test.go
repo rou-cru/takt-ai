@@ -13,6 +13,8 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/codegraph"
 	"github.com/rou-cru/takt-ai/takt/model"
+	setuputil "github.com/rou-cru/takt-ai/takt/setup/testutil"
+	"github.com/rou-cru/takt-ai/takt/tui/testutil"
 )
 
 // recorder is a codegraph double on disk: it appends its working directory and
@@ -20,8 +22,8 @@ import (
 func recorder(t *testing.T, body string) (binary, log string) {
 	t.Helper()
 	dir := t.TempDir()
-	binary, log = filepath.Join(dir, "codegraph"), filepath.Join(dir, "calls")
-	script(t, binary, `echo "$PWD|$*" >> "`+log+`"`+"\n"+body)
+	log = filepath.Join(dir, "calls")
+	binary = testutil.WriteFakeTool(t, dir, "codegraph", "#!/bin/sh\necho \"$PWD|$*\" >> \""+log+"\"\n"+body+"\n")
 	return binary, log
 }
 
@@ -94,16 +96,6 @@ func TestEnsureIndexedRefusesHomeBeforeRunningCodegraph(t *testing.T) {
 	}
 }
 
-func script(t *testing.T, path, body string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func isolate(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -115,7 +107,7 @@ func TestResolveAcceptsOnlyCompatibleVersions(t *testing.T) {
 	for version, want := range map[string]bool{"1.6.1": false, "1.6.2": false, "1.6.4": false, "1.6.6": false, "1.6.7": true, "2.0.0": true, "1.3.1": false, "1.5.9": false, "1.0.0": false, "0.9.9": false, "dev": false, "1.6.0-beta": false, "": false} {
 		t.Run(version, func(t *testing.T) {
 			bin := isolate(t)
-			script(t, filepath.Join(bin, "codegraph"), `echo "`+version+`"`)
+			testutil.WriteFakeTool(t, bin, "codegraph", "#!/bin/sh\necho \""+version+"\"\n")
 			got, found := codegraph.Resolve(t.TempDir())
 			if found != want || (found && got != filepath.Join(bin, "codegraph")) {
 				t.Fatalf("Resolve with codegraph %q on PATH = %q, %v; want found %v", version, got, found, want)
@@ -128,11 +120,13 @@ func TestAcquireInstallsPinnedPackageWithNpm(t *testing.T) {
 	root := t.TempDir()
 	bin := isolate(t)
 	managed, log := codegraph.ManagedBinaryPath(root), filepath.Join(bin, "npm-args")
-	script(t, filepath.Join(bin, "npm"), `echo "$*" > "`+log+`"
+	testutil.WriteFakeTool(t, bin, "npm", `#!/bin/sh
+echo "$*" > "`+log+`"
 /bin/mkdir -p "`+filepath.Dir(managed)+`"
 echo "#!/bin/sh" > "`+managed+`"
 echo "echo `+codegraph.CodegraphVersion+`" >> "`+managed+`"
-/bin/chmod +x "`+managed+`"`)
+/bin/chmod +x "`+managed+`"
+`)
 	got, err := codegraph.Acquire(context.Background(), root)
 	if err != nil {
 		t.Fatal(err)
@@ -141,8 +135,45 @@ echo "echo `+codegraph.CodegraphVersion+`" >> "`+managed+`"
 		t.Fatalf("Acquire = %q, want %q", got, managed)
 	}
 	args := strings.TrimSpace(read(t, log))
-	if !strings.Contains(args, "--prefix "+codegraph.ManagedPrefix(root)) || !strings.HasSuffix(args, "@colbymchenry/codegraph@"+codegraph.CodegraphVersion) {
-		t.Fatalf("npm args = %q", args)
+	if !strings.HasPrefix(args, "ci ") || !strings.Contains(args, "--prefix "+codegraph.ManagedPrefix(root)) {
+		t.Fatalf("npm args = %q, want a lockfile install into the managed prefix", args)
+	}
+}
+
+// The lockfile npm installs from pins the package and every bundle by integrity, at the one version.
+func TestAcquireWritesTheLockfileOfThePinnedVersion(t *testing.T) {
+	root := t.TempDir()
+	bin := isolate(t)
+	managed := codegraph.ManagedBinaryPath(root)
+	testutil.WriteFakeTool(t, bin, "npm", `#!/bin/sh
+/bin/mkdir -p "`+filepath.Dir(managed)+`"
+echo "#!/bin/sh" > "`+managed+`"
+echo "echo `+codegraph.CodegraphVersion+`" >> "`+managed+`"
+/bin/chmod +x "`+managed+`"
+`)
+	if _, err := codegraph.Acquire(context.Background(), root); err != nil {
+		t.Fatal(err)
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Version      string            `json:"version"`
+			Integrity    string            `json:"integrity"`
+			Dependencies map[string]string `json:"dependencies"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(codegraph.ManagedPrefix(root), "package-lock.json"))), &lock); err != nil {
+		t.Fatal(err)
+	}
+	if got := lock.Packages[""].Dependencies["@colbymchenry/codegraph"]; got != codegraph.CodegraphVersion {
+		t.Errorf("locked dependency = %q, want %q", got, codegraph.CodegraphVersion)
+	}
+	for name, pkg := range lock.Packages {
+		if name != "" && (pkg.Version != codegraph.CodegraphVersion || !strings.HasPrefix(pkg.Integrity, "sha512-")) {
+			t.Errorf("%s = %+v, want version %s with a sha512 integrity", name, pkg, codegraph.CodegraphVersion)
+		}
+	}
+	if len(lock.Packages) < 2 {
+		t.Errorf("lock lists %d packages, want the package and its platform bundles", len(lock.Packages))
 	}
 }
 
@@ -162,16 +193,13 @@ func read(t *testing.T, path string) string {
 	return string(data)
 }
 
-// TestInjectOpenCodeKeepsUserKeysAndReplacesPlainEntry also covers the V1
-// carry-over: the flat mcp.codegraph entry is dropped so the server is not
-// registered twice once V2 normalizes the old shape.
-func TestInjectOpenCodeKeepsUserKeysAndReplacesPlainEntry(t *testing.T) {
+func TestInjectOpenCodeKeepsUserKeys(t *testing.T) {
 	home := t.TempDir()
 	path := model.OpenCodeConfigPath(home)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	seed := `{"theme":"x","mcp":{"codegraph":{"command":["codegraph","serve","--mcp"],"enabled":true,"type":"local"},"other":{"type":"remote"}}}`
+	seed := `{"theme":"x","mcp":{"servers":{"other":{"type":"remote"}}}}`
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -200,8 +228,8 @@ func TestRestoreOpenCodeRestoresDriftedFieldsWhileKeepingUserKeys(t *testing.T) 
 		t.Fatal(err)
 	}
 	cfg["theme"] = "x"
-	servers := cfg[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)
-	entry := servers[codegraph.ServerKey].(map[string]any)
+	servers := setuputil.Object(t, cfg, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode)
+	entry := setuputil.Object(t, servers, codegraph.ServerKey)
 	entry["disabled"] = true
 	entry["command"] = []any{"/user/codegraph"}
 	entry["type"] = "remote"
@@ -229,7 +257,7 @@ func TestRestoreOpenCodeRestoresDriftedFieldsWhileKeepingUserKeys(t *testing.T) 
 	if after["theme"] != "x" {
 		t.Fatalf("theme = %v, want x", after["theme"])
 	}
-	gotEntry := after[model.MCPKeyOpenCode].(map[string]any)[model.MCPServersKeyOpenCode].(map[string]any)[codegraph.ServerKey].(map[string]any)
+	gotEntry := setuputil.Object(t, after, model.MCPKeyOpenCode, model.MCPServersKeyOpenCode, codegraph.ServerKey)
 	if gotEntry["disabled"] != false || gotEntry["type"] != "local" || !reflect.DeepEqual(gotEntry["command"], []any{"/abs/codegraph", "serve", "--mcp"}) {
 		t.Fatalf("restored codegraph entry = %v, want disabled=false, type=local, command=[/abs/codegraph serve --mcp]", gotEntry)
 	}

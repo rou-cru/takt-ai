@@ -39,5 +39,5 @@ func Restore(homeDir, command string, last []byte) (model.InjectionResult, error
 }
 
 func mcpCommand(command string) []string {
-	return []string{command, "serve", "--mcp"}
+	return []string{command, CommandServe, mcpFlag}
 }

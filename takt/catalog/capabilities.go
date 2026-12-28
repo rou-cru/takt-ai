@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -34,18 +35,17 @@ var loadCapabilities = sync.OnceValues(func() (Capabilities, error) {
 
 // Capability describes one installable unit and its dependencies so installers can explain choices.
 type Capability struct {
-	ID         string   `yaml:"id"`
-	Purpose    string   `yaml:"purpose"`
-	Core       bool     `yaml:"core"`
-	Selectable bool     `yaml:"selectable"`
-	Deps       []string `yaml:"deps"`
+	ID          model.ComponentID `yaml:"id"`
+	Name        string            `yaml:"name"`
+	Description string            `yaml:"description"`
+	Core        bool              `yaml:"core"`
+	Selectable  bool              `yaml:"selectable"`
+	Deps        []string          `yaml:"deps"`
 }
 
-// Capabilities is the versioned install manifest installers reconcile user
-// selections against; the version lets an installer refuse a manifest it does
-// not understand instead of guessing.
+// Capabilities is the install manifest installers reconcile user selections
+// against.
 type Capabilities struct {
-	Version    int          `yaml:"version"`
 	Components []Capability `yaml:"components"`
 }
 
@@ -58,7 +58,7 @@ func LoadCapabilities() (Capabilities, error) {
 func parseCapabilities(data []byte) (Capabilities, error) {
 	var manifest Capabilities
 	if err := yaml.Load(data, &manifest, yaml.WithKnownFields()); err != nil {
-		return Capabilities{}, fmt.Errorf("capabilities YAML: %w", err)
+		return Capabilities{}, fmt.Errorf(texts.CatalogCapabilitiesYAMLFmt, err)
 	}
 	if err := validateCapabilities(manifest); err != nil {
 		return Capabilities{}, err
@@ -66,27 +66,26 @@ func parseCapabilities(data []byte) (Capabilities, error) {
 	return manifest, nil
 }
 
-// validateCapabilities rejects a manifest no installer may act on: an
-// unsupported version, empty or duplicate component identities, missing
-// purposes and unknown dependencies.
+// validateCapabilities rejects a manifest no installer may act on: empty or
+// duplicate component identities, missing names and descriptions and unknown dependencies.
 func validateCapabilities(m Capabilities) error {
-	if m.Version != 1 {
-		return fmt.Errorf("capabilities: unsupported version %d", m.Version)
-	}
 	if len(m.Components) == 0 {
-		return fmt.Errorf("capabilities: no components")
+		return fmt.Errorf(texts.CatalogCapabilitiesNone)
 	}
-	seen := make(map[string]struct{}, len(m.Components))
+	seen := make(map[model.ComponentID]struct{}, len(m.Components))
 	for i, entry := range m.Components {
-		if strings.TrimSpace(entry.ID) == "" {
-			return fmt.Errorf("capabilities entry %d: missing id", i)
+		if strings.TrimSpace(string(entry.ID)) == model.Empty {
+			return fmt.Errorf(texts.CatalogCapabilityMissingIDFmt, i)
 		}
 		if _, exists := seen[entry.ID]; exists {
-			return fmt.Errorf("capabilities entry %d: duplicate id %q", i, entry.ID)
+			return fmt.Errorf(texts.CatalogCapabilityDuplicateIDFmt, i, entry.ID)
 		}
 		seen[entry.ID] = struct{}{}
-		if strings.TrimSpace(entry.Purpose) == "" {
-			return fmt.Errorf("capabilities entry %q: missing purpose", entry.ID)
+		if strings.TrimSpace(entry.Name) == model.Empty {
+			return fmt.Errorf(texts.CatalogCapabilityMissingNameFmt, entry.ID)
+		}
+		if strings.TrimSpace(entry.Description) == model.Empty {
+			return fmt.Errorf(texts.CatalogCapabilityMissingDescFmt, entry.ID)
 		}
 	}
 	return validateDependencyClosure(m)
@@ -95,48 +94,37 @@ func validateCapabilities(m Capabilities) error {
 // validateDependencyClosure rejects dependencies on components the manifest
 // does not declare.
 func validateDependencyClosure(m Capabilities) error {
-	declared := make(map[string]bool, len(m.Components))
+	declared := make(map[model.ComponentID]bool, len(m.Components))
 	for _, entry := range m.Components {
 		declared[entry.ID] = true
 	}
 	for _, entry := range m.Components {
 		for _, dep := range entry.Deps {
-			if !declared[dep] {
-				return fmt.Errorf("capabilities entry %q depends on unknown component %q", entry.ID, dep)
+			if !declared[model.ComponentID(dep)] {
+				return fmt.Errorf(texts.CatalogCapabilityUnknownDepFmt, entry.ID, dep)
 			}
 		}
 	}
 	return nil
 }
 
-// SelectableOrder lists user-choosable components in manifest order so prompts stay stable.
-func SelectableOrder() ([]model.ComponentID, error) {
+// SelectableOrder lists user-choosable capabilities in manifest order so prompts stay stable.
+func SelectableOrder() ([]Capability, error) {
 	manifest, err := LoadCapabilities()
 	if err != nil {
 		return nil, err
 	}
-	order := make([]model.ComponentID, 0, len(manifest.Components))
+	order := make([]Capability, 0, len(manifest.Components))
 	for _, entry := range manifest.Components {
 		if !entry.Selectable {
 			continue
 		}
-		order = append(order, model.ComponentID(entry.ID))
+		order = append(order, entry)
 	}
 	if len(order) == 0 {
-		return nil, fmt.Errorf("capabilities: no selectable components")
+		return nil, fmt.Errorf(texts.CatalogCapabilitiesNoneSelectable)
 	}
 	return order, nil
-}
-
-// ComponentPurpose explains a component in plain words, falling back to its ID when unknown.
-func ComponentPurpose(id model.ComponentID) string {
-	manifest, _ := LoadCapabilities()
-	for _, entry := range manifest.Components {
-		if model.ComponentID(entry.ID) == id {
-			return entry.Purpose
-		}
-	}
-	return string(id)
 }
 
 // Removal explains why a chosen capability was dropped so users can fix their selection.
@@ -169,7 +157,7 @@ func Reconcile(m Capabilities, selected []model.ComponentID) ([]model.ComponentI
 		if len(missing) > 0 {
 			removals = append(removals, Removal{
 				Component: c,
-				Reason:    fmt.Sprintf("requires %s, which is not selected", strings.Join(missing, ", ")),
+				Reason:    fmt.Sprintf(texts.CatalogCapabilityRequiresFmt, strings.Join(missing, model.ListSeparator)),
 			})
 			continue
 		}
@@ -191,7 +179,7 @@ func ReconcileSelection(selected []model.ComponentID) ([]model.ComponentID, []Re
 // capByID finds one capability by ID for dependency checks.
 func capByID(m Capabilities, id model.ComponentID) (Capability, bool) {
 	for _, c := range m.Components {
-		if model.ComponentID(c.ID) == id {
+		if c.ID == id {
 			return c, true
 		}
 	}

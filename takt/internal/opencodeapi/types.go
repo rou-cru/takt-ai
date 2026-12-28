@@ -3,12 +3,18 @@
 
 package opencodeapi
 
-import "time"
+import (
+	"time"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+)
 
 // Info is the identity of the running OpenCode server; only the fields the
 // handshake needs are surfaced from the API payload.
 type Info struct {
-	Version string
+	Version  string
+	PID      int
+	Hostname string
 }
 
 // ModelRef names a model the way OpenCode does everywhere: provider plus
@@ -19,14 +25,17 @@ type ModelRef struct {
 	Variant    string // empty when the model is not pinned to a variant
 }
 
+// VariantSeparator joins a model reference and its reasoning variant.
+const VariantSeparator = "#"
+
 // String renders the reference in OpenCode's canonical "provider/model" or
 // "provider/model#variant" form; one rendering keeps it identical to what the
 // CLI prints and configuration accepts.
 func (r ModelRef) String() string {
-	if r.Variant == "" {
-		return r.ProviderID + "/" + r.ModelID
+	if r.Variant == model.Empty {
+		return r.ProviderID + model.Slash + r.ModelID
 	}
-	return r.ProviderID + "/" + r.ModelID + "#" + r.Variant
+	return r.ProviderID + model.Slash + r.ModelID + VariantSeparator + r.Variant
 }
 
 // Model is the structured replacement for parsing "opencode models" text:
@@ -101,6 +110,15 @@ const (
 	MCPNeedsAuth MCPState = "needs_auth"
 )
 
+// Plugin loading statuses as reported by GET /api/plugin; the set is closed,
+// so an unrecognized status fails parsing instead of reading as loaded.
+const (
+	// PluginActive means the plugin loaded.
+	PluginActive = "active"
+	// PluginFailed means the plugin could not load.
+	PluginFailed = "failed"
+)
+
 // MCPServer is one configured MCP server with the connection state OpenCode
 // actually observes, so a configured but unreachable server never reads as
 // ready.
@@ -117,6 +135,13 @@ type Agent struct {
 	Mode   string // "subagent", "primary" or "all"
 	Hidden bool
 }
+
+// OpenCode agent modes an Agent's Mode takes.
+const (
+	AgentModePrimary  = "primary"
+	AgentModeSubagent = "subagent"
+	AgentModeAll      = "all"
+)
 
 // Skill is one skill OpenCode has discovered and can load; it appears only
 // once the server can load it, so a skill merely present on disk is not

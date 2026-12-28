@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -20,7 +21,32 @@ import (
 var assetsFS embed.FS
 
 // AssetFS exposes the single declarative source tree, without its embedding prefix.
-func AssetFS() fs.FS { f, _ := fs.Sub(assetsFS, "assets"); return f }
+func AssetFS() fs.FS { f, _ := fs.Sub(assetsFS, assetsRoot); return f }
+
+// assetsRoot is the embedded directory the source tree lives under.
+const assetsRoot = "assets"
+
+// Catalog source tree layout: the package directories and the files every tree carries.
+const (
+	// SkillsDir holds one directory per skill package.
+	SkillsDir = "skills"
+	// AgentsDir holds one directory per agent definition.
+	AgentsDir = "agents"
+	// ReadmePath is the catalog's own README, required in every tree.
+	ReadmePath = "README.md"
+	// agentFileName is the definition file inside each agent directory.
+	agentFileName = "agent.yaml"
+)
+
+// Catalog parsing tokens.
+const (
+	// invalidPathChars are refused in a catalog path.
+	invalidPathChars = `\:{}`
+	// frontMatterDelimiter fences a skill descriptor's YAML frontmatter.
+	frontMatterDelimiter = "---"
+	// contextSeparator separates composed context files with one blank line.
+	contextSeparator = "\n\n"
+)
 
 // ContextFiles names the agent context markdown files one agent definition
 // references; keeping names instead of bodies lets composition read the files
@@ -94,16 +120,13 @@ func (c Catalog) VFSAuthors() []string {
 	return ids
 }
 
-// PackageFile preserves binary bytes and an explicit deployment mode;
-// carrying both means deployment writes exactly what the catalog authored,
-// executables included.
+// PackageFile preserves binary bytes, so deployment writes exactly what the
+// catalog authored.
 type PackageFile struct {
 	// Path is the slash-separated path inside the catalog source tree.
 	Path string
 	// Content holds the file's binary bytes, preserved as authored.
 	Content []byte
-	// Mode is the deployment mode: 0755 only for scripts a skill declares executable.
-	Mode fs.FileMode
 }
 
 // SkillPackage is one validated skill: its package ID, optional component
@@ -114,7 +137,7 @@ type SkillPackage struct {
 	ID string
 	// Component names the optional selectable component that owns this skill, or empty for core skills.
 	Component model.ComponentID
-	// Files lists every file deployed for the skill, executables marked.
+	// Files lists every file deployed for the skill.
 	Files []PackageFile
 }
 
@@ -122,7 +145,7 @@ type SkillPackage struct {
 // and projected for the selected component list. Core skills (empty component)
 // are always active.
 func SkillActive(component model.ComponentID, selected []model.ComponentID) bool {
-	return component == "" || slices.Contains(selected, component)
+	return component == model.Empty || slices.Contains(selected, component)
 }
 
 // SkillComponent returns the optional component owning skillID, or empty for core skills.
@@ -132,7 +155,7 @@ func (c Catalog) SkillComponent(skillID string) model.ComponentID {
 			return s.Component
 		}
 	}
-	return ""
+	return model.Empty
 }
 
 // ActiveAgentSkills returns def's skill IDs that remain active under selected components.
@@ -162,8 +185,6 @@ type Catalog struct {
 var packageID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 const (
-	// packageFileMode is the checked-in mode assigned to catalog files.
-	packageFileMode fs.FileMode = 0o644
 	// frontMatterSections is the YAML front-matter delimiter plus body split count.
 	frontMatterSections = 3
 )
@@ -184,14 +205,13 @@ const GuidelinesPath = "shared/GUIDELINES.md"
 // binary validates exactly the content it ships.
 func LoadPackages() (Catalog, error) { return LoadFS(AssetFS()) }
 
-// LoadFS validates the entire package before any deployment can be planned;
-// skill executables are declared in frontmatter, not taken from file modes.
+// LoadFS validates the entire package before any deployment can be planned.
 func LoadFS(fsys fs.FS) (Catalog, error) {
 	files, err := readFiles(fsys)
 	if err != nil {
 		return Catalog{}, err
 	}
-	for _, p := range []string{"README.md", BaselinePath} {
+	for _, p := range []string{ReadmePath, BaselinePath} {
 		if err := files.require(p); err != nil {
 			return Catalog{}, err
 		}
@@ -207,7 +227,7 @@ func LoadFS(fsys fs.FS) (Catalog, error) {
 		c.Files = append(c.Files, files.byPath[p])
 	}
 	for i := range c.Skills {
-		c.Skills[i].Files = files.under("skills/" + c.Skills[i].ID + "/")
+		c.Skills[i].Files = files.under(SkillsDir + model.Slash + c.Skills[i].ID + model.Slash)
 	}
 	return c, nil
 }
@@ -222,7 +242,7 @@ type pkgFiles struct {
 
 func readFiles(fsys fs.FS) (pkgFiles, error) {
 	files := pkgFiles{byPath: map[string]PackageFile{}}
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, model.CurrentDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -230,13 +250,13 @@ func readFiles(fsys fs.FS) (pkgFiles, error) {
 			return nil
 		}
 		if !d.Type().IsRegular() {
-			return fmt.Errorf("catalog file %q is not regular", p)
+			return fmt.Errorf(texts.CatalogFileNotRegularFmt, p)
 		}
 		b, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err
 		}
-		files.byPath[p] = PackageFile{Path: p, Content: b, Mode: packageFileMode}
+		files.byPath[p] = PackageFile{Path: p, Content: b}
 		files.order = append(files.order, p)
 		return nil
 	})
@@ -245,12 +265,12 @@ func readFiles(fsys fs.FS) (pkgFiles, error) {
 
 // require fails unless p is a valid catalog path holding non-blank content.
 func (files pkgFiles) require(p string) error {
-	if !fs.ValidPath(p) || strings.ContainsAny(p, `\:{}`) {
-		return fmt.Errorf("invalid catalog path %q", p)
+	if !fs.ValidPath(p) || strings.ContainsAny(p, invalidPathChars) {
+		return fmt.Errorf(texts.CatalogInvalidPathFmt, p)
 	}
 	f, ok := files.byPath[p]
 	if !ok || len(strings.TrimSpace(string(f.Content))) == 0 {
-		return fmt.Errorf("missing or empty catalog file %q", p)
+		return fmt.Errorf(texts.CatalogMissingFileFmt, p)
 	}
 	return nil
 }
@@ -269,39 +289,20 @@ func (files pkgFiles) under(base string) []PackageFile {
 	return out
 }
 
-// markExecutables sets the executable mode on the scripts a skill declares,
-// so the declaration rather than the checked-in mode decides what deploys
-// executable.
-func (files pkgFiles) markExecutables(base string, executables []string) error {
-	for _, executable := range executables {
-		if !fs.ValidPath(executable) || !strings.HasPrefix(executable, "scripts/") {
-			return fmt.Errorf("invalid executable %q", executable)
-		}
-		if err := files.require(base + executable); err != nil {
-			return err
-		}
-		f := files.byPath[base+executable]
-		f.Mode = 0755
-		files.byPath[f.Path] = f
-	}
-	return nil
-}
-
 type skillMeta struct {
 	Name        string `yaml:"name"`
 	Description string `yaml:"description"`
 	Metadata    struct {
-		Executables []string          `yaml:"executables"`
-		Component   model.ComponentID `yaml:"component"`
+		Component model.ComponentID `yaml:"component"`
 	} `yaml:"metadata"`
 }
 
 // parseSkillMeta reads the YAML frontmatter of the descriptor at p, so
-// executables and component ownership come from the skill itself.
+// component ownership comes from the skill itself.
 func parseSkillMeta(p string, descriptor []byte) (skillMeta, error) {
-	parts := strings.SplitN(string(descriptor), "---", frontMatterSections)
-	if len(parts) != 3 || strings.TrimSpace(parts[0]) != "" {
-		return skillMeta{}, fmt.Errorf("missing skill frontmatter %q", p)
+	parts := strings.SplitN(string(descriptor), frontMatterDelimiter, frontMatterSections)
+	if len(parts) != 3 || strings.TrimSpace(parts[0]) != model.Empty {
+		return skillMeta{}, fmt.Errorf(texts.CatalogSkillNoFrontmatterFmt, p)
 	}
 	var meta skillMeta
 	err := yaml.Load([]byte(parts[1]), &meta)
@@ -309,7 +310,7 @@ func parseSkillMeta(p string, descriptor []byte) (skillMeta, error) {
 }
 
 func loadSkills(fsys fs.FS, files pkgFiles) ([]SkillPackage, error) {
-	dirs, err := fs.ReadDir(fsys, "skills")
+	dirs, err := fs.ReadDir(fsys, SkillsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -317,9 +318,9 @@ func loadSkills(fsys fs.FS, files pkgFiles) ([]SkillPackage, error) {
 	for _, dir := range dirs {
 		id := dir.Name()
 		if !dir.IsDir() || !packageID.MatchString(id) {
-			return nil, fmt.Errorf("invalid skill package %q", id)
+			return nil, fmt.Errorf(texts.CatalogInvalidSkillPackageFmt, id)
 		}
-		base := "skills/" + id + "/"
+		base := SkillsDir + model.Slash + id + model.Slash
 		p := base + SkillFileName
 		if err := files.require(p); err != nil {
 			return nil, err
@@ -329,13 +330,10 @@ func loadSkills(fsys fs.FS, files pkgFiles) ([]SkillPackage, error) {
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(meta.Name) == "" || strings.TrimSpace(meta.Description) == "" {
-			return nil, fmt.Errorf("invalid skill identity %q", meta.Name)
+		if strings.TrimSpace(meta.Name) == model.Empty || strings.TrimSpace(meta.Description) == model.Empty {
+			return nil, fmt.Errorf(texts.CatalogInvalidSkillIDFmt, meta.Name)
 		}
-		if err := files.markExecutables(base, meta.Metadata.Executables); err != nil {
-			return nil, err
-		}
-		if comp := meta.Metadata.Component; comp != "" {
+		if comp := meta.Metadata.Component; comp != model.Empty {
 			if err := validateSkillComponent(id, comp); err != nil {
 				return nil, err
 			}
@@ -352,10 +350,10 @@ func validateSkillComponent(skillID string, comp model.ComponentID) error {
 	}
 	entry, ok := capByID(manifest, comp)
 	if !ok {
-		return fmt.Errorf("skill %q references unknown component %q", skillID, comp)
+		return fmt.Errorf(texts.CatalogSkillUnknownCompFmt, skillID, comp)
 	}
 	if entry.Core {
-		return fmt.Errorf("skill %q references core component %q", skillID, comp)
+		return fmt.Errorf(texts.CatalogSkillCoreCompFmt, skillID, comp)
 	}
 	return nil
 }
@@ -364,7 +362,7 @@ func validateSkillComponent(skillID string, comp model.ComponentID) error {
 // instance ids exclusively, so two definitions cannot offer the same
 // deployable agent.
 func loadAgents(fsys fs.FS, files pkgFiles, skills []SkillPackage) ([]AgentDefinition, error) {
-	dirs, err := fs.ReadDir(fsys, "agents")
+	dirs, err := fs.ReadDir(fsys, AgentsDir)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +374,7 @@ func loadAgents(fsys fs.FS, files pkgFiles, skills []SkillPackage) ([]AgentDefin
 	var agents []AgentDefinition
 	for _, dir := range dirs {
 		if !dir.IsDir() {
-			return nil, fmt.Errorf("unexpected agent file %q", dir.Name())
+			return nil, fmt.Errorf(texts.CatalogUnexpectedAgentFileFmt, dir.Name())
 		}
 		a, err := loadAgent(files, dir.Name(), known, instances)
 		if err != nil {
@@ -391,15 +389,15 @@ func loadAgents(fsys fs.FS, files pkgFiles, skills []SkillPackage) ([]AgentDefin
 // instance names claimed so far, which must be unique across agents.
 func loadAgent(files pkgFiles, id string, skills, instances map[string]bool) (AgentDefinition, error) {
 	var a AgentDefinition
-	p := "agents/" + id + "/agent.yaml"
+	p := AgentsDir + model.Slash + id + model.Slash + agentFileName
 	if err := files.require(p); err != nil {
 		return a, err
 	}
 	if err := yaml.Load(files.byPath[p].Content, &a, yaml.WithKnownFields()); err != nil {
-		return a, fmt.Errorf("%s: %w", p, err)
+		return a, fmt.Errorf(texts.PathErrorFmt, p, err)
 	}
 	if !validAgentDefinition(a, id) {
-		return a, fmt.Errorf("invalid or duplicate agent definition %q", a.ID)
+		return a, fmt.Errorf(texts.CatalogInvalidAgentDefFmt, a.ID)
 	}
 	if err := model.ValidateRoleClass(a.ID, a.Role); err != nil {
 		return a, err
@@ -427,7 +425,7 @@ func loadAgent(files pkgFiles, id string, skills, instances map[string]bool) (Ag
 const maxAgentLabelWidth = 8
 
 func validAgentDefinition(a AgentDefinition, id string) bool {
-	return a.ID == id && packageID.MatchString(a.ID) && strings.TrimSpace(a.Description) != "" && len(a.Instances) > 0 &&
+	return a.ID == id && packageID.MatchString(a.ID) && strings.TrimSpace(a.Description) != model.Empty && len(a.Instances) > 0 &&
 		packageID.MatchString(a.Label) && len(a.Label) <= maxAgentLabelWidth
 }
 
@@ -437,7 +435,7 @@ func validAgentDefinition(a AgentDefinition, id string) bool {
 func claimInstances(a AgentDefinition, instances map[string]bool) error {
 	for _, instance := range a.Instances {
 		if !packageID.MatchString(instance) || instances[instance] {
-			return fmt.Errorf("invalid or duplicate agent instance %q", instance)
+			return fmt.Errorf(texts.CatalogInvalidAgentInstanceFmt, instance)
 		}
 		instances[instance] = true
 	}
@@ -448,19 +446,19 @@ func claimInstances(a AgentDefinition, instances map[string]bool) error {
 // declared instances, so no list ever falls back to an internal id.
 func validateListing(a AgentDefinition) error {
 	if !slices.Contains(AgentGroups, a.Group) {
-		return fmt.Errorf("agent %q: unknown group %q", a.ID, a.Group)
+		return fmt.Errorf(texts.CatalogAgentUnknownGroupFmt, a.ID, a.Group)
 	}
 	for name, display := range a.DisplayNames {
 		if !slices.Contains(a.Instances, name) {
-			return fmt.Errorf("agent %q display names declare undeclared instance %q", a.ID, name)
+			return fmt.Errorf(texts.CatalogAgentUndeclaredNameFmt, a.ID, name)
 		}
-		if strings.TrimSpace(display) == "" {
-			return fmt.Errorf("agent instance %q: empty display name", name)
+		if strings.TrimSpace(display) == model.Empty {
+			return fmt.Errorf(texts.CatalogInstanceEmptyNameFmt, name)
 		}
 	}
 	for _, instance := range a.Instances {
-		if a.DisplayNames[instance] == "" {
-			return fmt.Errorf("agent instance %q: missing display name", instance)
+		if a.DisplayNames[instance] == model.Empty {
+			return fmt.Errorf(texts.CatalogInstanceMissingNameFmt, instance)
 		}
 	}
 	return nil
@@ -471,10 +469,10 @@ func validateListing(a AgentDefinition) error {
 func validateVFSCapabilities(a AgentDefinition) error {
 	for instance, capabilities := range a.VFSGrants {
 		if !slices.Contains(a.Instances, instance) {
-			return fmt.Errorf("agent %q VFS capabilities declare undeclared instance %q", a.ID, instance)
+			return fmt.Errorf(texts.CatalogAgentUndeclaredVFSFmt, a.ID, instance)
 		}
 		if capabilities == nil {
-			return fmt.Errorf("agent instance %q: VFS capabilities must be an explicit list (use [] for no VFS access)", instance)
+			return fmt.Errorf(texts.CatalogInstanceVFSNotListFmt, instance)
 		}
 		if err := validateVFSCapabilityList(instance, capabilities); err != nil {
 			return err
@@ -485,7 +483,7 @@ func validateVFSCapabilities(a AgentDefinition) error {
 	}
 	for _, instance := range a.Instances {
 		if _, ok := a.VFSCapabilities(instance); !ok {
-			return fmt.Errorf("agent instance %q: missing explicit VFS capability", instance)
+			return fmt.Errorf(texts.CatalogInstanceVFSMissingFmt, instance)
 		}
 	}
 	return nil
@@ -509,7 +507,7 @@ func validateEvaluatorVFS(instance string, role model.RoleClass, capabilities []
 	}
 	for _, capability := range capabilities {
 		if !slices.Contains(allowed, capability) {
-			return fmt.Errorf("agent instance %q: role class %s may not hold VFS capability %q; it may hold only %v", instance, role, capability, allowed)
+			return fmt.Errorf(texts.CatalogInstanceVFSRoleFmt, instance, role, capability, allowed)
 		}
 	}
 	return nil
@@ -521,10 +519,10 @@ func validateVFSCapabilityList(instance string, capabilities []model.VFSCapabili
 	seen := make(map[model.VFSCapability]bool, len(capabilities))
 	for _, capability := range capabilities {
 		if !capability.Valid() {
-			return fmt.Errorf("agent instance %q: unknown VFS capability %q", instance, capability)
+			return fmt.Errorf(texts.CatalogInstanceVFSUnknownFmt, instance, capability)
 		}
 		if seen[capability] {
-			return fmt.Errorf("agent instance %q: duplicate VFS capability %q", instance, capability)
+			return fmt.Errorf(texts.CatalogInstanceVFSDuplicateFmt, instance, capability)
 		}
 		seen[capability] = true
 	}
@@ -534,7 +532,7 @@ func validateVFSCapabilityList(instance string, capabilities []model.VFSCapabili
 func validateSkills(a AgentDefinition, skills map[string]bool) error {
 	for _, skill := range a.Skills {
 		if !skills[skill] {
-			return fmt.Errorf("agent %q references missing skill %q", a.ID, skill)
+			return fmt.Errorf(texts.CatalogAgentMissingSkillFmt, a.ID, skill)
 		}
 	}
 	return nil
@@ -544,17 +542,17 @@ func validateSkills(a AgentDefinition, skills map[string]bool) error {
 // package; keeping each name inside the package means a definition cannot
 // read another's files or escape the source tree.
 func (files pkgFiles) requireContext(a AgentDefinition) error {
-	if a.Context.Operations == "" {
-		return fmt.Errorf("agent %q requires operations", a.ID)
+	if a.Context.Operations == model.Empty {
+		return fmt.Errorf(texts.CatalogAgentNoOperationsFmt, a.ID)
 	}
 	for _, name := range []string{a.Context.Persona, a.Context.Soul, a.Context.Operations} {
-		if name == "" {
+		if name == model.Empty {
 			continue
 		}
 		if !fs.ValidPath(name) {
-			return fmt.Errorf("agent %q escapes its package: %q", a.ID, name)
+			return fmt.Errorf(texts.CatalogAgentEscapesFmt, a.ID, name)
 		}
-		if err := files.require("agents/" + a.ID + "/" + name); err != nil {
+		if err := files.require(AgentsDir + model.Slash + a.ID + model.Slash + name); err != nil {
 			return err
 		}
 	}
@@ -565,8 +563,8 @@ func (files pkgFiles) requireContext(a AgentDefinition) error {
 func (a AgentDefinition) ContextPaths() []string {
 	paths := []string{BaselinePath}
 	for _, name := range []string{a.Context.Persona, a.Context.Soul, a.Context.Operations} {
-		if name != "" {
-			paths = append(paths, path.Join("agents", a.ID, name))
+		if name != model.Empty {
+			paths = append(paths, path.Join(AgentsDir, a.ID, name))
 		}
 	}
 	return paths
@@ -580,9 +578,9 @@ func (a AgentDefinition) ComposeText(fsys fs.FS) (string, error) {
 	for _, p := range a.ContextPaths() {
 		b, err := fs.ReadFile(fsys, p)
 		if err != nil {
-			return "", fmt.Errorf("read context file %q for agent %q: %w", p, a.ID, err)
+			return model.Empty, fmt.Errorf(texts.CatalogReadContextFmt, p, a.ID, err)
 		}
 		parts = append(parts, strings.TrimSpace(string(b)))
 	}
-	return strings.Join(parts, "\n\n"), nil
+	return strings.Join(parts, contextSeparator), nil
 }

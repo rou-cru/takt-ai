@@ -2,6 +2,7 @@ package memory_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -41,7 +42,9 @@ func refusal(t *testing.T, s *memory.Store, id memory.Identity, a memory.RecordA
 	}
 }
 
-func rel(id int64, kind string) *memory.RelatesTo { return &memory.RelatesTo{ID: id, Relation: kind} }
+func rel(id int64, kind memory.Relation) *memory.RelatesTo {
+	return &memory.RelatesTo{ID: id, Relation: kind}
+}
 
 func TestRecordFieldRefusals(t *testing.T) {
 	s := openStore(t)
@@ -165,4 +168,41 @@ func TestRecordRelationStaysInWorkspace(t *testing.T) {
 	mine := mustRecord(t, s, crew("h"), obs("m"))
 	a.RelatesTo = rel(mine.ID, memory.RelationSupplements)
 	mustRecord(t, s, crew("h"), a)
+}
+
+func TestDecodingRefusesValuesOutsideTheClosedSets(t *testing.T) {
+	for name, c := range map[string]struct {
+		into any
+		json string
+	}{
+		"nature":       {&memory.RecordArgs{}, `{"nature":"opinion","scope":"global"}`},
+		"scope":        {&memory.RecordArgs{}, `{"nature":"decision","scope":"team"}`},
+		"relation":     {&memory.RecordArgs{}, `{"nature":"decision","scope":"global","relates_to":{"id":1,"relation":"replaces"}}`},
+		"mode":         {&memory.SearchArgs{}, `{"query":"x","scope":"global","mode":"fuzzy"}`},
+		"search scope": {&memory.SearchArgs{}, `{"query":"x","scope":"everywhere"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := json.Unmarshal([]byte(c.json), c.into); err == nil {
+				t.Fatalf("decoded %s", c.json)
+			}
+		})
+	}
+	var ok memory.SearchArgs
+	if err := json.Unmarshal([]byte(`{"query":"x","scope":"global","mode":"semantic"}`), &ok); err != nil || ok.Mode != memory.ModeSemantic {
+		t.Fatalf("valid search: %+v, %v", ok, err)
+	}
+}
+
+func TestStoreRefusesValuesOutsideTheClosedSets(t *testing.T) {
+	s := openStore(t)
+	a := obs("t")
+	a.Nature = "opinion"
+	if _, err := s.Record(context.Background(), external("w1"), a); err == nil {
+		t.Fatal("the store accepted an unknown nature")
+	}
+	a = obs("t")
+	a.Scope = "team"
+	if _, err := s.Record(context.Background(), external("w1"), a); err == nil {
+		t.Fatal("the store accepted an unknown scope")
+	}
 }

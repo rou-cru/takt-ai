@@ -21,9 +21,7 @@ func TestRestoreSkipsEntriesWithoutBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOwnershipEntry() error = %v", err)
 	}
-	if err := manifest.Add(entry); err != nil {
-		t.Fatalf("manifest.Add() error = %v", err)
-	}
+	manifest.Add(entry)
 
 	result, err := setup.Restore(root, manifest)
 	if err != nil {
@@ -53,9 +51,7 @@ func TestRestorePutsBackBackedUpContent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOwnershipEntry() error = %v", err)
 	}
-	if err := manifest.Add(entry); err != nil {
-		t.Fatalf("manifest.Add() error = %v", err)
-	}
+	manifest.Add(entry)
 
 	result, err := setup.Restore(root, manifest)
 	if err != nil {
@@ -78,9 +74,7 @@ func TestRestoreMissingBackupFileErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOwnershipEntry() error = %v", err)
 	}
-	if err := manifest.Add(entry); err != nil {
-		t.Fatalf("manifest.Add() error = %v", err)
-	}
+	manifest.Add(entry)
 
 	if _, err := setup.Restore(root, manifest); err == nil {
 		t.Fatal("Restore() with a missing backup file error = nil, want an error")

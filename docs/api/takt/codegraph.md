@@ -15,9 +15,7 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 - [func EnsureIndexed\(ctx context.Context, binary, workspace string\) error](<#EnsureIndexed>)
 - [func Inject\(homeDir, command string, last \[\]byte\) \(model.InjectionResult, error\)](<#Inject>)
 - [func ManagedBinaryPath\(root string\) string](<#ManagedBinaryPath>)
-- [func ManagedMarkerKey\(\) string](<#ManagedMarkerKey>)
 - [func ManagedPrefix\(root string\) string](<#ManagedPrefix>)
-- [func ManagedPrefixKey\(\) string](<#ManagedPrefixKey>)
 - [func Resolve\(root string\) \(string, bool\)](<#Resolve>)
 - [func Restore\(homeDir, command string, last \[\]byte\) \(model.InjectionResult, error\)](<#Restore>)
 - [func VerifyVersion\(binary string\) \(string, error\)](<#VerifyVersion>)
@@ -25,10 +23,50 @@ Package codegraph keeps the codebase\-exploration MCP wiring in one place so eve
 
 ## Constants
 
+<a name="CommandInit"></a>CodeGraph CLI subcommands and flags, the single home of its CLI tokens.
+
+```go
+const (
+    CommandInit     = "init"
+    CommandIndex    = "index"
+    CommandSync     = "sync"
+    CommandStatus   = "status"
+    CommandNode     = "node"
+    CommandImpact   = "impact"
+    CommandQuery    = "query"
+    CommandServe    = "serve"
+    FlagProject     = "-p"
+    FlagFile        = "-f"
+    FlagSymbolsOnly = "--symbols-only"
+    FlagJSON        = "-j"
+    FlagDepth       = "-d"
+    FlagLimit       = "-l"
+    QueryLimit      = "100"
+)
+```
+
+<a name="BinaryName"></a>BinaryName is the CodeGraph executable looked up on PATH and linked by npm.
+
+```go
+const BinaryName = "codegraph"
+```
+
 <a name="CodegraphVersion"></a>CodegraphVersion pins the oldest release Takt accepts and installs, so resolution and installation cannot drift apart.
 
 ```go
 const CodegraphVersion = "1.6.7"
+```
+
+<a name="ManagedMarkerKey"></a>ManagedMarkerKey is a regular file inside the managed install; the ownership manifest tracks it because it holds files, not directories, and the rest of the tree is removed with it.
+
+```go
+const ManagedMarkerKey = ManagedPrefixKey + "/node_modules/@colbymchenry/codegraph/npm-shim.js"
+```
+
+<a name="ManagedPrefixKey"></a>ManagedPrefixKey keeps the manifest marker, resolution and uninstall agreeing on where the managed tree lives.
+
+```go
+const ManagedPrefixKey = model.CodegraphManagedPrefixKey
 ```
 
 <a name="ServerKey"></a>ServerKey is the MCP server key injection writes, so codegraph is addressed by one name across configuration and checks.
@@ -73,15 +111,6 @@ func ManagedBinaryPath(root string) string
 
 ManagedBinaryPath names the launcher npm links, the absolute command injection writes into the MCP entry.
 
-<a name="ManagedMarkerKey"></a>
-## func ManagedMarkerKey
-
-```go
-func ManagedMarkerKey() string
-```
-
-ManagedMarkerKey returns the ownership\-manifest key for the managed install, so tests assert the same slash\-path lifecycle records.
-
 <a name="ManagedPrefix"></a>
 ## func ManagedPrefix
 
@@ -90,15 +119,6 @@ func ManagedPrefix(root string) string
 ```
 
 ManagedPrefix is where Takt installs its own copy: \<root\>/.takt\-ai/codegraph
-
-<a name="ManagedPrefixKey"></a>
-## func ManagedPrefixKey
-
-```go
-func ManagedPrefixKey() string
-```
-
-ManagedPrefixKey exposes the managed location to callers that must record or assert the same slash path.
 
 <a name="Resolve"></a>
 ## func Resolve

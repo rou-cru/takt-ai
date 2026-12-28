@@ -142,10 +142,6 @@
     }
   },
   "properties": {
-    "replicaCount": {
-      "type": "integer",
-      "const": 1
-    },
     "nameOverride": {
       "type": "string"
     },
@@ -234,6 +230,13 @@
       "enum": [
         "autonomous",
         "guided"
+      ]
+    },
+    "boundary": {
+      "type": "string",
+      "enum": [
+        "sandbox",
+        "host"
       ]
     },
     "runtime": {

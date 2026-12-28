@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,9 +22,7 @@ func installedManifestFile(t *testing.T, root, path, content string) {
 	if err != nil {
 		t.Fatalf("NewOwnershipEntry() error = %v", err)
 	}
-	if err := manifest.Add(entry); err != nil {
-		t.Fatalf("manifest.Add() error = %v", err)
-	}
+	manifest.Add(entry)
 	if err := manifest.Save(root); err != nil {
 		t.Fatalf("manifest.Save() error = %v", err)
 	}
@@ -142,7 +139,7 @@ func retentionDeploy(t *testing.T, root string, files map[string]string) {
 		plan.Artifacts = append(plan.Artifacts, setup.Artifact{Path: path, Content: []byte(content)})
 	}
 	slices.Sort(plan.ManagedPaths)
-	if _, err := setup.ApplyContext(context.Background(), root, []setup.TargetPlan{plan}, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyContext(context.Background(), root, []setup.TargetPlan{plan}); err != nil {
 		t.Fatalf("ApplyContext() error = %v", err)
 	}
 }
@@ -163,7 +160,7 @@ func TestUninstallRestoresOnlyUntouchedPreExistingFiles(t *testing.T) {
 		if edited {
 			retentionWrite(t, filepath.Join(root, "a.txt"), "user edit")
 		}
-		result, err := setup.UninstallContext(context.Background(), root, setup.TargetOpenCode)
+		result, err := setup.UninstallContext(context.Background(), root)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +243,7 @@ func TestRetentionKeepOfMissingFileIsIncomplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Incomplete) != 1 || !strings.HasPrefix(result.Incomplete[0], "a.txt: ") || len(result.Retained) != 0 {
+	if len(result.Incomplete) != 1 || result.Incomplete[0].Subject != "a.txt" || len(result.Retained) != 0 {
 		t.Errorf("result = %+v, want one incomplete entry for a.txt", result)
 	}
 }
@@ -260,7 +257,7 @@ func TestRetentionBlockedRetainedDirectoryIsIncomplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Incomplete) != 1 || !strings.HasPrefix(result.Incomplete[0], "a.txt: ") {
+	if len(result.Incomplete) != 1 || result.Incomplete[0].Subject != "a.txt" {
 		t.Errorf("Incomplete = %v, want the file reported", result.Incomplete)
 	}
 	if retentionRead(t, filepath.Join(root, "a.txt")) != "a" {
@@ -295,7 +292,7 @@ func TestRetentionRemoveOfNonEmptyDirectoryIsIncomplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Removed) != 0 || len(result.Incomplete) != 1 || !strings.HasPrefix(result.Incomplete[0], "a.txt: ") {
+	if len(result.Removed) != 0 || len(result.Incomplete) != 1 || result.Incomplete[0].Subject != "a.txt" {
 		t.Errorf("result = %+v, want the removal reported incomplete", result)
 	}
 }

@@ -37,10 +37,6 @@ func TestValidateComponentsRejectsBadNames(t *testing.T) {
 			if _, _, err := setup.ResolveComponents(tt.input); err == nil {
 				t.Error("ResolveComponents accepted the same invalid input")
 			}
-			request := setup.PlanRequest{Components: tt.input}
-			if _, _, err := setup.BuildTargetPlans(request); err == nil {
-				t.Error("BuildTargetPlans accepted the same invalid input")
-			}
 		})
 	}
 }
@@ -60,17 +56,14 @@ func TestApplyModelOverrideChangesPreservesExistingAndDoesNotMutateInput(t *test
 	root := t.TempDir()
 	request := setuputil.TestPlanRequest()
 	request.OpenCodeModelOverrides = map[string]model.ModelAssignment{"analyst": {Model: "custom/a"}}
-	plans, _, err := setup.BuildTargetPlans(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	plans := setuputil.TargetPlans(t, request)
 	mustApply(t, root, plans)
-	if err := setup.SaveInstalledConfig(root, request); err != nil {
+	if err := setup.RecordInstallation(root, request); err != nil {
 		t.Fatal(err)
 	}
 
 	changes := map[string]model.ModelAssignment{"architect": {Model: "custom/b"}}
-	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, changes, setup.ProviderRuntime{}); err != nil {
+	if _, err := setup.ApplyModelOverrideChanges(context.Background(), root, changes); err != nil {
 		t.Fatalf("ApplyModelOverrideChanges() error = %v", err)
 	}
 	if len(changes) != 1 || changes["architect"].Model != "custom/b" {
@@ -86,14 +79,14 @@ func TestApplyModelOverrideChangesPreservesExistingAndDoesNotMutateInput(t *test
 }
 
 func TestCorrectDriftContextRejectsEmptyPlansAndReportsCancellation(t *testing.T) {
-	if _, err := setup.CorrectDriftContext(context.Background(), t.TempDir(), nil, nil, setup.ProviderRuntime{}); err == nil {
+	if _, err := setup.CorrectDriftContext(context.Background(), t.TempDir(), nil, nil); err == nil {
 		t.Error("CorrectDriftContext without plans succeeded")
 	}
 	root := t.TempDir()
 	plans := opsPlan("opencode", map[string]string{"a.txt": "a"})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := setup.CorrectDriftContext(ctx, root, plans, []string{"a.txt", "ghost.txt"}, setup.ProviderRuntime{})
+	result, err := setup.CorrectDriftContext(ctx, root, plans, []string{"a.txt", "ghost.txt"})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -105,7 +98,7 @@ func TestCorrectDriftContextRejectsEmptyPlansAndReportsCancellation(t *testing.T
 func TestCorrectDriftContextPropagatesNonCancellationFailure(t *testing.T) {
 	root := t.TempDir()
 	opsWriteFile(t, filepath.Join(root, setup.OwnershipManifestFilename), "{")
-	_, err := setup.CorrectDriftContext(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "a"}), []string{"a.txt"}, setup.ProviderRuntime{})
+	_, err := setup.CorrectDriftContext(context.Background(), root, opsPlan("opencode", map[string]string{"a.txt": "a"}), []string{"a.txt"})
 	if err == nil || !strings.Contains(err.Error(), "parse ownership manifest") {
 		t.Fatalf("error = %v", err)
 	}
@@ -117,7 +110,7 @@ func TestApplyModelOverrideChangeSurfacesApplyFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	opsWriteFile(t, filepath.Join(root, setup.OwnershipManifestFilename), "{")
-	_, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"takt-dev": {Model: "provider/model"}}, setup.ProviderRuntime{})
+	_, err := setup.ApplyModelOverrideChanges(context.Background(), root, map[string]model.ModelAssignment{"takt-dev": {Model: "provider/model"}})
 	if err == nil || !strings.Contains(err.Error(), "parse ownership manifest") {
 		t.Fatalf("error = %v", err)
 	}

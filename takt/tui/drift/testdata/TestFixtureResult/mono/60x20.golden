@@ -1,0 +1,20 @@
+  Takt AI                                           Result  
+                                                            
+  ┌──────────────────────────────────────────────────────┐  
+  │ Success: Restored 2 managed files to their installed │  
+  │ definition.                                          │  
+  │                                                      │  
+  │ Restored:                                            │  
+  │   .config/opencode/skills/takt-bounded-              │  
+  │   planning/SKILL.md                                  │  
+  │   .config/opencode/skills/takt-bounded-              │  
+  │   workflow/SKILL.md                                  │  
+  │                                                      │  
+  │ Drift correction does not verify functionality. Run  │  
+  │ Diagnostics to check functional availability.        │  
+  │ Changes take effect the next time you start          │  
+  │ OpenCode.                                            │  
+  └──────────────────────────────────────────────────────┘  
+                                                 1–13 / 15  
+             [ Check again ]    Back to menu                
+                                                            

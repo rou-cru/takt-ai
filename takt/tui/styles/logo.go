@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/tui/theme"
 )
 
@@ -52,13 +53,13 @@ func Logo(width, height int) string {
 			return render(variant)
 		}
 	}
-	return ""
+	return model.Empty
 }
 
 // reserve is a cols×rows block of LogoCell.
 func reserve(cols, rows int) string {
 	row := strings.Repeat(string(LogoCell), cols)
-	return strings.TrimSuffix(strings.Repeat(row+"\n", rows), "\n")
+	return strings.TrimSuffix(strings.Repeat(row+model.Newline, rows), model.Newline)
 }
 
 // variantWidth is the cell width of a variant's first row; every row of a
@@ -85,10 +86,10 @@ func render(lines [][]logoSpan) string {
 				continue
 			}
 			style := lipgloss.NewStyle()
-			if span.Color != "" {
+			if span.Color != model.Empty {
 				style = style.Foreground(lipgloss.Color(span.Color))
 			}
-			if span.Bg != "" {
+			if span.Bg != model.Empty {
 				style = style.Background(lipgloss.Color(span.Bg))
 			}
 			logo.WriteString(style.Render(span.Text))

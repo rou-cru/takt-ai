@@ -15,6 +15,8 @@ Package runtime provides Bubble Tea lifecycle action boundaries.
 - [func CancelledBody\(result ActionResult\) string](<#CancelledBody>)
 - [func LateCancelNote\(result ActionResult\) string](<#LateCancelNote>)
 - [func NextID\(\) uint64](<#NextID>)
+- [func OpenCodeModels\(ctx context.Context\) \(\[\]opencodeapi.Model, error\)](<#OpenCodeModels>)
+- [func OpenCodeProviderNames\(ctx context.Context\) \(map\[string\]string, error\)](<#OpenCodeProviderNames>)
 - [func SameInstalledVersion\(rootDir string\) bool](<#SameInstalledVersion>)
 - [type Action](<#Action>)
 - [type ActionProgressMsg](<#ActionProgressMsg>)
@@ -27,32 +29,21 @@ Package runtime provides Bubble Tea lifecycle action boundaries.
   - [func NewAdapter\(\) Adapter](<#NewAdapter>)
   - [func NewAdapterFor\(runtime lifecycle.Runtime\) Adapter](<#NewAdapterFor>)
   - [func \(adapter Adapter\) Command\(ctx context.Context, request ActionRequest, observers ...func\(setup.DeploymentProgress\)\) tea.Cmd](<#Adapter.Command>)
-  - [func \(adapter Adapter\) Execute\(request ActionRequest\) \(ActionResult, error\)](<#Adapter.Execute>)
-  - [func \(adapter Adapter\) ExecuteContext\(ctx context.Context, request ActionRequest\) \(ActionResult, error\)](<#Adapter.ExecuteContext>)
   - [func \(adapter Adapter\) ExecuteContextProgress\(ctx context.Context, request ActionRequest, progress func\(setup.DeploymentProgress\)\) \(ActionResult, error\)](<#Adapter.ExecuteContextProgress>)
-  - [func \(adapter Adapter\) OpenCodeModels\(\) \(\[\]opencodeapi.Model, error\)](<#Adapter.OpenCodeModels>)
-  - [func \(adapter Adapter\) OpenCodeProviderNames\(\) \(map\[string\]string, error\)](<#Adapter.OpenCodeProviderNames>)
-  - [func \(adapter Adapter\) PreviewPlan\(request PreviewRequest\) \(InstallPlan, error\)](<#Adapter.PreviewPlan>)
-  - [func \(adapter Adapter\) PreviewUninstall\(rootDir string\) \(setup.UninstallResult, error\)](<#Adapter.PreviewUninstall>)
-  - [func \(adapter Adapter\) ScanDrift\(rootDir string\) \(\[\]setup.ConflictEntry, error\)](<#Adapter.ScanDrift>)
-- [type AgentModel](<#AgentModel>)
 - [type CancelRequest](<#CancelRequest>)
-- [type ConfigChange](<#ConfigChange>)
 - [type InstallPlan](<#InstallPlan>)
-- [type InstallSummary](<#InstallSummary>)
-  - [func Summarize\(rootDir string, request setup.PlanRequest, preview lifecycle.InstallPreview\) \(InstallSummary, error\)](<#Summarize>)
+  - [func PreviewPlan\(ctx context.Context, request PreviewRequest\) \(InstallPlan, error\)](<#PreviewPlan>)
 - [type PreviewRequest](<#PreviewRequest>)
 - [type Run](<#Run>)
   - [func NewRun\(\) Run](<#NewRun>)
-  - [func \(r Run\) AcceptProgress\(msg ActionProgressMsg\) \(Run, bool\)](<#Run.AcceptProgress>)
   - [func \(r Run\) Busy\(\) bool](<#Run.Busy>)
-  - [func \(r Run\) Cancel\(msg CancelRequest\) Run](<#Run.Cancel>)
+  - [func \(r Run\) BusyView\(operation string\) \(body, footer string\)](<#Run.BusyView>)
   - [func \(r Run\) End\(\) Run](<#Run.End>)
+  - [func \(r Run\) Handle\(msg tea.Msg\) \(Run, tea.Cmd, bool\)](<#Run.Handle>)
   - [func \(r Run\) ProgressView\(\) ui.Progress](<#Run.ProgressView>)
   - [func \(r Run\) Result\(msg ActionResultMsg\) \(ActionResultMsg, bool\)](<#Run.Result>)
   - [func \(r Run\) SpinView\(\) string](<#Run.SpinView>)
   - [func \(r Run\) Start\(request ActionRequest\) Run](<#Run.Start>)
-  - [func \(r Run\) Tick\(msg tea.Msg\) \(Run, tea.Cmd\)](<#Run.Tick>)
 - [type Runner](<#Runner>)
 
 
@@ -100,6 +91,24 @@ func NextID() uint64
 
 NextID allocates a process\-unique request ID.
 
+<a name="OpenCodeModels"></a>
+## func OpenCodeModels
+
+```go
+func OpenCodeModels(ctx context.Context) ([]opencodeapi.Model, error)
+```
+
+OpenCodeModels reports the models the local OpenCode installation offers; asking the binary is execution, so it stays at the runtime boundary.
+
+<a name="OpenCodeProviderNames"></a>
+## func OpenCodeProviderNames
+
+```go
+func OpenCodeProviderNames(ctx context.Context) (map[string]string, error)
+```
+
+OpenCodeProviderNames reports the display name of each OpenCode provider.
+
 <a name="SameInstalledVersion"></a>
 ## func SameInstalledVersion
 
@@ -123,11 +132,11 @@ type Action string
 ```go
 const (
     // ActionInstall deploys managed artifacts so a fresh root becomes usable.
-    ActionInstall Action = "install"
+    ActionInstall Action = lifecycle.ActionInstall
     // ActionSync redeploys changed artifacts while preserving local edits.
-    ActionSync Action = "sync"
+    ActionSync Action = lifecycle.ActionSync
     // ActionUninstall removes managed configuration so a root returns to user content.
-    ActionUninstall Action = "uninstall"
+    ActionUninstall Action = lifecycle.ActionUninstall
     // ActionCorrectDrift restores selected paths so drift correction stays scoped.
     ActionCorrectDrift Action = "correct-drift"
     // ActionReassignModels updates one target's overrides so unchanged agents stay untouched.
@@ -183,32 +192,13 @@ ActionResult reports affected paths from a lifecycle operation.
 
 ```go
 type ActionResult struct {
-    Action    Action
-    Changed   []string
-    Unchanged []string
-    Removed   []string
-    Preserved []string
-    Actions   []string
+    lifecycle.LifecycleResult
+    Action Action
     // Unresolved lists drift paths missing from the installed plan so review can explain them.
     Unresolved []string
-    // Restored lists files put back to pre-install content so users see what returned.
-    Restored []string
-    // Retained, RetainedDir and Incomplete describe the uninstall handoff so kept files stay findable.
-    Retained    []string
-    RetainedDir string
-    // BackedUp lists replaced files with the copy an install or sync wrote of their earlier content.
-    BackedUp []setup.Backup
-    // RetainedMemory is the memory backup inside RetainedDir, empty when none was written.
-    RetainedMemory string
-    Incomplete     []string
-    Verify         *verify.Report
-    // Outcome, NotApplied, BackupDir and CancelRequested describe cancellation so screens report honestly.
-    Outcome         lifecycle.Outcome
-    NotApplied      []string
-    BackupDir       string
+    Verify     *verify.Report
+    // CancelRequested describes cancellation so screens report honestly.
     CancelRequested bool
-    ReloadAttempted bool
-    ReloadError     error
 }
 ```
 
@@ -281,24 +271,6 @@ func (adapter Adapter) Command(ctx context.Context, request ActionRequest, obser
 
 Command defers a request to a Bubble Tea command.
 
-<a name="Adapter.Execute"></a>
-### func \(Adapter\) Execute
-
-```go
-func (adapter Adapter) Execute(request ActionRequest) (ActionResult, error)
-```
-
-Execute runs a lifecycle operation to completion.
-
-<a name="Adapter.ExecuteContext"></a>
-### func \(Adapter\) ExecuteContext
-
-```go
-func (adapter Adapter) ExecuteContext(ctx context.Context, request ActionRequest) (ActionResult, error)
-```
-
-ExecuteContext runs a request with cancellation.
-
 <a name="Adapter.ExecuteContextProgress"></a>
 ### func \(Adapter\) ExecuteContextProgress
 
@@ -308,64 +280,6 @@ func (adapter Adapter) ExecuteContextProgress(ctx context.Context, request Actio
 
 ExecuteContextProgress executes a request while reporting lifecycle progress.
 
-<a name="Adapter.OpenCodeModels"></a>
-### func \(Adapter\) OpenCodeModels
-
-```go
-func (adapter Adapter) OpenCodeModels() ([]opencodeapi.Model, error)
-```
-
-OpenCodeModels reports the models the local OpenCode installation offers; asking the binary is execution, so it stays at the runtime boundary.
-
-<a name="Adapter.OpenCodeProviderNames"></a>
-### func \(Adapter\) OpenCodeProviderNames
-
-```go
-func (adapter Adapter) OpenCodeProviderNames() (map[string]string, error)
-```
-
-OpenCodeProviderNames reports the display name of each OpenCode provider.
-
-<a name="Adapter.PreviewPlan"></a>
-### func \(Adapter\) PreviewPlan
-
-```go
-func (adapter Adapter) PreviewPlan(request PreviewRequest) (InstallPlan, error)
-```
-
-PreviewPlan resolves request's plan and classifies every planned file against disk, without writing anything: previewing stays read\-only.
-
-<a name="Adapter.PreviewUninstall"></a>
-### func \(Adapter\) PreviewUninstall
-
-```go
-func (adapter Adapter) PreviewUninstall(rootDir string) (setup.UninstallResult, error)
-```
-
-PreviewUninstall computes what uninstalling would remove or preserve without touching disk.
-
-<a name="Adapter.ScanDrift"></a>
-### func \(Adapter\) ScanDrift
-
-```go
-func (adapter Adapter) ScanDrift(rootDir string) ([]setup.ConflictEntry, error)
-```
-
-ScanDrift reports drift without writing.
-
-<a name="AgentModel"></a>
-## type AgentModel
-
-AgentModel is one agent instance and the model it runs on; an empty Model means it inherits OpenCode's default.
-
-```go
-type AgentModel struct {
-    Name  string
-    Role  model.RoleClass
-    Model string
-}
-```
-
 <a name="CancelRequest"></a>
 ## type CancelRequest
 
@@ -373,18 +287,6 @@ CancelRequest asks a running action to stop.
 
 ```go
 type CancelRequest struct{ ID uint64 }
-```
-
-<a name="ConfigChange"></a>
-## type ConfigChange
-
-ConfigChange is a configuration file the install changes. Merged means the file is the user's own and Takt merges into it, keeping their keys.
-
-```go
-type ConfigChange struct {
-    Path   string
-    Merged bool
-}
 ```
 
 <a name="InstallPlan"></a>
@@ -402,38 +304,18 @@ type InstallPlan struct {
     // their conflicting fields, as the rest of Takt's fields apply.
     KeptModify []string
     // Summary states what the plan sets up in the user's terms.
-    Summary InstallSummary
+    Summary lifecycle.InstallSummary
 }
 ```
 
-<a name="InstallSummary"></a>
-## type InstallSummary
-
-InstallSummary is what an install sets up, in the user's terms rather than file paths, so review can state agents, skills and integrations directly.
+<a name="PreviewPlan"></a>
+### func PreviewPlan
 
 ```go
-type InstallSummary struct {
-    // Agents is every deployed agent instance with its effective model.
-    Agents []AgentModel
-    // Skills counts the distinct Takt skills, not their files.
-    Skills int
-    // MCPServers names the MCP servers the install configures.
-    MCPServers []string
-    // Integrations names the OpenCode plugins the install deploys.
-    Integrations []string
-    // Configs lists the user's configuration files the install changes.
-    Configs []ConfigChange
-}
+func PreviewPlan(ctx context.Context, request PreviewRequest) (InstallPlan, error)
 ```
 
-<a name="Summarize"></a>
-### func Summarize
-
-```go
-func Summarize(rootDir string, request setup.PlanRequest, preview lifecycle.InstallPreview) (InstallSummary, error)
-```
-
-Summarize states what an install plan sets up in the user's terms, for any surface that reviews a plan \(the TUI review, the CLI's \-\-plan\-only\).
+PreviewPlan resolves request's plan and classifies every planned file against disk, without writing anything: previewing stays read\-only. A cancelled ctx stops it between stages; the lifecycle preview itself runs to its end.
 
 <a name="PreviewRequest"></a>
 ## type PreviewRequest
@@ -474,15 +356,6 @@ func NewRun() Run
 
 NewRun returns a Run ready to start an action.
 
-<a name="Run.AcceptProgress"></a>
-### func \(Run\) AcceptProgress
-
-```go
-func (r Run) AcceptProgress(msg ActionProgressMsg) (Run, bool)
-```
-
-AcceptProgress applies one progress event only when it belongs to this run.
-
 <a name="Run.Busy"></a>
 ### func \(Run\) Busy
 
@@ -492,14 +365,14 @@ func (r Run) Busy() bool
 
 Busy reports that an action is running.
 
-<a name="Run.Cancel"></a>
-### func \(Run\) Cancel
+<a name="Run.BusyView"></a>
+### func \(Run\) BusyView
 
 ```go
-func (r Run) Cancel(msg CancelRequest) Run
+func (r Run) BusyView(operation string) (body, footer string)
 ```
 
-Cancel records a cancellation for the running request; repeated presses add nothing.
+BusyView is the body and footer a flow shows while its action runs.
 
 <a name="Run.End"></a>
 ### func \(Run\) End
@@ -509,6 +382,15 @@ func (r Run) End() Run
 ```
 
 End clears the running flags once the result was consumed.
+
+<a name="Run.Handle"></a>
+### func \(Run\) Handle
+
+```go
+func (r Run) Handle(msg tea.Msg) (Run, tea.Cmd, bool)
+```
+
+Handle absorbs the messages this run owns: a cancellation, a spinner tick, and progress for its own request. handled is false for anything else.
 
 <a name="Run.ProgressView"></a>
 ### func \(Run\) ProgressView
@@ -545,15 +427,6 @@ func (r Run) Start(request ActionRequest) Run
 ```
 
 Start marks request as running until its result arrives.
-
-<a name="Run.Tick"></a>
-### func \(Run\) Tick
-
-```go
-func (r Run) Tick(msg tea.Msg) (Run, tea.Cmd)
-```
-
-Tick advances the spinner while an action runs; otherwise it is a no\-op.
 
 <a name="Runner"></a>
 ## type Runner

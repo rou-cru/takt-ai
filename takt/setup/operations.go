@@ -29,8 +29,8 @@ import (
 	"slices"
 	"strings"
 
-	artifactutil "github.com/rou-cru/takt-ai/takt/internal/artifacts"
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
@@ -43,44 +43,42 @@ func loadOrCreateManifest(rootDir string) (*OwnershipManifest, error) {
 	return manifest, err
 }
 
-// TargetPlan is the plain setup input supplied by a native adapter.
-// Target is opaque to setup; its manifest and artifacts define the target's ownership.
+// TargetPlan is the plain setup input supplied by a native adapter; its
+// manifest and artifacts define the target's ownership.
 type TargetPlan struct {
-	// Target identifies the owning agent; setup treats it opaquely.
-	Target string
+	// Target identifies the owning target; flattenPlans refuses an unknown one.
+	Target OwnershipTarget
 	// ManagedPaths are the normalized paths this target owns.
 	ManagedPaths []string
 	// Artifacts is the rendered content ready for deployment.
 	Artifacts []Artifact
-	// Actions are provider commands that run after a complete deployment.
-	Actions []ProviderAction
 }
 
 // ApplyContext applies plans with cooperative cancellation; see
-// DeployContextProgress. Provider actions run only after a complete deployment.
-func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, preserve ...string) (DeploymentResult, error) {
-	return deployPipeline(ctx, rootDir, plans, runtime, nil, false, preserve)
+// DeployContextProgress.
+func ApplyContext(ctx context.Context, rootDir string, plans []TargetPlan, preserve ...string) (DeploymentResult, error) {
+	return deployPipeline(ctx, rootDir, plans, nil, false, preserve)
 }
 
 // ApplyContextProgress applies plans and reports staging and commit progress;
 // applied events are provisional until it returns nil, because a later commit
 // failure rolls the transaction back.
-func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
-	return deployPipeline(ctx, rootDir, plans, runtime, progress, false, preserve)
+func ApplyContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
+	return deployPipeline(ctx, rootDir, plans, progress, false, preserve)
 }
 
 // SyncContextProgress syncs plans while preserving locally edited managed
 // files, so a sync never overwrites a user change; it reports staging and
 // commit progress.
-func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
-	return deployPipeline(ctx, rootDir, plans, runtime, progress, true, preserve)
+func SyncContextProgress(ctx context.Context, rootDir string, plans []TargetPlan, progress func(DeploymentProgress), preserve ...string) (DeploymentResult, error) {
+	return deployPipeline(ctx, rootDir, plans, progress, true, preserve)
 }
 
 // deployPipeline deploys plans under deployPolicy, keeping what the user
 // keeps, and every user change when syncing.
-func deployPipeline(ctx context.Context, rootDir string, plans []TargetPlan, runtime ProviderRuntime, progress func(DeploymentProgress), syncing bool, preserve []string) (DeploymentResult, error) {
-	if strings.TrimSpace(rootDir) == "" {
-		return DeploymentResult{}, fmt.Errorf("deployment root is required")
+func deployPipeline(ctx context.Context, rootDir string, plans []TargetPlan, progress func(DeploymentProgress), syncing bool, preserve []string) (DeploymentResult, error) {
+	if strings.TrimSpace(rootDir) == model.Empty {
+		return DeploymentResult{}, fmt.Errorf(texts.SetupRootRequired)
 	}
 	_, artifacts, _, err := flattenPlans(plans)
 	if err != nil {
@@ -94,38 +92,14 @@ func deployPipeline(ctx context.Context, rootDir string, plans []TargetPlan, run
 	if err != nil {
 		return DeploymentResult{}, err
 	}
-	return applyPipeline(ctx, rootDir, plans, skip, manifest, runtime, progress, wins)
+	return applyPipeline(ctx, rootDir, plans, skip, manifest, progress, wins)
 }
 
-// applyPipeline runs the shared preflight→apply→provider-actions spine.
+// applyPipeline runs the shared preflight→apply spine.
 // skip holds the files left untouched; wins names, per JSON config, how a
 // user change is decided (see plannedConfig for the default).
-func applyPipeline(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, runtime ProviderRuntime, progress func(DeploymentProgress), wins map[string]filemerge.TaktWins) (DeploymentResult, error) {
-	return applyPipelineSnapshots(ctx, rootDir, plans, skip, manifest, runtime, progress, wins, nil)
-}
-
-func applyPipelineSnapshots(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, runtime ProviderRuntime, progress func(DeploymentProgress), wins map[string]filemerge.TaktWins, snapshots map[string][]byte) (DeploymentResult, error) {
-	actions, err := preflightProviderActions(plans, runtime)
-	if err != nil {
-		return DeploymentResult{}, err
-	}
-	result, err := applyPlans(ctx, rootDir, plans, skip, manifest, progress, wins, snapshots)
-	if err != nil {
-		return notAppliedActions(result, actions), err
-	}
-	return executeProviderActions(result, actions, runtime, progress)
-}
-
-// notAppliedActions adds the provider actions a cancelled deployment never
-// reached to its not-applied work.
-func notAppliedActions(result DeploymentResult, actions []ProviderAction) DeploymentResult {
-	if len(result.NotApplied) == 0 {
-		return result
-	}
-	for _, action := range actions {
-		result.NotApplied = append(result.NotApplied, action.ID)
-	}
-	return result
+func applyPipeline(ctx context.Context, rootDir string, plans []TargetPlan, skip map[string]bool, manifest *OwnershipManifest, progress func(DeploymentProgress), wins map[string]filemerge.TaktWins) (DeploymentResult, error) {
+	return applyPlans(ctx, rootDir, plans, skip, manifest, progress, wins, nil)
 }
 
 // skipSet builds a skip map from a preserve-path list, or nil when empty so
@@ -148,12 +122,12 @@ type ConflictEntry struct {
 	// Path is the artifact's root-relative path, suitable for passing back
 	// into the preserve list of ApplyContext/SyncContext.
 	Path string
-	// Reason is "pre-existing" (unmanaged content Takt would overwrite, including
-	// unmanaged JSON that does not parse as an object), "user-edited", or "missing".
-	Reason string
+	// Reason is ReasonPreExisting (unmanaged content Takt would overwrite, including
+	// unmanaged JSON that does not parse as an object), ReasonUserEdited, or ReasonMissing.
+	Reason Reason
 	// Impact is ImpactUnrelated, ImpactUncertain or ImpactIncompatible; see
 	// classifyConflict for the rule set.
-	Impact string
+	Impact Impact
 	// Affects names the capability the file defines, in user terms.
 	Affects string
 	// Consequence explains, in one sentence, what keeping the file means.
@@ -199,7 +173,7 @@ func DetectConflicts(rootDir string, plans []TargetPlan) ([]ConflictEntry, error
 			conflicts = append(conflicts, conflict)
 		}
 	}
-	return conflicts, nil
+	return addMCPAdoptions(rootDir, artifacts, manifest, accepted, conflicts)
 }
 
 // RejectKeptIncompatible refuses an apply that would keep an incompatible file:
@@ -212,11 +186,11 @@ func RejectKeptIncompatible(rootDir string, plans []TargetPlan, syncing bool, pr
 		return err
 	}
 	for _, conflict := range conflicts {
-		kept := slices.Contains(preserve, conflict.Path) || (syncing && conflict.Reason == "user-edited")
+		kept := slices.Contains(preserve, conflict.Path) || (syncing && conflict.Reason == ReasonUserEdited)
 		if kept && conflict.Impact == ImpactIncompatible {
 			return fmt.Errorf(texts.RejectKeptIncompatibleFmt, conflict.Path, conflict.Consequence, conflict.Alternative)
 		}
-		if !kept && conflict.ReplaceErr != "" {
+		if !kept && conflict.ReplaceErr != model.Empty {
 			return fmt.Errorf(texts.RejectCannotReplaceFmt, conflict.Path, conflict.ReplaceErr)
 		}
 	}
@@ -230,7 +204,7 @@ func detectArtifactConflict(rootDir string, artifact Artifact, manifest *Ownersh
 		if err != nil {
 			return ConflictEntry{}, false, err
 		}
-		if applied.merged && !applied.unknown {
+		if applied.merged {
 			return fieldConflict(artifact, entry, applied.conflicts, accepted)
 		}
 	}
@@ -260,7 +234,7 @@ func fieldConflict(artifact Artifact, entry OwnershipEntry, fields []filemerge.F
 	if err != nil {
 		return ConflictEntry{}, false, err
 	}
-	conflict := ConflictEntry{Path: artifact.Path, Reason: "user-edited", SHA256: hashOf(digest)}
+	conflict := ConflictEntry{Path: artifact.Path, Reason: ReasonUserEdited, SHA256: hashOf(digest)}
 	var changed []string
 	for _, field := range fields {
 		conflict.Fields = append(conflict.Fields, field.Path)
@@ -288,12 +262,12 @@ func readConflict(rootDir string, artifact Artifact, entry OwnershipEntry, manag
 	}
 	switch {
 	case state == managedMissing:
-		conflict.Reason = "missing"
+		conflict.Reason = ReasonMissing
 		return conflict, nil, true, nil
 	case state == managedUnchanged, bytes.Equal(current, artifact.Content):
 		return ConflictEntry{}, nil, false, nil
 	}
-	conflict.Reason = "user-edited"
+	conflict.Reason = ReasonUserEdited
 	if state == managedChanged {
 		conflict.SHA256 = hashOf(current)
 	}
@@ -306,23 +280,23 @@ func readUnmanagedConflict(rootDir, destination string, artifact Artifact, confl
 	_, lstatErr := os.Lstat(destination)
 	if errors.Is(lstatErr, os.ErrNotExist) {
 		if _, deployErr := inspectDeploymentPath(rootDir, artifact.Path); deployErr != nil {
-			return ConflictEntry{}, nil, false, fmt.Errorf("inspect managed file %q: %w", artifact.Path, deployErr)
+			return ConflictEntry{}, nil, false, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifact.Path, deployErr)
 		}
 		return ConflictEntry{}, nil, false, nil
 	}
 	if lstatErr != nil {
-		return ConflictEntry{}, nil, false, fmt.Errorf("inspect managed file %q: %w", artifact.Path, lstatErr)
+		return ConflictEntry{}, nil, false, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifact.Path, lstatErr)
 	}
 	current, readErr := readInRootRegularFile(rootDir, artifact.Path)
 	if readErr != nil {
-		return ConflictEntry{}, nil, false, fmt.Errorf("inspect managed file %q: %w", artifact.Path, readErr)
+		return ConflictEntry{}, nil, false, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifact.Path, readErr)
 	}
 	if _, deployErr := inspectDeploymentPath(rootDir, artifact.Path); deployErr != nil {
 		if isMergeableConfig(artifact.Path) {
-			return ConflictEntry{}, nil, false, fmt.Errorf("inspect managed file %q: %w", artifact.Path, deployErr)
+			return ConflictEntry{}, nil, false, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifact.Path, deployErr)
 		}
 		// Keep unmanaged in-root symlinks selectable via Keep while blocking replacement.
-		conflict.Reason, conflict.SHA256, conflict.ReplaceErr = "pre-existing", hashOf(current), deployErr.Error()
+		conflict.Reason, conflict.SHA256, conflict.ReplaceErr = ReasonPreExisting, hashOf(current), deployErr.Error()
 		return conflict, current, true, nil
 	}
 	if bytes.Equal(current, artifact.Content) {
@@ -335,7 +309,7 @@ func readUnmanagedConflict(rootDir, destination string, artifact Artifact, confl
 		}
 		conflict.Line, conflict.Column = invalid.Line, invalid.Column
 	}
-	conflict.Reason, conflict.SHA256 = "pre-existing", hashOf(current)
+	conflict.Reason, conflict.SHA256 = ReasonPreExisting, hashOf(current)
 	return conflict, current, true, nil
 }
 
@@ -355,7 +329,7 @@ func readInRootRegularFile(rootDir, relPath string) ([]byte, error) {
 		return nil, err
 	}
 	if !isWithin(resolved, rootReal) {
-		return nil, fmt.Errorf("path %q escapes deployment root via symlink", relPath)
+		return nil, fmt.Errorf(texts.SetupPathSymlinkEscapeFmt, relPath)
 	}
 	return filemerge.ReadRegularFile(resolved)
 }
@@ -377,16 +351,12 @@ func conflictAccepted(conflict ConflictEntry, accepted map[string]RiskAcceptance
 	return found && conflict.Impact == ImpactUncertain && prior.Impact == conflict.Impact && prior.SHA256 == conflict.SHA256
 }
 
-// UninstallContext uninstalls every selected target with cooperative
+// UninstallContext uninstalls every managed entry with cooperative
 // cancellation: ctx is checked between entries, handled entries are
 // finalized, and the rest stay in NotApplied with ctx.Err().
-func UninstallContext(ctx context.Context, rootDir string, targets ...OwnershipTarget) (UninstallResult, error) {
-	if strings.TrimSpace(rootDir) == "" {
-		return UninstallResult{}, fmt.Errorf("deployment root is required")
-	}
-	selected, err := selectOwnershipTargets(targets)
-	if err != nil {
-		return UninstallResult{}, err
+func UninstallContext(ctx context.Context, rootDir string) (UninstallResult, error) {
+	if strings.TrimSpace(rootDir) == model.Empty {
+		return UninstallResult{}, fmt.Errorf(texts.SetupRootRequired)
 	}
 	manifest, err := LoadOwnershipManifest(rootDir)
 	if err != nil {
@@ -400,8 +370,7 @@ func UninstallContext(ctx context.Context, rootDir string, targets ...OwnershipT
 		return UninstallResult{}, err
 	}
 
-	keepSharedSkills(manifest, selected)
-	return runUninstallPlan(ctx, manifest, root, rootReal, planUninstall(manifest, selected))
+	return runUninstallPlan(ctx, manifest, root, rootReal, planUninstall(manifest))
 }
 
 // ReleasePaths releases the managed files at paths for a component deselected
@@ -446,7 +415,7 @@ func ReleasePaths(ctx context.Context, rootDir string, paths ...string) (Uninsta
 func runUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root, rootReal string, plan []uninstallPlanEntry) (UninstallResult, error) {
 	dir, err := os.MkdirTemp(rootReal, uninstallStagingPrefix)
 	if err != nil {
-		return UninstallResult{}, fmt.Errorf("stage managed files: %w", err)
+		return UninstallResult{}, fmt.Errorf(texts.SetupManagedFilesStageFmt, err)
 	}
 	staged := &uninstallStaging{dir: dir}
 	result, err := applyUninstallPlan(ctx, manifest, rootReal, plan, staged)
@@ -469,13 +438,9 @@ func runUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root, ro
 
 // PreviewUninstall classifies what Uninstall would do without touching disk.
 // Callers present this plan before requiring explicit authorization to apply it.
-func PreviewUninstall(rootDir string, targets ...OwnershipTarget) (UninstallResult, error) {
-	if strings.TrimSpace(rootDir) == "" {
-		return UninstallResult{}, fmt.Errorf("deployment root is required")
-	}
-	selected, err := selectOwnershipTargets(targets)
-	if err != nil {
-		return UninstallResult{}, err
+func PreviewUninstall(rootDir string) (UninstallResult, error) {
+	if strings.TrimSpace(rootDir) == model.Empty {
+		return UninstallResult{}, fmt.Errorf(texts.SetupRootRequired)
 	}
 	manifest, err := LoadOwnershipManifest(rootDir)
 	if err != nil {
@@ -489,9 +454,8 @@ func PreviewUninstall(rootDir string, targets ...OwnershipTarget) (UninstallResu
 		return UninstallResult{}, err
 	}
 
-	result := UninstallResult{Removed: []string{}, Preserved: []string{}, PreservedReasons: map[string]string{}}
-	keepSharedSkills(manifest, selected)
-	for _, item := range planUninstall(manifest, selected) {
+	result := UninstallResult{Removed: []string{}, Preserved: []string{}, PreservedReasons: map[string]Reason{}}
+	for _, item := range planUninstall(manifest) {
 		if err := previewUninstallItem(rootReal, item, &result); err != nil {
 			return result, err
 		}
@@ -502,7 +466,7 @@ func PreviewUninstall(rootDir string, targets ...OwnershipTarget) (UninstallResu
 func uninstallRoots(rootDir string) (string, string, error) {
 	root, err := filepath.Abs(rootDir)
 	if err != nil {
-		return "", "", fmt.Errorf("resolve deployment root: %w", err)
+		return model.Empty, model.Empty, fmt.Errorf(texts.SetupRootResolveFmt, err)
 	}
 	rootReal, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -537,9 +501,9 @@ func previewUninstallItem(root string, item uninstallPlanEntry, result *Uninstal
 			return nil
 		}
 		result.Preserved = append(result.Preserved, item.path)
-		result.PreservedReasons[item.path] = "takt-additions"
+		result.PreservedReasons[item.path] = ReasonTaktAdditions
 		if outcome, err := classifyRemoval(root, item); err == nil && outcome == removalMissing {
-			result.PreservedReasons[item.path] = "pre-existing"
+			result.PreservedReasons[item.path] = ReasonPreExisting
 		}
 		return nil
 	}
@@ -549,44 +513,11 @@ func previewUninstallItem(root string, item uninstallPlanEntry, result *Uninstal
 	}
 	if outcome == removalEdited {
 		result.Preserved = append(result.Preserved, item.path)
-		result.PreservedReasons[item.path] = "user-edited"
+		result.PreservedReasons[item.path] = ReasonUserEdited
 	} else {
 		result.Removed = append(result.Removed, item.path)
 	}
 	return nil
-}
-
-// selectOwnershipTargets validates that every uninstall target is known; at
-// least one is required, so a call that names none cannot silently uninstall
-// everything.
-func selectOwnershipTargets(targets []OwnershipTarget) (map[OwnershipTarget]bool, error) {
-	selected := make(map[OwnershipTarget]bool, len(targets))
-	for _, target := range targets {
-		if !ownershipTargets[target] {
-			return nil, fmt.Errorf("unknown ownership target %q", target)
-		}
-		selected[target] = true
-	}
-	if len(selected) == 0 {
-		return nil, fmt.Errorf("at least one ownership target is required")
-	}
-	return selected, nil
-}
-
-// keepSharedSkills drops TargetSkills from selected while any unselected harness still owns entries.
-// Skills are shared, so a partial uninstall must leave them for the harnesses that remain.
-func keepSharedSkills(manifest *OwnershipManifest, selected map[OwnershipTarget]bool) {
-	if !selected[TargetSkills] {
-		return
-	}
-	for _, entry := range manifest.Entries {
-		for _, owner := range entry.Targets {
-			if owner != TargetSkills && !selected[owner] {
-				delete(selected, TargetSkills)
-				return
-			}
-		}
-	}
 }
 
 // sortedEntryPaths lists manifest paths in stable order for deterministic planning.
@@ -595,22 +526,20 @@ func sortedEntryPaths(manifest *OwnershipManifest) []string {
 }
 
 // uninstallAction classifies what Uninstall does with one manifest entry:
-// keep for a target still owned elsewhere, preserve for content the user
-// owns, and remove only for unedited Takt content.
+// preserve for content the user owns, and remove only for unedited Takt
+// content.
 type uninstallAction int
 
 const (
-	actionKeep     uninstallAction = iota // still owned by others: keep, prune targets
-	actionPreserve                        // pre-existing or user-edited: keep file + entry
+	actionPreserve uninstallAction = iota // pre-existing or user-edited: keep file + entry
 	actionRemove                          // Takt-created, unedited: delete
 )
 
-// uninstallPlanEntry is one manifest entry classified as keep, preserve, or remove.
+// uninstallPlanEntry is one manifest entry classified as preserve or remove.
 type uninstallPlanEntry struct {
-	path      string
-	action    uninstallAction
-	entry     OwnershipEntry
-	remaining []OwnershipTarget
+	path   string
+	action uninstallAction
+	entry  OwnershipEntry
 }
 
 // uninstallStagingPrefix names each uninstall attempt's own staging
@@ -638,26 +567,12 @@ type stagedFile struct {
 	placedInfo os.FileInfo
 }
 
-// planUninstall classifies every manifest entry against the selected targets, purely in memory.
+// planUninstall classifies every manifest entry, purely in memory.
 // The on-disk edited-file check happens at removal time, so planning cannot fail on transient I/O.
-func planUninstall(manifest *OwnershipManifest, selected map[OwnershipTarget]bool) []uninstallPlanEntry {
+func planUninstall(manifest *OwnershipManifest) []uninstallPlanEntry {
 	plan := make([]uninstallPlanEntry, 0, len(manifest.Entries))
 	for _, entryPath := range sortedEntryPaths(manifest) {
 		entry := manifest.Entries[entryPath]
-		remaining := make([]OwnershipTarget, 0, len(entry.Targets))
-		fullySelected := true
-		for _, owner := range entry.Targets {
-			if selected[owner] {
-				continue
-			}
-			remaining = append(remaining, owner)
-			fullySelected = false
-		}
-		if !fullySelected {
-			slices.Sort(remaining)
-			plan = append(plan, uninstallPlanEntry{path: entryPath, action: actionKeep, entry: entry, remaining: remaining})
-			continue
-		}
 		if entry.PreExisting {
 			plan = append(plan, uninstallPlanEntry{path: entryPath, action: actionPreserve, entry: entry})
 			continue
@@ -687,7 +602,7 @@ func stageRemoval(root string, item uninstallPlanEntry, manifest *OwnershipManif
 		}
 		stagedPath, err := staged.moveAside(original)
 		if err != nil {
-			return fmt.Errorf("stage managed file %q: %w", item.path, err)
+			return fmt.Errorf(texts.SetupManagedFileStageFmt, item.path, err)
 		}
 		staged.files = append(staged.files, stagedFile{original: original, staged: stagedPath})
 		delete(manifest.Entries, item.path)
@@ -750,7 +665,7 @@ func applyUninstallPlan(ctx context.Context, manifest *OwnershipManifest, root s
 // the attempt moved aside, and prunes the directories their removal emptied.
 func (staged *uninstallStaging) commit(root string) {
 	for _, s := range staged.files {
-		if s.placed != "" && s.placedInfo != nil {
+		if s.placed != model.Empty && s.placedInfo != nil {
 			if info, err := os.Lstat(s.original); err == nil && os.SameFile(info, s.placedInfo) {
 				_ = os.Chmod(s.original, s.placedMode)
 			}
@@ -768,29 +683,29 @@ func (staged *uninstallStaging) commit(root string) {
 func (staged *uninstallStaging) rollback() error {
 	var kept []string
 	for _, s := range slices.Backward(staged.files) {
-		if s.placed != "" {
+		if s.placed != model.Empty {
 			aside, err := staged.moveAside(s.original)
 			switch {
 			case err == nil:
 				if current, readErr := filemerge.ReadRegularFile(aside); readErr != nil || hashOf(current) != s.placed {
 					if linkErr := os.Link(aside, s.original); linkErr != nil {
-						kept = append(kept, fmt.Sprintf("%s is kept at %s", s.original, aside))
+						kept = append(kept, fmt.Sprintf(texts.SetupUninstallKeptAtFmt, s.original, aside))
 					}
 				}
 			case !errors.Is(err, os.ErrNotExist):
-				kept = append(kept, fmt.Sprintf("%s could not be moved aside (%v)", s.original, err))
+				kept = append(kept, fmt.Sprintf(texts.SetupUninstallMoveAsideFailedFmt, s.original, err))
 			}
 		}
-		if s.staged == "" {
+		if s.staged == model.Empty {
 			continue
 		}
 		// A file that took the original's place is never replaced.
 		if err := os.Link(s.staged, s.original); err != nil {
-			kept = append(kept, fmt.Sprintf("%s is kept at %s", s.original, s.staged))
+			kept = append(kept, fmt.Sprintf(texts.SetupUninstallKeptAtFmt, s.original, s.staged))
 		}
 	}
 	if len(kept) > 0 {
-		return fmt.Errorf("rollback could not restore originals: %s", strings.Join(kept, "; "))
+		return fmt.Errorf(texts.SetupUninstallRollbackFailedFmt, strings.Join(kept, texts.ProblemListSep))
 	}
 	_ = os.RemoveAll(staged.dir)
 	return nil
@@ -799,13 +714,13 @@ func (staged *uninstallStaging) rollback() error {
 // moveAside renames original into a directory of its own under the attempt's
 // staging directory, on root's filesystem so rollback can link it back.
 func (staged *uninstallStaging) moveAside(original string) (string, error) {
-	holder, err := os.MkdirTemp(staged.dir, "")
+	holder, err := os.MkdirTemp(staged.dir, model.Empty)
 	if err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	moved := filepath.Join(holder, filepath.Base(original))
 	if err := renameFile(original, moved); err != nil {
-		return "", err
+		return model.Empty, err
 	}
 	return moved, nil
 }
@@ -819,7 +734,9 @@ func restoreStaged(root string, entry OwnershipEntry, staged *uninstallStaging, 
 	}
 	switch plan.disposition {
 	case restoreConflicted:
-		return fmt.Errorf("restore %q: %s", plan.path, plan.reason)
+		return fmt.Errorf(texts.SetupRestoreReasonFmt, plan.path, plan.reason)
+	case restoreNoop:
+		// The destination already holds the backup bytes: nothing to write.
 	case restoreEligible:
 		if err := stageOriginal(plan.path, plan.destination, plan.currentHash, staged); err != nil {
 			return err
@@ -853,7 +770,7 @@ func releaseStaged(root string, entry OwnershipEntry, staged *uninstallStaging, 
 	if !unchanged {
 		info, err := os.Lstat(destination)
 		if err != nil {
-			return fmt.Errorf("inspect managed config %q: %w", entry.Path, err)
+			return fmt.Errorf(texts.SetupConfigInspectManagedFmt, entry.Path, err)
 		}
 		mode = info.Mode().Perm()
 		if err := stageOriginal(entry.Path, destination, hashOf(released.live), staged); err != nil {
@@ -882,13 +799,13 @@ func releaseStaged(root string, entry OwnershipEntry, staged *uninstallStaging, 
 // refuses it unless it held the content whose SHA-256 is expected; with
 // nothing expected there, rollback removes what the caller creates.
 func stageOriginal(rel, destination, expected string, staged *uninstallStaging) error {
-	if expected == "" {
+	if expected == model.Empty {
 		staged.files = append(staged.files, stagedFile{original: destination})
 		return nil
 	}
 	moved, err := staged.moveAside(destination)
 	if err != nil {
-		return fmt.Errorf("stage managed file %q: %w", rel, err)
+		return fmt.Errorf(texts.SetupManagedFileStageFmt, rel, err)
 	}
 	staged.files = append(staged.files, stagedFile{original: destination, staged: moved})
 	content, err := filemerge.ReadRegularFile(moved)
@@ -905,20 +822,20 @@ func placeStaged(rel string, content []byte, mode os.FileMode, staged *uninstall
 	last := &staged.files[len(staged.files)-1]
 	directory := filepath.Dir(last.original)
 	if err := os.MkdirAll(directory, ManagedDirectoryMode); err != nil {
-		return fmt.Errorf("prepare destination for %q: %w", rel, err)
+		return fmt.Errorf(texts.SetupDestinationPrepareFmt, rel, err)
 	}
 	// Keep uncommitted placed files read-only so an open-fd writer cannot
 	// mutate the inode before rollback; commit restores mode once durable.
 	temp, err := stageFile(directory, content, mode&^0o222)
 	if err != nil {
-		return fmt.Errorf("stage %q: %w", rel, err)
+		return fmt.Errorf(texts.SetupStageFmt, rel, err)
 	}
 	defer func() { _ = os.Remove(temp) }()
 	if err := os.Link(temp, last.original); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return changedDuringUninstall(rel)
 		}
-		return fmt.Errorf("write %q: %w", rel, err)
+		return fmt.Errorf(texts.SetupWriteFmt, rel, err)
 	}
 	last.placed = hashOf(content)
 	last.placedMode = mode
@@ -932,10 +849,6 @@ func changedDuringUninstall(rel string) error {
 
 func applyUninstallItem(root string, item uninstallPlanEntry, manifest *OwnershipManifest, result *UninstallResult, staged *uninstallStaging) (bool, error) {
 	switch item.action {
-	case actionKeep:
-		entry := item.entry
-		entry.Targets = item.remaining
-		manifest.Entries[item.path] = entry
 	case actionPreserve:
 		// A restored entry leaves the manifest once its file is back.
 		shouldRestore := restorablePreExisting(root, item.entry)
@@ -993,14 +906,14 @@ func finishUninstall(manifest *OwnershipManifest, root string, result UninstallR
 func finishUninstallCommitted(manifest *OwnershipManifest, root string, result UninstallResult) (UninstallResult, bool, error) {
 	if len(manifest.Entries) == 0 {
 		if err := os.Remove(filepath.Join(root, OwnershipManifestFilename)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return UninstallResult{}, false, fmt.Errorf("remove ownership manifest: %w", err)
+			return UninstallResult{}, false, fmt.Errorf(texts.SetupOwnershipManifestRemoveFmt, err)
 		}
 		if err := syncDir(root); err != nil {
-			return result, true, fmt.Errorf("remove ownership manifest: %w", err)
+			return result, true, fmt.Errorf(texts.SetupOwnershipManifestRemoveFmt, err)
 		}
 		return result, true, nil
 	}
-	committed, err := saveRecordCommitted(root, OwnershipManifestFilename, "ownership manifest", manifest)
+	committed, err := saveRecordCommitted(root, OwnershipManifestFilename, texts.SetupOwnershipManifestLabel, manifest)
 	if !committed {
 		return UninstallResult{}, false, err
 	}
@@ -1024,9 +937,23 @@ type UninstallResult struct {
 	Released []string `json:"released,omitempty"`
 	// NotApplied lists manifest entries a cancellation left installed.
 	NotApplied []string `json:"notApplied,omitempty"`
-	// PreservedReasons maps a Preserved path to why it stayed: "pre-existing", "takt-additions", "user-edited", or "user-content" (a JSON config left with only the user's settings).
+	// Incomplete lists cleanup that was committed but could not be finished, apart from what the user chose to keep.
+	Incomplete []IncompleteItem `json:"incomplete,omitempty"`
+	// PreservedReasons maps a Preserved path to why it stayed: ReasonPreExisting, ReasonTaktAdditions, ReasonUserEdited, or ReasonUserContent (a JSON config left with only the user's settings).
 	// Only PreviewUninstall populates this; Uninstall leaves it nil.
-	PreservedReasons map[string]string `json:"preservedReasons,omitempty"`
+	PreservedReasons map[string]Reason `json:"preservedReasons,omitempty"`
+}
+
+// IncompleteItem is one piece of cleanup that did not finish: Subject is the
+// path or component that stayed, Cause why.
+type IncompleteItem struct {
+	Subject string `json:"subject"`
+	Cause   string `json:"cause"`
+}
+
+// String reads as "subject: cause".
+func (item IncompleteItem) String() string {
+	return fmt.Sprintf(texts.LabelDetailFmt, item.Subject, item.Cause)
 }
 
 // pruneEmptyDirs removes empty directories upward from directory until reaching root or encountering an unremovable directory.
@@ -1083,9 +1010,7 @@ func applyPlans(ctx context.Context, rootDir string, plans []TargetPlan, skip ma
 	validated = slices.DeleteFunc(validated, func(entry OwnershipEntry) bool { return slices.Contains(result.NotApplied, entry.Path) })
 	// The deployment is committed: any bookkeeping failure below returns the
 	// committed inventory beside the error.
-	if err := manifest.Add(validated...); err != nil {
-		return result, err
-	}
+	manifest.Add(validated...)
 	if saveErr := manifest.Save(rootDir); saveErr != nil {
 		return result, saveErr
 	}
@@ -1102,7 +1027,7 @@ func deploymentCancelled(ctx context.Context, err error) bool {
 type preparedApply struct {
 	paths        []string
 	artifacts    []Artifact
-	targetByPath map[string]string
+	targetByPath map[string]OwnershipTarget
 	manifest     *OwnershipManifest
 	// skip holds the files left untouched.
 	skip map[string]bool
@@ -1174,7 +1099,7 @@ func activeWithoutSkipped(managedPaths []string, artifacts []Artifact, skip map[
 func collectPriorStates(rootDir string, artifacts []Artifact, manifest *OwnershipManifest) (map[string]priorState, error) {
 	root, err := filepath.Abs(rootDir)
 	if err != nil {
-		return nil, fmt.Errorf("resolve deployment root: %w", err)
+		return nil, fmt.Errorf(texts.SetupRootResolveFmt, err)
 	}
 	priors := make(map[string]priorState, len(artifacts))
 	for _, artifact := range artifacts {
@@ -1205,7 +1130,7 @@ func managedPriorState(root, artifactPath string, entry OwnershipEntry) (priorSt
 	state := priorState{preExisting: entry.PreExisting, priorSHA256: entry.PriorSHA256, backupPath: entry.BackupPath, mode: os.FileMode(entry.Mode)}
 	destination, err := SafeJoin(root, filepath.FromSlash(artifactPath))
 	if err != nil {
-		return priorState{}, fmt.Errorf("inspect managed file %q: %w", artifactPath, err)
+		return priorState{}, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifactPath, err)
 	}
 	// Only a regular file is read: Deploy refuses a symlink or other non-file,
 	// so no outside content is ever copied into the backups.
@@ -1218,6 +1143,8 @@ func managedPriorState(root, artifactPath string, entry OwnershipEntry) (priorSt
 		state.observed = true
 	case managedUnchanged, managedChanged:
 		state.observed, state.observedSHA256 = true, hashOf(content)
+	case managedNotRegular:
+		// Deploy refuses a non-file destination: nothing is observed or backed up.
 	}
 	if current != managedChanged {
 		return state, nil
@@ -1226,7 +1153,7 @@ func managedPriorState(root, artifactPath string, entry OwnershipEntry) (priorSt
 	// tightened since the takeover.
 	info, err := os.Lstat(destination)
 	if err != nil {
-		return priorState{}, fmt.Errorf("inspect managed file %q: %w", artifactPath, err)
+		return priorState{}, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifactPath, err)
 	}
 	edited, err := backedUpState(root, artifactPath, content, info.Mode().Perm())
 	if err != nil {
@@ -1246,7 +1173,7 @@ func preexistingPriorState(root, artifactPath string) (priorState, error) {
 	state := priorState{mode: ManagedFileMode}
 	destination, err := SafeJoin(root, filepath.FromSlash(artifactPath))
 	if err != nil {
-		return priorState{}, fmt.Errorf("inspect managed file %q: %w", artifactPath, err)
+		return priorState{}, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifactPath, err)
 	}
 	info, err := os.Lstat(destination)
 	if errors.Is(err, os.ErrNotExist) {
@@ -1254,7 +1181,7 @@ func preexistingPriorState(root, artifactPath string) (priorState, error) {
 		return state, nil
 	}
 	if err != nil {
-		return priorState{}, fmt.Errorf("inspect managed file %q: %w", artifactPath, err)
+		return priorState{}, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifactPath, err)
 	}
 	if !info.Mode().IsRegular() {
 		// Nothing is read through a symlink or from a non-file; Deploy refuses it.
@@ -1262,7 +1189,7 @@ func preexistingPriorState(root, artifactPath string) (priorState, error) {
 	}
 	current, err := filemerge.ReadRegularFile(destination)
 	if err != nil {
-		return priorState{}, fmt.Errorf("inspect managed file %q: %w", artifactPath, err)
+		return priorState{}, fmt.Errorf(texts.SetupManagedFileInspectFmt, artifactPath, err)
 	}
 	state, err = backedUpState(root, artifactPath, current, info.Mode().Perm())
 	if err != nil {
@@ -1294,33 +1221,33 @@ func backupContent(root, artifactPath string, content []byte, mode os.FileMode) 
 	backupRel := path.Join(BackupDir, artifactPath)
 	backupDest, err := SafeJoin(root, filepath.FromSlash(backupRel))
 	if err != nil {
-		return "", fmt.Errorf("stage backup for %q: %w", artifactPath, err)
+		return model.Empty, fmt.Errorf(texts.SetupBackupStageFmt, artifactPath, err)
 	}
 	if _, statErr := os.Lstat(backupDest); statErr == nil {
 		if existing, readErr := filemerge.ReadRegularFile(backupDest); readErr != nil || !bytes.Equal(existing, content) {
-			backupRel += "." + hashOf(content)[:8]
+			backupRel += copySuffixSeparator + hashOf(content)[:8]
 			if backupDest, err = SafeJoin(root, filepath.FromSlash(backupRel)); err != nil {
-				return "", fmt.Errorf("stage backup for %q: %w", artifactPath, err)
+				return model.Empty, fmt.Errorf(texts.SetupBackupStageFmt, artifactPath, err)
 			}
 			if holdsOtherBackup(backupDest, content) {
-				return "", fmt.Errorf("stage backup for %q: %s already holds other content", artifactPath, backupRel)
+				return model.Empty, fmt.Errorf(texts.SetupBackupOccupiedFmt, artifactPath, backupRel)
 			}
 		}
 	}
 	directory := filepath.Dir(backupDest)
 	if err := os.MkdirAll(directory, backupDirectoryMode); err != nil {
-		return "", fmt.Errorf("stage backup for %q: %w", artifactPath, err)
+		return model.Empty, fmt.Errorf(texts.SetupBackupStageFmt, artifactPath, err)
 	}
 	staged, err := stageFile(directory, content, mode)
 	if err != nil {
-		return "", fmt.Errorf("write backup for %q: %w", artifactPath, err)
+		return model.Empty, fmt.Errorf(texts.SetupBackupWriteFmt, artifactPath, err)
 	}
 	if err := renameFile(staged, backupDest); err != nil {
 		_ = os.Remove(staged)
-		return "", fmt.Errorf("write backup for %q: %w", artifactPath, err)
+		return model.Empty, fmt.Errorf(texts.SetupBackupWriteFmt, artifactPath, err)
 	}
 	if err := syncDir(directory); err != nil {
-		return "", fmt.Errorf("write backup for %q: %w", artifactPath, err)
+		return model.Empty, fmt.Errorf(texts.SetupBackupWriteFmt, artifactPath, err)
 	}
 	return backupRel, nil
 }
@@ -1340,7 +1267,7 @@ func holdsOtherBackup(dest string, content []byte) bool {
 // markSkippedPaths reports preserved paths as unchanged so results stay
 // complete, and the planned ones as retained, with the JSON configs whose
 // conflicting fields kept the user's values.
-func markSkippedPaths(result *DeploymentResult, skip map[string]bool, targetByPath map[string]string, retained []string) {
+func markSkippedPaths(result *DeploymentResult, skip map[string]bool, targetByPath map[string]OwnershipTarget, retained []string) {
 	result.Retained = append(result.Retained, retained...)
 	for skippedPath := range skip {
 		result.Unchanged = append(result.Unchanged, skippedPath)
@@ -1356,7 +1283,7 @@ func markSkippedPaths(result *DeploymentResult, skip map[string]bool, targetByPa
 // copied to BackupDir, so a replacement is never silent (PR-INS-18, PR-INS-47).
 func markBackedUpPaths(result *DeploymentResult, priors map[string]priorState) {
 	for _, changed := range result.Changed {
-		if copied := priors[changed].copied; copied != "" {
+		if copied := priors[changed].copied; copied != model.Empty {
 			result.BackedUp = append(result.BackedUp, Backup{Path: changed, Copy: copied})
 		}
 	}
@@ -1382,12 +1309,8 @@ func observedFrom(priors map[string]priorState) observedDestinations {
 func buildOwnershipEntries(prepared preparedApply, priors map[string]priorState) ([]OwnershipEntry, error) {
 	entries := make([]OwnershipEntry, 0, len(prepared.artifacts))
 	for _, artifact := range prepared.artifacts {
-		target, err := OwnershipTargetFor(prepared.targetByPath[artifact.Path])
-		if err != nil {
-			return nil, err
-		}
 		state := priors[artifact.Path]
-		entry, err := NewOwnershipEntry(artifact.Path, artifact.Content, state.mode, state.preExisting, state.priorSHA256, state.backupPath, target)
+		entry, err := NewOwnershipEntry(artifact.Path, artifact.Content, state.mode, state.preExisting, state.priorSHA256, state.backupPath, prepared.targetByPath[artifact.Path])
 		if err != nil {
 			return nil, err
 		}
@@ -1423,14 +1346,14 @@ type priorState struct {
 // flattenPlans combines plans' managed paths and artifacts with per-path
 // ownership; empty, duplicate or cross-target paths are refused, so one file
 // is never claimed by two targets.
-func flattenPlans(plans []TargetPlan) ([]string, []Artifact, map[string]string, error) {
+func flattenPlans(plans []TargetPlan) ([]string, []Artifact, map[string]OwnershipTarget, error) {
 	if len(plans) == 0 {
-		return nil, nil, nil, fmt.Errorf("at least one target plan is required")
+		return nil, nil, nil, fmt.Errorf(texts.SetupTargetPlanRequired)
 	}
-	flat := flattenedPlans{targetByPath: make(map[string]string)}
-	seenTargets := make(map[string]struct{}, len(plans))
+	flat := flattenedPlans{targetByPath: make(map[string]OwnershipTarget)}
+	seenTargets := make(map[OwnershipTarget]struct{}, len(plans))
 	for _, plan := range plans {
-		if err := flat.addPlan(strings.TrimSpace(plan.Target), plan, seenTargets); err != nil {
+		if err := flat.addPlan(plan, seenTargets); err != nil {
 			return nil, nil, nil, err
 		}
 	}
@@ -1443,39 +1366,43 @@ func flattenPlans(plans []TargetPlan) ([]string, []Artifact, map[string]string, 
 type flattenedPlans struct {
 	managedPaths []string
 	artifacts    []Artifact
-	targetByPath map[string]string
+	targetByPath map[string]OwnershipTarget
 }
 
 // addPlan merges one target's paths and artifacts, rejecting a duplicate
 // target, an empty plan and a path another target already owns, so a
 // malformed plan fails before any deployment.
-func (flat *flattenedPlans) addPlan(target string, plan TargetPlan, seenTargets map[string]struct{}) error {
-	if target == "" {
-		return fmt.Errorf("target plan identity is required")
+func (flat *flattenedPlans) addPlan(plan TargetPlan, seenTargets map[OwnershipTarget]struct{}) error {
+	target := plan.Target
+	if target == model.Empty {
+		return fmt.Errorf(texts.SetupTargetPlanIdentityRequired)
+	}
+	if !target.known() {
+		return fmt.Errorf(texts.SetupTargetUnsupportedFmt, target)
 	}
 	if _, exists := seenTargets[target]; exists {
-		return fmt.Errorf("duplicate target plan %q", target)
+		return fmt.Errorf(texts.SetupTargetPlanDuplicateFmt, target)
 	}
 	seenTargets[target] = struct{}{}
 	if len(plan.ManagedPaths) == 0 {
-		return fmt.Errorf("target plan %q has no managed paths", target)
+		return fmt.Errorf(texts.SetupTargetPlanNoPathsFmt, target)
 	}
 	for _, managedPath := range plan.ManagedPaths {
-		clean, err := artifactutil.NormalizeRelPath(managedPath)
+		clean, err := model.NormalizeRelPath(managedPath)
 		if err != nil {
-			return fmt.Errorf("invalid managed path: %w", err)
+			return fmt.Errorf(texts.SetupManagedPathInvalidFmt, err)
 		}
-		if err := flat.claim(clean, target, "managed path"); err != nil {
+		if err := flat.claim(clean, target, texts.SetupManagedPathLabel); err != nil {
 			return err
 		}
 		flat.managedPaths = append(flat.managedPaths, clean)
 	}
 	for _, artifact := range plan.Artifacts {
-		clean, err := artifactutil.NormalizeRelPath(artifact.Path)
+		clean, err := model.NormalizeRelPath(artifact.Path)
 		if err != nil {
-			return fmt.Errorf("invalid artifact path: %w", err)
+			return fmt.Errorf(texts.SetupArtifactPathInvalidFmt, err)
 		}
-		if err := flat.claim(clean, target, "artifact path"); err != nil {
+		if err := flat.claim(clean, target, texts.SetupArtifactPathLabel); err != nil {
 			return err
 		}
 		artifact.Path = clean
@@ -1485,9 +1412,9 @@ func (flat *flattenedPlans) addPlan(target string, plan TargetPlan, seenTargets 
 }
 
 // claim assigns one clean path to a target, rejecting paths already owned by another target.
-func (flat *flattenedPlans) claim(clean, target, kind string) error {
+func (flat *flattenedPlans) claim(clean string, target OwnershipTarget, kind string) error {
 	if owner, exists := flat.targetByPath[clean]; exists && owner != target {
-		return fmt.Errorf("%s %q belongs to targets %q and %q", kind, clean, owner, target)
+		return fmt.Errorf(texts.SetupPathClaimConflictFmt, kind, clean, owner, target)
 	}
 	flat.targetByPath[clean] = target
 	return nil

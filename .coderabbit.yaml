@@ -33,7 +33,7 @@ reviews:
     auto_incremental_review: true
     auto_pause_after_reviewed_commits: 2
     base_branches:
-      - "main"
+      - "trunk"
   tools:
     markdownlint:
       enabled: true

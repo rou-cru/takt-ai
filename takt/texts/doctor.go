@@ -28,6 +28,8 @@ const (
 	DoctorStatusDegraded  = "degraded"
 	DoctorStatusUnhealthy = "unhealthy"
 	DoctorStatusLineFmt   = "Status:  %s\n"
+	// DoctorUnhealthy is the error doctor returns when at least one check failed.
+	DoctorUnhealthy = "doctor: unhealthy"
 
 	// Control plane event store checks.
 	DoctorEventStoreUnusablePrefix   = "event store is unusable: "
@@ -37,6 +39,8 @@ const (
 	DoctorEventStoreChmodRemedyFmt   = "Run 'chmod 600 %s'"
 	DoctorEventStoreEmpty            = "event store is intact, with no events recorded"
 	DoctorEventStoreIntactFmt        = "event store is intact: %d recorded, last at %s"
+	DoctorControlBusDegradedFmt      = "the control bus lost signal %d time(s) in the latest session: execution around each loss ran unmonitored under static limits"
+	DoctorControlBusDegradedRemedy   = "Check free disk space and permissions of the event store, then start a new session; the VFS journal kept recording the work done meanwhile"
 
 	// PATH tool checks.
 	DoctorToolNotFoundFmt         = "%s not found in PATH"
@@ -57,7 +61,6 @@ const (
 
 	// Managed binary and CodeGraph checks.
 	DoctorBinaryMissingFmt         = "no %s %s or newer on PATH or at %s"
-	DoctorBinaryFoundFmt           = "%s found at %s"
 	DoctorBinaryVersionFmt         = "%s version: %s"
 	DoctorBinaryReinstallRemedyFmt = "Reinstall or update the %s binary"
 	DoctorDetailRemedySep          = " — "
@@ -73,14 +76,14 @@ const (
 	DoctorArchifyUnchangedSuffix    = ": this copy matches the tree " + Brand + " extracted, so 'takt-ai setup sync' would keep it as is"
 	DoctorArchifyStallRemedy        = "Check why Node.js on PATH stalls running the " + ArchifyLabel + " doctor probe"
 	DoctorArchifyNodeRemedy         = "Ensure Node.js >= 18 is on PATH and runs the " + ArchifyLabel + " doctor probe"
-	DoctorArchifyStallSeparatelyFmt = "%s. Separately, %s"
-	DoctorArchifyStallSuspectFmt    = "%s; if the copy is at fault, %s"
+	DoctorArchifyStallManifestFmt   = DoctorArchifyStallRemedy + ". Separately: " + DoctorArchifyManifestRemedyFmt
+	DoctorArchifyStallUnmanagedFmt  = DoctorArchifyStallRemedy + ". If the copy is at fault: " + DoctorArchifyUnmanagedRemedyFmt
 	DoctorArchifyNodePrefixFmt      = "Ensure Node.js >= 18 is on PATH. %s"
 
 	// Memory service doctor remedies (details are shared in verify.go).
 	DoctorMemoryStartInitRemedy = "Run 'takt-ai memory start --init'"
 	DoctorMemorySocketRemedyFmt = "Stop whatever holds %s, then run 'takt-ai memory start'"
-	DoctorMemoryUpdateRemedy    = "Update " + Brand + " to a release at least as new as the store"
+	DoctorMemoryEmbeddingRemedy = "Run 'takt-ai setup sync' to restore the embedding model"
 
 	// OpenCode version and plugin checks.
 	DoctorOpenCodeUpgradeRemedy         = "Upgrade " + OpenCodeLabel + ", then run 'takt-ai setup sync'"
@@ -93,6 +96,8 @@ const (
 	DoctorPluginMemoryDeploys           = "the plugin that binds each crew memory call to its session and agent"
 	DoctorPluginDAGLabel                = "DAG plugin"
 	DoctorPluginDAGDeploys              = "the DAG view plugin"
+	DoctorPluginSharedLabel             = "Plugin helpers"
+	DoctorPluginSharedDeploys           = "the helper module every Takt plugin imports"
 	DoctorPluginNotInstalledFmt         = "%s not installed"
 	DoctorPluginDeployRemedyFmt         = "Run 'takt-ai setup sync' to deploy %s"
 	DoctorPluginNotRegularFmt           = "%s is not a regular file"
@@ -116,6 +121,9 @@ const (
 	SandboxLandlockSmokeFailedFmt = "Landlock smoke check failed: %v"
 	SandboxLandlockSmokeRemedy    = "Verify container seccomp profile permits landlock_create_ruleset/landlock_add_rule/landlock_restrict_self and PR_SET_CHILD_SUBREAPER"
 	SandboxLandlockActiveFmt      = "Landlock ABI v%d active"
+
+	SandboxWorkspaceReadFailedFmt = "confined shell cannot read workspace %s: %v"
+	SandboxWorkspaceReadRemedy    = "Place the workspace on a filesystem where the kernel sandbox applies path rules; Docker Desktop bind mounts do not under Landlock"
 
 	SandboxUnsupportedDetail = "kernel confinement requires macOS Seatbelt or Linux Landlock"
 	SandboxUnsupportedRemedy = "Run " + Brand + " on macOS ARM64 or Linux kernel >= 6.2 with Landlock ABI >= 3"

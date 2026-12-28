@@ -12,11 +12,13 @@ Package diagnostics presents functional checks without reinstalling.
 
 - [type Model](<#Model>)
   - [func New\(root string\) Model](<#New>)
+  - [func \(m Model\) Header\(\) ui.Header](<#Model.Header>)
   - [func \(m Model\) Init\(\) tea.Cmd](<#Model.Init>)
-  - [func \(m Model\) Title\(\) string](<#Model.Title>)
+  - [func \(m Model\) Stop\(\)](<#Model.Stop>)
   - [func \(m Model\) Update\(msg tea.Msg\) \(tea.Model, tea.Cmd\)](<#Model.Update>)
   - [func \(m Model\) View\(\) tea.View](<#Model.View>)
 - [type OpenRepairMsg](<#OpenRepairMsg>)
+- [type ReportMsg](<#ReportMsg>)
 - [type State](<#State>)
 
 
@@ -40,6 +42,15 @@ func New(root string) Model
 
 New creates a diagnostic screen rooted at the installation directory.
 
+<a name="Model.Header"></a>
+### func \(Model\) Header
+
+```go
+func (m Model) Header() ui.Header
+```
+
+Header identifies the task and current step for the stable header region.
+
 <a name="Model.Init"></a>
 ### func \(Model\) Init
 
@@ -49,14 +60,14 @@ func (m Model) Init() tea.Cmd
 
 Init collects diagnostics without modifying installation files; with nothing installed there is nothing to check, so collection is skipped.
 
-<a name="Model.Title"></a>
-### func \(Model\) Title
+<a name="Model.Stop"></a>
+### func \(Model\) Stop
 
 ```go
-func (m Model) Title() string
+func (m Model) Stop()
 ```
 
-Title identifies the task and current step for the stable header region.
+Stop cancels the collection still running; there is none when nothing is installed.
 
 <a name="Model.Update"></a>
 ### func \(Model\) Update
@@ -83,6 +94,18 @@ OpenRepairMsg asks the controller to open the configure flow, whose sync re\-app
 
 ```go
 type OpenRepairMsg struct{}
+```
+
+<a name="ReportMsg"></a>
+## type ReportMsg
+
+ReportMsg delivers a collected report; ID names the collection that produced it, so the answer to another one is ignored.
+
+```go
+type ReportMsg struct {
+    ID     uint64
+    Report verify.Report
+}
 ```
 
 <a name="State"></a>

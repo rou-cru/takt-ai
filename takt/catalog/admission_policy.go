@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -45,11 +46,37 @@ const AdmissionPolicyRef = "harness.admission"
 // admission value, so prose and policy never hold two copies of one number.
 const policyPlaceholderPrefix = "{{policy."
 
+// policyPlaceholderSuffix closes every policy marker.
+const policyPlaceholderSuffix = "}}"
+
+// Policy entries as admission_policy.yaml spells them, so a refused limit names the line to correct.
+const (
+	entryConcurrencySpecialists = "concurrency.specialists"
+	entryUnplannedUnits         = "budgets.unplanned_units"
+	entryContests               = "budgets.contests"
+	entryRecoveryFailures       = "budgets.recovery_failures"
+	entryQARounds               = "budgets.qa_rounds"
+	entryMaxFileLines           = "modules.max_file_lines"
+	entryRecoveryMaxActions     = "recovery.max_actions"
+	entryRecoveryMaxAttempts    = "recovery.max_attempts"
+)
+
+// Placeholder names catalog prose cites inside {{policy.<name>}} markers.
+const (
+	placeholderConcurrentSpecialists = "concurrent_specialists"
+	placeholderUnplannedUnits        = "unplanned_units"
+	placeholderContests              = "contests"
+	placeholderRecoveryFailures      = "recovery_failures"
+	placeholderQARounds              = "qa_rounds"
+	placeholderMaxFileLines          = "max_file_lines"
+	placeholderRecoveryMaxActions    = "recovery_max_actions"
+	placeholderRecoveryMaxAttempts   = "recovery_max_attempts"
+)
+
 // AdmissionPolicy holds the ceiling and the session budgets so every fixed
 // value is canonical policy data rather than a literal in an execution path
 // (PR-HAR-16, PR-HAR-19..22, PR-HAR-29).
 type AdmissionPolicy struct {
-	Version     int `yaml:"version"`
 	Concurrency struct {
 		Specialists int `yaml:"specialists"`
 	} `yaml:"concurrency"`
@@ -80,27 +107,24 @@ func LoadAdmissionPolicy() (AdmissionPolicy, error) { return loadAdmissionPolicy
 func parseAdmissionPolicy(data []byte) (AdmissionPolicy, error) {
 	var p AdmissionPolicy
 	if err := yaml.Load(data, &p, yaml.WithKnownFields()); err != nil {
-		return AdmissionPolicy{}, fmt.Errorf("admission policy YAML: %w", err)
-	}
-	if p.Version != 1 {
-		return AdmissionPolicy{}, fmt.Errorf("admission policy: unsupported version %d", p.Version)
+		return AdmissionPolicy{}, fmt.Errorf(texts.CatalogPolicyYAMLFmt, err)
 	}
 	// A missing entry decodes to zero, so it is refused like an explicit zero.
 	for _, limit := range []struct {
 		entry string
 		value int
 	}{
-		{"concurrency.specialists", p.Concurrency.Specialists},
-		{"budgets.unplanned_units", p.Budgets.UnplannedUnits},
-		{"budgets.contests", p.Budgets.Contests},
-		{"budgets.recovery_failures", p.Budgets.RecoveryFailures},
-		{"budgets.qa_rounds", p.Budgets.QARounds},
-		{"modules.max_file_lines", p.Modules.MaxFileLines},
-		{"recovery.max_actions", p.Recovery.MaxActions},
-		{"recovery.max_attempts", p.Recovery.MaxAttempts},
+		{entryConcurrencySpecialists, p.Concurrency.Specialists},
+		{entryUnplannedUnits, p.Budgets.UnplannedUnits},
+		{entryContests, p.Budgets.Contests},
+		{entryRecoveryFailures, p.Budgets.RecoveryFailures},
+		{entryQARounds, p.Budgets.QARounds},
+		{entryMaxFileLines, p.Modules.MaxFileLines},
+		{entryRecoveryMaxActions, p.Recovery.MaxActions},
+		{entryRecoveryMaxAttempts, p.Recovery.MaxAttempts},
 	} {
 		if limit.value <= 0 {
-			return AdmissionPolicy{}, fmt.Errorf("admission policy: %s is %d, a limit must be positive; set a positive value for %s in admission_policy.yaml", limit.entry, limit.value, limit.entry)
+			return AdmissionPolicy{}, fmt.Errorf(texts.CatalogPolicyLimitFmt, limit.entry, limit.value, limit.entry)
 		}
 	}
 	return p, nil
@@ -119,21 +143,21 @@ func ResolvePolicyPlaceholders(content []byte) ([]byte, error) {
 		return nil, err
 	}
 	values := map[string]int{
-		"concurrent_specialists": p.Concurrency.Specialists,
-		"unplanned_units":        p.Budgets.UnplannedUnits,
-		"contests":               p.Budgets.Contests,
-		"recovery_failures":      p.Budgets.RecoveryFailures,
-		"qa_rounds":              p.Budgets.QARounds,
-		"max_file_lines":         p.Modules.MaxFileLines,
-		"recovery_max_actions":   p.Recovery.MaxActions,
-		"recovery_max_attempts":  p.Recovery.MaxAttempts,
+		placeholderConcurrentSpecialists: p.Concurrency.Specialists,
+		placeholderUnplannedUnits:        p.Budgets.UnplannedUnits,
+		placeholderContests:              p.Budgets.Contests,
+		placeholderRecoveryFailures:      p.Budgets.RecoveryFailures,
+		placeholderQARounds:              p.Budgets.QARounds,
+		placeholderMaxFileLines:          p.Modules.MaxFileLines,
+		placeholderRecoveryMaxActions:    p.Recovery.MaxActions,
+		placeholderRecoveryMaxAttempts:   p.Recovery.MaxAttempts,
 	}
 	for name, value := range values {
-		content = bytes.ReplaceAll(content, []byte(policyPlaceholderPrefix+name+"}}"), []byte(strconv.Itoa(value)))
+		content = bytes.ReplaceAll(content, []byte(policyPlaceholderPrefix+name+policyPlaceholderSuffix), []byte(strconv.Itoa(value)))
 	}
 	if i := bytes.Index(content, []byte(policyPlaceholderPrefix)); i >= 0 {
 		end := min(i+len(policyPlaceholderPrefix)+40, len(content))
-		return nil, fmt.Errorf("unresolved policy placeholder near %q", content[i:end])
+		return nil, fmt.Errorf(texts.CatalogPolicyUnresolvedNearFmt, content[i:end])
 	}
 	return content, nil
 }

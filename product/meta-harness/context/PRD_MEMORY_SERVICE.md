@@ -25,10 +25,10 @@
 | ID | Requirement |
 | --- | --- |
 | PR-MSV-35 | Service startup is explicit and idempotent: repeated starts reuse the active owner and confirm readiness before reporting success. |
-| PR-MSV-36 | Committed entries survive process or host failure without concurrent write corruption; blocked writes fail as retryable with no partial state. Store corruption surfaces explicitly without resetting data, and stores written by newer versions are rejected untouched. |
+| PR-MSV-36 | Committed entries survive process or host failure without concurrent write corruption; blocked writes fail as retryable with no partial state. Store corruption surfaces explicitly without resetting data. |
 | PR-MSV-37 | The service generates consistent backups of committed memory for uninstallation retention (`PR-INS-36`). |
 | PR-MSV-32 | The service exposes version, readiness, semantic coverage, and bounded diagnostics over MCP for setup and diagnostics. |
-| PR-MSV-33 | Diagnostics distinguish `ready`, `not ready`, `unreachable`, `malformed response`, and `newer store` outcomes unambiguously, never defaulting to healthy. |
+| PR-MSV-33 | Diagnostics distinguish `ready`, `not ready`, `unreachable`, and `malformed response` outcomes unambiguously, never defaulting to healthy. |
 
 ## 2. Failure Behavior
 

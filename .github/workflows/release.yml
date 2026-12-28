@@ -46,9 +46,14 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
       skip: ${{ steps.next.outputs.skip }}
     steps:
+      # The job's `if` admits only pushes to this repository's main, never a
+      # pull request's code, and the next step requires the commit on main.
+      # nosemgrep: yaml.github-actions.security.workflow-run-target-code-checkout.workflow-run-target-code-checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/heads/main
+          # Exactly the commit CI validated (workflow_run), or the dispatched
+          # commit; never main's moving tip.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: next
@@ -104,6 +109,10 @@ jobs:
           path: ${{ runner.temp }}
       - name: Extract source tree
         run: tar -xf "$RUNNER_TEMP/source-tree.tar" -C "$GITHUB_WORKSPACE"
+      - id: toolchain
+        run: |
+          echo "go=$(awk '$1=="go"{print $2}' go.mod)" >> "$GITHUB_OUTPUT"
+          echo "node=$(cat .node-version)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -114,15 +123,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: |
-            ${{ env.IMAGE_DOCKERHUB }}
-            ${{ env.IMAGE_GHCR }}
-          labels: |
-            org.opencontainers.image.version=${{ needs.version.outputs.version }}
-            org.opencontainers.image.revision=${{ needs.version.outputs.sha }}
       # Pushed by digest only: no tag exists until every platform succeeds.
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -135,13 +135,29 @@ jobs:
           no-cache-filters: toolchain
           target: workspace
           platforms: ${{ matrix.platform }}
-          build-args: VERSION=${{ needs.version.outputs.version }}
-          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ needs.version.outputs.version }}
+            GO_VERSION=${{ steps.toolchain.outputs.go }}
+            NODE_VERSION=${{ steps.toolchain.outputs.node }}
+          # The Dockerfile owns the static OCI labels; only the per-release
+          # ones are set here.
+          labels: |
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.version.outputs.sha }}
           outputs: type=image,"name=${{ env.IMAGE_DOCKERHUB }},${{ env.IMAGE_GHCR }}",push-by-digest=true,name-canonical=true,push=true
           sbom: true
           provenance: mode=max
           cache-from: type=gha,scope=workspace-${{ matrix.runner }}
           cache-to: type=gha,mode=max,scope=workspace-${{ matrix.runner }}
+      # Nothing is tagged yet (latest included): the image must run first.
+      - name: Smoke run
+        env:
+          IMAGE: ${{ env.IMAGE_GHCR }}@${{ steps.build.outputs.digest }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint takt-ai "$IMAGE" version | grep -Fx "takt-ai $VERSION"
+          docker run --rm --entrypoint opencode "$IMAGE" --version
       - name: Export digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -186,9 +202,11 @@ jobs:
           cache: true
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: Load pinned tool versions
+        run: cat .github/tool-versions.env >> "$GITHUB_ENV"
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
-          version: v2.20.3
+          version: ${{ env.GORELEASER_VERSION }}
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -293,7 +311,7 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: sarif
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           category: grype-image
@@ -326,9 +344,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+      - name: Load pinned tool versions
+        run: cat .github/tool-versions.env >> "$GITHUB_ENV"
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: ${{ env.HELM_VERSION }}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Package chart
         env:

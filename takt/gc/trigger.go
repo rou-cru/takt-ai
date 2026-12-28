@@ -16,7 +16,9 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -33,8 +35,7 @@ var loadTriggerPolicy = sync.OnceValues(func() (TriggerPolicy, error) {
 
 // TriggerPolicy holds the cadence parameters so they live in policy data, never in execution paths.
 type TriggerPolicy struct {
-	Version int `yaml:"version"`
-	Limits  struct {
+	Limits struct {
 		Findings int `yaml:"findings"`
 		Files    int `yaml:"files"`
 	} `yaml:"limits"`
@@ -63,19 +64,16 @@ func LoadTriggerPolicy() (TriggerPolicy, error) {
 func parseTriggerPolicy(data []byte) (TriggerPolicy, error) {
 	var p TriggerPolicy
 	if err := yaml.Load(data, &p, yaml.WithKnownFields()); err != nil {
-		return TriggerPolicy{}, fmt.Errorf("gc trigger policy YAML: %w", err)
-	}
-	if p.Version != 1 {
-		return TriggerPolicy{}, fmt.Errorf("gc trigger policy: unsupported version %d", p.Version)
+		return TriggerPolicy{}, fmt.Errorf(texts.GCTriggerPolicyYAMLFmt, err)
 	}
 	c := p.Cadence
 	if c.UnitsPerCycle <= 0 || c.MutationsPerCycle <= 0 || c.MaxDeferrals <= 0 {
-		return TriggerPolicy{}, fmt.Errorf("gc trigger policy: cadence parameters must be positive")
+		return TriggerPolicy{}, fmt.Errorf(texts.GCTriggerCadenceInvalid)
 	}
 	d := p.Demotion
 	// Written as a positive range check so NaN, which fails every comparison, is rejected too.
 	if !(d.ReversionRate > 0 && d.ReversionRate < 1) || d.MinRegisteredWork <= 0 {
-		return TriggerPolicy{}, fmt.Errorf("gc trigger policy: demotion needs a reversion rate in (0, 1) and a positive minimum registered work")
+		return TriggerPolicy{}, fmt.Errorf(texts.GCTriggerDemotionInvalid)
 	}
 	return p, nil
 }
@@ -184,11 +182,11 @@ func (d Decision) ControlRecord(agent string) (obs.ControlRecord, bool) {
 	}
 	class := obs.ActionObserve
 	if d.Outcome == OutcomeAbort {
-		class = obs.ActionEscalate
+		class = obs.ActionThrottle
 	}
-	cond := fmt.Sprintf("gc cycle %s (trigger=%s units=%d mutations=%d)", d.Outcome, d.Trigger, d.Units, d.Mutations)
-	if d.Reason != "" {
-		cond += " reason=" + d.Reason
+	cond := fmt.Sprintf(texts.GCTriggerRecordFmt, d.Outcome, d.Trigger, d.Units, d.Mutations)
+	if d.Reason != model.Empty {
+		cond += texts.GCRecordReasonPrefix + d.Reason
 	}
 	return obs.ControlRecord{ActionClass: class, TriggeringCondition: cond, PolicyRef: d.PolicyRef, ActingAgent: agent}, true
 }

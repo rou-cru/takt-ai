@@ -21,7 +21,7 @@ import (
 func AvailableModels(ctx context.Context) ([]opencodeapi.Model, error) {
 	models, err := opencodeapi.New().Models(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("opencode models: %w", err)
+		return nil, fmt.Errorf(texts.OpenCodeModelsFmt, err)
 	}
 	if len(models) == 0 {
 		return nil, errors.New(texts.PickerNoModelsReported)
@@ -33,7 +33,7 @@ func AvailableModels(ctx context.Context) ([]opencodeapi.Model, error) {
 func ProviderNames(ctx context.Context) (map[string]string, error) {
 	providers, err := opencodeapi.New().Providers(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("opencode providers: %w", err)
+		return nil, fmt.Errorf(texts.OpenCodeProvidersFmt, err)
 	}
 	names := make(map[string]string, len(providers))
 	for _, provider := range providers {

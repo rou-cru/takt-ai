@@ -14,7 +14,6 @@ Package vfs implements the Virtual File System, the transactional execution laye
 - [Variables](<#variables>)
 - [func BuildSafeEnv\(baseEnv \[\]string, home, scratch string\) \[\]string](<#BuildSafeEnv>)
 - [func ExecShell\(ctx context.Context, specPath string, stdin io.Reader, stdout, stderr io.Writer\) \(int, error\)](<#ExecShell>)
-- [func GuardGitMutation\(role model.RoleClass\) error](<#GuardGitMutation>)
 - [func MemoryInvariant\(id int64\) string](<#MemoryInvariant>)
 - [func RequireVFSCapability\(instance string, capability model.VFSCapability\) error](<#RequireVFSCapability>)
 - [func SpecialistRole\(instance string\) \(model.RoleClass, error\)](<#SpecialistRole>)
@@ -23,6 +22,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
 - [type AdoptedGate](<#AdoptedGate>)
 - [type AgentID](<#AgentID>)
 - [type BindResult](<#BindResult>)
+- [type BindingKey](<#BindingKey>)
 - [type Caller](<#Caller>)
 - [type CallerOperation](<#CallerOperation>)
 - [type CollisionError](<#CollisionError>)
@@ -33,30 +33,32 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func Open\(rootDir, stateDir string\) \(\_ \*FS, err error\)](<#Open>)
   - [func \(f \*FS\) AdoptGates\(c Caller\) \(gates \[\]AdoptedGate, err error\)](<#FS.AdoptGates>)
   - [func \(f \*FS\) Apply\(op Operation\) \(OperationResult, error\)](<#FS.Apply>)
-  - [func \(f \*FS\) AssignScope\(identity Identity, scope \[\]string\) \(key AgentID, err error\)](<#FS.AssignScope>)
-  - [func \(f \*FS\) AssignVerifier\(identity Identity, authorKey AgentID\) \(key AgentID, err error\)](<#FS.AssignVerifier>)
-  - [func \(f \*FS\) Bind\(identity Identity, scope \[\]string\) \(key AgentID, err error\)](<#FS.Bind>)
+  - [func \(f \*FS\) AssignScope\(identity Identity, scope \[\]string\) \(key BindingKey, err error\)](<#FS.AssignScope>)
+  - [func \(f \*FS\) AssignVerifier\(identity Identity, authorKey BindingKey\) \(key BindingKey, err error\)](<#FS.AssignVerifier>)
+  - [func \(f \*FS\) Bind\(identity Identity, scope \[\]string\) \(key BindingKey, err error\)](<#FS.Bind>)
   - [func \(f \*FS\) BindAs\(c Caller, scope \[\]string, invariants InvariantSet\) \(result BindResult, err error\)](<#FS.BindAs>)
-  - [func \(f \*FS\) BindingIdentity\(key AgentID\) \(Identity, bool\)](<#FS.BindingIdentity>)
+  - [func \(f \*FS\) BindingIdentity\(key BindingKey\) \(Identity, bool\)](<#FS.BindingIdentity>)
   - [func \(f \*FS\) CancelPreparedDelegation\(root, unit, attempt string\) \(err error\)](<#FS.CancelPreparedDelegation>)
   - [func \(f \*FS\) Close\(\) error](<#FS.Close>)
   - [func \(f \*FS\) CompleteCycle\(cycleID string\) \(err error\)](<#FS.CompleteCycle>)
   - [func \(f \*FS\) CompleteShell\(c Caller, callID string\) \(result OperationResult, err error\)](<#FS.CompleteShell>)
-  - [func \(f \*FS\) ConsolidateAs\(c Caller, author AgentID, checkpoint string, accepted \*StagedState\) \(seq int, err error\)](<#FS.ConsolidateAs>)
-  - [func \(f \*FS\) ConsolidateCheckpoint\(key AgentID, checkpoint string, expected uint64, acceptFailing bool\) \(err error\)](<#FS.ConsolidateCheckpoint>)
+  - [func \(f \*FS\) ConsolidateAs\(c Caller, author BindingKey, checkpoint string, accepted \*StagedState\) \(seq int, err error\)](<#FS.ConsolidateAs>)
+  - [func \(f \*FS\) ConsolidateCheckpoint\(key BindingKey, checkpoint string, expected uint64, acceptFailing bool\) \(err error\)](<#FS.ConsolidateCheckpoint>)
   - [func \(f \*FS\) ContinueShell\(c Caller, callID, phase string\) \(plan ShellPlan, err error\)](<#FS.ContinueShell>)
   - [func \(f \*FS\) CycleInterrupted\(cycle string\) bool](<#FS.CycleInterrupted>)
-  - [func \(f \*FS\) CycleKeys\(cycle string\) \(author, verifier AgentID\)](<#FS.CycleKeys>)
+  - [func \(f \*FS\) CycleKeys\(cycle string\) \(author, verifier BindingKey\)](<#FS.CycleKeys>)
   - [func \(f \*FS\) CycleRepair\(cycle, state string\) \(\*Repair, error\)](<#FS.CycleRepair>)
-  - [func \(f \*FS\) DiscardAs\(c Caller, author AgentID\) \(err error\)](<#FS.DiscardAs>)
+  - [func \(f \*FS\) DiscardAs\(c Caller, author BindingKey\) \(err error\)](<#FS.DiscardAs>)
   - [func \(f \*FS\) DiscardCycle\(cycleID string\) \(restored \[\]string, err error\)](<#FS.DiscardCycle>)
   - [func \(f \*FS\) DropCycleStaging\(cycle string\) \(err error\)](<#FS.DropCycleStaging>)
+  - [func \(f \*FS\) DropSessionScratch\(hostSession string\) error](<#FS.DropSessionScratch>)
   - [func \(f \*FS\) EndNativeInspection\(c Caller, callID string\) \(err error\)](<#FS.EndNativeInspection>)
   - [func \(f \*FS\) GuardNativeEdit\(session string, resources \[\]string\) error](<#FS.GuardNativeEdit>)
   - [func \(f \*FS\) GuardNativeEditFor\(caller Caller, resources \[\]string\) error](<#FS.GuardNativeEditFor>)
-  - [func \(f \*FS\) InspectDelta\(key AgentID\) StagedView](<#FS.InspectDelta>)
+  - [func \(f \*FS\) GuardPath\(caller Caller, action string, resources \[\]string\) error](<#FS.GuardPath>)
+  - [func \(f \*FS\) InspectDelta\(key BindingKey\) StagedView](<#FS.InspectDelta>)
   - [func \(f \*FS\) JournalPage\(sessionID, unitID string, after, limit int\) \[\]JournalEntry](<#FS.JournalPage>)
-  - [func \(f \*FS\) JudgeDelta\(gate, author AgentID\) \(view StagedView, err error\)](<#FS.JudgeDelta>)
+  - [func \(f \*FS\) JudgeDelta\(gate, author BindingKey\) \(view StagedView, err error\)](<#FS.JudgeDelta>)
   - [func \(f \*FS\) Maintenance\(\) json.RawMessage](<#FS.Maintenance>)
   - [func \(f \*FS\) NativeInspections\(\) \[\]NativeInspectionCall](<#FS.NativeInspections>)
   - [func \(f \*FS\) OnCollision\(fn func\(CollisionEvent\)\)](<#FS.OnCollision>)
@@ -65,28 +67,26 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) OwnershipClaims\(currentSessionID string\) \[\]OwnershipClaim](<#FS.OwnershipClaims>)
   - [func \(f \*FS\) PendingOrdinaryDeltaIdentities\(\) \[\]string](<#FS.PendingOrdinaryDeltaIdentities>)
   - [func \(f \*FS\) PendingOrdinaryDeltas\(\) int](<#FS.PendingOrdinaryDeltas>)
-  - [func \(f \*FS\) PrepareDelegation\(identity Identity, authors \[\]AgentID, needsClaim bool, admit func\(\) \(string, error\)\) \(err error\)](<#FS.PrepareDelegation>)
-  - [func \(f \*FS\) PrepareMaintenance\(author, verifier Identity, scope \[\]string\) \(authorKey, verifierKey AgentID, err error\)](<#FS.PrepareMaintenance>)
+  - [func \(f \*FS\) PrepareDelegation\(identity Identity, authors \[\]BindingKey, needsClaim bool, admit func\(\) \(string, error\)\) \(err error\)](<#FS.PrepareDelegation>)
+  - [func \(f \*FS\) PrepareMaintenance\(author, verifier Identity, scope \[\]string\) \(authorKey, verifierKey BindingKey, err error\)](<#FS.PrepareMaintenance>)
   - [func \(f \*FS\) PrepareShell\(c Caller, callID, command string, hostCallID ...string\) \(plan ShellPlan, err error\)](<#FS.PrepareShell>)
   - [func \(f \*FS\) PreserveInterruptedCycle\(cycle, state string, a RepairApproval\) \(err error\)](<#FS.PreserveInterruptedCycle>)
-  - [func \(f \*FS\) ReassignScope\(identity Identity, key AgentID, scope \[\]string\) \(next AgentID, err error\)](<#FS.ReassignScope>)
+  - [func \(f \*FS\) ReassignScope\(identity Identity, key BindingKey, scope \[\]string\) \(next BindingKey, err error\)](<#FS.ReassignScope>)
   - [func \(f \*FS\) Recover\(\) \(err error\)](<#FS.Recover>)
   - [func \(f \*FS\) RecoveryRepair\(\) \(\*Repair, error\)](<#FS.RecoveryRepair>)
-  - [func \(f \*FS\) ReleaseClaim\(session string, key AgentID, inFlight func\(Identity\) \(dispatch string, running bool\)\) \(err error\)](<#FS.ReleaseClaim>)
+  - [func \(f \*FS\) ReleaseClaim\(session string, key BindingKey, inFlight func\(Identity\) \(dispatch string, running bool\)\) \(err error\)](<#FS.ReleaseClaim>)
   - [func \(f \*FS\) ReleaseShell\(c Caller, callID string\) \(err error\)](<#FS.ReleaseShell>)
   - [func \(f \*FS\) RepairRecovery\(a RepairApproval\) \(err error\)](<#FS.RepairRecovery>)
-  - [func \(f \*FS\) RevokeOwnership\(key AgentID\) \(err error\)](<#FS.RevokeOwnership>)
+  - [func \(f \*FS\) RevokeOwnership\(key BindingKey\) \(err error\)](<#FS.RevokeOwnership>)
   - [func \(f \*FS\) SetMaintenance\(raw json.RawMessage\) \(err error\)](<#FS.SetMaintenance>)
   - [func \(f \*FS\) StartNativeInspection\(c Caller, callID, tool, resource string\) \(err error\)](<#FS.StartNativeInspection>)
   - [func \(f \*FS\) StateDirectory\(\) string](<#FS.StateDirectory>)
-  - [func \(f \*FS\) Verify\(verifier, author AgentID, callID string, expected uint64, deltaHash string, pass bool, finding string\) \(err error\)](<#FS.Verify>)
-  - [func \(f \*FS\) VerifyAs\(c Caller, callID string, author AgentID, pass bool, finding string\) \(err error\)](<#FS.VerifyAs>)
-  - [func \(f \*FS\) VerifyJudgedDelta\(gate, author AgentID, callID string, pass bool, evidence string\) \(err error\)](<#FS.VerifyJudgedDelta>)
+  - [func \(f \*FS\) Verify\(verifier, author BindingKey, callID string, expected uint64, deltaHash string, pass bool, finding string\) \(err error\)](<#FS.Verify>)
+  - [func \(f \*FS\) VerifyAs\(c Caller, callID string, author BindingKey, pass bool, finding string\) \(err error\)](<#FS.VerifyAs>)
+  - [func \(f \*FS\) VerifyJudgedDelta\(gate, author BindingKey, callID string, pass bool, evidence string\) \(err error\)](<#FS.VerifyJudgedDelta>)
 - [type FailingVerdictError](<#FailingVerdictError>)
   - [func \(e \*FailingVerdictError\) Error\(\) string](<#FailingVerdictError.Error>)
   - [func \(e \*FailingVerdictError\) Unwrap\(\) error](<#FailingVerdictError.Unwrap>)
-- [type GitPermissionRule](<#GitPermissionRule>)
-  - [func GitPermissionRules\(role model.RoleClass\) \[\]GitPermissionRule](<#GitPermissionRules>)
 - [type Identity](<#Identity>)
 - [type InvariantSet](<#InvariantSet>)
 - [type JournalEntry](<#JournalEntry>)
@@ -122,6 +122,17 @@ const (
 )
 ```
 
+<a name="RepairKindManifest"></a>Repair kinds, which also prefix the interrupted evidence a repair retains.
+
+```go
+const (
+    // RepairKindManifest is an incomplete consolidation's recovery manifest.
+    RepairKindManifest = "manifest"
+    // RepairKindCycle is a GC cycle whose rollback diverged.
+    RepairKindCycle = "cycle"
+)
+```
+
 <a name="SandboxModeStaged"></a>Sandbox execution modes describe the kernel confinement profile applied to a specialist shell command.
 
 ```go
@@ -142,19 +153,6 @@ const (
 )
 ```
 
-<a name="ShellAllow"></a>Shell decisions resolve every governed shell call under PR\-HAR\-8 and PR\-HAR\-11.
-
-```go
-const (
-    // ShellAllow runs the command inside kernel confinement with no approval.
-    ShellAllow = "allow"
-    // ShellAsk holds an action outside the execution boundary for single-run approval.
-    ShellAsk = "ask"
-    // ShellDeny refuses the shell invocation before launching a process.
-    ShellDeny = "deny"
-)
-```
-
 <a name="MaxJournalPageSize"></a>MaxJournalPageSize bounds one journal page and aliases history's limit, so the VFS and its callers agree on the largest page.
 
 ```go
@@ -167,6 +165,16 @@ const MaxJournalPageSize = history.MaxPageSize
 const OrchestratorInstance = "takt"
 ```
 
+<a name="StateDBFile"></a>
+
+```go
+const (
+
+    // StateDBFile is the VFS database's name inside the private state directory.
+    StateDBFile = "vfs.sqlite"
+)
+```
+
 ## Variables
 
 <a name="ErrStaleRevision"></a>Sentinel errors for operation\-level rejections.
@@ -174,16 +182,16 @@ const OrchestratorInstance = "takt"
 ```go
 var (
     // ErrStaleRevision is returned when the caller's expected revision no longer matches staged state.
-    ErrStaleRevision = errors.New("vfs: revision changed")
+    ErrStaleRevision = errors.New(texts.VFSStaleRevision)
     // ErrIdentity is returned when an operation lacks a valid binding or identity.
-    ErrIdentity = errors.New("vfs: invalid operation identity")
+    ErrIdentity = errors.New(texts.VFSInvalidIdentity)
     // ErrDuplicateCall is returned when a call ID is reused.
-    ErrDuplicateCall = errors.New("vfs: call already consumed")
+    ErrDuplicateCall = errors.New(texts.VFSCallConsumed)
     // ErrNothingStaged is returned when consolidation names work that has no staged change.
-    ErrNothingStaged = errors.New("vfs: nothing is staged for that author key")
+    ErrNothingStaged = errors.New(texts.VFSNothingStaged)
     // ErrStagedWork is returned when a claim to release still holds staged work: a
     // delta without an owner could never be consolidated.
-    ErrStagedWork = errors.New("vfs: the claim holds staged work; consolidate it, reassign it with its author key, or discard it")
+    ErrStagedWork = errors.New(prompts.Default().MustRender(promptStagedWork, nil))
 )
 ```
 
@@ -192,60 +200,56 @@ var (
 ```go
 var (
     // ErrInvalidPath is returned for non-canonical, aliased or unsupported paths.
-    ErrInvalidPath = errors.New("vfs: non-canonical, aliased or unsupported path")
+    ErrInvalidPath = errors.New(texts.VFSInvalidPath)
     // ErrScopeDenied is returned when a mutation falls outside declared ownership.
-    ErrScopeDenied = errors.New("vfs: mutation outside declared ownership")
+    ErrScopeDenied = errors.New(texts.VFSScopeDenied)
     // ErrMissingClaim is returned when a delegated implementation launch has no valid pending claim.
-    ErrMissingClaim = errors.New("missing pending claim")
+    ErrMissingClaim = errors.New(texts.VFSMissingClaim)
     // ErrInvalidVerdict is returned for invalid or stale verification verdicts.
-    ErrInvalidVerdict = errors.New("vfs: invalid or stale verification verdict")
+    ErrInvalidVerdict = errors.New(texts.VFSInvalidVerdict)
     // ErrBaseChanged is returned when the physical base diverged from the recorded one.
-    ErrBaseChanged = errors.New("vfs: physical base changed; manual reconciliation required")
+    ErrBaseChanged = errors.New(texts.VFSBaseChanged)
     // ErrRecoveryRequired is returned after an incomplete consolidation.
-    ErrRecoveryRequired = errors.New("vfs: incomplete consolidation; recovery required")
+    ErrRecoveryRequired = errors.New(texts.VFSRecoveryRequired)
     // ErrStoreFailed is returned when durable persistence failed and the store must be reopened.
-    ErrStoreFailed = errors.New("vfs: durable persistence failed; reopen required")
+    ErrStoreFailed = errors.New(texts.VFSStoreFailed)
 )
 ```
 
-<a name="ErrGitMutationDenied"></a>Sentinel errors of FS operations; callers distinguish refusals with errors.Is, so each error states one cause they can act on.
+<a name="ErrCollision"></a>Sentinel errors of FS operations; callers distinguish refusals with errors.Is, so each error states one cause they can act on.
 
 ```go
 var (
-    // ErrGitMutationDenied is returned when a non-orchestrator role attempts a
-    // mutating Git command.
-    ErrGitMutationDenied = errors.New("vfs: mutating git command denied for this role class")
-
     // ErrCollision is returned when an agent touches a file owned by another
     // concurrently active agent. It refuses only that operation.
-    ErrCollision = errors.New("vfs: another agent is working on this file")
+    ErrCollision = errors.New(texts.VFSCollision)
 
     // ErrVerificationRequired is returned when consolidation is attempted without
     // a passing verification verdict.
-    ErrVerificationRequired = errors.New("vfs: consolidation requires a passing verification verdict")
+    ErrVerificationRequired = errors.New(texts.VFSVerificationRequired)
 
     // ErrFailingVerdict is returned when consolidation is attempted over a
     // current failing verdict without the user's explicit acceptance. Verdicts
     // inform; this refusal only asks for that acceptance, and the staged work is
     // kept.
-    ErrFailingVerdict = errors.New("vfs: a current verification verdict failed; consolidating needs the user's explicit acceptance")
+    ErrFailingVerdict = errors.New(texts.VFSFailingVerdict)
 
     // ErrSelfVerification is returned when the authoring agent attempts to
     // verify its own delta.
-    ErrSelfVerification = errors.New("vfs: an agent cannot verify its own delta")
+    ErrSelfVerification = errors.New(texts.VFSSelfVerification)
 
     // ErrFlushPartial is returned when consolidation fails mid-write. The staged
     // state is preserved for recovery.
-    ErrFlushPartial = errors.New("vfs: consolidation flush failed — staged state preserved for recovery")
+    ErrFlushPartial = errors.New(texts.VFSFlushPartial)
 
     // ErrUnknownCycle is returned when a cycle has no consolidated state
     // retained: it consolidated nothing, or it was already completed or
     // discarded.
-    ErrUnknownCycle = errors.New("vfs: no consolidated state retained for this cycle")
+    ErrUnknownCycle = errors.New(texts.VFSUnknownCycle)
 
     // ErrCycleDiverged is returned when a path no longer holds what the cycle
     // consolidated, so restoring it would overwrite a later write.
-    ErrCycleDiverged = errors.New("vfs: workspace diverged from what the cycle consolidated — not restored")
+    ErrCycleDiverged = errors.New(texts.VFSCycleDiverged)
 )
 ```
 
@@ -256,26 +260,26 @@ var (
 
     // ErrNoAdmission is returned when a delegated unit binds or is given a gate
     // without an admitted delegation in the execution history.
-    ErrNoAdmission = errors.New("vfs: no admitted delegation")
+    ErrNoAdmission = errors.New(texts.VFSNoAdmission)
 )
 ```
 
 <a name="ErrSandboxUnavailable"></a>ErrSandboxUnavailable indicates the current OS kernel or runtime lacks the required unprivileged confinement primitives \(Seatbelt or Landlock LSM\).
 
 ```go
-var ErrSandboxUnavailable = errors.New("vfs: kernel confinement backend unavailable")
+var ErrSandboxUnavailable = errors.New(texts.VFSSandboxUnavailable)
 ```
 
 <a name="ErrShellDescendants"></a>ErrShellDescendants is returned when a command's descendants were not confirmed terminated. Its delta is retained, unimported: a surviving process could still be writing into the staged view.
 
 ```go
-var ErrShellDescendants = errors.New("vfs: shell descendants not confirmed terminated; delta retained unimported")
+var ErrShellDescendants = errors.New(texts.VFSShellDescendantsUnconfirmed)
 ```
 
 <a name="ErrWorkspaceBusy"></a>ErrWorkspaceBusy is returned when another process held the workspace lock for longer than the bounded wait.
 
 ```go
-var ErrWorkspaceBusy = errors.New("workspace busy")
+var ErrWorkspaceBusy = errors.New(texts.VFSWorkspaceBusy)
 ```
 
 <a name="BuildSafeEnv"></a>
@@ -295,15 +299,6 @@ func ExecShell(ctx context.Context, specPath string, stdin io.Reader, stdout, st
 ```
 
 ExecShell loads specPath, validates the policy, executes the command inside the platform kernel confiner under process\-group supervision, and writes the exit code to ConfirmPath only once all descendants have exited.
-
-<a name="GuardGitMutation"></a>
-## func GuardGitMutation
-
-```go
-func GuardGitMutation(role model.RoleClass) error
-```
-
-GuardGitMutation enforces PR\-VFS\-GIT\-1: non\-orchestrator roles cannot execute mutating git commands; only model.RoleOrchestrator is \(PR\-CRW\-5\).
 
 <a name="MemoryInvariant"></a>
 ## func MemoryInvariant
@@ -357,17 +352,17 @@ AdoptedGate is one gate a judge holds or was offered: its key, the author it jud
 
 ```go
 type AdoptedGate struct {
-    Key       AgentID  `json:"key"`
-    AuthorKey AgentID  `json:"author_key"`
-    Scope     []string `json:"scope"`
-    Error     string   `json:"error,omitempty"`
+    Key       BindingKey `json:"key"`
+    AuthorKey BindingKey `json:"author_key"`
+    Scope     []string   `json:"scope"`
+    Error     string     `json:"error,omitempty"`
 }
 ```
 
 <a name="AgentID"></a>
 ## type AgentID
 
-AgentID identifies the actor behind a VFS operation; bindings, ownership and the journal are keyed by it, so every effect is attributable to one agent.
+AgentID identifies the actor behind a VFS operation, as the host delivers it. It names who acts; it never keys a binding \(see BindingKey\).
 
 ```go
 type AgentID string
@@ -380,13 +375,22 @@ BindResult is what a bind issued: the key, the attempt and invariant\-set versio
 
 ```go
 type BindResult struct {
-    Key               AgentID
+    Key               BindingKey
     AttemptID         string
     InvariantsVersion string
     Staged            bool
     Revision          uint64
     DeltaHash         string
 }
+```
+
+<a name="BindingKey"></a>
+## type BindingKey
+
+BindingKey identifies one binding: a claim, an author's staged work or a verifier gate. FS mints it when the binding is created; bindings, ownership, staged deltas and the journal's correlation are keyed by it, and a claim's author key is the BindingKey of the author's binding.
+
+```go
+type BindingKey string
 ```
 
 <a name="Caller"></a>
@@ -421,7 +425,7 @@ type CallerOperation struct {
     Action    OperationType
     Path      string
     Content   []byte
-    AuthorKey AgentID
+    AuthorKey BindingKey
 }
 ```
 
@@ -524,7 +528,7 @@ Apply validates identity, revision and replay, then persists the result.
 ### func \(\*FS\) AssignScope
 
 ```go
-func (f *FS) AssignScope(identity Identity, scope []string) (key AgentID, err error)
+func (f *FS) AssignScope(identity Identity, scope []string) (key BindingKey, err error)
 ```
 
 AssignScope atomically reserves explicit exclusive ownership for a target before its VFS session starts. The catalog must grant the instance bind and write; role alone never authorizes an assignment. Overlapping another claim, of this root or another, refuses before anything is captured; a refusal over another root's work names ReassignScope as its exit.
@@ -533,7 +537,7 @@ AssignScope atomically reserves explicit exclusive ownership for a target before
 ### func \(\*FS\) AssignVerifier
 
 ```go
-func (f *FS) AssignVerifier(identity Identity, authorKey AgentID) (key AgentID, err error)
+func (f *FS) AssignVerifier(identity Identity, authorKey BindingKey) (key BindingKey, err error)
 ```
 
 AssignVerifier reserves an empty\-scope verifier binding linked to one already\-issued author key. The harness prepares it for the admitted attempt before launching the verifier; identity and author key are harness\-owned inputs.
@@ -542,7 +546,7 @@ AssignVerifier reserves an empty\-scope verifier binding linked to one already\-
 ### func \(\*FS\) Bind
 
 ```go
-func (f *FS) Bind(identity Identity, scope []string) (key AgentID, err error)
+func (f *FS) Bind(identity Identity, scope []string) (key BindingKey, err error)
 ```
 
 Bind registers a dispatch identity and acquires its explicit file scope. Role metadata comes from canonical content; VFS access comes only from the instance's explicit catalog capabilities.
@@ -560,7 +564,7 @@ BindAs binds c's delegated unit by adopting its prelaunch claim for c's host ses
 ### func \(\*FS\) BindingIdentity
 
 ```go
-func (f *FS) BindingIdentity(key AgentID) (Identity, bool)
+func (f *FS) BindingIdentity(key BindingKey) (Identity, bool)
 ```
 
 BindingIdentity returns the identity a binding key was issued for, so a transport can check that a caller is the actor the key belongs to.
@@ -605,7 +609,7 @@ CompleteShell settles a host shell execution prepared under callID. A confirmed 
 ### func \(\*FS\) ConsolidateAs
 
 ```go
-func (f *FS) ConsolidateAs(c Caller, author AgentID, checkpoint string, accepted *StagedState) (seq int, err error)
+func (f *FS) ConsolidateAs(c Caller, author BindingKey, checkpoint string, accepted *StagedState) (seq int, err error)
 ```
 
 ConsolidateAs consolidates author's staged work at its current revision for the orchestrator of its root and returns the journal position of the last entry it wrote. accepted carries the user's acceptance of a failing verdict, valid only for the staged state the refusal named.
@@ -614,7 +618,7 @@ ConsolidateAs consolidates author's staged work at its current revision for the 
 ### func \(\*FS\) ConsolidateCheckpoint
 
 ```go
-func (f *FS) ConsolidateCheckpoint(key AgentID, checkpoint string, expected uint64, acceptFailing bool) (err error)
+func (f *FS) ConsolidateCheckpoint(key BindingKey, checkpoint string, expected uint64, acceptFailing bool) (err error)
 ```
 
 ConsolidateCheckpoint consolidates an author's staged work for its coordinator. A current failing verdict refuses unless acceptFailing carries the user's explicit acceptance; a stale verdict is ignored; a maintenance cycle's current verdicts must all pass.
@@ -641,7 +645,7 @@ CycleInterrupted reports whether cycle was closed as interrupted with approval, 
 ### func \(\*FS\) CycleKeys
 
 ```go
-func (f *FS) CycleKeys(cycle string) (author, verifier AgentID)
+func (f *FS) CycleKeys(cycle string) (author, verifier BindingKey)
 ```
 
 CycleKeys returns the collector's author key and the verifier's current gate over it for cycle; the core bindings are their only record.
@@ -659,7 +663,7 @@ CycleRepair describes only the divergent cycle encountered by normal abort.
 ### func \(\*FS\) DiscardAs
 
 ```go
-func (f *FS) DiscardAs(c Caller, author AgentID) (err error)
+func (f *FS) DiscardAs(c Caller, author BindingKey) (err error)
 ```
 
 DiscardAs discards author's staged work for the orchestrator of its root, releasing the paths it owns.
@@ -681,6 +685,15 @@ func (f *FS) DropCycleStaging(cycle string) (err error)
 ```
 
 DropCycleStaging discards only bindings owned by the specified cycle. Consolidated content must separately pass DiscardCycle's divergence checks.
+
+<a name="FS.DropSessionScratch"></a>
+### func \(\*FS\) DropSessionScratch
+
+```go
+func (f *FS) DropSessionScratch(hostSession string) error
+```
+
+DropSessionScratch deletes hostSession's unbound shell scratch root once the host session ends.
 
 <a name="FS.EndNativeInspection"></a>
 ### func \(\*FS\) EndNativeInspection
@@ -707,13 +720,22 @@ GuardNativeEdit decides against current ownership, including prior roots. The pl
 func (f *FS) GuardNativeEditFor(caller Caller, resources []string) error
 ```
 
-GuardNativeEditFor decides whether caller may edit resources natively: VFS authors cannot use native edit anywhere \(including OutboxDirName\) because host native opens happen outside VFS's anchored writers; all other allowed roles follow the claim\-ownership guard.
+GuardNativeEditFor decides whether caller may edit resources natively.
+
+<a name="FS.GuardPath"></a>
+### func \(\*FS\) GuardPath
+
+```go
+func (f *FS) GuardPath(caller Caller, action string, resources []string) error
+```
+
+GuardPath decides whether caller may perform a native "read" or "edit" on resources. Both actions consult the single sensitive\-path classifier \(persisted startup scan \+ home credential stores\); "edit" additionally enforces VFS author boundaries and active ownership claims.
 
 <a name="FS.InspectDelta"></a>
 ### func \(\*FS\) InspectDelta
 
 ```go
-func (f *FS) InspectDelta(key AgentID) StagedView
+func (f *FS) InspectDelta(key BindingKey) StagedView
 ```
 
 InspectDelta returns a detached view of key's staged work, with nil contents marking deletions, so a verifier judges the exact candidate without a handle on the live delta.
@@ -731,7 +753,7 @@ JournalPage returns bounded, content\-free entries from the persisted prefix, so
 ### func \(\*FS\) JudgeDelta
 
 ```go
-func (f *FS) JudgeDelta(gate, author AgentID) (view StagedView, err error)
+func (f *FS) JudgeDelta(gate, author BindingKey) (view StagedView, err error)
 ```
 
 JudgeDelta delivers and records the exact candidate under the same core mutex. GC verdicts cannot authorize a newer delta merely by inspecting it.
@@ -812,7 +834,7 @@ PendingOrdinaryDeltas counts unresolved ordinary deltas across the workspace, no
 ### func \(\*FS\) PrepareDelegation
 
 ```go
-func (f *FS) PrepareDelegation(identity Identity, authors []AgentID, needsClaim bool, admit func() (string, error)) (err error)
+func (f *FS) PrepareDelegation(identity Identity, authors []BindingKey, needsClaim bool, admit func() (string, error)) (err error)
 ```
 
 PrepareDelegation issues every gate of one delegation as a single core mutation, so a failure restores all bindings, superseded gates included, and leaves no gate for an attempt that never started. The caller holds the same workspace lock as the admission/history writer.
@@ -821,7 +843,7 @@ PrepareDelegation issues every gate of one delegation as a single core mutation,
 ### func \(\*FS\) PrepareMaintenance
 
 ```go
-func (f *FS) PrepareMaintenance(author, verifier Identity, scope []string) (authorKey, verifierKey AgentID, err error)
+func (f *FS) PrepareMaintenance(author, verifier Identity, scope []string) (authorKey, verifierKey BindingKey, err error)
 ```
 
 PrepareMaintenance reserves the collector scope and independent verifier together. A failure cannot leave just one lane's reservation behind. Each lane carries the attempt the execution history issued when it attached.
@@ -848,7 +870,7 @@ PreserveInterruptedCycle records the approved closure before releasing any owner
 ### func \(\*FS\) ReassignScope
 
 ```go
-func (f *FS) ReassignScope(identity Identity, key AgentID, scope []string) (next AgentID, err error)
+func (f *FS) ReassignScope(identity Identity, key BindingKey, scope []string) (next BindingKey, err error)
 ```
 
 ReassignScope hands the staged work of an existing author key to the unit, agent and specialist the request names, under a new exact scope. Paths left out of that scope stay with the old key, and only added paths are checked for collisions. The verdict, bound to the old revision, is cleared.
@@ -875,7 +897,7 @@ RecoveryRepair can diagnose an incomplete manifest while ordinary mutations rema
 ### func \(\*FS\) ReleaseClaim
 
 ```go
-func (f *FS) ReleaseClaim(session string, key AgentID, inFlight func(Identity) (dispatch string, running bool)) (err error)
+func (f *FS) ReleaseClaim(session string, key BindingKey, inFlight func(Identity) (dispatch string, running bool)) (err error)
 ```
 
 ReleaseClaim frees the paths claim key holds for session's orchestrator. A claim holding staged work, or whose unit inFlight still reports running, is refused: release needs effective termination. inFlight runs under the FS lock with the claim's own identity, and the refusal names the running dispatch.
@@ -902,7 +924,7 @@ RepairRecovery revalidates the exact consent under the existing workspace lock. 
 ### func \(\*FS\) RevokeOwnership
 
 ```go
-func (f *FS) RevokeOwnership(key AgentID) (err error)
+func (f *FS) RevokeOwnership(key BindingKey) (err error)
 ```
 
 RevokeOwnership frees the paths a claim holds. The binding is kept so the unit's attempt count survives. A claim that holds staged work is refused rather than left as a delta nobody owns, which could never be consolidated.
@@ -914,7 +936,7 @@ RevokeOwnership frees the paths a claim holds. The binding is kept so the unit's
 func (f *FS) SetMaintenance(raw json.RawMessage) (err error)
 ```
 
-
+SetMaintenance stores the coordinator's state, the sole owner of the active cycle and its phase that the maintenance guard reads.
 
 <a name="FS.StartNativeInspection"></a>
 ### func \(\*FS\) StartNativeInspection
@@ -938,7 +960,7 @@ StateDirectory locates the shared execution history for the locked handle.
 ### func \(\*FS\) Verify
 
 ```go
-func (f *FS) Verify(verifier, author AgentID, callID string, expected uint64, deltaHash string, pass bool, finding string) (err error)
+func (f *FS) Verify(verifier, author BindingKey, callID string, expected uint64, deltaHash string, pass bool, finding string) (err error)
 ```
 
 Verify attaches a verification gate to an exact revision and delta hash.
@@ -947,7 +969,7 @@ Verify attaches a verification gate to an exact revision and delta hash.
 ### func \(\*FS\) VerifyAs
 
 ```go
-func (f *FS) VerifyAs(c Caller, callID string, author AgentID, pass bool, finding string) (err error)
+func (f *FS) VerifyAs(c Caller, callID string, author BindingKey, pass bool, finding string) (err error)
 ```
 
 VerifyAs attaches c's verdict over author through the gate c holds over it, at the author state that gate last read. A gate that never read, or whose author changed since, is refused.
@@ -956,7 +978,7 @@ VerifyAs attaches c's verdict over author through the gate c holds over it, at t
 ### func \(\*FS\) VerifyJudgedDelta
 
 ```go
-func (f *FS) VerifyJudgedDelta(gate, author AgentID, callID string, pass bool, evidence string) (err error)
+func (f *FS) VerifyJudgedDelta(gate, author BindingKey, callID string, pass bool, evidence string) (err error)
 ```
 
 
@@ -991,24 +1013,6 @@ func (e *FailingVerdictError) Unwrap() error
 
 
 
-<a name="GitPermissionRule"></a>
-## type GitPermissionRule
-
-GitPermissionRule aliases model.GitPermissionRule for VFS callers.
-
-```go
-type GitPermissionRule = model.GitPermissionRule
-```
-
-<a name="GitPermissionRules"></a>
-### func GitPermissionRules
-
-```go
-func GitPermissionRules(role model.RoleClass) []GitPermissionRule
-```
-
-GitPermissionRules delegates to model, which owns the Git policy, so VFS callers read the same rules the native permission set uses.
-
 <a name="Identity"></a>
 ## type Identity
 
@@ -1039,7 +1043,7 @@ type Identity struct {
     MandateClass string
     // GateAuthorKey links a preassigned verifier binding to the exact author's
     // binding/staged view. Empty for ordinary work.
-    GateAuthorKey AgentID
+    GateAuthorKey BindingKey
     // Prelaunch marks an orchestrator-assigned binding that the target has not
     // adopted yet. It is persisted with the binding, not inferred from age.
     Prelaunch bool
@@ -1047,8 +1051,7 @@ type Identity struct {
     // judge over the same author replaced: it no longer attaches verdicts.
     Superseded bool
     // HostSession is the host session holding the binding. Adoption stamps it;
-    // a reassignment, a supersession or a release clears it. Empty in stores
-    // written before it existed.
+    // a reassignment, a supersession or a release clears it.
     HostSession string `json:",omitempty"`
     // JudgedRevision, JudgedHash and JudgedPaths record a gate's last read of
     // its author's staged view: the author's revision and delta hash at that
@@ -1083,8 +1086,7 @@ type JournalEntry struct {
     WorkUnitID string          `json:"work_unit_id,omitempty"`
     AttemptID  string          `json:"attempt_id,omitempty"`
     // CycleID and MandateClass name the maintenance cycle and the mandate class
-    // it declared; empty for entries outside maintenance and for entries
-    // recorded before these fields existed.
+    // it declared; empty for entries outside maintenance.
     CycleID      string `json:"cycle_id,omitempty"`
     MandateClass string `json:"mandate_class,omitempty"`
     CallID       string `json:"call_id,omitempty"`
@@ -1095,8 +1097,12 @@ type JournalEntry struct {
     Seq int `json:"seq"`
     // Timestamp is the wall-clock time the operation was recorded.
     Timestamp time.Time `json:"timestamp"`
-    // Agent is the authoring agent identifier/role.
+    // Agent is the authoring agent identifier/role, stamped from the binding
+    // Key names when the entry is appended.
     Agent AgentID `json:"agent"`
+    // Key is the binding the operation ran through. It is input to the append
+    // and is never recorded.
+    Key BindingKey `json:"-"`
     // Path is the target file path, relative to workspace root, slash-separated.
     Path string `json:"path"`
     // Operation is the operation type.
@@ -1158,7 +1164,7 @@ Operation carries adapter\-controlled identity and a revision from the last resu
 
 ```go
 type Operation struct {
-    Key              AgentID
+    Key              BindingKey
     CallID           string
     ExpectedRevision uint64
     Action           OperationType
@@ -1200,13 +1206,13 @@ type OperationType string
 ```go
 const (
     // OpRead records a read against the merged VFS view.
-    OpRead OperationType = "read"
+    OpRead OperationType = model.IPCOpRead
     // OpCreate records a new file creation in staging.
-    OpCreate OperationType = "create"
+    OpCreate OperationType = model.IPCOpCreate
     // OpPatch records an in-place content update in staging.
     OpPatch OperationType = "patch"
     // OpDelete records a staged deletion.
-    OpDelete OperationType = "delete"
+    OpDelete OperationType = model.IPCOpDelete
     // OpFlush records the physical consolidation of staged state.
     OpFlush OperationType = "flush"
     // OpRollback records the discard of a virtual transaction delta.
@@ -1233,18 +1239,18 @@ OwnershipClaim is one binding's currently held scope. Pending means the orchestr
 
 ```go
 type OwnershipClaim struct {
-    Key            AgentID  `json:"key"`
-    AgentID        AgentID  `json:"agent_id"`
-    TargetInstance string   `json:"target_instance"`
-    RootSessionID  string   `json:"root_session_id"`
-    WorkUnitID     string   `json:"work_unit_id"`
-    Scope          []string `json:"scope"`
+    Key            BindingKey `json:"key"`
+    AgentID        AgentID    `json:"agent_id"`
+    TargetInstance string     `json:"target_instance"`
+    RootSessionID  string     `json:"root_session_id"`
+    WorkUnitID     string     `json:"work_unit_id"`
+    Scope          []string   `json:"scope"`
     // Reads are the selectors the assignment stated beyond its scope.
     Reads []string `json:"reads,omitempty"`
     // AuthorKey names the staged work a verifier gate judges; empty for authors.
-    AuthorKey AgentID `json:"author_key,omitempty"`
-    Active    bool    `json:"active"`
-    Pending   bool    `json:"pending"`
+    AuthorKey BindingKey `json:"author_key,omitempty"`
+    Active    bool       `json:"active"`
+    Pending   bool       `json:"pending"`
     // Staged is true while the claim holds staged work, which a release refuses.
     Staged bool `json:"staged,omitempty"`
     // Verdicts lists the current verdict of each judge of this staged work.
@@ -1259,13 +1265,13 @@ Repair describes one incomplete effect, not permission to bypass an operation. S
 
 ```go
 type Repair struct {
-    Kind     string   `json:"kind"`
-    ID       string   `json:"id"`
-    Author   AgentID  `json:"author"`
-    Paths    []string `json:"paths"`
-    State    string   `json:"state"`
-    Preserve bool     `json:"preserve"`
-    Reason   string   `json:"reason"`
+    Kind     string     `json:"kind"`
+    ID       string     `json:"id"`
+    Author   BindingKey `json:"author"`
+    Paths    []string   `json:"paths"`
+    State    string     `json:"state"`
+    Preserve bool       `json:"preserve"`
+    Reason   string     `json:"reason"`
 }
 ```
 
@@ -1304,7 +1310,7 @@ type SandboxHealth struct {
 func CheckSandbox(workspace string) SandboxHealth
 ```
 
-CheckSandbox verifies kernel confinement support for workspace.
+CheckSandbox verifies kernel confinement support for workspace, including that a confined shell can read the workspace itself: a filesystem the kernel does not apply path rules to denies every read inside the sandbox.
 
 <a name="SandboxPolicy"></a>
 ## type SandboxPolicy
@@ -1323,10 +1329,9 @@ type SandboxPolicy struct {
     ReadOnlyPaths []string `json:"read_only_paths,omitempty"`
     WritablePaths []string `json:"writable_paths,omitempty"`
     DenyReadPaths []string `json:"deny_read_paths,omitempty"`
-    // SecretGlobRoots are directories under which every file matching
-    // model.HomeSecretGlobs is denied at any depth. Backends that allow reads
-    // by default (Seatbelt) enforce them as path patterns; allow-list
-    // backends (Landlock) already deny paths outside their grants.
+    // SecretGlobRoots are directories under which model.SensitivePathRules are
+    // enforced at any depth: as Seatbelt path rules on macOS, and to partition
+    // enclosing system-root read grants under Landlock on Linux.
     SecretGlobRoots []string `json:"secret_glob_roots,omitempty"`
     Env             []string `json:"env"`
     Command         string   `json:"command"`
@@ -1340,8 +1345,6 @@ ShellPlan is the execution layout resolved from the caller's role and held VFS b
 
 ```go
 type ShellPlan struct {
-    Decision string `json:"decision"`
-    Reason   string `json:"reason"`
     // Mode selects the kernel confinement profile ("staged" or "readonly").
     Mode string `json:"mode,omitempty"`
     // SpecPath points to the JSON SandboxPolicy consumed by `takt-ai vfs exec --spec`.

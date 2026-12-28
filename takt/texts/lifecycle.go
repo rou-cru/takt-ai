@@ -25,7 +25,6 @@ const (
 	PhasePreparingManagedFiles = "Preparing managed files"
 	PhasePreparingFiles        = "Preparing installation files"
 	PhaseApplyingFiles         = "Applying installation files"
-	PhaseRunningActions        = "Running integration actions"
 	PhaseInstallingMemory      = "Installing memory integration"
 	PhaseStartingMemory        = "Starting the memory service"
 	PhaseInstallingCodeGraph   = "Installing " + CodeGraphLabel + " integration"
@@ -42,11 +41,33 @@ const (
 	OpenCodePreflightFailedFmt  = OpenCodeLabel + " V2 preflight failed: %w"
 	MemoryServiceStartFailedFmt = "memory service did not become ready: %w"
 
-	IncompleteMemoryPrefix      = "memory: "
-	IncompleteMemoryModelPrefix = "memory model: "
-	MemoryNotSetAsideSocketFmt  = "%s was not set aside and stays in place: its set-aside path cannot host an owner for the backup: %w"
-	MemoryNotSetAsideFmt        = "%s was not set aside and stays in place: %w"
-	MemoryKeptAtFmt             = "kept at %s: %w"
-	MemoryBackupStoreFailedFmt  = "back up the store: %w"
-	RetainedMemoryBackupPrefix  = "retained memory backup: "
+	IncompleteMemorySubject      = "memory"
+	IncompleteMemoryModelSubject = "memory model"
+	MemoryNotSetAsideSocketFmt   = "%s was not set aside and stays in place: its set-aside path cannot host an owner for the backup: %w"
+	MemoryNotSetAsideFmt         = "%s was not set aside and stays in place: %w"
+	MemoryKeptAtFmt              = "kept at %s: %w"
+	MemoryBackupStoreFailedFmt   = "back up the store: %w"
+	RetainedMemoryBackupPrefix   = "retained memory backup: "
+)
+
+// Lifecycle dispatch, injection, ownership and cleanup errors.
+const (
+	LifecycleUnsupportedActionFmt   = "unsupported action %q"
+	LifecyclePreviewNotInstallFmt   = "lifecycle preview returned %T, want lifecycle.InstallPreview"
+	LifecyclePreviewNotUninstallFmt = "lifecycle preview returned %T, want setup.UninstallResult"
+	LifecycleInjectCodeGraphFmt     = "inject CodeGraph MCP server: %w"
+	LifecycleResolveExecutableFmt   = "resolve takt-ai executable: %w"
+	LifecycleInjectServerFmt        = "inject %s: %w"
+	LifecycleRecordOwnershipFmt     = "record ownership of %q: %w"
+	LifecycleRefreshOwnershipFmt    = "refresh ownership for %q: %w"
+	LifecycleInspectArchifyFmt      = "inspect managed archify: %w"
+	LifecycleRemoveArchifyFmt       = "remove managed archify: %w"
+	LifecycleRemoveManagedFmt       = "remove managed %s: %w"
+	LifecycleReleaseBridgeSkillFmt  = "release archify bridge skill: %w"
+)
+
+// Wraps shared by every package that loads the same on-disk state.
+const (
+	LoadCatalogPackagesFmt = "load catalog packages: %w"
+	ResolveHomeDirFmt      = "resolve home directory: %w"
 )

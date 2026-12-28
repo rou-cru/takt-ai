@@ -25,7 +25,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rou-cru/takt-ai/takt/catalog"
 	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/prompts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
@@ -35,9 +38,9 @@ import (
 // keeps the refusal actionable, so the orchestrator never improvises a way
 // out.
 func scopeExit(objective, bound string) string {
-	return prompts.Default().MustRender("refusal.dispatch.recovery_scope_exit", map[string]string{
-		"objective": strconv.Quote(objective),
-		"bound":     bound,
+	return prompts.Default().MustRender(refusalRecoveryScopeExit, map[string]string{
+		prompts.VarObjective: strconv.Quote(objective),
+		prompts.VarBound:     bound,
 	})
 }
 
@@ -66,8 +69,9 @@ const causeRecoveryOverlap = "declaration/recovery-overlap"
 // DeclareRecovery admits bounded recovery of an objective. Consecutive failed
 // recoveries close autonomous recovery for it until an enabling user decision
 // is recorded; the objective identity carries that history (PR-HAR-21,
-// PR-HAR-22).
-func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, session string, d RecoveryDeclaration) error {
+// PR-HAR-22). bus is the control-bus position the declaration is recorded at:
+// only the tool executions after it consume the recovery's actions.
+func DeclareRecovery(h *history.History, p catalog.AdmissionPolicy, journalRef string, bus int64, event, session string, d RecoveryDeclaration) error {
 	budgets := h.Project().Budgets(session)
 	if budgets.Recoveries[d.Objective].Open {
 		return nil
@@ -75,7 +79,7 @@ func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, s
 	entry := history.Entry{
 		Author: history.AuthorOrchestrator, Kind: history.KindRecoveryDeclared, SessionID: session,
 		WorkUnitID: event, AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured,
-		JournalRef: journalRef, PolicyRef: AdmissionPolicyRef, Objective: d.Objective,
+		JournalRef: journalRef, BusPosition: bus, PolicyRef: catalog.AdmissionPolicyRef, Objective: d.Objective,
 		Result: d.Result, Scope: d.Scope, Actions: d.Actions, Attempts: d.Attempts,
 	}
 	var e error
@@ -86,29 +90,29 @@ func DeclareRecovery(h *history.History, p AdmissionPolicy, journalRef, event, s
 	allowed := p.Budgets.RecoveryFailures + budgets.Allowance[history.AllowanceKey(history.BoundRecovery, d.Objective)]
 	owner, owned := scopeOwner(budgets, d.Scope)
 	switch {
-	case d.Objective == "" || d.Result == "" || len(d.Scope) == 0 || d.Actions <= 0 || d.Attempts <= 0:
-		deny(causeIncomplete, errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_incomplete", nil)))
+	case d.Objective == model.Empty || d.Result == model.Empty || len(d.Scope) == 0 || d.Actions <= 0 || d.Attempts <= 0:
+		deny(causeIncomplete, errors.New(prompts.Default().MustRender(refusalRecoveryIncomplete, nil)))
 	case d.Actions > p.Recovery.MaxActions:
 		deny(history.BoundRecoveryActions, ceilingError(p))
 	case d.Attempts > p.Recovery.MaxAttempts:
 		deny(history.BoundRecoveryAttempts, ceilingError(p))
-	case owner != "":
+	case owner != model.Empty:
 		deny(causeRecoveryOverlap, overlapError(owner, owned))
 	case budgets.Recoveries[d.Objective].Failures >= allowed:
-		deny(history.BoundRecovery, errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_escalation_required", map[string]string{
-			"allowed":   strconv.Itoa(allowed),
-			"bound":     history.BoundRecovery,
-			"objective": strconv.Quote(d.Objective),
+		deny(history.BoundRecovery, errors.New(prompts.Default().MustRender(refusalRecoveryEscalationRequired, map[string]string{
+			prompts.VarAllowed:   strconv.Itoa(allowed),
+			prompts.VarBound:     history.BoundRecovery,
+			prompts.VarObjective: strconv.Quote(d.Objective),
 		})))
 	}
 	return errors.Join(h.Append(entry), e)
 }
 
 // ceilingError refuses declared budgets above the admissible ceiling.
-func ceilingError(p AdmissionPolicy) error {
-	return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_budget_ceiling", map[string]string{
-		"max_actions":  strconv.Itoa(p.Recovery.MaxActions),
-		"max_attempts": strconv.Itoa(p.Recovery.MaxAttempts),
+func ceilingError(p catalog.AdmissionPolicy) error {
+	return errors.New(prompts.Default().MustRender(refusalRecoveryBudgetCeiling, map[string]string{
+		prompts.VarMaxActions:  strconv.Itoa(p.Recovery.MaxActions),
+		prompts.VarMaxAttempts: strconv.Itoa(p.Recovery.MaxAttempts),
 	}))
 }
 
@@ -116,11 +120,11 @@ func ceilingError(p AdmissionPolicy) error {
 // belongs to, which would make scope membership ambiguous; empty when none.
 func scopeOwner(budgets history.Budgets, scope []string) (string, history.Recovery) {
 	for _, unit := range scope {
-		if objective, recovery := budgets.Scope(unit); objective != "" {
+		if objective, recovery := budgets.Scope(unit); objective != model.Empty {
 			return objective, recovery
 		}
 	}
-	return "", history.Recovery{}
+	return model.Empty, history.Recovery{}
 }
 
 // overlapError says what resolves the recovery a declared scope collides
@@ -128,14 +132,14 @@ func scopeOwner(budgets history.Budgets, scope []string) (string, history.Recove
 // scope membership ambiguous.
 func overlapError(objective string, recovery history.Recovery) error {
 	if recovery.Open {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_overlap_open", map[string]string{
-			"objective": strconv.Quote(objective),
+		return errors.New(prompts.Default().MustRender(refusalRecoveryOverlapOpen, map[string]string{
+			prompts.VarObjective: strconv.Quote(objective),
 		}))
 	}
-	return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_overlap_abandoned", map[string]string{
-		"objective": strconv.Quote(objective),
-		"cause":     recovery.Cause,
-		"exit":      scopeExit(objective, recovery.Cause),
+	return errors.New(prompts.Default().MustRender(refusalRecoveryOverlapAbandoned, map[string]string{
+		prompts.VarObjective: strconv.Quote(objective),
+		prompts.VarCause:     recovery.Cause,
+		prompts.VarExit:      scopeExit(objective, recovery.Cause),
 	}))
 }
 
@@ -145,24 +149,24 @@ func overlapError(objective string, recovery history.Recovery) error {
 func CloseRecovery(h *history.History, journalRef, event, session, objective, evidence string, demonstrated bool) error {
 	if recovery := h.Project().Budgets(session).Recoveries[objective]; !recovery.Open {
 		if recovery.Backtracked && !recovery.Restored {
-			return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_close_abandoned", map[string]string{
-				"objective": strconv.Quote(objective),
-				"exit":      scopeExit(objective, recovery.Cause),
+			return errors.New(prompts.Default().MustRender(refusalRecoveryCloseAbandoned, map[string]string{
+				prompts.VarObjective: strconv.Quote(objective),
+				prompts.VarExit:      scopeExit(objective, recovery.Cause),
 			}))
 		}
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_not_open", map[string]string{
-			"objective": strconv.Quote(objective),
+		return errors.New(prompts.Default().MustRender(refusalRecoveryNotOpen, map[string]string{
+			prompts.VarObjective: strconv.Quote(objective),
 		}))
 	}
-	if demonstrated && evidence == "" {
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.recovery_missing_evidence", nil))
+	if demonstrated && evidence == model.Empty {
+		return errors.New(prompts.Default().MustRender(refusalRecoveryMissingEvidence, nil))
 	}
 	budgets := h.Project().Budgets(session)
 	recovery := budgets.Recoveries[objective]
 	entry := history.Entry{
 		Author: history.AuthorHarness, Kind: history.KindRecoveryClosed, SessionID: session,
 		WorkUnitID: event, AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured,
-		JournalRef: journalRef, PolicyRef: AdmissionPolicyRef, Objective: objective,
+		JournalRef: journalRef, PolicyRef: catalog.AdmissionPolicyRef, Objective: objective,
 		Outcome: history.OutcomeFailed, Evidence: evidence,
 	}
 	switch {
@@ -170,29 +174,29 @@ func CloseRecovery(h *history.History, journalRef, event, session, objective, ev
 		entry.Outcome = history.OutcomeCompleted
 	case len(recovery.Attempted) >= recovery.Attempts+budgets.Allowance[history.AllowanceKey(history.BoundRecoveryAttempts, objective)]:
 		// The attempt allowance is spent without the demonstrated result: the scope is abandoned (PR-HAR-6).
-		entry.WorkUnitID, entry.Cause, entry.Outcome, entry.Scope = recovery.Unit, history.BoundRecoveryAttempts, history.OutcomeBacktracked, recovery.Scope
+		entry.WorkUnitID, entry.Bound, entry.Outcome, entry.Scope = recovery.Unit, history.BoundRecoveryAttempts, history.OutcomeBacktracked, recovery.Scope
 	}
-	return h.Append(entry)
+	return h.Append(causedByDeclaration(h, entry))
 }
 
-// Account attributes recorded bus actions to the recovery scope that declared
-// them and forces backtracking at exhaustion of either budget (PR-OBS-PRG-2,
-// PR-HAR-6).
-func Account(h *history.History, entries []vfs.JournalEntry) error {
-	head := -1
-	if len(entries) > 0 {
-		head = entries[len(entries)-1].Seq
-	}
+// Account attributes the tool executions the control bus recorded to the
+// recovery scope that declared them and forces backtracking at exhaustion of
+// either budget (PR-OBS-PRG-2, PR-HAR-6). Consumption that the bus cannot
+// establish is recorded as uncertain and reconciled by the harness itself,
+// never by a user decision. openBus opens the bus only when a recovery is open.
+func Account(h *history.History, journalRef string, openBus func() (*obs.Store, error)) (err error) {
+	bus := &lazyBus{open: openBus}
+	defer func() { err = errors.Join(err, bus.close()) }()
 	projection := h.Project()
 	for _, session := range slices.Sorted(maps.Keys(projection.Sessions)) {
 		budgets := projection.Budgets(session)
 		for _, objective := range slices.Sorted(maps.Keys(budgets.Recoveries)) {
 			recovery := budgets.Recoveries[objective]
-			if !recovery.Open || recovery.Unreconciled {
+			if !recovery.Open {
 				continue
 			}
-			scope := recoveryScope{Session: session, Objective: objective, Recovery: recovery, Budgets: budgets, Projection: projection}
-			if e := accountRecovery(h, entries, scope, head); e != nil {
+			scope := recoveryScope{Session: session, Objective: objective, Recovery: recovery, Budgets: budgets}
+			if e := accountRecovery(h, journalRef, bus, scope); e != nil {
 				return e
 			}
 		}
@@ -200,43 +204,99 @@ func Account(h *history.History, entries []vfs.JournalEntry) error {
 	return nil
 }
 
-// recoveryScope is one open, reconciled recovery scope being accounted: the
-// session and objective it belongs to, its current recovery and budget
-// state, and the session projection its exhaustion check reads.
-type recoveryScope struct {
-	Session    string
-	Objective  string
-	Recovery   history.Recovery
-	Budgets    history.Budgets
-	Projection history.Projection
+// lazyBus opens the control bus on the first recovery that needs reading it,
+// so a workspace with no open recovery never touches the event store.
+type lazyBus struct {
+	open   func() (*obs.Store, error)
+	store  *obs.Store
+	err    error
+	opened bool
 }
 
-// accountRecovery records the consumption of one open, reconciled recovery
-// scope observed on the bus up to head, then forces backtracking if that
-// exhausts its budget.
-func accountRecovery(h *history.History, entries []vfs.JournalEntry, scope recoveryScope, head int) error {
-	if head < scope.Recovery.Cursor {
-		// The bus no longer accounts for consumption already observed.
-		return recordActions(h, scope.Session, scope.Objective, scope.Recovery, history.KindActionsUncertain, 0, head)
+func (b *lazyBus) get() (*obs.Store, error) {
+	if !b.opened {
+		b.opened = true
+		b.store, b.err = b.open()
 	}
-	if n := scopeActions(entries, scope.Session, scope.Recovery); n > 0 {
-		scope.Recovery.Used += n
-		if e := recordActions(h, scope.Session, scope.Objective, scope.Recovery, history.KindActions, n, head); e != nil {
+	return b.store, b.err
+}
+
+func (b *lazyBus) close() error {
+	if b.store == nil {
+		return nil
+	}
+	return b.store.Close()
+}
+
+// recoveryScope is one open recovery scope being accounted: the session and
+// objective it belongs to and its current recovery and budget state.
+type recoveryScope struct {
+	Session   string
+	Objective string
+	Recovery  history.Recovery
+	Budgets   history.Budgets
+}
+
+// accountRecovery records the consumption of one open recovery scope observed
+// on the bus, then forces backtracking if that exhausts its budget. A bus that
+// cannot be read, or that stands before the established position, leaves the
+// consumption unestablished: the harness records the uncertainty, and once the
+// bus reads again it counts what the bus recorded since the established
+// position and resumes from where the bus stands.
+func accountRecovery(h *history.History, journalRef string, bus *lazyBus, scope recoveryScope) error {
+	recovery := scope.Recovery
+	head, used, err := readConsumption(bus, scope.Session, recovery)
+	switch {
+	case err != nil:
+		if recovery.Unreconciled {
+			return nil
+		}
+		return h.Append(actionsEntry(scope, journalRef, history.KindActionsUncertain, 0, 0))
+	case recovery.Unreconciled || head < recovery.Cursor:
+		batch := []history.Entry{actionsEntry(scope, journalRef, history.KindActionsReconciled, 0, head)}
+		if used > 0 {
+			scope.Recovery.Used += used
+			batch = slices.Insert(batch, 0, actionsEntry(scope, journalRef, history.KindActions, used, head))
+		}
+		if !recovery.Unreconciled {
+			batch = slices.Insert(batch, 0, actionsEntry(scope, journalRef, history.KindActionsUncertain, 0, 0))
+		}
+		if e := h.AppendBatch(batch); e != nil {
+			return e
+		}
+	case used > 0:
+		scope.Recovery.Used += used
+		if e := h.Append(actionsEntry(scope, journalRef, history.KindActions, used, head)); e != nil {
 			return e
 		}
 	}
-	return forceBacktrackIfExhausted(h, scope.Session, scope.Objective, scope.Recovery, scope.Budgets, head)
+	return forceBacktrackIfExhausted(h, journalRef, scope)
 }
 
-// scopeActions counts the tool executions of session recorded past the
-// established cursor whose work unit the recovery scope declares, whichever
-// attempt performed them; a call ID counts once, so a repeated journal line
-// never consumes budget twice.
-func scopeActions(entries []vfs.JournalEntry, session string, recovery history.Recovery) int {
+// readConsumption reads where the control bus stands and how many distinct
+// tool executions of the recovery's scope it recorded after the recovery's
+// position; a bus that stands before that position reports none.
+func readConsumption(bus *lazyBus, session string, recovery history.Recovery) (head int64, used int, err error) {
+	store, err := bus.get()
+	if err != nil {
+		return 0, 0, err
+	}
+	if head, err = store.Head(); err != nil || head < recovery.Cursor {
+		return head, 0, err
+	}
+	events, err := store.Events(session, obs.EventToolActivity, recovery.Cursor, head, 0)
+	return head, scopeActions(events, recovery), err
+}
+
+// scopeActions counts the tool executions of the events whose work unit the
+// recovery scope declares, whichever attempt performed them; a call ID counts
+// once, so a repeated event never consumes budget twice.
+func scopeActions(events []obs.StoredEvent, recovery history.Recovery) int {
 	calls := map[string]bool{}
-	for _, entry := range entries {
-		if entry.Seq > recovery.Cursor && entry.CallID != "" && entry.SessionID == session && slices.Contains(recovery.Scope, entry.WorkUnitID) {
-			calls[entry.SessionID+"/"+entry.CallID] = true
+	for _, event := range events {
+		call, _ := event.Envelope.Attributes[obs.AttrCallID].(string)
+		if call != model.Empty && slices.Contains(recovery.Scope, event.Envelope.Correlations.WorkUnitID) {
+			calls[call] = true
 		}
 	}
 	return len(calls)
@@ -246,42 +306,31 @@ func scopeActions(entries []vfs.JournalEntry, session string, recovery history.R
 // spent; it needs no renewed orchestrator approval (PR-DAG-TMP-5). A spent
 // attempt allowance stops further admissions and leaves the close to the
 // orchestrator, which states whether the result was demonstrated (PR-HAR-6).
-func forceBacktrackIfExhausted(h *history.History, session, objective string, recovery history.Recovery, budgets history.Budgets, head int) error {
-	actions := recovery.Actions + budgets.Allowance[history.AllowanceKey(history.BoundRecoveryActions, objective)]
-	if recovery.Used < actions {
+func forceBacktrackIfExhausted(h *history.History, journalRef string, scope recoveryScope) error {
+	recovery := scope.Recovery
+	if recovery.Used < recovery.Actions+scope.Budgets.Allowance[history.AllowanceKey(history.BoundRecoveryActions, scope.Objective)] {
 		return nil
 	}
-	cause := history.BoundRecoveryActions
 	// At exhaustion missing evidence is not success: the scope is abandoned with
 	// its result undemonstrated, and no evidence is linked.
-	return h.Append(history.Entry{
-		Author: history.AuthorHarness, Kind: history.KindRecoveryClosed, SessionID: session,
-		WorkUnitID: recovery.Unit, AttemptID: history.FirstAttempt, Cause: cause,
-		JournalRef: journalPosition(head), PolicyRef: AdmissionPolicyRef, Objective: objective,
-		Outcome: history.OutcomeBacktracked, Scope: recovery.Scope,
-	})
-}
-
-// recordActions appends one action-accounting observation. Its JournalRef is the bus
-// position through which consumption is established, so replay reads these
-// records and never the consumer's current state.
-func recordActions(h *history.History, session, objective string, recovery history.Recovery, kind history.Kind, actions, head int) error {
-	return h.Append(history.Entry{
-		Author: history.AuthorHarness, Kind: kind, SessionID: session,
+	return h.Append(causedByDeclaration(h, history.Entry{
+		Author: history.AuthorHarness, Kind: history.KindRecoveryClosed, SessionID: scope.Session,
 		WorkUnitID: recovery.Unit, AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured,
-		JournalRef: journalPosition(head), PolicyRef: AdmissionPolicyRef,
-		Objective: objective, Actions: actions,
-	})
+		JournalRef: journalRef, PolicyRef: catalog.AdmissionPolicyRef, Objective: scope.Objective,
+		Outcome: history.OutcomeBacktracked, Bound: history.BoundRecoveryActions, Scope: recovery.Scope,
+	}))
 }
 
-// journalPosition names a bus position the way vfs.JournalEntry.Ref does, so
-// a record's reference resolves with the same parser replay uses; a negative
-// position reads as before every recorded action.
-func journalPosition(seq int) string {
-	if seq < 0 {
-		return ""
+// actionsEntry is one action-accounting observation. Its BusPosition is the bus
+// position through which consumption is established, so replay reads these
+// records and never the bus's current state.
+func actionsEntry(scope recoveryScope, journalRef string, kind history.Kind, actions int, bus int64) history.Entry {
+	return history.Entry{
+		Author: history.AuthorHarness, Kind: kind, SessionID: scope.Session,
+		WorkUnitID: scope.Recovery.Unit, AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured,
+		JournalRef: journalRef, BusPosition: bus, PolicyRef: catalog.AdmissionPolicyRef,
+		Objective: scope.Objective, Actions: actions,
 	}
-	return "journal/" + strconv.Itoa(seq)
 }
 
 // restoreCallBytes is the entropy of a rollback's call identity: every attempt
@@ -292,12 +341,10 @@ const restoreCallBytes = 8
 // restoreCall names one rollback of a recovery's staged work; the random
 // suffix gives each attempt a fresh identity, so a rollback that failed after
 // consuming its call can be retried.
-func restoreCall(objective string) (string, error) {
+func restoreCall(objective string) string {
 	random := make([]byte, restoreCallBytes)
-	if _, err := rand.Read(random); err != nil {
-		return "", err
-	}
-	return "recovery-restore/" + objective + "/" + hex.EncodeToString(random), nil
+	_, _ = rand.Read(random)
+	return restoreCallPrefix + objective + model.Slash + hex.EncodeToString(random)
 }
 
 // Restore confirms restoration of an abandoned recovery scope's virtual state:
@@ -310,37 +357,34 @@ func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective stri
 	recovery := projection.Budgets(session).Recoveries[objective]
 	switch {
 	case recovery.Open:
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_still_open", map[string]string{
-			"objective": strconv.Quote(objective),
+		return errors.New(prompts.Default().MustRender(refusalRestoreStillOpen, map[string]string{
+			prompts.VarObjective: strconv.Quote(objective),
 		}))
 	case recovery.Restored:
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_already_restored", map[string]string{
-			"objective": strconv.Quote(objective),
+		return errors.New(prompts.Default().MustRender(refusalRestoreAlreadyRestored, map[string]string{
+			prompts.VarObjective: strconv.Quote(objective),
 		}))
 	case !recovery.Backtracked:
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_not_abandoned", map[string]string{
-			"objective": strconv.Quote(objective),
+		return errors.New(prompts.Default().MustRender(refusalRestoreNotAbandoned, map[string]string{
+			prompts.VarObjective: strconv.Quote(objective),
 		}))
 	case slices.ContainsFunc(recovery.Scope, func(unit string) bool {
 		u, _ := projection.Unit(session, unit)
 		return u.State == history.StateInFlight
 	}):
-		return errors.New(prompts.Default().MustRender("refusal.dispatch.restore_in_flight", map[string]string{
-			"objective": strconv.Quote(objective),
-			"scope":     strings.Join(recovery.Scope, ", "),
-			"in_flight": strings.Join(inFlightDispatches(projection, session, recovery.Scope), ", "),
+		return errors.New(prompts.Default().MustRender(refusalRestoreInFlight, map[string]string{
+			prompts.VarObjective: strconv.Quote(objective),
+			prompts.VarScope:     strings.Join(recovery.Scope, model.ListSeparator),
+			prompts.VarInFlight:  strings.Join(inFlightDispatches(projection, session, recovery.Scope), model.ListSeparator),
 		}))
 	}
 	var restored []string
 	for _, claim := range fs.OwnershipClaims(session) {
-		if claim.AuthorKey != "" || claim.RootSessionID != session || !slices.Contains(recovery.Scope, claim.WorkUnitID) {
+		if claim.AuthorKey != model.Empty || claim.RootSessionID != session || !slices.Contains(recovery.Scope, claim.WorkUnitID) {
 			continue
 		}
 		if claim.Staged {
-			call, e := restoreCall(objective)
-			if e != nil {
-				return e
-			}
+			call := restoreCall(objective)
 			// An unconfirmed rollback leaves the failure visible and the scope
 			// unresolved; abandonment never claims restoration.
 			result, e := fs.Apply(vfs.Operation{
@@ -348,34 +392,47 @@ func Restore(h *history.History, fs *vfs.FS, journalRef, session, objective stri
 			})
 			if e != nil {
 				return wrappedRefusal{
-					msg: prompts.Default().MustRender("refusal.dispatch.restore_rollback_failed", map[string]string{
-						"key":       string(claim.Key),
-						"objective": strconv.Quote(objective),
-						"error":     e.Error(),
+					msg: prompts.Default().MustRender(refusalRestoreRollbackFailed, map[string]string{
+						prompts.VarKey:       string(claim.Key),
+						prompts.VarObjective: strconv.Quote(objective),
+						prompts.VarError:     e.Error(),
 					}),
 					err: e,
 				}
 			}
-			restored = append(restored, fmt.Sprintf("%s@%d", claim.Key, result.Revision))
+			restored = append(restored, fmt.Sprintf(restoredRevisionFmt, claim.Key, result.Revision))
 		}
 		if e := fs.RevokeOwnership(claim.Key); e != nil {
 			return wrappedRefusal{
-				msg: prompts.Default().MustRender("refusal.dispatch.restore_release_failed", map[string]string{
-					"key":       string(claim.Key),
-					"objective": strconv.Quote(objective),
-					"error":     e.Error(),
+				msg: prompts.Default().MustRender(refusalRestoreReleaseFailed, map[string]string{
+					prompts.VarKey:       string(claim.Key),
+					prompts.VarObjective: strconv.Quote(objective),
+					prompts.VarError:     e.Error(),
 				}),
 				err: e,
 			}
 		}
 	}
-	return h.Append(history.Entry{
+	return h.Append(causedByDeclaration(h, history.Entry{
 		Author: history.AuthorHarness, Kind: history.KindRestored, SessionID: session,
 		WorkUnitID: recovery.Unit, AttemptID: history.FirstAttempt, Cause: history.CauseUncaptured,
-		JournalRef: journalRef, PolicyRef: AdmissionPolicyRef, Objective: objective,
+		JournalRef: journalRef, PolicyRef: catalog.AdmissionPolicyRef, Objective: objective,
 		Scope:    recovery.Scope,
-		Evidence: "restored/" + strings.Join(restored, ","),
+		Evidence: restoredEvidencePrefix + strings.Join(restored, restoredEvidenceSeparator),
+	}))
+}
+
+// causedByDeclaration records the objective's latest declaration as the cause
+// of a closure or restoration of its recovery; entry is returned unchanged when
+// none is recorded.
+func causedByDeclaration(h *history.History, entry history.Entry) history.Entry {
+	declared, found := lastEntry(h.Entries(), history.KindRecoveryDeclared, func(e history.Entry) bool {
+		return e.SessionID == entry.SessionID && e.Objective == entry.Objective
 	})
+	if !found {
+		return entry
+	}
+	return causedBy(entry, declared)
 }
 
 // inFlightDispatches names the dispatch of each unit still in flight, so a
@@ -385,7 +442,7 @@ func inFlightDispatches(projection history.Projection, session string, units []s
 	var dispatches []string
 	for _, unit := range units {
 		if u, _ := projection.Unit(session, unit); u.State == history.StateInFlight {
-			dispatches = append(dispatches, unit+" "+u.Dispatch)
+			dispatches = append(dispatches, unit+model.Space+u.Dispatch)
 		}
 	}
 	return dispatches

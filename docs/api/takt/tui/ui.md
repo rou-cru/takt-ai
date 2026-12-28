@@ -11,7 +11,6 @@ Package ui contains reusable terminal UI primitives.
 ## Index
 
 - [Constants](<#constants>)
-- [func AgentsAssigned\(count int\) string](<#AgentsAssigned>)
 - [func Back\(\) tea.Msg](<#Back>)
 - [func BodyHeight\(height int\) int](<#BodyHeight>)
 - [func Busy\(operation string, marker string, progress Progress\) string](<#Busy>)
@@ -26,23 +25,26 @@ Package ui contains reusable terminal UI primitives.
 - [func InnerWidth\(width int\) int](<#InnerWidth>)
 - [func Menu\(items \[\]Item, cursor int\) string](<#Menu>)
 - [func MoveCursor\(cursor, count, delta int\) int](<#MoveCursor>)
-- [func Nudge\(cursor \*int, n int, km keys.KeyMap, msg tea.Msg\) bool](<#Nudge>)
-- [func NudgeHorizontal\(cursor \*int, n int, km keys.KeyMap, msg tea.Msg\) bool](<#NudgeHorizontal>)
+- [func Nudge\(cursor \*int, n int, prev, next keys.Binding, msg tea.Msg\) bool](<#Nudge>)
 - [func Options\(options \[\]string, cursor int, focused bool\) string](<#Options>)
 - [func PanelWidth\(width int\) int](<#PanelWidth>)
+- [func Plural\(n int, one, manyFmt string\) string](<#Plural>)
 - [func Scroll\(scroll, height int, key string\) \(int, bool\)](<#Scroll>)
 - [func Selector\(options \[\]string, cursor, chosen int, focused bool\) string](<#Selector>)
 - [func SelectorDescribed\(items \[\]Item, cursor, chosen int\) string](<#SelectorDescribed>)
 - [func Shell\(frame Frame\) string](<#Shell>)
 - [func Status\(state State, message string\) string](<#Status>)
+- [func TitledList\(title string, items \[\]string\) string](<#TitledList>)
 - [func Toggle\[T comparable\]\(items \[\]T, item T\) \[\]T](<#Toggle>)
 - [func Verification\(report verify.Report\) string](<#Verification>)
 - [type BackMsg](<#BackMsg>)
 - [type Dirtier](<#Dirtier>)
+- [type Event](<#Event>)
 - [type Field](<#Field>)
 - [type FooterAction](<#FooterAction>)
-  - [func Actions\(labels ...string\) \[\]FooterAction](<#Actions>)
+  - [func ActionsOf\[A comparable\]\(labels map\[A\]string, actions ...A\) \[\]FooterAction](<#ActionsOf>)
 - [type Frame](<#Frame>)
+- [type Header](<#Header>)
 - [type Item](<#Item>)
 - [type Progress](<#Progress>)
 - [type Row](<#Row>)
@@ -54,8 +56,9 @@ Package ui contains reusable terminal UI primitives.
   - [func \(s Spinner\) Update\(msg tea.Msg\) \(Spinner, tea.Cmd\)](<#Spinner.Update>)
   - [func \(s Spinner\) View\(\) string](<#Spinner.View>)
 - [type State](<#State>)
+- [type Stopper](<#Stopper>)
 - [type Table](<#Table>)
-  - [func \(t Table\[S, M\]\) Apply\(m \*M, from S, event string\) \(next S, cmd tea.Cmd, ok bool\)](<#Table[S, M].Apply>)
+  - [func \(t Table\[S, M\]\) Apply\(m \*M, from S, event Event\) \(S, tea.Cmd\)](<#Table[S, M].Apply>)
 - [type TransitionKey](<#TransitionKey>)
 
 
@@ -75,15 +78,6 @@ const (
     DefaultHeight = 24
 )
 ```
-
-<a name="AgentsAssigned"></a>
-## func AgentsAssigned
-
-```go
-func AgentsAssigned(count int) string
-```
-
-AgentsAssigned states how many agents got a new model, in proper number.
 
 <a name="Back"></a>
 ## func Back
@@ -215,19 +209,10 @@ MoveCursor wraps the cursor within count.
 ## func Nudge
 
 ```go
-func Nudge(cursor *int, n int, km keys.KeyMap, msg tea.Msg) bool
+func Nudge(cursor *int, n int, prev, next keys.Binding, msg tea.Msg) bool
 ```
 
-Nudge moves \*cursor within n rows on Up or Down.
-
-<a name="NudgeHorizontal"></a>
-## func NudgeHorizontal
-
-```go
-func NudgeHorizontal(cursor *int, n int, km keys.KeyMap, msg tea.Msg) bool
-```
-
-NudgeHorizontal moves a cursor across options rendered in one row.
+Nudge moves \*cursor within n rows: back on the prev binding, forward on next.
 
 <a name="Options"></a>
 ## func Options
@@ -246,6 +231,15 @@ func PanelWidth(width int) int
 ```
 
 PanelWidth returns the stable panel width for a terminal width.
+
+<a name="Plural"></a>
+## func Plural
+
+```go
+func Plural(n int, one, manyFmt string) string
+```
+
+Plural states a count in proper number: one when n is 1, otherwise manyFmt filled with n.
 
 <a name="Scroll"></a>
 ## func Scroll
@@ -292,6 +286,15 @@ func Status(state State, message string) string
 
 Status prefixes a message with its state.
 
+<a name="TitledList"></a>
+## func TitledList
+
+```go
+func TitledList(title string, items []string) string
+```
+
+TitledList renders a title followed by one indented line per item, joined by newlines without trailing spacing, which each caller owns.
+
 <a name="Toggle"></a>
 ## func Toggle
 
@@ -322,10 +325,35 @@ type BackMsg struct{}
 <a name="Dirtier"></a>
 ## type Dirtier
 
-Dirtier marks flows with unapplied drafts.
+Dirtier marks flows with unapplied drafts; the guard names the task by its header.
 
 ```go
-type Dirtier interface{ Dirty() bool }
+type Dirtier interface {
+    Dirty() bool
+    Header() Header
+}
+```
+
+<a name="Event"></a>
+## type Event
+
+Event names a transition trigger shared by every flow's table.
+
+```go
+type Event string
+```
+
+<a name="EventConfirm"></a>
+
+```go
+const (
+    // EventConfirm applies the current step's primary action.
+    EventConfirm Event = "confirm"
+    // EventBack returns to the previous step.
+    EventBack Event = "back"
+    // EventResult shows the action outcome.
+    EventResult Event = "result"
+)
 ```
 
 <a name="Field"></a>
@@ -353,14 +381,14 @@ type FooterAction struct {
 }
 ```
 
-<a name="Actions"></a>
-### func Actions
+<a name="ActionsOf"></a>
+### func ActionsOf
 
 ```go
-func Actions(labels ...string) []FooterAction
+func ActionsOf[A comparable](labels map[A]string, actions ...A) []FooterAction
 ```
 
-Actions builds available actions from labels so callers skip the struct boilerplate.
+ActionsOf builds the footer actions of a screen's typed actions, each labeled from labels: the screen decides by the typed value and only renders the label.
 
 <a name="Frame"></a>
 ## type Frame
@@ -369,9 +397,9 @@ Frame holds everything needed to draw one screen.
 
 ```go
 type Frame struct {
-    // Header names the task and step ("Install · Review"); Shell renders the
-    // step after " · " on the right of the header, the signature on the left.
-    Header string
+    // Header names the task and step; Shell renders the step on the right of
+    // the header, the signature on the left.
+    Header Header
     Body   string
     // Footer is the row of action buttons rendered below the panel.
     Footer string
@@ -381,6 +409,17 @@ type Frame struct {
     // Home renders the entry screen: no header, no panel and no wrapping; Body
     // is the screen's own composition sized by HomeRows and InnerWidth.
     Home bool
+}
+```
+
+<a name="Header"></a>
+## type Header
+
+Header names the task a screen belongs to and its current step.
+
+```go
+type Header struct {
+    Task, Step string
 }
 ```
 
@@ -410,7 +449,6 @@ type Progress struct {
     Current   string
     Completed int
     Total     int
-    Frame     int
 }
 ```
 
@@ -528,6 +566,17 @@ const (
 )
 ```
 
+<a name="Stopper"></a>
+## type Stopper
+
+Stopper marks flows with in\-flight work: the controller stops it when it drops the flow.
+
+```go
+type Stopper interface {
+    Stop()
+}
+```
+
 <a name="Table"></a>
 ## type Table
 
@@ -541,10 +590,10 @@ type Table[S comparable, M any] map[TransitionKey[S]]func(*M) (S, tea.Cmd)
 ### func \(Table\[S, M\]\) Apply
 
 ```go
-func (t Table[S, M]) Apply(m *M, from S, event string) (next S, cmd tea.Cmd, ok bool)
+func (t Table[S, M]) Apply(m *M, from S, event Event) (S, tea.Cmd)
 ```
 
-Apply runs the rule for \(from, event\).
+Apply runs the rule for \(from, event\); without one the state stays put and no command runs.
 
 <a name="TransitionKey"></a>
 ## type TransitionKey
@@ -554,7 +603,7 @@ TransitionKey names one rule in a transition table.
 ```go
 type TransitionKey[S comparable] struct {
     From  S
-    Event string
+    Event Event
 }
 ```
 

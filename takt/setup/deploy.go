@@ -30,8 +30,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/rou-cru/takt-ai/takt/internal/artifacts"
 	"github.com/rou-cru/takt-ai/takt/internal/filemerge"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
@@ -63,8 +63,6 @@ type DeploymentResult struct {
 	Changed []string `json:"changed"`
 	// Unchanged lists managed paths already matching deployed content.
 	Unchanged []string `json:"unchanged"`
-	// Actions lists provider actions that completed after deployment.
-	Actions []string `json:"actions,omitempty"`
 	// NotApplied lists planned changes a cancellation left unapplied; empty when the deployment completed.
 	NotApplied []string `json:"notApplied,omitempty"`
 	// Incomplete lists committed work the deployment could not finish, such
@@ -96,7 +94,6 @@ type Backup struct {
 // Applied events are provisional until DeployContextProgress returns nil: a
 // later commit failure can roll the transaction back.
 type DeploymentProgress struct {
-	Stage     string
 	Message   string
 	Path      string
 	Completed int
@@ -145,7 +142,7 @@ func deployObserved(ctx context.Context, rootDir string, managedPaths []string, 
 		result.Changed = append(result.Changed, pendingFile.path)
 	}
 	if err := transaction.cleanupTemps(); err != nil {
-		return result, fmt.Errorf("deployment committed but temporary cleanup failed: %w", err)
+		return result, fmt.Errorf(texts.SetupDeployCleanupFailedFmt, err)
 	}
 	return result, nil
 }
@@ -154,23 +151,23 @@ func deployObserved(ctx context.Context, rootDir string, managedPaths []string, 
 // absolute deployment root, so an invalid plan is refused before any file is
 // staged or written.
 func prepareDeployment(rootDir string, managedPaths []string, artifacts []Artifact) (string, []Artifact, error) {
-	if strings.TrimSpace(rootDir) == "" {
-		return "", nil, fmt.Errorf("deployment root is required")
+	if strings.TrimSpace(rootDir) == model.Empty {
+		return model.Empty, nil, fmt.Errorf(texts.SetupRootRequired)
 	}
 	managed, err := validateManagedPaths(managedPaths)
 	if err != nil {
-		return "", nil, err
+		return model.Empty, nil, err
 	}
 	normalized, err := validateArtifacts(managed, artifacts)
 	if err != nil {
-		return "", nil, err
+		return model.Empty, nil, err
 	}
 	if err := validateArtifactPathConflicts(normalized); err != nil {
-		return "", nil, err
+		return model.Empty, nil, err
 	}
 	root, err := filepath.Abs(rootDir)
 	if err != nil {
-		return "", nil, fmt.Errorf("resolve deployment root: %w", err)
+		return model.Empty, nil, fmt.Errorf(texts.SetupRootResolveFmt, err)
 	}
 	return root, normalized, nil
 }
@@ -212,10 +209,10 @@ func inspectArtifact(root string, artifact Artifact) (pendingDeployment, bool, e
 	info, statErr := os.Stat(destination)
 	exists := statErr == nil
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return pendingDeployment{}, false, fmt.Errorf("inspect managed artifact %q: %w", artifact.Path, statErr)
+		return pendingDeployment{}, false, fmt.Errorf(texts.SetupArtifactInspectFmt, artifact.Path, statErr)
 	}
 	if exists && !info.Mode().IsRegular() {
-		return pendingDeployment{}, false, fmt.Errorf("managed artifact %q is not a regular file", artifact.Path)
+		return pendingDeployment{}, false, fmt.Errorf(texts.SetupArtifactNotRegularFmt, artifact.Path)
 	}
 	if !exists {
 		return pendingDeployment{
@@ -229,7 +226,7 @@ func inspectArtifact(root string, artifact Artifact) (pendingDeployment, bool, e
 
 	current, readErr := os.ReadFile(destination)
 	if readErr != nil {
-		return pendingDeployment{}, false, fmt.Errorf("read managed artifact %q: %w", artifact.Path, readErr)
+		return pendingDeployment{}, false, fmt.Errorf(texts.SetupArtifactReadFmt, artifact.Path, readErr)
 	}
 	if bytes.Equal(current, artifact.Content) {
 		return pendingDeployment{}, true, nil
@@ -258,7 +255,7 @@ func newDeploymentTransaction(pending []pendingDeployment) *deploymentTransactio
 func (tx *deploymentTransaction) stage(pending []pendingDeployment, progress func(DeploymentProgress)) error {
 	for index, pendingFile := range pending {
 		if progress != nil {
-			progress(DeploymentProgress{Stage: "preparing", Message: texts.PhasePreparingFiles, Path: pendingFile.path, Completed: index, Total: len(pending)})
+			progress(DeploymentProgress{Message: texts.PhasePreparingFiles, Path: pendingFile.path, Completed: index, Total: len(pending)})
 		}
 		file := &stagedDeployment{
 			path:        pendingFile.path,
@@ -278,11 +275,11 @@ func (tx *deploymentTransaction) stage(pending []pendingDeployment, progress fun
 // stageOne writes one artifact's content and backup to temp files without touching its destination.
 func (tx *deploymentTransaction) stageOne(file *stagedDeployment, pending pendingDeployment) error {
 	if err := createMissingDirectories(pending.missingDirs, tx.created, &tx.createdOrder); err != nil {
-		return fmt.Errorf("prepare managed artifact %q: %w", pending.path, err)
+		return fmt.Errorf(texts.SetupArtifactPrepareFmt, pending.path, err)
 	}
 	staged, err := stageFile(filepath.Dir(pending.destination), pending.content, pending.mode)
 	if err != nil {
-		return fmt.Errorf("stage managed artifact %q: %w", pending.path, err)
+		return fmt.Errorf(texts.SetupArtifactStageFmt, pending.path, err)
 	}
 	file.staged = staged
 	if !pending.exists {
@@ -290,7 +287,7 @@ func (tx *deploymentTransaction) stageOne(file *stagedDeployment, pending pendin
 	}
 	backup, err := stageFile(filepath.Dir(pending.destination), pending.original, pending.mode)
 	if err != nil {
-		return fmt.Errorf("backup managed artifact %q: %w", pending.path, err)
+		return fmt.Errorf(texts.SetupArtifactBackupFmt, pending.path, err)
 	}
 	file.backup = backup
 	return nil
@@ -315,7 +312,7 @@ func (p pendingDeployment) holds(want string, unchanged bool, content []byte) bo
 	case unchanged:
 		return want == hashOf(content)
 	case !p.exists:
-		return want == ""
+		return want == model.Empty
 	default:
 		return want == hashOf(p.original)
 	}
@@ -350,7 +347,7 @@ func (file *stagedDeployment) unchangedSinceInspection() (bool, error) {
 		return !file.exists, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("inspect managed artifact %q: %w", file.path, err)
+		return false, fmt.Errorf(texts.SetupArtifactInspectFmt, file.path, err)
 	}
 	return file.exists && bytes.Equal(current, file.original), nil
 }
@@ -367,7 +364,7 @@ type deploymentTransaction struct {
 // is hidden.
 func (tx *deploymentTransaction) abort(err error) error {
 	if rollbackErr := tx.rollback(); rollbackErr != nil {
-		return fmt.Errorf("%w; rollback failed: %v", err, rollbackErr)
+		return fmt.Errorf(texts.SetupRollbackFailedFmt, err, rollbackErr)
 	}
 	return err
 }
@@ -388,19 +385,19 @@ func (tx *deploymentTransaction) commit(ctx context.Context, progress func(Deplo
 			return changedDuringApply(file.path)
 		}
 		if err := renameFile(file.staged, file.destination); err != nil {
-			return fmt.Errorf("install managed artifact %q: %w", file.path, err)
+			return fmt.Errorf(texts.SetupArtifactInstallFmt, file.path, err)
 		}
 		file.installed = true
 		if err := syncDir(filepath.Dir(file.destination)); err != nil {
-			return fmt.Errorf("install managed artifact %q: %w", file.path, err)
+			return fmt.Errorf(texts.SetupArtifactInstallFmt, file.path, err)
 		}
 		if progress != nil {
-			progress(DeploymentProgress{Stage: "applied", Message: texts.PhaseApplyingFiles, Path: file.path, Completed: index + 1, Total: len(tx.files)})
+			progress(DeploymentProgress{Message: texts.PhaseApplyingFiles, Path: file.path, Completed: index + 1, Total: len(tx.files)})
 		}
 	}
 	for index := len(tx.createdOrder) - 1; index >= 0; index-- {
 		if err := syncDir(tx.createdOrder[index]); err != nil {
-			return fmt.Errorf("sync created directory %q: %w", tx.createdOrder[index], err)
+			return fmt.Errorf(texts.SetupCreatedDirSyncFmt, tx.createdOrder[index], err)
 		}
 	}
 	return nil
@@ -441,11 +438,11 @@ func (tx *deploymentTransaction) rollback() error {
 	for index := len(tx.createdOrder) - 1; index >= 0; index-- {
 		directory := tx.createdOrder[index]
 		if err := os.Remove(directory); err != nil && !errors.Is(err, os.ErrNotExist) {
-			rollbackErrors = append(rollbackErrors, fmt.Errorf("remove created directory %q: %w", directory, err))
+			rollbackErrors = append(rollbackErrors, fmt.Errorf(texts.SetupCreatedDirRemoveFmt, directory, err))
 			continue
 		}
 		if err := syncDir(filepath.Dir(directory)); err != nil {
-			rollbackErrors = append(rollbackErrors, fmt.Errorf("sync parent of removed directory %q: %w", directory, err))
+			rollbackErrors = append(rollbackErrors, fmt.Errorf(texts.SetupRemovedDirParentSyncFmt, directory, err))
 		}
 	}
 	return errors.Join(rollbackErrors...)
@@ -468,10 +465,10 @@ func (file *stagedDeployment) restore() error {
 // parent, so the restored content survives a crash.
 func (file *stagedDeployment) restoreExisting() error {
 	if err := restoreBackup(file); err != nil {
-		return fmt.Errorf("restore managed artifact %q: %w", file.path, err)
+		return fmt.Errorf(texts.SetupArtifactRestoreFmt, file.path, err)
 	}
 	if err := syncDir(filepath.Dir(file.destination)); err != nil {
-		return fmt.Errorf("sync managed artifact %q parent after restore: %w", file.path, err)
+		return fmt.Errorf(texts.SetupArtifactRestoreSyncFmt, file.path, err)
 	}
 	return nil
 }
@@ -483,10 +480,10 @@ func (file *stagedDeployment) removeInstalled() error {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
-		return fmt.Errorf("remove new managed artifact %q: %w", file.path, err)
+		return fmt.Errorf(texts.SetupArtifactRemoveNewFmt, file.path, err)
 	}
 	if err := syncDir(filepath.Dir(file.destination)); err != nil {
-		return fmt.Errorf("sync managed artifact %q parent after removal: %w", file.path, err)
+		return fmt.Errorf(texts.SetupArtifactRemovalSyncFmt, file.path, err)
 	}
 	return nil
 }
@@ -497,11 +494,11 @@ func (tx *deploymentTransaction) cleanupTemps() error {
 	var cleanupErrors []error
 	for _, file := range tx.files {
 		for _, temporary := range []string{file.staged, file.backup} {
-			if temporary == "" {
+			if temporary == model.Empty {
 				continue
 			}
 			if err := os.Remove(temporary); err != nil && !errors.Is(err, os.ErrNotExist) {
-				cleanupErrors = append(cleanupErrors, fmt.Errorf("remove temporary file %q: %w", temporary, err))
+				cleanupErrors = append(cleanupErrors, fmt.Errorf(texts.SetupTempFileRemoveFmt, temporary, err))
 			}
 		}
 	}
@@ -515,10 +512,10 @@ func restoreBackup(file *stagedDeployment) error {
 	} else {
 		renameErr := err
 		if removeErr := os.Remove(file.destination); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return fmt.Errorf("rename backup: %v; remove installed file: %w", renameErr, removeErr)
+			return fmt.Errorf(texts.SetupBackupRenameRemoveFmt, renameErr, removeErr)
 		}
 		if err := os.Rename(file.backup, file.destination); err != nil {
-			return fmt.Errorf("rename backup: %v; retry restore: %w", renameErr, err)
+			return fmt.Errorf(texts.SetupBackupRenameRetryFmt, renameErr, err)
 		}
 	}
 	return nil
@@ -530,9 +527,9 @@ func restoreBackup(file *stagedDeployment) error {
 func validateArtifactPathConflicts(artifacts []Artifact) error {
 	seen := make(map[string]struct{}, len(artifacts))
 	for _, artifact := range artifacts {
-		for parent := path.Dir(artifact.Path); parent != "."; parent = path.Dir(parent) {
+		for parent := path.Dir(artifact.Path); parent != model.CurrentDir; parent = path.Dir(parent) {
 			if _, exists := seen[parent]; exists {
-				return fmt.Errorf("artifact path %q conflicts with child artifact %q", parent, artifact.Path)
+				return fmt.Errorf(texts.SetupArtifactChildConflictFmt, parent, artifact.Path)
 			}
 		}
 		seen[artifact.Path] = struct{}{}
@@ -546,13 +543,13 @@ func validateArtifactPathConflicts(artifacts []Artifact) error {
 func inspectDeploymentPath(root, relativePath string) ([]string, error) {
 	var missing []string
 	current := root
-	components := strings.Split(relativePath, "/")
+	components := strings.Split(relativePath, model.Slash)
 	for index, component := range components {
 		current = filepath.Join(current, component)
 		info, err := os.Lstat(current)
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("inspect deployment path %q: %w", relativePath, err)
+				return nil, fmt.Errorf(texts.SetupDeployPathInspectFmt, relativePath, err)
 			}
 			if index < len(components)-1 {
 				missing = append(missing, current)
@@ -560,10 +557,10 @@ func inspectDeploymentPath(root, relativePath string) ([]string, error) {
 			continue
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, fmt.Errorf("deployment path %q contains a symlink", relativePath)
+			return nil, fmt.Errorf(texts.SetupDeployPathSymlinkFmt, relativePath)
 		}
 		if index < len(components)-1 && !info.IsDir() {
-			return nil, fmt.Errorf("parent directory for managed artifact %q is not a directory", relativePath)
+			return nil, fmt.Errorf(texts.SetupArtifactParentNotDirFmt, relativePath)
 		}
 	}
 	return missing, nil
@@ -577,7 +574,7 @@ func createMissingDirectories(directories []string, created map[string]struct{},
 			continue
 		}
 		if err := os.Mkdir(directory, ManagedDirectoryMode); err != nil && !os.IsExist(err) {
-			return fmt.Errorf("create parent directory %q: %w", directory, err)
+			return fmt.Errorf(texts.SetupParentDirCreateFmt, directory, err)
 		}
 		created[directory] = struct{}{}
 		*createdOrder = append(*createdOrder, directory)
@@ -589,12 +586,12 @@ func createMissingDirectories(directories []string, created map[string]struct{},
 func validateManagedPaths(paths []string) (map[string]struct{}, error) {
 	managed := make(map[string]struct{}, len(paths))
 	for _, candidate := range paths {
-		clean, err := artifacts.NormalizeRelPath(candidate)
+		clean, err := model.NormalizeRelPath(candidate)
 		if err != nil {
-			return nil, fmt.Errorf("invalid managed path: %w", err)
+			return nil, fmt.Errorf(texts.SetupManagedPathInvalidFmt, err)
 		}
 		if _, exists := managed[clean]; exists {
-			return nil, fmt.Errorf("duplicate managed path %q", clean)
+			return nil, fmt.Errorf(texts.SetupManagedPathDuplicateFmt, clean)
 		}
 		managed[clean] = struct{}{}
 	}
@@ -607,15 +604,15 @@ func validateArtifacts(managed map[string]struct{}, input []Artifact) ([]Artifac
 	normalized := make([]Artifact, 0, len(input))
 	seen := make(map[string]struct{}, len(input))
 	for _, artifact := range input {
-		clean, err := artifacts.NormalizeRelPath(artifact.Path)
+		clean, err := model.NormalizeRelPath(artifact.Path)
 		if err != nil {
-			return nil, fmt.Errorf("invalid artifact path: %w", err)
+			return nil, fmt.Errorf(texts.SetupArtifactPathInvalidFmt, err)
 		}
 		if _, exists := seen[clean]; exists {
-			return nil, fmt.Errorf("duplicate artifact path %q", clean)
+			return nil, fmt.Errorf(texts.SetupArtifactPathDuplicateFmt, clean)
 		}
 		if _, managed := managed[clean]; !managed {
-			return nil, fmt.Errorf("artifact path %q is not managed", clean)
+			return nil, fmt.Errorf(texts.SetupArtifactPathUnmanagedFmt, clean)
 		}
 		seen[clean] = struct{}{}
 		normalized = append(normalized, Artifact{Path: clean, Content: artifact.Content})
@@ -628,7 +625,7 @@ func validateArtifacts(managed map[string]struct{}, input []Artifact) ([]Artifac
 // destination directory, so the later rename stays on one filesystem, and
 // removes it when any step fails.
 func stageFile(directory string, content []byte, mode os.FileMode) (string, error) {
-	return filemerge.StageTempFile(directory, ".takt-setup-*", content, mode)
+	return filemerge.StageTempFile(directory, stageFilePattern, content, mode)
 }
 
 // syncDir delegates to filemerge.SyncDir so directory-sync behavior has one implementation.

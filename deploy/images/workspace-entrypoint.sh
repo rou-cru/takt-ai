@@ -4,6 +4,7 @@ set -Eeuo pipefail
 workspace_dir=${TAKT_WORKSPACE_DIR:-/workspace}
 server_port=${TAKT_OPENCODE_PORT:-4096}
 server_url="http://127.0.0.1:${server_port}"
+export TAKT_OPENCODE_URL="$server_url"
 
 cd "$workspace_dir"
 
@@ -33,11 +34,12 @@ if [[ -z "${OPENCODE_PASSWORD:-}" ]]; then
 fi
 export OPENCODE_PASSWORD
 
-# An autonomous workspace loads the config layer Takt renders to grant the
-# crew's consents up front; a guided one asks the user for each.
-if [[ "${TAKT_APPROVALS:-}" == autonomous ]]; then
-	export OPENCODE_CONFIG="$HOME/.config/opencode/takt/autonomous.json"
-fi
+# Load the config overlay matching participation mode and sensitive-path boundary.
+case "${TAKT_APPROVALS:-guided}:${TAKT_BOUNDARY:-host}" in
+autonomous:sandbox) export OPENCODE_CONFIG="$HOME/.config/opencode/takt/autonomous-sandbox.json" ;;
+autonomous:*)       export OPENCODE_CONFIG="$HOME/.config/opencode/takt/autonomous.json" ;;
+*:sandbox)          export OPENCODE_CONFIG="$HOME/.config/opencode/takt/sandbox.json" ;;
+esac
 
 # Creates the memory store on a fresh volume and starts the memory service before OpenCode.
 takt-ai memory start --init

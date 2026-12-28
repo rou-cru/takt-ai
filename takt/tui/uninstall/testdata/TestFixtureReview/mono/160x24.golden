@@ -1,0 +1,24 @@
+   Takt AI                                                                                                                                             Review   
+                                                                                                                                                                
+                                ┌──────────────────────────────────────────────────────────────────────────────────────────────┐                                
+                                │ Scope: OpenCode · user-global installation                                                   │                                
+                                │                                                                                              │                                
+                                │ Remove: 124 files installed by Takt AI                                                       │                                
+                                │   .config/opencode/cli.json                                                                  │                                
+                                │   .config/opencode/opencode.json                                                             │                                
+                                │   .config/opencode/plugins/takt-dag/tui.tsx                                                  │                                
+                                │   .config/opencode/plugins/takt-lib/shared.ts                                                │                                
+                                │   .config/opencode/plugins/takt-memory.ts                                                    │                                
+                                │   .config/opencode/plugins/takt-vfs.ts                                                       │                                
+                                │   .config/opencode/skills/takt-bounded-planning/SKILL.md                                     │                                
+                                │   .config/opencode/skills/takt-bounded-workflow/SKILL.md                                     │                                
+                                │   .config/opencode/skills/takt-failure-handling/SKILL.md                                     │                                
+                                │   .config/opencode/skills/takt-git-commit/SKILL.md                                           │                                
+                                │   .config/opencode/skills/takt-interlocutor-exceptions/SKILL.md                              │                                
+                                │   .config/opencode/skills/takt-interlocutor-handoff/SKILL.md                                 │                                
+                                │   .config/opencode/skills/takt-interlocutor-lending/SKILL.md                                 │                                
+                                │   .config/opencode/skills/takt-invariant-authoring/SKILL.md                                  │                                
+                                └──────────────────────────────────────────────────────────────────────────────────────────────┘                                
+                                                                                                                      1–17 / 133                                
+                                                                      Uninstall    [ Back ]                                                                     
+                                                                                                                                                                

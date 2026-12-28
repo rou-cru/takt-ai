@@ -20,6 +20,7 @@ package prompts
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -28,14 +29,30 @@ import (
 	"sync"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
 //go:embed assets/*.yaml
 var assetsFS embed.FS
 
+// Asset layout: the embedded directory and the prompt file extension.
+const (
+	assetsDir = "assets"
+	assetExt  = ".yaml"
+)
+
+// Flat bundle key parts: tool.<name>.description and tool.<name>.param.<param>.
+const (
+	bundleToolPrefix        = "tool."
+	bundleDescriptionSuffix = ".description"
+	bundleParamInfix        = ".param."
+)
+
 // AssetFS exposes the embedded harness prompt YAML files without the assets/ prefix.
 func AssetFS() fs.FS {
-	sub, _ := fs.Sub(assetsFS, "assets")
+	sub, _ := fs.Sub(assetsFS, assetsDir)
 	return sub
 }
 
@@ -66,6 +83,7 @@ var validSurfaces = []Surface{
 var ValidOwners = []string{
 	"opencode/layout",
 	"dispatch",
+	"history",
 	"cli/dispatch",
 	"cli/vfs",
 	"cli/gc",
@@ -116,6 +134,11 @@ type assetFile struct {
 	Tools   []ToolSpec `yaml:"tools,omitempty"`
 }
 
+// uiFile is the document LoadUI reads: entries only.
+type uiFile struct {
+	Entries []Entry `yaml:"entries"`
+}
+
 var (
 	placeholderPattern = regexp.MustCompile(`\{\{([a-z0-9_]+)\}\}`)
 	varNamePattern     = regexp.MustCompile(`^[a-z0-9_]+$`)
@@ -136,7 +159,7 @@ func Default() Registry {
 		defaultReg, defaultErr = Load()
 	})
 	if defaultErr != nil {
-		panic("load embedded Takt harness prompts: " + defaultErr.Error())
+		panic(fmt.Sprintf(texts.PromptsLoadPanicFmt, defaultErr.Error()))
 	}
 	return defaultReg
 }
@@ -150,9 +173,9 @@ func Load() (Registry, error) {
 // LoadFS reads every *.yaml in fsys and rejects duplicates, unknown fields
 // and undeclared placeholders, so an invalid template never reaches a render.
 func LoadFS(fsys fs.FS) (Registry, error) {
-	dirEntries, err := fs.ReadDir(fsys, ".")
+	dirEntries, err := fs.ReadDir(fsys, model.CurrentDir)
 	if err != nil {
-		return Registry{}, fmt.Errorf("read prompts dir: %w", err)
+		return Registry{}, fmt.Errorf(texts.PromptsReadDirFmt, err)
 	}
 	reg := Registry{
 		byID:   make(map[string]Entry),
@@ -160,137 +183,175 @@ func LoadFS(fsys fs.FS) (Registry, error) {
 	}
 	yamlCount := 0
 	for _, de := range dirEntries {
-		if de.IsDir() || !strings.HasSuffix(de.Name(), ".yaml") {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), assetExt) {
 			continue
 		}
 		yamlCount++
 		raw, err := fs.ReadFile(fsys, de.Name())
 		if err != nil {
-			return Registry{}, fmt.Errorf("read %s: %w", de.Name(), err)
+			return Registry{}, fmt.Errorf(texts.PromptsReadFileFmt, de.Name(), err)
 		}
-		var doc assetFile
-		if err := yaml.Load(raw, &doc, yaml.WithKnownFields()); err != nil {
-			return Registry{}, fmt.Errorf("parse %s: %w", de.Name(), err)
-		}
-		if len(doc.Entries) == 0 && len(doc.Tools) == 0 {
-			return Registry{}, fmt.Errorf("%s: file declares no entries or tools", de.Name())
-		}
-		for _, e := range doc.Entries {
-			if err := validateEntry(e); err != nil {
-				return Registry{}, fmt.Errorf("%s: %w", de.Name(), err)
-			}
-			if _, dup := reg.byID[e.ID]; dup {
-				return Registry{}, fmt.Errorf("%s: duplicate prompt id %q", de.Name(), e.ID)
-			}
-			reg.byID[e.ID] = e
-			reg.Entries = append(reg.Entries, e)
-		}
-		for _, t := range doc.Tools {
-			if err := validateTool(t); err != nil {
-				return Registry{}, fmt.Errorf("%s: %w", de.Name(), err)
-			}
-			if _, dup := reg.byTool[t.Name]; dup {
-				return Registry{}, fmt.Errorf("%s: duplicate tool spec %q", de.Name(), t.Name)
-			}
-			reg.byTool[t.Name] = t
-			reg.Tools = append(reg.Tools, t)
+		if err := addFile(&reg, de.Name(), raw); err != nil {
+			return Registry{}, err
 		}
 	}
 	if yamlCount == 0 {
-		return Registry{}, fmt.Errorf("no prompt YAML files found")
+		return Registry{}, errors.New(texts.PromptsNoFiles)
 	}
 	return reg, nil
 }
 
-func validateEntry(e Entry) error {
-	if !entryIDPattern.MatchString(e.ID) {
-		return fmt.Errorf("invalid prompt id %q", e.ID)
+// addFile parses one prompt YAML file into reg, prefixing each refusal with the
+// file name.
+func addFile(reg *Registry, name string, raw []byte) error {
+	var doc assetFile
+	if err := yaml.Load(raw, &doc, yaml.WithKnownFields()); err != nil {
+		return fmt.Errorf(texts.PromptsParseFileFmt, name, err)
 	}
-	if !slices.Contains(validSurfaces, e.Surface) {
-		return fmt.Errorf("prompt %q: invalid surface %q", e.ID, e.Surface)
+	if len(doc.Entries) == 0 && len(doc.Tools) == 0 {
+		return fmt.Errorf(texts.PromptsFileEmptyFmt, name)
 	}
-	if !slices.Contains(ValidOwners, e.Owner) {
-		return fmt.Errorf("prompt %q: invalid owner %q", e.ID, e.Owner)
+	for _, e := range doc.Entries {
+		if err := addEntry(reg, e, false); err != nil {
+			return fmt.Errorf(texts.PathErrorFmt, name, err)
+		}
 	}
-	if err := validateMetadata(e.ID, e.Audience, e.CorrelatesWith); err != nil {
+	for _, t := range doc.Tools {
+		if err := validateTool(t); err != nil {
+			return fmt.Errorf(texts.PathErrorFmt, name, err)
+		}
+		if _, dup := reg.byTool[t.Name]; dup {
+			return fmt.Errorf(texts.PromptsDuplicateToolFmt, name, t.Name)
+		}
+		reg.byTool[t.Name] = t
+		reg.Tools = append(reg.Tools, t)
+	}
+	return nil
+}
+
+// addEntry validates e and registers it, rejecting a duplicate id.
+func addEntry(reg *Registry, e Entry, ui bool) error {
+	if err := validateEntry(e, ui); err != nil {
 		return err
 	}
-	if e.Text == "" {
-		return fmt.Errorf("prompt %q: empty text", e.ID)
+	if _, dup := reg.byID[e.ID]; dup {
+		return fmt.Errorf(texts.PromptsDuplicateIDFmt, e.ID)
+	}
+	reg.byID[e.ID] = e
+	reg.Entries = append(reg.Entries, e)
+	return nil
+}
+
+// LoadUI validates raw entries as texts for humans, which declare no surface,
+// audience or correlates_with, and rejects duplicates and undeclared placeholders.
+func LoadUI(raw []byte) (Registry, error) {
+	var doc uiFile
+	if err := yaml.Load(raw, &doc, yaml.WithKnownFields()); err != nil {
+		return Registry{}, fmt.Errorf(texts.PromptsParseUIFmt, err)
+	}
+	if len(doc.Entries) == 0 {
+		return Registry{}, errors.New(texts.PromptsUINoEntries)
+	}
+	reg := Registry{byID: make(map[string]Entry, len(doc.Entries))}
+	for _, e := range doc.Entries {
+		if err := addEntry(&reg, e, true); err != nil {
+			return Registry{}, err
+		}
+	}
+	return reg, nil
+}
+
+func validateEntry(e Entry, ui bool) error {
+	if !entryIDPattern.MatchString(e.ID) {
+		return fmt.Errorf(texts.PromptsInvalidIDFmt, e.ID)
+	}
+	if !ui && !slices.Contains(validSurfaces, e.Surface) {
+		return fmt.Errorf(texts.PromptsInvalidSurfaceFmt, e.ID, e.Surface)
+	}
+	if !slices.Contains(ValidOwners, e.Owner) {
+		return fmt.Errorf(texts.PromptsInvalidOwnerFmt, e.ID, e.Owner)
+	}
+	if !ui {
+		if err := validateMetadata(e.ID, e.Audience, e.CorrelatesWith); err != nil {
+			return err
+		}
+	}
+	if e.Text == model.Empty {
+		return fmt.Errorf(texts.PromptsEmptyTextFmt, e.ID)
 	}
 	return validateVars(e.ID, e.Vars, []string{e.Text})
 }
 
 func validateTool(t ToolSpec) error {
 	if !toolNamePattern.MatchString(t.Name) {
-		return fmt.Errorf("invalid tool name %q", t.Name)
+		return fmt.Errorf(texts.PromptsInvalidToolNameFmt, t.Name)
 	}
 	if !slices.Contains(ValidOwners, t.Owner) {
-		return fmt.Errorf("tool %q: invalid owner %q", t.Name, t.Owner)
+		return fmt.Errorf(texts.PromptsToolOwnerFmt, t.Name, t.Owner)
 	}
-	if err := validateMetadata("tool "+t.Name, t.Audience, t.CorrelatesWith); err != nil {
+	if err := validateMetadata(texts.PromptsToolLabel+t.Name, t.Audience, t.CorrelatesWith); err != nil {
 		return err
 	}
-	if t.Description == "" && len(t.Params) == 0 {
-		return fmt.Errorf("tool %q: must declare description or params", t.Name)
+	if t.Description == model.Empty && len(t.Params) == 0 {
+		return fmt.Errorf(texts.PromptsToolEmptyFmt, t.Name)
 	}
-	texts := make([]string, 0, 1+len(t.Params))
-	if t.Description != "" {
-		texts = append(texts, t.Description)
+	bodies := make([]string, 0, 1+len(t.Params))
+	if t.Description != model.Empty {
+		bodies = append(bodies, t.Description)
 	}
 	for param, desc := range t.Params {
-		if strings.TrimSpace(param) == "" || desc == "" {
-			return fmt.Errorf("tool %q: param %q has empty name or description", t.Name, param)
+		if strings.TrimSpace(param) == model.Empty || desc == model.Empty {
+			return fmt.Errorf(texts.PromptsToolParamEmptyFmt, t.Name, param)
 		}
-		texts = append(texts, desc)
+		bodies = append(bodies, desc)
 	}
-	return validateVars("tool "+t.Name, t.Vars, texts)
+	return validateVars(texts.PromptsToolLabel+t.Name, t.Vars, bodies)
 }
 
 func validateMetadata(label string, audience, correlates []string) error {
 	if len(audience) == 0 {
-		return fmt.Errorf("%s: audience must not be empty", label)
+		return fmt.Errorf(texts.PromptsAudienceEmptyFmt, label)
 	}
 	for _, a := range audience {
-		if strings.TrimSpace(a) == "" {
-			return fmt.Errorf("%s: blank audience entry", label)
+		if strings.TrimSpace(a) == model.Empty {
+			return fmt.Errorf(texts.PromptsAudienceBlankFmt, label)
 		}
 	}
 	if len(correlates) == 0 {
-		return fmt.Errorf("%s: correlates_with must not be empty", label)
+		return fmt.Errorf(texts.PromptsCorrelatesEmptyFmt, label)
 	}
 	for _, p := range correlates {
-		if !fs.ValidPath(p) || !strings.HasSuffix(p, ".md") {
-			return fmt.Errorf("%s: invalid correlates_with path %q", label, p)
+		if !fs.ValidPath(p) || !strings.HasSuffix(p, model.MarkdownExt) {
+			return fmt.Errorf(texts.PromptsCorrelatesInvalidFmt, label, p)
 		}
 	}
 	return nil
 }
 
-func validateVars(label string, declared []string, texts []string) error {
+func validateVars(label string, declared []string, bodies []string) error {
 	declSet := make(map[string]bool, len(declared))
 	for _, v := range declared {
 		if !varNamePattern.MatchString(v) {
-			return fmt.Errorf("%s: invalid var name %q", label, v)
+			return fmt.Errorf(texts.PromptsVarInvalidFmt, label, v)
 		}
 		if declSet[v] {
-			return fmt.Errorf("%s: duplicate var %q", label, v)
+			return fmt.Errorf(texts.PromptsVarDuplicateFmt, label, v)
 		}
 		declSet[v] = true
 	}
 	usedSet := make(map[string]bool)
-	for _, text := range texts {
+	for _, text := range bodies {
 		for _, m := range placeholderPattern.FindAllStringSubmatch(text, -1) {
 			name := m[1]
 			if !declSet[name] {
-				return fmt.Errorf("%s: undeclared placeholder {{%s}}", label, name)
+				return fmt.Errorf(texts.PromptsPlaceholderUndeclFmt, label, name)
 			}
 			usedSet[name] = true
 		}
 	}
 	for _, v := range declared {
 		if !usedSet[v] {
-			return fmt.Errorf("%s: declared var %q is not used", label, v)
+			return fmt.Errorf(texts.PromptsVarUnusedFmt, label, v)
 		}
 	}
 	return nil
@@ -316,7 +377,7 @@ func (r Registry) Tool(name string) (ToolSpec, bool) {
 func (r Registry) Render(id string, vars map[string]string) (string, error) {
 	e, ok := r.byID[id]
 	if !ok {
-		return "", fmt.Errorf("unknown prompt id %q", id)
+		return model.Empty, fmt.Errorf(texts.PromptsUnknownIDFmt, id)
 	}
 	return renderTemplate(id, e.Text, e.Vars, vars)
 }
@@ -325,7 +386,7 @@ func (r Registry) Render(id string, vars map[string]string) (string, error) {
 func (r Registry) MustRender(id string, vars map[string]string) string {
 	out, err := r.Render(id, vars)
 	if err != nil {
-		panic("render prompt " + id + ": " + err.Error())
+		panic(fmt.Sprintf(texts.PromptsRenderPanicFmt, id, err.Error()))
 	}
 	return out
 }
@@ -335,12 +396,12 @@ func (r Registry) MustRender(id string, vars map[string]string) string {
 func (r Registry) RenderToolDescription(name string, vars map[string]string) (string, error) {
 	t, ok := r.byTool[name]
 	if !ok {
-		return "", fmt.Errorf("unknown tool %q", name)
+		return model.Empty, fmt.Errorf(texts.PromptsUnknownToolFmt, name)
 	}
-	if t.Description == "" {
-		return "", fmt.Errorf("tool %q has no description", name)
+	if t.Description == model.Empty {
+		return model.Empty, fmt.Errorf(texts.PromptsToolNoDescriptionFmt, name)
 	}
-	return renderTemplate("tool "+name, t.Description, extractVars(t.Description), vars)
+	return renderTemplate(texts.PromptsToolLabel+name, t.Description, extractVars(t.Description), vars)
 }
 
 // RenderToolParam renders one parameter's description on a tool spec with the
@@ -348,13 +409,13 @@ func (r Registry) RenderToolDescription(name string, vars map[string]string) (st
 func (r Registry) RenderToolParam(name, param string, vars map[string]string) (string, error) {
 	t, ok := r.byTool[name]
 	if !ok {
-		return "", fmt.Errorf("unknown tool %q", name)
+		return model.Empty, fmt.Errorf(texts.PromptsUnknownToolFmt, name)
 	}
 	desc, ok := t.Params[param]
-	if !ok || desc == "" {
-		return "", fmt.Errorf("tool %q has no param %q", name, param)
+	if !ok || desc == model.Empty {
+		return model.Empty, fmt.Errorf(texts.PromptsToolNoParamFmt, name, param)
 	}
-	return renderTemplate("tool "+name+".param."+param, desc, extractVars(desc), vars)
+	return renderTemplate(texts.PromptsToolLabel+name+texts.PromptsToolParamLabel+param, desc, extractVars(desc), vars)
 }
 
 // MustRenderToolParam is like RenderToolParam but panics on error. Use only
@@ -362,7 +423,7 @@ func (r Registry) RenderToolParam(name, param string, vars map[string]string) (s
 func (r Registry) MustRenderToolParam(name, param string, vars map[string]string) string {
 	out, err := r.RenderToolParam(name, param, vars)
 	if err != nil {
-		panic("render tool param " + name + "." + param + ": " + err.Error())
+		panic(fmt.Sprintf(texts.PromptsRenderToolParamPanicFmt, name, param, err.Error()))
 	}
 	return out
 }
@@ -380,12 +441,12 @@ func extractVars(text string) []string {
 func renderTemplate(label, text string, expected []string, vars map[string]string) (string, error) {
 	for k := range vars {
 		if !slices.Contains(expected, k) {
-			return "", fmt.Errorf("%s: unexpected variable %q", label, k)
+			return model.Empty, fmt.Errorf(texts.PromptsVarUnexpectedFmt, label, k)
 		}
 	}
 	for _, k := range expected {
 		if _, ok := vars[k]; !ok {
-			return "", fmt.Errorf("%s: missing variable %q", label, k)
+			return model.Empty, fmt.Errorf(texts.PromptsVarMissingFmt, label, k)
 		}
 	}
 	// One pass over the template: inserted values are never rescanned, so a
@@ -397,12 +458,12 @@ func renderTemplate(label, text string, expected []string, vars map[string]strin
 
 // ToolDescriptionKey returns the flat bundle key for a tool's description.
 func ToolDescriptionKey(tool string) string {
-	return "tool." + tool + ".description"
+	return bundleToolPrefix + tool + bundleDescriptionSuffix
 }
 
 // ToolParamKey returns the flat bundle key for a tool parameter's description.
 func ToolParamKey(tool, param string) string {
-	return "tool." + tool + ".param." + param
+	return bundleToolPrefix + tool + bundleParamInfix + param
 }
 
 // BundleForOwner exports every prompt template owned by owner as a flat map
@@ -418,7 +479,7 @@ func (r Registry) BundleForOwner(owner string) map[string]string {
 		if t.Owner != owner {
 			continue
 		}
-		if t.Description != "" {
+		if t.Description != model.Empty {
 			bundle[ToolDescriptionKey(t.Name)] = t.Description
 		}
 		for param, desc := range t.Params {

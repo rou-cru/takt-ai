@@ -151,7 +151,7 @@ func TestVerifierReadsAuthorsStagedView(t *testing.T) {
 // supersedes the earlier gate over it.
 func TestVerifierUnitJudgesSeveralAuthors(t *testing.T) {
 	f, _, state := newStore(t)
-	var authors [2]vfs.AgentID
+	var authors [2]vfs.BindingKey
 	for i, specialist := range []string{"dev", "fix"} {
 		_, authors[i] = delegate(t, f, state, testSession, specialist, specialist, specialist+".go")
 	}
@@ -160,7 +160,7 @@ func TestVerifierUnitJudgesSeveralAuthors(t *testing.T) {
 		t.Fatalf("gates = %+v; want one per author", gates)
 	}
 	_, again := judge(t, f, state, testSession, "verify", "round-verify", authors[0])
-	var replaced vfs.AgentID
+	var replaced vfs.BindingKey
 	for _, gate := range gates {
 		if gate.AuthorKey == authors[0] {
 			replaced = gate.Key
@@ -171,7 +171,7 @@ func TestVerifierUnitJudgesSeveralAuthors(t *testing.T) {
 	}
 }
 
-func slicesContainKey(gates []vfs.AdoptedGate, key vfs.AgentID) bool {
+func slicesContainKey(gates []vfs.AdoptedGate, key vfs.BindingKey) bool {
 	for _, gate := range gates {
 		if gate.Key == key {
 			return true
@@ -206,7 +206,7 @@ func TestPrepareDelegationVerifierInvariantMismatchExplainsEmptyInputs(t *testin
 		Invariants: vfs.InvariantSet{"inv-a", "inv-b"},
 	}
 	admit := func() (string, error) { return "1", nil }
-	err = f.PrepareDelegation(verifier, []vfs.AgentID{a1, a2}, false, admit)
+	err = f.PrepareDelegation(verifier, []vfs.BindingKey{a1, a2}, false, admit)
 	if !errors.Is(err, vfs.ErrIdentity) {
 		t.Fatalf("PrepareDelegation(mismatched invariants) = %v; want ErrIdentity", err)
 	}
@@ -214,7 +214,7 @@ func TestPrepareDelegationVerifierInvariantMismatchExplainsEmptyInputs(t *testin
 		t.Fatalf("PrepareDelegation(mismatched invariants) = %v; want empty dispatch_inputs remedy without claim_assign", err)
 	}
 	verifier.Invariants = nil
-	if err := f.PrepareDelegation(verifier, []vfs.AgentID{a1, a2}, false, admit); err != nil {
+	if err := f.PrepareDelegation(verifier, []vfs.BindingKey{a1, a2}, false, admit); err != nil {
 		t.Fatalf("PrepareDelegation(empty invariants) = %v; want nil", err)
 	}
 
@@ -225,7 +225,7 @@ func TestPrepareDelegationVerifierInvariantMismatchExplainsEmptyInputs(t *testin
 		AgentID: "dev", Specialist: "verify",
 		Invariants: vfs.InvariantSet{"inv-other"},
 	}
-	err = f.PrepareDelegation(sameAgent, []vfs.AgentID{a1}, false, admit)
+	err = f.PrepareDelegation(sameAgent, []vfs.BindingKey{a1}, false, admit)
 	if !errors.Is(err, vfs.ErrIdentity) {
 		t.Fatalf("PrepareDelegation(same agent) = %v; want ErrIdentity", err)
 	}

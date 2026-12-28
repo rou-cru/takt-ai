@@ -10,8 +10,7 @@ metadata:
 # Takt Workflow Selection Exceptions
 
 **Use the evidence already gathered.** Keep the route that reported a misfit, its reason,
-evidence, and constraints. Never re-adopt it under identical evidence. Neither ambiguity nor
-a misfit makes bounded the default.
+evidence, and constraints.
 
 **Resolve technical uncertainty within authority.** Use the competent specialist, or
 investigate directly when the user's instruction covers it. Keep effective budgets and

@@ -16,26 +16,16 @@ import (
 	"github.com/rou-cru/takt-ai/takt/model"
 )
 
-func TestCapabilitiesManifestLoads(t *testing.T) {
-	manifest, err := catalog.LoadCapabilities()
-	if err != nil {
-		t.Fatalf("catalog.LoadCapabilities() error = %v", err)
-	}
-	if manifest.Version != 1 {
-		t.Fatalf("Version = %d, want 1", manifest.Version)
-	}
-}
-
 func TestCapabilitiesReservedCore(t *testing.T) {
 	manifest, err := catalog.LoadCapabilities()
 	if err != nil {
 		t.Fatalf("catalog.LoadCapabilities() error = %v", err)
 	}
-	reserved := map[string]bool{}
+	reserved := map[model.ComponentID]bool{}
 	for _, entry := range manifest.Components {
 		assertCapabilityEntryReservation(t, entry, reserved)
 	}
-	for _, id := range []string{"skills", "specialists"} {
+	for _, id := range []model.ComponentID{"skills", "specialists", "memory", "embeddings"} {
 		if !reserved[id] {
 			t.Errorf("missing reserved core entry %q", id)
 		}
@@ -44,8 +34,8 @@ func TestCapabilitiesReservedCore(t *testing.T) {
 
 // assertCapabilityEntryReservation checks one manifest entry's reserved/core
 // status is consistent, and, for a reserved entry, records it in reserved and
-// checks its purpose and deps meet the reserved-core shape.
-func assertCapabilityEntryReservation(t *testing.T, entry catalog.Capability, reserved map[string]bool) {
+// checks its name, description and deps meet the reserved-core shape.
+func assertCapabilityEntryReservation(t *testing.T, entry catalog.Capability, reserved map[model.ComponentID]bool) {
 	t.Helper()
 	if entry.Selectable {
 		if entry.Core {
@@ -57,8 +47,8 @@ func assertCapabilityEntryReservation(t *testing.T, entry catalog.Capability, re
 	if !entry.Core {
 		t.Errorf("reserved entry %q must be core", entry.ID)
 	}
-	if strings.TrimSpace(entry.Purpose) == "" {
-		t.Errorf("reserved entry %q has no purpose", entry.ID)
+	if strings.TrimSpace(entry.Name) == "" || strings.TrimSpace(entry.Description) == "" {
+		t.Errorf("reserved entry %q has no name and description", entry.ID)
 	}
 	if len(entry.Deps) != 0 {
 		t.Errorf("reserved entry %q deps = %v, want empty", entry.ID, entry.Deps)

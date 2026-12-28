@@ -29,22 +29,39 @@ import (
 
 	"github.com/rou-cru/takt-ai/takt/codegraph"
 	"github.com/rou-cru/takt-ai/takt/gc"
+	"github.com/rou-cru/takt-ai/takt/model"
 	"github.com/rou-cru/takt-ai/takt/obs"
+	"github.com/rou-cru/takt-ai/takt/texts"
 	"github.com/rou-cru/takt-ai/takt/vfs"
 )
 
 // usageGC lists valid gc commands so callers can recover after a mistake.
-const usageGC = "usage: takt-ai gc plan|findings|refute|acceptance --workspace <dir> --state <private-dir> --session <id> --cycle <id> --mandate dead-code|complexity|duplication|documentation|analyzer-integrity; refute also takes --finding <id> --class <evidence-class> --evidence <text> --instance <id>; acceptance takes --cycle <id> --result pass|regress"
+const usageGC = texts.GCUsage
+
+// GC subcommand verbs, flag set name prefix, and flag names.
+const (
+	gcVerbCoordinate = "coordinate"
+	gcVerbPlan       = "plan"
+	gcVerbFindings   = "findings"
+	gcVerbRefute     = "refute"
+	gcVerbAcceptance = "acceptance"
+	gcFlagSetPrefix  = "gc "
+	gcFlagCycle      = "cycle"
+	gcFlagMandate    = "mandate"
+	gcFlagRoot       = "root"
+	gcFlagFinding    = "finding"
+	gcFlagClass      = "class"
+	gcFlagEvidence   = "evidence"
+	gcFlagInstance   = "instance"
+	gcFlagResult     = "result"
+)
 
 // gcVerbs is the closed set of gc subcommands.
-var gcVerbs = []string{"plan", "findings", "refute", "acceptance"}
-
-// harnessAgent acts for the records a cycle produces on its own.
-const harnessAgent = "harness"
+var gcVerbs = []string{gcVerbPlan, gcVerbFindings, gcVerbRefute, gcVerbAcceptance}
 
 // runGC serves the workspace GC cycle declaration and findings.
 func runGC(args []string, stdout, stderr io.Writer) (err error) {
-	if len(args) > 0 && args[0] == "coordinate" {
+	if len(args) > 0 && args[0] == gcVerbCoordinate {
 		return runGCCoordinate(args[1:], stdout, stderr)
 	}
 	opts, err := parseGCOptions(args, stderr)
@@ -61,7 +78,7 @@ type gcOptions struct {
 	root       string
 	result     string
 	request    gc.Request
-	refutation gc.Refutation
+	refutation gc.Investigation
 }
 
 func parseGCOptions(args []string, stderr io.Writer) (gcOptions, error) {
@@ -69,32 +86,32 @@ func parseGCOptions(args []string, stderr io.Writer) (gcOptions, error) {
 		return gcOptions{}, errors.New(usageGC)
 	}
 	opts := gcOptions{verb: args[0]}
-	flags := flag.NewFlagSet("gc "+opts.verb, flag.ContinueOnError)
+	flags := flag.NewFlagSet(gcFlagSetPrefix+opts.verb, flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&opts.workspace, "workspace", "", "workspace governed by the store")
-	flags.StringVar(&opts.state, "state", "", "existing private VFS state directory")
-	flags.StringVar(&opts.request.SessionID, "session", "", "session whose delta the cycle covers")
-	flags.StringVar(&opts.request.CycleID, "cycle", "", "identifier of the cycle being declared")
-	flags.StringVar((*string)(&opts.request.Mandate), "mandate", "", "the single mandate class of the cycle")
-	flags.StringVar(&opts.root, "root", "", "install root where setup placed codegraph (default: home)")
-	flags.StringVar(&opts.refutation.FindingID, "finding", "", "refute: ID of the finding the investigation refuted")
-	flags.StringVar((*string)(&opts.refutation.Class), "class", "", "refute: what the analysis could not see")
-	flags.StringVar(&opts.refutation.Evidence, "evidence", "", "refute: where the missed use was found")
-	flags.StringVar(&opts.refutation.Instance, "instance", "", "refute: the refuting specialist instance")
-	flags.StringVar(&opts.result, "result", "", "acceptance: how the checks stood, pass or regress")
+	flags.StringVar(&opts.workspace, model.FlagWorkspace, model.Empty, texts.FlagWorkspaceStoreUsage)
+	flags.StringVar(&opts.state, model.IPCFlagState, model.Empty, texts.GCStateHelp)
+	flags.StringVar(&opts.request.SessionID, model.IPCFlagSession, model.Empty, texts.GCSessionHelp)
+	flags.StringVar(&opts.request.CycleID, gcFlagCycle, model.Empty, texts.GCCycleHelp)
+	flags.StringVar((*string)(&opts.request.Mandate), gcFlagMandate, model.Empty, texts.GCMandateHelp)
+	flags.StringVar(&opts.root, gcFlagRoot, model.Empty, texts.GCRootHelp)
+	flags.StringVar(&opts.refutation.FindingID, gcFlagFinding, model.Empty, texts.GCFindingHelp)
+	flags.StringVar((*string)(&opts.refutation.Class), gcFlagClass, model.Empty, texts.GCClassHelp)
+	flags.StringVar(&opts.refutation.Evidence, gcFlagEvidence, model.Empty, texts.GCEvidenceHelp)
+	flags.StringVar(&opts.refutation.Instance, gcFlagInstance, model.Empty, texts.GCInstanceHelp)
+	flags.StringVar(&opts.result, gcFlagResult, model.Empty, texts.GCResultHelp)
 	if err := flags.Parse(args[1:]); err != nil {
 		return gcOptions{}, err
 	}
-	if flags.NArg() != 0 || opts.workspace == "" || opts.state == "" {
-		return gcOptions{}, errors.New("gc: --workspace and --state are required; no positional arguments")
+	if flags.NArg() != 0 || opts.workspace == model.Empty || opts.state == model.Empty {
+		return gcOptions{}, errors.New(texts.GCRequiredFlags)
 	}
 	return opts, nil
 }
 
 func runGCCommand(opts gcOptions, stdout io.Writer) (err error) {
 	// Planning reads evidence only; like offline journal export it must not create a store on a typo.
-	if _, err := os.Stat(filepath.Join(opts.state, "vfs.sqlite")); err != nil {
-		return fmt.Errorf("gc: existing store required: %w", err)
+	if _, err := os.Stat(filepath.Join(opts.state, vfs.StateDBFile)); err != nil {
+		return fmt.Errorf(texts.GCStoreRequiredFmt, err)
 	}
 	fs, err := vfs.Open(opts.workspace, opts.state)
 	if err != nil {
@@ -102,16 +119,21 @@ func runGCCommand(opts gcOptions, stdout io.Writer) (err error) {
 	}
 	defer func() { err = errors.Join(err, fs.Close()) }()
 	entries := journalEntries(fs, opts.request.SessionID)
+	if opts.verb == gcVerbFindings || opts.verb == gcVerbRefute {
+		if err := refuseManagedCycle(fs, texts.GCManagedFindings); err != nil {
+			return err
+		}
+	}
 	// Closing a cycle needs neither the code graph nor the findings: what the
 	// cycle consolidated is already on disk and already retained.
-	if opts.verb == "acceptance" {
+	if opts.verb == gcVerbAcceptance {
 		return runGCAcceptanceCommand(fs, opts, stdout, entries)
 	}
 	plan, err := runGCPlan(opts, entries)
 	if err != nil {
 		return err
 	}
-	if opts.verb == "plan" {
+	if opts.verb == gcVerbPlan {
 		return json.NewEncoder(stdout).Encode(plan)
 	}
 	return runGCFindings(opts, stdout, plan)
@@ -138,56 +160,68 @@ func runGCFindings(opts gcOptions, stdout io.Writer, plan gc.Plan) error {
 		return err
 	}
 	if prepared.SessionID != opts.request.SessionID {
-		return errors.New("gc: preparation belongs to another session")
+		return errors.New(texts.GCPreparationOtherSession)
 	}
 	report, err := gc.AnalyzePrepared(context.Background(), opts.workspace, plan, prepared)
 	if err != nil {
 		return err
 	}
-	// Refutations attach to the cycle in private state, beside the verdicts: like
+	// Investigations attach to the cycle in private state, beside the verdicts: like
 	// findings they never enter the content-free journal. The workspace lock held
 	// by fs serializes concurrent writers.
-	refs, err := gc.LoadRefutations(opts.state, plan.CycleID)
+	rs, err := gc.LoadInvestigations(opts.state, plan.CycleID)
 	if err != nil {
 		return err
 	}
-	if refs == nil {
-		refs = []gc.Refutation{}
+	if rs == nil {
+		rs = []gc.Investigation{}
 	}
-	if opts.verb == "refute" {
-		refs, err = runGCRefute(opts, plan, report, refs)
+	if opts.verb == gcVerbRefute {
+		rs, err = runGCRefute(opts, plan, report, rs)
 		if err != nil {
 			return err
 		}
 	}
-	return json.NewEncoder(stdout).Encode(struct {
-		Plan        gc.Plan         `json:"plan"`
-		Report      gc.Report       `json:"report"`
-		Refutations []gc.Refutation `json:"refutations"`
-		Actionable  []gc.Finding    `json:"actionable"`
-	}{plan, report, refs, gc.Actionable(report.Findings, refs)})
+	return json.NewEncoder(stdout).Encode(gcFindingsOutput{plan, report, rs, gc.Actionable(report.Findings, rs)})
 }
 
-func runGCRefute(opts gcOptions, plan gc.Plan, report gc.Report, refs []gc.Refutation) ([]gc.Refutation, error) {
+// gcFindingsOutput is what gc findings and refute print.
+type gcFindingsOutput struct {
+	Plan           gc.Plan            `json:"plan"`
+	Report         gc.Report          `json:"report"`
+	Investigations []gc.Investigation `json:"investigations"`
+	Actionable     []gc.Finding       `json:"actionable"`
+}
+
+func runGCRefute(opts gcOptions, plan gc.Plan, report gc.Report, rs []gc.Investigation) ([]gc.Investigation, error) {
 	refutation := opts.refutation
+	refutation.Outcome = gc.InvestigationRefuted
 	refutation.At = time.Now().UTC()
-	refs, err := gc.Refute(plan, report, refs, refutation)
+	rs, err := gc.Investigate(plan, report, rs, refutation)
 	if err != nil {
 		return nil, err
 	}
-	if err = gc.SaveRefutations(opts.state, plan.CycleID, refs); err != nil {
+	if err = gc.SaveInvestigations(opts.state, plan.CycleID, rs); err != nil {
 		return nil, err
 	}
-	return refs, nil
+	return rs, nil
 }
 
-func runGCAcceptanceCommand(fs *vfs.FS, opts gcOptions, stdout io.Writer, entries []vfs.JournalEntry) error {
+// refuseManagedCycle refuses a manual verb while the coordinator manages a cycle.
+func refuseManagedCycle(fs *vfs.FS, refusal string) error {
 	coordinated, err := gc.LoadCoordinator(fs)
 	if err != nil {
 		return err
 	}
 	if coordinated.Cycle != nil {
-		return errors.New("gc: managed cycles require independent coordinator acceptance evidence")
+		return errors.New(refusal)
+	}
+	return nil
+}
+
+func runGCAcceptanceCommand(fs *vfs.FS, opts gcOptions, stdout io.Writer, entries []vfs.JournalEntry) error {
+	if err := refuseManagedCycle(fs, texts.GCManagedAcceptance); err != nil {
+		return err
 	}
 	return runGCAcceptance(fs, opts.workspace, stdout, opts.request.CycleID, opts.result, entries)
 }
@@ -196,7 +230,7 @@ func runGCAcceptanceCommand(fs *vfs.FS, opts gcOptions, stdout io.Writer, entrie
 func journalEntries(fs *vfs.FS, sessionID string) []vfs.JournalEntry {
 	var entries []vfs.JournalEntry
 	for after := -1; ; {
-		page := fs.JournalPage(sessionID, "", after, vfs.MaxJournalPageSize)
+		page := fs.JournalPage(sessionID, model.Empty, after, vfs.MaxJournalPageSize)
 		entries = append(entries, page...)
 		if len(page) < vfs.MaxJournalPageSize {
 			break
@@ -208,8 +242,8 @@ func journalEntries(fs *vfs.FS, sessionID string) []vfs.JournalEntry {
 
 // runGCAcceptance closes a cycle once the acceptance checks have run.
 func runGCAcceptance(fs *vfs.FS, workspace string, stdout io.Writer, cycleID, result string, entries []vfs.JournalEntry) error {
-	if cycleID == "" {
-		return errors.New("gc acceptance: --cycle is required")
+	if cycleID == model.Empty {
+		return errors.New(texts.GCAcceptanceCycleRequired)
 	}
 	outcome, err := gc.ParseAcceptanceResult(result)
 	if err != nil {
@@ -225,15 +259,18 @@ func runGCAcceptance(fs *vfs.FS, workspace string, stdout io.Writer, cycleID, re
 	} else if err = fs.CompleteCycle(cycleID); err != nil {
 		return err
 	}
-	record := closure.ControlRecord(harnessAgent)
+	record := closure.ControlRecord(obs.HarnessAuthority)
 	record.Correlations = obs.CorrelationIDs{SessionID: session}
 	if err = recordControlAction(workspace, record); err != nil {
 		return err
 	}
-	return json.NewEncoder(stdout).Encode(struct {
-		Closure gc.Closure        `json:"closure"`
-		Record  obs.ControlRecord `json:"record"`
-	}{closure, record})
+	return json.NewEncoder(stdout).Encode(gcAcceptanceOutput{closure, record})
+}
+
+// gcAcceptanceOutput is what gc acceptance prints.
+type gcAcceptanceOutput struct {
+	Closure gc.Closure        `json:"closure"`
+	Record  obs.ControlRecord `json:"record"`
 }
 
 // recordControlAction lands the decision on the control bus.
@@ -255,10 +292,10 @@ func cycleFacts(entries []vfs.JournalEntry, cycleID string) (gc.MandateClass, st
 		if e.CycleID != cycleID {
 			continue
 		}
-		if mandate == "" && e.MandateClass != "" {
+		if mandate == model.Empty && e.MandateClass != model.Empty {
 			mandate = gc.MandateClass(e.MandateClass)
 		}
-		if session == "" && e.SessionID != "" {
+		if session == model.Empty && e.SessionID != model.Empty {
 			session = e.SessionID
 		}
 	}

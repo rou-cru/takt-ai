@@ -42,7 +42,7 @@ reason and evidence, in view.
      entry exists, and to refine when the objective changes what the entry holds. A specification is
      also settled when a repository artifact of equivalent rigor holds it. QA is planned, as the
      exception, only when acceptance needs the QA workflow rather than individual quality
-     specialists. Signals, in any phase: a must-not-fail priority, a criterion crossing several frozen
+     specialists. Signals, in any phase: a criterion crossing several frozen
      contracts, abundant tests that add no value, complexity needing hard guarantees, a drastic earlier failure, a
      legacy refactor, or the user's request. If unclear, ask `qa`, or `architect` for complexity.
      Its test plan and traceability matrix are then required invariants too. Judge the whole

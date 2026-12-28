@@ -45,16 +45,6 @@ func seedFile(t *testing.T, root, rel, content string) {
 	}
 }
 
-// configuredRoot records an installed configuration, so the flow opens as a configure.
-func configuredRoot(t *testing.T, request setup.PlanRequest) string {
-	t.Helper()
-	root := t.TempDir()
-	if err := setup.SaveInstalledConfig(root, request); err != nil {
-		t.Fatal(err)
-	}
-	return root
-}
-
 // conflictRoot holds an incompatible config (invalid JSON) and an uncertain plugin file.
 func conflictRoot(t *testing.T) string {
 	t.Helper()
@@ -74,7 +64,7 @@ func keptUncertainRoot(t *testing.T) string {
 
 func shows(t *testing.T, m install.Model, wants ...string) {
 	t.Helper()
-	got := view(m)
+	got := view(t, m)
 	for _, want := range wants {
 		if !testutil.Shows(got, want) {
 			t.Errorf("view missing %q:\n%s", want, got)
@@ -112,23 +102,23 @@ func TestPageKeyScrollsAndBusyIgnoresKeys(t *testing.T) {
 	}
 
 	m, _ = busyModel(t, t.TempDir())
-	if got, cmd := m.Update(key("enter")); cmd != nil || got.(install.Model).Step() != install.StepReview {
+	if got, cmd := m.Update(testutil.Key("enter")); cmd != nil || testutil.As[install.Model](t, got).Step() != install.StepReview {
 		t.Error("a key while busy changed the flow")
 	}
 	shows(t, m, texts.BusyInstallation)
 
 	m, _ = func() (install.Model, tea.Cmd) {
-		next, cmd := install.New(configuredRoot(t, setup.PlanRequest{})).Update(key("enter"))
-		return next.(install.Model), cmd
+		next, cmd := open(t, install.New(testutil.InstalledRoot(t, setup.PlanRequest{}))).Update(testutil.Key("enter"))
+		return testutil.As[install.Model](t, next), cmd
 	}()
 	shows(t, m, texts.BusyConfiguration)
-	if !strings.Contains(m.Title(), texts.StepApplying) {
-		t.Errorf("Title() while configuring and busy = %q, want %q", m.Title(), texts.StepApplying)
+	if got := m.Header().Step; got != texts.StepApplying {
+		t.Errorf("Header().Step while configuring and busy = %q, want %q", got, texts.StepApplying)
 	}
 }
 
 func TestConflictsScreenBlocksUntilIncompatibleFileIsRestored(t *testing.T) {
-	m := install.New(conflictRoot(t))
+	m := open(t, install.New(conflictRoot(t)))
 	if m.Step() != install.StepConflicts {
 		t.Fatalf("step = %v, want the file decisions", m.Step())
 	}
@@ -148,8 +138,8 @@ func TestConflictsScreenBlocksUntilIncompatibleFileIsRestored(t *testing.T) {
 	if !m.Dirty() {
 		t.Error("Dirty() after restoring = false")
 	}
-	if !strings.Contains(view(m), theme.Icon.Chosen+texts.RestoreTakt) {
-		t.Errorf("the restored file's choice is not visible once focus moved:\n%s", view(m))
+	if !strings.Contains(view(t, m), theme.Icon.Chosen+texts.RestoreTakt) {
+		t.Errorf("the restored file's choice is not visible once focus moved:\n%s", view(t, m))
 	}
 	// Choosing Keep again clears it.
 	if m = press(t, m, "up", "up", "enter"); m.Dirty() {
@@ -163,7 +153,7 @@ func TestConflictsScreenBlocksUntilIncompatibleFileIsRestored(t *testing.T) {
 		t.Errorf("step = %v, want Esc on review to return to conflicts", m.Step())
 	}
 	// Conflicts are the flow's first step here, so Back leaves the flow.
-	if _, cmd := m.Update(key("esc")); cmd == nil {
+	if _, cmd := m.Update(testutil.Key("esc")); cmd == nil {
 		t.Error("Esc on the first step must leave the flow")
 	} else if _, ok := cmd().(ui.BackMsg); !ok {
 		t.Error("Esc on the first step must request BackMsg")
@@ -171,12 +161,12 @@ func TestConflictsScreenBlocksUntilIncompatibleFileIsRestored(t *testing.T) {
 }
 
 func TestReviewListsEveryChangeCategory(t *testing.T) {
-	root := configuredRoot(t, setup.PlanRequest{
+	root := testutil.InstalledRoot(t, setup.PlanRequest{
 		OpenCodeModelOverrides: map[string]model.ModelAssignment{"dev": {Model: otherModel}, "fix": {Model: otherModel}},
 	})
 	seedFile(t, root, uncertainPlugin, "user edit")
 	seedFile(t, root, opencode.ConfigPath(), `{"user":true}`)
-	m := install.New(root)
+	m := open(t, install.New(root))
 	if m.Step() != install.StepConflicts {
 		t.Fatalf("step = %v, want the file decision first", m.Step())
 	}
@@ -185,7 +175,7 @@ func TestReviewListsEveryChangeCategory(t *testing.T) {
 		t.Fatalf("step = %v, want review", m.Step())
 	}
 	shows(t, m,
-		texts.ReviewApplyTitle, texts.ReviewScope, texts.GroupInstalls, texts.GroupDisk,
+		fmt.Sprintf(texts.ReviewApplyFmt, "~/"+model.OpenCodeConfigDir), texts.ReviewScope, texts.GroupInstalls, texts.GroupDisk,
 		fmt.Sprintf(texts.AgentModelsFmt, 2, otherModel), texts.InheritedModel,
 		"MCP servers", "codegraph", "integrations", "updated",
 		"opencode.json", texts.ConfigMerged,
@@ -198,12 +188,12 @@ func TestReviewWithPlanErrorOffersOnlyPersonalize(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(uncertainPlugin)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	m := install.New(root)
+	m := open(t, install.New(root))
 	if m.Step() != install.StepReview {
 		t.Fatalf("step = %v, want review", m.Step())
 	}
 	shows(t, m, texts.CannotPrepareIntro, texts.NothingChangedRetry, texts.ActionPersonalize)
-	if testutil.Shows(view(m), texts.ActionInstall) {
+	if testutil.Shows(view(t, m), texts.ActionInstall) {
 		t.Error("an unresolvable plan still offers Install")
 	}
 	// Personalize goes to the component checklist; Back returns to review.
@@ -213,7 +203,7 @@ func TestReviewWithPlanErrorOffersOnlyPersonalize(t *testing.T) {
 	if m = press(t, m, "esc"); m.Step() != install.StepReview {
 		t.Errorf("step = %v, want review", m.Step())
 	}
-	if _, cmd := install.New(root).Update(key("esc")); cmd == nil {
+	if _, cmd := open(t, install.New(root)).Update(testutil.Key("esc")); cmd == nil {
 		t.Error("Esc on a failed review must leave the flow")
 	} else if _, ok := cmd().(ui.BackMsg); !ok {
 		t.Error("Esc on a failed review must request BackMsg")
@@ -221,10 +211,10 @@ func TestReviewWithPlanErrorOffersOnlyPersonalize(t *testing.T) {
 }
 
 func TestInstallRequestPreservesKeptFilesAndRecordsAcceptedRisks(t *testing.T) {
-	m := install.New(keptUncertainRoot(t))
+	m := open(t, install.New(keptUncertainRoot(t)))
 	m = press(t, m, "enter") // keep the uncertain file
-	next, cmd := m.Update(key("enter"))
-	if !next.(install.Model).Run().Busy() {
+	next, cmd := m.Update(testutil.Key("enter"))
+	if !testutil.As[install.Model](t, next).Run().Busy() {
 		t.Fatal("Install did not start the run")
 	}
 	request := testutil.ActionRequest(t, cmd)
@@ -250,31 +240,31 @@ func TestResultSuccessDetails(t *testing.T) {
 			name:   "install with preserved files and no verification",
 			root:   keptUncertainRoot,
 			keep:   true,
-			result: runtime.ActionResult{Changed: []string{"a"}, Unchanged: []string{"b"}, Preserved: []string{"c"}, CancelRequested: true},
+			result: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Changed: []string{"a"}, Unchanged: []string{"b"}}, Uninstall: setup.UninstallResult{Preserved: []string{"c"}}}, CancelRequested: true},
 			want: []string{fmt.Sprintf(texts.InstalledForFmt, texts.OpenCodeLabel), texts.LateCancel,
 				fmt.Sprintf(texts.FilesChangedFmt, 1, 1) + fmt.Sprintf(texts.PreservedFmt, 1),
 				texts.NotReady, fmt.Sprintf(texts.TakeEffectFmt, texts.OpenCodeLabel), "OpenCode tui.tsx"},
 		},
 		{
 			name:   "configure with verified readiness and incomplete work",
-			root:   func(t *testing.T) string { return configuredRoot(t, setup.PlanRequest{}) },
-			result: runtime.ActionResult{Verify: &report, Incomplete: []string{"plugin-x: failed"}},
+			root:   func(t *testing.T) string { return testutil.InstalledRoot(t, setup.PlanRequest{}) },
+			result: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{Incomplete: []string{"plugin-x: failed"}}}, Verify: &report},
 			want:   []string{fmt.Sprintf(texts.UpdatedForFmt, texts.OpenCodeLabel), texts.IncompleteWorkIntro, texts.IncompleteWorkTitle, "plugin-x: failed"},
 			absent: []string{texts.NotReady},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			m := install.New(tt.root(t))
+			m := open(t, install.New(tt.root(t)))
 			if tt.keep {
 				m = press(t, m, "enter")
 			}
 			m, cmd := func() (install.Model, tea.Cmd) {
-				next, cmd := m.Update(key("enter"))
-				return next.(install.Model), cmd
+				next, cmd := m.Update(testutil.Key("enter"))
+				return testutil.As[install.Model](t, next), cmd
 			}()
 			m = update(t, m, runtime.ActionResultMsg{Request: testutil.ActionRequest(t, cmd), Result: tt.result})
-			got := view(m)
+			got := view(t, m)
 			for _, want := range tt.want {
 				if !strings.Contains(got, want) {
 					t.Errorf("view missing %q:\n%s", want, got)
@@ -292,11 +282,11 @@ func TestResultSuccessDetails(t *testing.T) {
 func TestResultErrorNamesTheRightRetry(t *testing.T) {
 	roots := map[string]func(*testing.T) string{
 		texts.RetryInstall: func(t *testing.T) string { return t.TempDir() },
-		texts.RetryApply:   func(t *testing.T) string { return configuredRoot(t, setup.PlanRequest{}) },
+		texts.RetryApply:   func(t *testing.T) string { return testutil.InstalledRoot(t, setup.PlanRequest{}) },
 	}
 	for want, root := range roots {
-		next, cmd := install.New(root(t)).Update(key("enter"))
-		m := update(t, next.(install.Model), runtime.ActionResultMsg{Request: testutil.ActionRequest(t, cmd), Err: errors.New("disk full")})
+		next, cmd := open(t, install.New(root(t))).Update(testutil.Key("enter"))
+		m := update(t, testutil.As[install.Model](t, next), runtime.ActionResultMsg{Request: testutil.ActionRequest(t, cmd), Err: errors.New("disk full")})
 		shows(t, m, "disk full", want, texts.ActionRetry)
 	}
 }
@@ -305,7 +295,7 @@ func TestResultErrorNamesTheRightRetry(t *testing.T) {
 // return to the menu.
 func TestResultLeavesTheFlowAfterPartialStopAndOnEsc(t *testing.T) {
 	m, request := busyModel(t, t.TempDir())
-	partial := update(t, m, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{Outcome: lifecycle.OutcomeCancelledPartial}})
+	partial := update(t, m, runtime.ActionResultMsg{Request: request, Result: runtime.ActionResult{LifecycleResult: lifecycle.LifecycleResult{Outcome: lifecycle.OutcomeCancelledPartial}}})
 	for name, leave := range map[string]install.Model{
 		"keep current state": press(t, partial, "right"),
 		"esc":                partial,
@@ -314,7 +304,7 @@ func TestResultLeavesTheFlowAfterPartialStopAndOnEsc(t *testing.T) {
 		if name == "esc" {
 			input = "esc"
 		}
-		_, cmd := leave.Update(key(input))
+		_, cmd := leave.Update(testutil.Key(input))
 		if _, ok := cmd().(ui.BackMsg); !ok {
 			t.Errorf("%s did not emit BackMsg", name)
 		}
@@ -323,10 +313,67 @@ func TestResultLeavesTheFlowAfterPartialStopAndOnEsc(t *testing.T) {
 
 func TestUnrelatedKeysAndMessagesLeaveReviewAlone(t *testing.T) {
 	m := reviewModel(t, t.TempDir())
-	if got, cmd := m.Update(key("x")); cmd != nil || got.(install.Model).Step() != install.StepReview {
+	if got, cmd := m.Update(testutil.Key("x")); cmd != nil || testutil.As[install.Model](t, got).Step() != install.StepReview {
 		t.Error("an unrelated key changed the review")
 	}
-	if got, cmd := m.Update(struct{}{}); cmd != nil || got.(install.Model).Step() != install.StepReview {
+	if got, cmd := m.Update(struct{}{}); cmd != nil || testutil.As[install.Model](t, got).Step() != install.StepReview {
 		t.Error("an unknown message changed the review")
+	}
+}
+
+// A failure after applied work shows what that work changed and left unfinished.
+func TestFailedInstallShowsWhatWasAlreadyApplied(t *testing.T) {
+	m, request := busyModel(t, t.TempDir())
+	m = update(t, m, runtime.ActionResultMsg{Request: request, Err: errors.New("disk full"), Result: runtime.ActionResult{
+		LifecycleResult: lifecycle.LifecycleResult{DeploymentResult: setup.DeploymentResult{
+			Changed:    []string{"agents/alpha.md"},
+			Incomplete: []string{"memory model: download interrupted"},
+			BackedUp:   []setup.Backup{{Path: "opencode.json", Copy: ".takt-backups/opencode.json"}},
+		}},
+	}})
+	shown := view(t, m)
+	for _, want := range []string{"disk full", texts.OutcomeAppliedHead, "agents/alpha.md", texts.IncompleteWorkTitle, "download interrupted", ".takt-backups/opencode.json", texts.RetryInstall} {
+		if !testutil.Shows(shown, want) {
+			t.Errorf("failed result omitted %q:\n%s", want, shown)
+		}
+	}
+}
+
+// An installed record that no longer matches the catalog is reported, not
+// replaced by an empty selection, and offers no commit.
+func TestInstalledRecordOutsideTheCatalogIsShown(t *testing.T) {
+	m := open(t, install.New(testutil.InstalledRoot(t, setup.PlanRequest{Components: []string{"no-such-component"}})))
+	shown := view(t, m)
+	if m.Step() != install.StepReview || !testutil.Shows(shown, texts.CannotPrepareIntro) || !testutil.Shows(shown, "no-such-component") {
+		t.Fatalf("step %v, the invalid record was not shown:\n%s", m.Step(), shown)
+	}
+	for _, label := range []string{texts.ActionApplyChanges, texts.ActionInstall} {
+		if testutil.Shows(shown, label) {
+			t.Errorf("review offers %q over a record it could not read:\n%s", label, shown)
+		}
+	}
+	if _, cmd := m.Update(testutil.Key("enter")); cmd != nil {
+		t.Fatal("confirming an unreadable record started work")
+	}
+}
+
+// Retrying an upgrade over an unreadable record reads it again: still
+// unreadable, it stays reported and nothing runs; once readable, the upgrade
+// takes its choices, never every component.
+func TestUpgradeRetryRereadsTheRecord(t *testing.T) {
+	root := testutil.InstalledRoot(t, setup.PlanRequest{Components: []string{"no-such-component"}})
+	m := open(t, install.NewUpgrade(root))
+	next, cmd := m.Update(testutil.Key("enter")) // Retry
+	m = testutil.As[install.Model](t, next)
+	if cmd != nil || !testutil.Shows(view(t, m), "no-such-component") {
+		t.Fatalf("retry over an unreadable record started work or hid it:\n%s", view(t, m))
+	}
+	if err := setup.RecordInstallation(root, setup.PlanRequest{Components: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	m = press(t, m, "enter") // Retry
+	request := testutil.ActionRequest(t, commit(t, m))
+	if len(request.Components) != 0 {
+		t.Fatalf("upgrade components = %v, want the recorded none", request.Components)
 	}
 }

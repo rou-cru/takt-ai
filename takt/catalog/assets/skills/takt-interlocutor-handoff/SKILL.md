@@ -23,17 +23,14 @@ transition; a refusal leaves the session exactly as it was, so keep working with
 and call `dispatch_handoff` again once they are ready.
 
 **Open a lent session at your specialty, never at zero.** Once the interface has
-been lent to you, read what the convening agent declared under `requirements` and
+been lent to you, read what the convening agent declared under `requirements` (entries named there bind as read-only) and
 weigh it against what is known of the client. The first message back to the user proves
 the objective was understood and proposes exactly one starting point rooted in the
 specialist's own specialty, then yields the turn. It never opens with an empty request for
 direction, and never with a barrage of problems, alternatives, or questions laid out for the
 user to sort through — one grounded proposal, not a menu.
 
-**The artifact is built as the session runs, not assembled at the end.** The specialist's
-standard artifact is recorded and updated progressively through the session, as drafts under
-`takt-memory-contract`, so that an abrupt or early close still leaves the real state on
-record, rather than nothing at all. A
+**The artifact is built as the session runs, not assembled at the end.** Each draft is a `hypothesis` entry that `supersedes` the previous draft, and the version the user accepts is a `decision` that records the complete artifact and `supersedes` the last draft. Only the accepted entry reaches other agents; drafts stay in Takt memory. Drafts exist only before an artifact's first approval. A change to an approved artifact is a revision, recorded as a `decision` once the user accepts it; nothing unaccepted supersedes an approved version. Obtain any required approval before declaring a final result. A
 user decision that falls outside the specialty is neither resolved nor discarded: it is kept
 as a note or a provisional artifact, and its existence and entry ID are reported in
 `AdditionalContext` on return.
@@ -56,7 +53,7 @@ reaches the user carries context, the implications, and the alternatives already
 never a raw problem handed off unprocessed for someone else to untangle.
 
 **`AdditionalContext` explains, it does not dump.** It stays a concise paragraph, never raw
-logs or a full command transcript — those belong in `ExtraArtifacts`, and `AdditionalContext`
+logs or a full command transcript — cite pertinent references or user-requested files in `ExtraArtifacts` (never raw dumps in Takt memory), and `AdditionalContext`
 says why each one exists. `Result` attributes cause and never grades the temporary holder. Pick it by these tests:
 `Standard` when the standard artifact is complete; `EarlyHandoff` when the user cut the
 session short or asked for another specialist; `TechFault` when a technical failure

@@ -10,34 +10,45 @@ package opencode
 import (
 	_ "embed"
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/agents/shared"
 	"github.com/rou-cru/takt-ai/takt/catalog"
+	"github.com/rou-cru/takt-ai/takt/history"
+	"github.com/rou-cru/takt-ai/takt/memory"
 	"github.com/rou-cru/takt-ai/takt/model"
+	"github.com/rou-cru/takt-ai/takt/obs"
 	"github.com/rou-cru/takt-ai/takt/prompts"
+	"github.com/rou-cru/takt-ai/takt/texts"
 )
 
-// context7Config returns the context7 MCP server entry, shaped to deep-merge
-// into opencode.json.
-func context7Config() map[string]any {
-	return map[string]any{
-		"servers": map[string]any{
-			string(model.ComponentContext7): map[string]any{
-				"type":     "remote",
-				"url":      shared.Context7RemoteURL,
-				"disabled": false,
-			},
-		},
-	}
+// mcpServer is one remote MCP server entry of opencode.json.
+type mcpServer struct {
+	Disabled bool   `json:"disabled"`
+	Type     string `json:"type"`
+	URL      string `json:"url"`
+}
+
+// mcpConfig is the opencode.json "mcp" entry, shaped to deep-merge.
+type mcpConfig struct {
+	Servers map[string]mcpServer `json:"servers"`
+}
+
+// context7Config returns the context7 MCP server entry.
+func context7Config() *mcpConfig {
+	return &mcpConfig{Servers: map[string]mcpServer{
+		string(model.ComponentContext7): {Type: mcpTypeRemote, URL: shared.Context7RemoteURL},
+	}}
 }
 
 // permissionsConfig returns the canonical permission rules; blanket allows
 // precede the narrower rules that override them under last-match-wins.
 func permissionsConfig() []permissionRule {
 	rules := []permissionRule{
-		{"shell", allResources, "allow"},
+		{actionShell, model.GlobAny, effectAllow},
 		// Redirection, tee, sed -i, cp and mv carry no static "ask" rule: the VFS
 		// plugin wraps non-orchestrator shells with kernel confinement per role
 		// profile and staged-view capture (`PR-HAR-11`), while permission.hook("evaluate")
@@ -46,32 +57,35 @@ func permissionsConfig() []permissionRule {
 		// blanket static command-verb globs.
 		// A plain local commit needs no confirmation (PR-VFS-GIT-5); amending
 		// one rewrites history.
-		{"shell", "git commit *--amend*", "ask"},
-		{"shell", "git push", "ask"},
-		{"shell", "git push *", "ask"},
-		{"shell", "git push --force *", "ask"},
-		{"shell", "git rebase *", "ask"},
-		{"shell", "git reset --hard *", "ask"},
+		{actionShell, model.GitPatternAmend, effectAsk},
+		{actionShell, shellGitPush, effectAsk},
+		{actionShell, shellGitPushAny, effectAsk},
+		{actionShell, shellGitPushForce, effectAsk},
+		{actionShell, shellGitRebase, effectAsk},
+		{actionShell, shellGitResetHard, effectAsk},
 		// clean and restore discard untracked or uncommitted work, as a hard
 		// reset does.
-		{"shell", "git clean", "ask"},
-		{"shell", "git clean *", "ask"},
-		{"shell", "git restore *", "ask"},
+		{actionShell, shellGitClean, effectAsk},
+		{actionShell, shellGitCleanAny, effectAsk},
+		{actionShell, shellGitRestore, effectAsk},
 	}
 	rules = append(rules, harnessCLIShellDenies()...)
-	rules = append(rules,
-		permissionRule{"read", allResources, "allow"},
-		permissionRule{"read", "*.env", "deny"},
-		permissionRule{"read", "*.env.*", "deny"},
-	)
-	for _, glob := range model.SensitivePathGlobs {
-		rules = append(rules, permissionRule{"read", "**/" + glob, "deny"})
+	// Sensitive paths are denied to every agent by default; only the orchestrator
+	// turns the deny into an approval in agentPermissionRules().
+	rules = append(rules, permissionRule{model.OpenCodeToolRead, model.GlobAny, effectAllow})
+	rules = append(rules, sensitiveRules(model.OpenCodeToolRead, effectDeny)...)
+	// The orchestrator's declarations and the VFS tools are denied to any agent
+	// Takt does not render; agentPermissionRules() grants them per role and instance.
+	rules = append(rules, denyRules(orchestratorToolNames)...)
+	// The automation tools are denied to every agent, Takt's own and any other.
+	rules = append(rules, denyRules(automationTools)...)
+	for _, a := range capabilityActions {
+		rules = append(rules, permissionRule{a.action, model.GlobAny, effectDeny})
 	}
 	// Native write tools stay denied globally so VFS authors cannot bypass VFS
 	// or perform unanchored native opens in .takt-outbox/; orchestrator and
 	// direct-edit roles receive explicit edit rules in agentPermissionRules().
-	rules = append(rules, permissionRule{"edit", allResources, "deny"})
-	return append(rules, sensitiveEditDenies()...)
+	return append(rules, permissionRule{model.OpenCodeToolEdit, model.GlobAny, effectDeny})
 }
 
 // harnessCLIShellDenies keep agents off the harness CLIs the plugins drive.
@@ -82,12 +96,12 @@ func permissionsConfig() []permissionRule {
 // (agentPermissionRules).
 func harnessCLIShellDenies() []permissionRule {
 	return []permissionRule{
-		{"shell", "takt-ai memory*", "deny"},
-		{"shell", "*takt-ai memory*", "deny"},
-		{"shell", "takt-ai gc*", "deny"},
-		{"shell", "*takt-ai gc*", "deny"},
-		{"shell", "takt-ai dispatch*", "deny"},
-		{"shell", "*takt-ai dispatch*", "deny"},
+		{actionShell, shellTaktMemory, effectDeny},
+		{actionShell, shellAnyTaktMemory, effectDeny},
+		{actionShell, shellTaktGC, effectDeny},
+		{actionShell, shellAnyTaktGC, effectDeny},
+		{actionShell, shellTaktDispatch, effectDeny},
+		{actionShell, shellAnyTaktDispatch, effectDeny},
 	}
 }
 
@@ -98,50 +112,85 @@ var taktMemoryPluginSource string
 // call to its caller, given the takt-ai path it runs to start the service and
 // learn its socket.
 func TaktMemoryPluginArtifact(taktAIBinary string) Artifact {
-	artifact := taktPluginArtifact(taktMemoryPluginSource, "takt-memory.ts", taktAIBinary)
-	rosterJSON, _ := json.Marshal(crewRosterIDs()) // a string slice always marshals
-	wireJSON, _ := json.Marshal(map[string]string{ // a string map always marshals
-		"tool_prefix": model.MemoryPrefixedToolName(""),
-		"record":      model.MemoryToolRecord,
-		"bind":        model.MemoryAdminBind,
-		"describe":    model.MemoryAdminDescribe,
-		"admin_path":  model.MemoryPathAdmin,
+	return taktPluginArtifact(taktMemoryPluginSource, MemoryPluginFile, map[string]string{
+		placeholderAIBinary:        jsonValue(taktAIBinary),
+		placeholderConfirmationPfx: jsonValue(confirmationPrefix),
+		placeholderCrewRoster:      jsonValue(crewRosterIDs()),
+		placeholderMemoryWire: jsonValue(map[string]string{
+			wireKeyToolPrefix: model.MemoryPrefixedToolName(model.Empty),
+			wireKeyRecord:     model.MemoryToolRecord,
+			wireKeyBind:       model.MemoryAdminBind,
+			wireKeyAdminPath:  model.MemoryPathAdmin,
+		}),
+		placeholderMemoryCommand: jsonValue(map[string]string{
+			wireKeyCommand: memory.CommandName,
+			wireKeyStart:   memory.CommandStart,
+		}),
+		placeholderMemoryScopes: jsonValue(map[string]string{
+			string(memory.ScopeWorkspace): string(memory.ScopeWorkspace),
+			string(memory.ScopeGlobal):    string(memory.ScopeGlobal),
+		}),
+		placeholderMemoryRPC: jsonValue(memory.ProtocolNames()),
+		placeholderIPC:       jsonValue(model.IPCVocabulary()),
+		placeholderObs:       jsonValue(obs.WireNames()),
+		placeholderPrompts:   jsonValue(prompts.Default().BundleForOwner(ownerMemoryPlugin)),
+		placeholderUITexts:   jsonValue(DefaultPluginUI().BundleForOwner(ownerMemoryPlugin)),
 	})
-	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-memory"))
-	uiTextsJSON, _ := json.Marshal(DefaultPluginUI().BundleForOwner("plugin/takt-memory"))
-	content := strings.Replace(string(artifact.Content), `"__TAKT_MEMORY_WIRE__"`, string(wireJSON), 1)
-	content = strings.Replace(content, `"__TAKT_CREW_ROSTER__"`, string(rosterJSON), 1)
-	content = strings.Replace(content, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
-	artifact.Content = []byte(strings.Replace(content, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1))
-	return artifact
 }
 
 //go:embed assets/takt-vfs.ts
 var taktVFSPluginSource string
 
 // TaktVFSPluginArtifact returns the OpenCode plugin exposing the governed
-// VFS tools; taktAIBinary is the absolute takt-ai path the plugin spawns and
-// shellEnforced decides whether it intercepts specialist shell commands.
-func TaktVFSPluginArtifact(taktAIBinary string, shellEnforced bool) Artifact {
-	artifact := taktPluginArtifact(taktVFSPluginSource, model.VFSPluginFile, taktAIBinary)
-	enforced, _ := json.Marshal(shellEnforced)             // a bool always marshals
-	resultAgents, _ := json.Marshal(resultAgentIDs())      // a string slice always marshals
-	authors, _ := json.Marshal(loadCatalog().VFSAuthors()) // a string slice always marshals
-	memoryTools, _ := json.Marshal(map[string]string{      // a string map always marshals
-		"record": model.MemoryPrefixedToolName(model.MemoryToolRecord),
-		"read":   model.MemoryPrefixedToolName(model.MemoryToolRead),
+// VFS tools; taktAIBinary is the absolute takt-ai path the plugin spawns.
+func TaktVFSPluginArtifact(taktAIBinary string) Artifact {
+	claimTools := []string{}
+	for _, a := range capabilityActions {
+		if a.capability.ClaimBound() {
+			claimTools = append(claimTools, a.action)
+		}
+	}
+	return taktPluginArtifact(taktVFSPluginSource, model.VFSPluginFile, map[string]string{
+		placeholderAIBinary:        jsonValue(taktAIBinary),
+		placeholderConfirmationPfx: jsonValue(confirmationPrefix),
+		placeholderOrchestratorID:  jsonValue(shared.OrchestratorID),
+		placeholderVFSAuthors:      jsonValue(shared.Catalog().VFSAuthors()),
+		placeholderMemoryTools: jsonValue(map[string]string{
+			wireKeyRecord: model.MemoryCodeModeToolPath(model.MemoryToolRecord),
+			wireKeyRead:   model.MemoryCodeModeToolPath(model.MemoryToolRead),
+		}),
+		placeholderResultAgents:  jsonValue(resultAgentIDs()),
+		placeholderVFSTools:      jsonValue(claimTools),
+		placeholderPrompts:       jsonValue(prompts.Default().BundleForOwner(ownerVFSPlugin)),
+		placeholderUITexts:       jsonValue(DefaultPluginUI().BundleForOwner(ownerVFSPlugin)),
+		placeholderVFSErrorCodes: jsonValue(model.VFSErrorCodes()),
+		placeholderMaxRationale:  jsonValue(strconv.Itoa(history.MaxRationale)),
+		placeholderIPC:           jsonValue(model.IPCVocabulary()),
+		placeholderToolNames:     jsonValue(pluginToolNames()),
+		placeholderHistory:       jsonValue(history.WireNames()),
+		placeholderObs:           jsonValue(obs.WireNames()),
+		placeholderExecutionMode: jsonValue(map[string]string{
+			wireKeyEnvApprovals:        model.EnvApprovals,
+			wireKeyApprovalsAutonomous: model.ApprovalsAutonomous,
+		}),
 	})
-	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-vfs"))
-	uiTextsJSON, _ := json.Marshal(DefaultPluginUI().BundleForOwner("plugin/takt-vfs"))
-	errorCodesJSON, _ := json.Marshal(model.VFSErrorCodes())
-	content := strings.Replace(string(artifact.Content), `"__TAKT_VFS_SHELL_ENFORCED__"`, string(enforced), 1)
-	content = strings.Replace(content, `"__TAKT_VFS_AUTHORS__"`, string(authors), 1)
-	content = strings.Replace(content, `"__TAKT_MEMORY_TOOLS__"`, string(memoryTools), 1)
-	content = strings.Replace(content, `"__TAKT_RESULT_AGENTS__"`, string(resultAgents), 1)
-	content = strings.Replace(content, `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
-	content = strings.Replace(content, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1)
-	artifact.Content = []byte(strings.Replace(content, `"__TAKT_VFS_ERROR_CODES__"`, string(errorCodesJSON), 1))
-	return artifact
+}
+
+// pluginToolNames keys by itself every tool name the VFS plugin registers or
+// matches: Takt's plugin tools and the OpenCode native tools it governs.
+func pluginToolNames() map[string]string {
+	names := []string{model.OpenCodeToolRead, model.OpenCodeToolEdit, model.OpenCodeToolGrep, model.OpenCodeToolGlob,
+		actionShell, actionSubagent, model.ToolDispatchHandoff, model.ToolDeliverResult}
+	names = append(names, orchestratorToolNames...)
+	names = append(names, switchTools...)
+	for _, a := range capabilityActions {
+		names = append(names, a.action)
+	}
+	record := make(map[string]string, len(names))
+	for _, n := range names {
+		record[n] = n
+	}
+	return record
 }
 
 // taktSkillIDs lists every skill Takt manages in OpenCode, sorted.
@@ -152,7 +201,7 @@ func taktSkillIDs(archifyEnabled bool) []string {
 		selected = []model.ComponentID{model.ComponentArchify}
 	}
 	ids := []string{}
-	for _, skill := range loadCatalog().Skills {
+	for _, skill := range shared.Catalog().Skills {
 		if catalog.SkillActive(skill.Component, selected) {
 			ids = append(ids, skill.ID)
 		}
@@ -164,21 +213,12 @@ func taktSkillIDs(archifyEnabled bool) []string {
 	return ids
 }
 
-// loadCatalog reads the embedded catalog, which its own tests validate.
-func loadCatalog() catalog.Catalog {
-	pack, err := catalog.LoadPackages()
-	if err != nil {
-		panic("load embedded Takt catalog: " + err.Error())
-	}
-	return pack
-}
-
 // crewRosterIDs lists, sorted, every deployable catalog instance: the crew roster
 // a memory author must belong to, read from the catalog that
 // VFSAuthors reads.
 func crewRosterIDs() []string {
 	ids := []string{}
-	for _, def := range loadCatalog().Agents {
+	for _, def := range shared.Catalog().Agents {
 		ids = append(ids, def.Instances...)
 	}
 	slices.Sort(ids)
@@ -189,8 +229,8 @@ func crewRosterIDs() []string {
 // the producers that deliver a complete memory artifact as their final result.
 func resultAgentIDs() []string {
 	ids := []string{}
-	for _, def := range loadCatalog().Agents {
-		if slices.Contains(def.Skills, "takt-result-handoff") {
+	for _, def := range shared.Catalog().Agents {
+		if slices.Contains(def.Skills, resultHandoffSkill) {
 			ids = append(ids, def.Instances...)
 		}
 	}
@@ -198,68 +238,56 @@ func resultAgentIDs() []string {
 	return ids
 }
 
-// OpenCodePluginPackageArtifact returns the shared plugin directory's package
-// manifest. OpenCode installs nothing for a local plugin and provides
-// @opencode/plugin itself, so the plugins import no other package at runtime.
-func OpenCodePluginPackageArtifact() Artifact {
-	manifest := struct {
-		Private      bool              `json:"private"`
-		Type         string            `json:"type"`
-		Dependencies map[string]string `json:"dependencies"`
-	}{
-		Private: true,
-		Type:    "module",
-		Dependencies: map[string]string{
-			"@opencode/plugin": pluginDevDependency("@opencode/plugin"),
-		},
-	}
-	content, err := json.MarshalIndent(manifest, "", "  ")
+// placeholderValue is what a plugin placeholder can stand for: a string, a
+// string list or a string map, all of which always marshal.
+type placeholderValue interface {
+	~string | ~[]string | ~map[string]string
+}
+
+// jsonValue renders value as the JSON literal a plugin placeholder stands for.
+func jsonValue[T placeholderValue](value T) string {
+	encoded, err := json.Marshal(value)
 	if err != nil {
-		panic("marshal OpenCode plugin package manifest: " + err.Error())
+		panic(fmt.Sprintf(texts.OpenCodeMarshalPlaceholderFmt, err))
+	}
+	return string(encoded)
+}
+
+// taktPluginArtifact fills each quoted placeholder of a plugin source with its
+// JSON value. A placeholder must occur exactly once, so a plugin that renamed
+// or dropped one fails here instead of deploying without its binding.
+func taktPluginArtifact(source, file string, values map[string]string) Artifact {
+	replacements := make([]string, 0, 2*len(values))
+	for placeholder, value := range values {
+		token := placeholderQuote + placeholder + placeholderQuote
+		if n := strings.Count(source, token); n != 1 {
+			panic(fmt.Sprintf(texts.OpenCodePlaceholderCountFmt, file, token, n))
+		}
+		replacements = append(replacements, token, value)
 	}
 	return Artifact{
-		Path:    ConfigDir() + "/plugins/package.json",
-		Content: append(content, '\n'),
+		Path:    ConfigDir() + pluginsSubdir + file,
+		Content: []byte(strings.NewReplacer(replacements...).Replace(source)),
 	}
 }
 
-//go:embed assets/package.json
-var pluginPackageJSON []byte
-
-// pluginDevDependency reads a pin from assets/package.json, the single source
-// the plugin assets are also typechecked against.
-func pluginDevDependency(name string) string {
-	var pkg struct {
-		DevDependencies map[string]string `json:"devDependencies"`
-	}
-	if err := json.Unmarshal(pluginPackageJSON, &pkg); err != nil {
-		panic("parse assets/package.json: " + err.Error())
-	}
-	version, ok := pkg.DevDependencies[name]
-	if !ok {
-		panic("assets/package.json has no devDependency " + name)
-	}
-	return version
+// PluginArtifacts returns every plugin file Takt deploys to OpenCode, bound to
+// taktAIBinary: the DAG, memory and VFS plugins and the helper module they import.
+func PluginArtifacts(taktAIBinary string) []Artifact {
+	return []Artifact{TaktDagPluginArtifact(taktAIBinary), TaktMemoryPluginArtifact(taktAIBinary), TaktVFSPluginArtifact(taktAIBinary), taktSharedArtifact()}
 }
 
-// OpenCodePluginSDKVersion pins the plugin SDK to the deployed OpenCode
-// runtime.
-var OpenCodePluginSDKVersion = pluginDevDependency("@opencode/plugin")
+//go:embed assets/takt-lib/shared.ts
+var taktSharedSource string
 
-func taktPluginArtifact(source, file, taktAIBinary string) Artifact {
-	quoted, _ := json.Marshal(taktAIBinary) // a string always marshals
-	orchestrator, _ := json.Marshal(shared.OrchestratorID)
-	prefix, _ := json.Marshal(confirmationPrefix)
-	content := strings.Replace(source, `"__TAKT_AI_BINARY__"`, string(quoted), 1)
-	content = strings.Replace(content, `"__TAKT_ORCHESTRATOR_ID__"`, string(orchestrator), 1)
-	content = strings.Replace(content, `"__TAKT_CONFIRMATION_PREFIX__"`, string(prefix), 1)
-	return Artifact{
-		Path:    ConfigDir() + "/plugins/" + file,
-		Content: []byte(content),
-	}
+// taktSharedArtifact returns the helper module the plugins import. It sits in
+// plugins/takt-lib/, a directory OpenCode discovers no plugin in, and keeps
+// the layout of assets/ so each plugin's relative import resolves in both.
+func taktSharedArtifact() Artifact {
+	return Artifact{Path: ConfigDir() + pluginsSubdir + SharedPluginFile, Content: []byte(taktSharedSource)}
 }
 
-//go:embed assets/takt-dag.tsx
+//go:embed assets/takt-dag/tui.tsx
 var taktDagPluginSource string
 
 // TaktDagPluginArtifact returns the OpenCode TUI plugin rendering Takt's
@@ -267,16 +295,17 @@ var taktDagPluginSource string
 // documented discovery path <config>/plugins/<name>/tui.tsx, so no config
 // file registers it; taktAIBinary is the takt-ai path it polls.
 func TaktDagPluginArtifact(taktAIBinary string) Artifact {
-	artifact := taktPluginArtifact(taktDagPluginSource, "takt-dag/tui.tsx", taktAIBinary)
-	promptsJSON, _ := json.Marshal(prompts.Default().BundleForOwner("plugin/takt-dag"))
-	uiTextsJSON, _ := json.Marshal(DefaultPluginUI().BundleForOwner("plugin/takt-dag"))
-	content := strings.Replace(string(artifact.Content), `"__TAKT_PROMPTS__"`, string(promptsJSON), 1)
-	artifact.Content = []byte(strings.Replace(content, `"__TAKT_UI_TEXTS__"`, string(uiTextsJSON), 1))
-	return artifact
+	return taktPluginArtifact(taktDagPluginSource, DagPluginFile, map[string]string{
+		placeholderAIBinary: jsonValue(taktAIBinary),
+		placeholderPrompts:  jsonValue(prompts.Default().BundleForOwner(ownerDagPlugin)),
+		placeholderUITexts:  jsonValue(DefaultPluginUI().BundleForOwner(ownerDagPlugin)),
+		placeholderIPC:      jsonValue(model.IPCVocabulary()),
+		placeholderHistory:  jsonValue(history.WireNames()),
+	})
 }
 
 // TaktPluginIDs lists Takt's required server plugins in /api/plugin.
 // The TUI-only DAG plugin is not exposed by that server inventory.
 func TaktPluginIDs() []string {
-	return []string{"takt.memory", "takt.vfs"}
+	return []string{pluginIDMemory, pluginIDVFS}
 }

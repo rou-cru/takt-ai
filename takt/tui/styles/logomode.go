@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/x/term"
 	"github.com/muesli/cancelreader"
+	"github.com/rou-cru/takt-ai/takt/model"
 )
 
 // LogoMode is how the color logo is drawn.
@@ -88,7 +89,7 @@ func logoModeOverride() (LogoMode, bool) {
 	case ModeImage, ModeQuadrants:
 		return mode, true
 	}
-	return "", false
+	return model.Empty, false
 }
 
 // probeGraphics writes the probe to w and waits up to timeout for the replies
