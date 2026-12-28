@@ -224,11 +224,11 @@ func TestBuildSkillManagedPaths(t *testing.T) {
 	}
 
 	// Verify paths are sorted.
-	if paths[0] != model.OpenCodeSkillsDir + "/a-skill/SKILL.md" {
-		t.Errorf("paths[0] = %q, want %q", paths[0], model.OpenCodeSkillsDir + "/a-skill/SKILL.md")
+	if paths[0] != model.OpenCodeSkillsDir+"/a-skill/SKILL.md" {
+		t.Errorf("paths[0] = %q, want %q", paths[0], model.OpenCodeSkillsDir+"/a-skill/SKILL.md")
 	}
-	if paths[1] != model.OpenCodeSkillsDir + "/b-skill/SKILL.md" {
-		t.Errorf("paths[1] = %q, want %q", paths[1], model.OpenCodeSkillsDir + "/b-skill/SKILL.md")
+	if paths[1] != model.OpenCodeSkillsDir+"/b-skill/SKILL.md" {
+		t.Errorf("paths[1] = %q, want %q", paths[1], model.OpenCodeSkillsDir+"/b-skill/SKILL.md")
 	}
 }
 

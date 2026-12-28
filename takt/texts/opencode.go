@@ -17,12 +17,12 @@ package texts
 
 // OpenCode config rendering errors.
 const (
-	OpenCodeMarshalConfigFmt           = "marshal " + OpenCodeLabel + " config: %w"
-	OpenCodeMarshalModeConfigFmt       = "marshal " + OpenCodeLabel + " mode config %s: %w"
-	OpenCodeMarshalCLIConfigFmt        = "marshal " + OpenCodeLabel + " CLI config: %w"
-	OpenCodeAgentIncompleteFmt         = OpenCodeLabel + " agent %q is incomplete"
-	OpenCodeAgentNoVFSCapabilitiesFmt  = OpenCodeLabel + " agent %q has no explicit VFS capabilities"
-	OpenCodeAgentDuplicateFmt          = "duplicate " + OpenCodeLabel + " agent %q"
+	OpenCodeMarshalConfigFmt          = "marshal " + OpenCodeLabel + " config: %w"
+	OpenCodeMarshalModeConfigFmt      = "marshal " + OpenCodeLabel + " mode config %s: %w"
+	OpenCodeMarshalCLIConfigFmt       = "marshal " + OpenCodeLabel + " CLI config: %w"
+	OpenCodeAgentIncompleteFmt        = OpenCodeLabel + " agent %q is incomplete"
+	OpenCodeAgentNoVFSCapabilitiesFmt = OpenCodeLabel + " agent %q has no explicit VFS capabilities"
+	OpenCodeAgentDuplicateFmt         = "duplicate " + OpenCodeLabel + " agent %q"
 )
 
 // OpenCode plugin projection failures.
