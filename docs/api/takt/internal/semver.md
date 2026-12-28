@@ -29,7 +29,7 @@ const (
 ```
 
 <a name="AtLeast"></a>
-## func [AtLeast](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/semver/semver.go#L41>)
+## func AtLeast
 
 ```go
 func AtLeast(have, want string) bool
@@ -38,7 +38,7 @@ func AtLeast(have, want string) bool
 AtLeast reports whether the numeric MAJOR.MINOR.PATCH prefix of have is not older than want; the comparison is numeric per component, so 2.0.10 is newer than 2.0.9.
 
 <a name="Valid"></a>
-## func [Valid](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/semver/semver.go#L56>)
+## func Valid
 
 ```go
 func Valid(value string) bool

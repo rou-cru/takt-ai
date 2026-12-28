@@ -95,7 +95,7 @@ var (
 ```
 
 <a name="Animation"></a>
-## func [Animation](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L109>)
+## func Animation
 
 ```go
 func Animation() bool
@@ -104,7 +104,7 @@ func Animation() bool
 Animation reports whether animated indicators may run. Set TAKT\_NO\_ANIMATION to any non\-empty value for the documented animation\-free mode; the ASCII baseline renders either way.
 
 <a name="Mono"></a>
-## func [Mono](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L104>)
+## func Mono
 
 ```go
 func Mono() bool
@@ -113,7 +113,7 @@ func Mono() bool
 Mono reports whether the surface renders without color.
 
 <a name="SetMode"></a>
-## func [SetMode](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L74>)
+## func SetMode
 
 ```go
 func SetMode(m Mode)
@@ -122,7 +122,7 @@ func SetMode(m Mode)
 SetMode switches the capability and rebuilds every style.
 
 <a name="Glyphs"></a>
-## type [Glyphs](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L301-L319>)
+## type Glyphs
 
 Glyphs is the central glyph map: the one definition of every border, marker and bar character, so one state never renders as two marks and a capability change never edits a screen.
 
@@ -155,7 +155,7 @@ var Icon Glyphs
 ```
 
 <a name="Mode"></a>
-## type [Mode](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L56>)
+## type Mode
 
 Mode names the rendering capability the surface targets.
 
@@ -179,7 +179,7 @@ const (
 ```
 
 <a name="DetectMode"></a>
-### func [DetectMode](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L80>)
+### func DetectMode
 
 ```go
 func DetectMode() Mode
@@ -188,7 +188,7 @@ func DetectMode() Mode
 DetectMode reads the environment for the documented no\-color fallback. It seeds the first frame and stays authoritative afterwards: the program's reported color profile \(ModeFor\) picks the palette, but NO\_COLOR and TERM=dumb always win over it.
 
 <a name="ModeFor"></a>
-### func [ModeFor](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/theme/theme.go#L91>)
+### func ModeFor
 
 ```go
 func ModeFor(profile colorprofile.Profile) Mode

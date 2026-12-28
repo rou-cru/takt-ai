@@ -53,7 +53,7 @@ const TempFilePattern = ".takt-ai-*.tmp"
 ```
 
 <a name="InjectMCPServer"></a>
-## func [InjectMCPServer](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/mcp.go#L43>)
+## func InjectMCPServer
 
 ```go
 func InjectMCPServer(path, name string, command []string, last []byte) (model.InjectionResult, error)
@@ -62,7 +62,7 @@ func InjectMCPServer(path, name string, command []string, last []byte) (model.In
 InjectMCPServer registers a local stdio MCP server under name in the OpenCode config at path, with command as an array because OpenCode rejects the separate "args" shape. last holds the fields Takt recorded for the entry, nil when it recorded none. Only Takt's fields of the entry are written: keys the user added to it, and the rest of the file, stay untouched. A value the user changed stays too, while a field the user removed comes back, since a server lacking one is no valid entry; with nothing recorded, Takt adopts the entry it always registered under name.
 
 <a name="NormalizeJSON"></a>
-## func [NormalizeJSON](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L136>)
+## func NormalizeJSON
 
 ```go
 func NormalizeJSON(raw []byte) []byte
@@ -71,7 +71,7 @@ func NormalizeJSON(raw []byte) []byte
 NormalizeJSON blanks comments and trailing commas with spaces, keeping line breaks and every byte offset, so a user\-edited JSONC file parses with encoding/json and parse positions still refer to the original bytes.
 
 <a name="ParseJSONObject"></a>
-## func [ParseJSONObject](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L56>)
+## func ParseJSONObject
 
 ```go
 func ParseJSONObject(raw []byte) (map[string]any, error)
@@ -80,7 +80,7 @@ func ParseJSONObject(raw []byte) (map[string]any, error)
 ParseJSONObject reads raw as a JSON object: empty input reads as an empty object and JSONC comments and trailing commas are accepted. It returns an \*InvalidJSONError when it is not one; unreadable input is refused rather than read as empty, so no caller mistakes broken content for replaceable content.
 
 <a name="ProjectFields"></a>
-## func [ProjectFields](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/fields.go#L270>)
+## func ProjectFields
 
 ```go
 func ProjectFields(source []byte, shapes ...[]byte) ([]byte, error)
@@ -89,7 +89,7 @@ func ProjectFields(source []byte, shapes ...[]byte) ([]byte, error)
 ProjectFields returns the fields of source at the paths any of shapes holds, with the leaves ApplyFields compares: under a registry key, only the entries the shape lists too. It recovers the values a set of fields had in another version of the file.
 
 <a name="ReadRegularFile"></a>
-## func [ReadRegularFile](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L167>)
+## func ReadRegularFile
 
 ```go
 func ReadRegularFile(path string) ([]byte, error)
@@ -98,7 +98,7 @@ func ReadRegularFile(path string) ([]byte, error)
 ReadRegularFile reads path only when it is a regular file, never through a symlink at path itself, bounded to the atomic\-write size; ancestors are the caller's to confine.
 
 <a name="ReleaseEntry"></a>
-## func [ReleaseEntry](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/fields.go#L319>)
+## func ReleaseEntry
 
 ```go
 func ReleaseEntry(live, last, prior []byte, keys ...string) ([]byte, error)
@@ -107,7 +107,7 @@ func ReleaseEntry(live, last, prior []byte, keys ...string) ([]byte, error)
 ReleaseEntry removes the object at keys that Takt registered in live and the user may extend, as one unit: a fragment of it is no valid entry \(an MCP server needs its type\). While every field last holds there still has Takt's value, the object goes, or becomes prior's object at keys when prior holds one; parents left empty go too unless prior holds them. A field the user changed keeps the object as it is. Nothing to release returns live byte\-for\-byte.
 
 <a name="RestoreMCPServer"></a>
-## func [RestoreMCPServer](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/mcp.go#L50>)
+## func RestoreMCPServer
 
 ```go
 func RestoreMCPServer(path, name string, command []string, last []byte) (model.InjectionResult, error)
@@ -116,7 +116,7 @@ func RestoreMCPServer(path, name string, command []string, last []byte) (model.I
 RestoreMCPServer writes Takt's MCP server fields even where the user changed them, restoring command, type, and disabled while preserving any extra keys the user added to the entry.
 
 <a name="SameJSONComments"></a>
-## func [SameJSONComments](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L171>)
+## func SameJSONComments
 
 ```go
 func SameJSONComments(a, b []byte) bool
@@ -125,7 +125,7 @@ func SameJSONComments(a, b []byte) bool
 SameJSONComments reports whether a and b carry the same comment tokens in order outside JSON string literals.
 
 <a name="StageTempFile"></a>
-## func [StageTempFile](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L58>)
+## func StageTempFile
 
 ```go
 func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ string, err error)
@@ -134,7 +134,7 @@ func StageTempFile(dir, pattern string, content []byte, perm fs.FileMode) (_ str
 StageTempFile writes content to a temp file in dir with the given mode and returns its path. The caller owns the rename; on error nothing is left behind.
 
 <a name="SyncDir"></a>
-## func [SyncDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L44>)
+## func SyncDir
 
 ```go
 func SyncDir(dir string) error
@@ -143,7 +143,7 @@ func SyncDir(dir string) error
 SyncDir flushes a directory entry to disk, tolerating filesystems that reject directory synchronization \(EINVAL\).
 
 <a name="FieldConflict"></a>
-## type [FieldConflict](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/fields.go#L31-L41>)
+## type FieldConflict
 
 FieldConflict is a field Takt owns whose value on disk is no longer the one Takt wrote.
 
@@ -162,7 +162,7 @@ type FieldConflict struct {
 ```
 
 <a name="ApplyFields"></a>
-### func [ApplyFields](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/fields.go#L63>)
+### func ApplyFields
 
 ```go
 func ApplyFields(live, last, next []byte, taktWins TaktWins) ([]byte, []FieldConflict, error)
@@ -175,7 +175,7 @@ A leaf \(a scalar, an array, or an empty object\) absent from live, or still hol
 Conflicts are sorted by path. Only the members Takt writes change: comments and layout elsewhere stay, and when nothing changes live is returned byte\-for\-byte.
 
 <a name="InvalidJSONError"></a>
-## type [InvalidJSONError](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L38-L45>)
+## type InvalidJSONError
 
 InvalidJSONError locates why input cannot be read as a JSON object. The position refers to the original input bytes, comments included, and the error never carries the input's content.
 
@@ -191,7 +191,7 @@ type InvalidJSONError struct {
 ```
 
 <a name="InvalidJSONError.Error"></a>
-### func \(\*InvalidJSONError\) [Error](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/json_merge.go#L48>)
+### func \(\*InvalidJSONError\) Error
 
 ```go
 func (e *InvalidJSONError) Error() string
@@ -200,7 +200,7 @@ func (e *InvalidJSONError) Error() string
 Error reports the position and reason of the failure.
 
 <a name="TaktWins"></a>
-## type [TaktWins](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/fields.go#L45>)
+## type TaktWins
 
 TaktWins decides a field conflict: true writes Takt's value \(or removes the field Takt stopped writing\), false keeps the user's.
 
@@ -209,7 +209,7 @@ type TaktWins func(FieldConflict) bool
 ```
 
 <a name="WriteResult"></a>
-## type [WriteResult](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L97-L99>)
+## type WriteResult
 
 WriteResult reports the outcome of an atomic file write; Changed distinguishes a rewrite from a no\-op, so callers report only the files they actually altered.
 
@@ -220,7 +220,7 @@ type WriteResult struct {
 ```
 
 <a name="EditFileAtomic"></a>
-### func [EditFileAtomic](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L105>)
+### func EditFileAtomic
 
 ```go
 func EditFileAtomic(path string, content []byte) (WriteResult, error)
@@ -229,7 +229,7 @@ func EditFileAtomic(path string, content []byte) (WriteResult, error)
 EditFileAtomic replaces a user\-owned file's content atomically, keeping the permission bits it already has: a file the user made owner\-only, which may hold credentials, never becomes readable to others. A new file gets DefaultFileMode.
 
 <a name="WriteFileAtomic"></a>
-### func [WriteFileAtomic](<https://github.com/rou-cru/takt-ai/blob/main/takt/internal/filemerge/writer.go#L115>)
+### func WriteFileAtomic
 
 ```go
 func WriteFileAtomic(path string, content []byte, perm fs.FileMode) (WriteResult, error)

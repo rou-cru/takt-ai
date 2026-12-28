@@ -26,7 +26,7 @@ Package install provides the focused install selection flow.
 
 
 <a name="Model"></a>
-## type [Model](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L119-L147>)
+## type Model
 
 Model is a standalone Bubble Tea install flow.
 
@@ -37,7 +37,7 @@ type Model struct {
 ```
 
 <a name="New"></a>
-### func [New](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L155>)
+### func New
 
 ```go
 func New(rootDir string) Model
@@ -46,7 +46,7 @@ func New(rootDir string) Model
 New creates an install flow for rootDir.
 
 <a name="NewUpgrade"></a>
-### func [NewUpgrade](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L206>)
+### func NewUpgrade
 
 ```go
 func NewUpgrade(rootDir string) Model
@@ -55,7 +55,7 @@ func NewUpgrade(rootDir string) Model
 NewUpgrade creates the upgrade flow: the configuration flow over the recorded choices, reviewed and committed as one upgrade.
 
 <a name="Model.Dirty"></a>
-### func \(Model\) [Dirty](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L224>)
+### func \(Model\) Dirty
 
 ```go
 func (m Model) Dirty() bool
@@ -64,7 +64,7 @@ func (m Model) Dirty() bool
 Dirty reports unapplied selections that differ from the flow's baseline.
 
 <a name="Model.Header"></a>
-### func \(Model\) [Header](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L678>)
+### func \(Model\) Header
 
 ```go
 func (m Model) Header() ui.Header
@@ -73,7 +73,7 @@ func (m Model) Header() ui.Header
 Header identifies the task and current step for the stable header region.
 
 <a name="Model.Init"></a>
-### func \(Model\) [Init](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L215>)
+### func \(Model\) Init
 
 ```go
 func (m Model) Init() tea.Cmd
@@ -82,7 +82,7 @@ func (m Model) Init() tea.Cmd
 Init previews the plan the flow opens on; an unreadable installed record has none to preview.
 
 <a name="Model.Run"></a>
-### func \(Model\) [Run](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L218>)
+### func \(Model\) Run
 
 ```go
 func (m Model) Run() runtime.Run
@@ -91,7 +91,7 @@ func (m Model) Run() runtime.Run
 Run exposes the flow's action state so the shell gates quit and cancel.
 
 <a name="Model.Step"></a>
-### func \(Model\) [Step](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L221>)
+### func \(Model\) Step
 
 ```go
 func (m Model) Step() Step
@@ -100,7 +100,7 @@ func (m Model) Step() Step
 Step returns the visible screen.
 
 <a name="Model.Stop"></a>
-### func \(Model\) [Stop](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L583>)
+### func \(Model\) Stop
 
 ```go
 func (m Model) Stop()
@@ -109,7 +109,7 @@ func (m Model) Stop()
 Stop cancels the preview still preparing the plan.
 
 <a name="Model.Update"></a>
-### func \(Model\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L245>)
+### func \(Model\) Update
 
 ```go
 func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd)
@@ -118,7 +118,7 @@ func (m Model) Update(message tea.Msg) (tea.Model, tea.Cmd)
 Update advances the flow or emits an install action from the review.
 
 <a name="Model.View"></a>
-### func \(Model\) [View](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L694>)
+### func \(Model\) View
 
 ```go
 func (m Model) View() tea.View
@@ -127,7 +127,7 @@ func (m Model) View() tea.View
 View renders the current screen with a visible step and keyboard guidance.
 
 <a name="OpenModelsMsg"></a>
-## type [OpenModelsMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L61>)
+## type OpenModelsMsg
 
 OpenModelsMsg signals the user chose "Assign models" from the post\-install result screen and wants the standalone model\-assignment flow.
 
@@ -136,7 +136,7 @@ type OpenModelsMsg struct{}
 ```
 
 <a name="Step"></a>
-## type [Step](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/install/install.go#L28>)
+## type Step
 
 Step identifies the currently visible install screen.
 

@@ -56,7 +56,7 @@ esac
 ```
 
 <a name="ActionRequest"></a>
-## func [ActionRequest](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L16>)
+## func ActionRequest
 
 ```go
 func ActionRequest(t *testing.T, cmd tea.Cmd) runtime.ActionRequest
@@ -65,7 +65,7 @@ func ActionRequest(t *testing.T, cmd tea.Cmd) runtime.ActionRequest
 ActionRequest extracts a runtime request from a command so tests share one unwrapping rule.
 
 <a name="As"></a>
-## func [As](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L123>)
+## func As
 
 ```go
 func As[M tea.Model](t *testing.T, next tea.Model) M
@@ -74,7 +74,7 @@ func As[M tea.Model](t *testing.T, next tea.Model) M
 As asserts that next, a model returned by Update, is the concrete model M.
 
 <a name="FakeArchify"></a>
-## func [FakeArchify](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L212>)
+## func FakeArchify
 
 ```go
 func FakeArchify(t *testing.T) *archify.Manifest
@@ -83,7 +83,7 @@ func FakeArchify(t *testing.T) *archify.Manifest
 FakeArchify serves a minimal valid Archify zip over HTTP and returns its manifest, so install acquires Archify without the network.
 
 <a name="FakeCodegraphScript"></a>
-## func [FakeCodegraphScript](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L51>)
+## func FakeCodegraphScript
 
 ```go
 func FakeCodegraphScript(version string) []byte
@@ -92,7 +92,7 @@ func FakeCodegraphScript(version string) []byte
 FakeCodegraphScript is the single fake \`codegraph \-\-version\` stub, so a CodegraphVersion bump cannot leave a stale fixture below the minimum.
 
 <a name="FakeModel"></a>
-## func [FakeModel](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L192>)
+## func FakeModel
 
 ```go
 func FakeModel(t *testing.T) *embed.Manifest
@@ -101,7 +101,7 @@ func FakeModel(t *testing.T) *embed.Manifest
 FakeModel serves a one\-file model over HTTP and returns the manifest that names it, so install acquires a model without the network. The server closes when the test ends.
 
 <a name="FakeOpenCodeScript"></a>
-## func [FakeOpenCodeScript](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L57>)
+## func FakeOpenCodeScript
 
 ```go
 func FakeOpenCodeScript() []byte
@@ -110,7 +110,7 @@ func FakeOpenCodeScript() []byte
 FakeOpenCodeScript provides the V2 read/reload surface used by lifecycle verification tests without invoking a developer's real OpenCode process.
 
 <a name="InstalledRoot"></a>
-## func [InstalledRoot](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L67>)
+## func InstalledRoot
 
 ```go
 func InstalledRoot(t *testing.T, request setup.PlanRequest) string
@@ -119,7 +119,7 @@ func InstalledRoot(t *testing.T, request setup.PlanRequest) string
 InstalledRoot returns a fresh root recorded as installed with request's choices.
 
 <a name="InstalledRootWithEdit"></a>
-## func [InstalledRootWithEdit](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L303>)
+## func InstalledRootWithEdit
 
 ```go
 func InstalledRootWithEdit(t *testing.T, install func(root string) error, pick func(root string) string) (root, edited string)
@@ -128,7 +128,7 @@ func InstalledRootWithEdit(t *testing.T, install func(root string) error, pick f
 InstalledRootWithEdit installs into a fresh root through install, then appends a line to the managed file pick chooses, so a scan finds exactly one user\-edited file; it returns the root and the edited path.
 
 <a name="InstalledWithMemory"></a>
-## func [InstalledWithMemory](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L272>)
+## func InstalledWithMemory
 
 ```go
 func InstalledWithMemory(t *testing.T, install func(root string) error) (root, dir string)
@@ -137,7 +137,7 @@ func InstalledWithMemory(t *testing.T, install func(root string) error) (root, d
 InstalledWithMemory installs into a fresh root through install, then starts the memory service in a private directory, so tests can record entries and uninstall.
 
 <a name="Key"></a>
-## func [Key](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L78>)
+## func Key
 
 ```go
 func Key(name string) tea.KeyPressMsg
@@ -146,7 +146,7 @@ func Key(name string) tea.KeyPressMsg
 Key is the key press a name stands for: enter, up, down, left, right, esc, tab or space; any other text is typed as it is.
 
 <a name="ManagedPaths"></a>
-## func [ManagedPaths](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L287>)
+## func ManagedPaths
 
 ```go
 func ManagedPaths(t *testing.T, root string) []string
@@ -155,7 +155,7 @@ func ManagedPaths(t *testing.T, root string) []string
 ManagedPaths lists the paths an installed root's ownership manifest records, sorted.
 
 <a name="MemoryDir"></a>
-## func [MemoryDir](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L156>)
+## func MemoryDir
 
 ```go
 func MemoryDir(t *testing.T) string
@@ -164,7 +164,7 @@ func MemoryDir(t *testing.T) string
 MemoryDir creates a short memory directory, points TAKT\_MEMORY\_DIR at it for the test, and stops whatever owner serves it when the test ends.
 
 <a name="Press"></a>
-## func [Press](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L106>)
+## func Press
 
 ```go
 func Press[M tea.Model](t *testing.T, m M, messages ...tea.Msg) M
@@ -173,7 +173,7 @@ func Press[M tea.Model](t *testing.T, m M, messages ...tea.Msg) M
 Press feeds messages to the model in order and returns the resulting model; a string message is the key it names \(see Key\).
 
 <a name="RequireFixtures"></a>
-## func [RequireFixtures](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/fixtures.go#L30>)
+## func RequireFixtures
 
 ```go
 func RequireFixtures(t *testing.T, render func(width, height int) string)
@@ -182,7 +182,7 @@ func RequireFixtures(t *testing.T, render func(width, height int) string)
 RequireFixtures compares render's output with the committed golden file for every size and color mode: testdata/\<Test\>/\<mode\>/\<W\>x\<H\>.golden. render must build its screen inside the call, after the mode is set, so styles resolve for that mode. Regenerate as CONTRIBUTING.md describes.
 
 <a name="RunWithFakeTools"></a>
-## func [RunWithFakeTools](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L90>)
+## func RunWithFakeTools
 
 ```go
 func RunWithFakeTools(m *testing.M) int
@@ -191,7 +191,7 @@ func RunWithFakeTools(m *testing.M) int
 RunWithFakeTools runs m with compatible fake opencode, codegraph and npm first on PATH, so tests never use host binaries or the network, and lets the binary act as the memory owner. Call it from TestMain.
 
 <a name="ServeMemoryIfRequested"></a>
-## func [ServeMemoryIfRequested](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L138>)
+## func ServeMemoryIfRequested
 
 ```go
 func ServeMemoryIfRequested()
@@ -200,7 +200,7 @@ func ServeMemoryIfRequested()
 ServeMemoryIfRequested makes the test binary act as the memory owner when the service launches it as \`memory serve\`, because Ensure and Start launch os.Executable\(\). Call it first in TestMain.
 
 <a name="Shows"></a>
-## func [Shows](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L43>)
+## func Shows
 
 ```go
 func Shows(view, want string) bool
@@ -209,7 +209,7 @@ func Shows(view, want string) bool
 Shows reports whether a rendered view shows want: verbatim, or across the line breaks a panel's stable width wraps it into.
 
 <a name="Sized"></a>
-## func [Sized](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L133>)
+## func Sized
 
 ```go
 func Sized[M tea.Model](m M, width, height int) M
@@ -218,7 +218,7 @@ func Sized[M tea.Model](m M, width, height int) M
 Sized applies a window size so the model renders a full frame.
 
 <a name="StopMemoryOwner"></a>
-## func [StopMemoryOwner](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L172>)
+## func StopMemoryOwner
 
 ```go
 func StopMemoryOwner(dir string)
@@ -227,7 +227,7 @@ func StopMemoryOwner(dir string)
 StopMemoryOwner stops the owner process recorded in dir's lock file and waits for it to release the lock. A service running inside the test process is stopped by cancelling its context instead.
 
 <a name="ViewText"></a>
-## func [ViewText](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/testutil.go#L36>)
+## func ViewText
 
 ```go
 func ViewText(m tea.Model) string
@@ -236,7 +236,7 @@ func ViewText(m tea.Model) string
 ViewText renders m at a 120x40 terminal without styling.
 
 <a name="WriteFakeTool"></a>
-## func [WriteFakeTool](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L37>)
+## func WriteFakeTool
 
 ```go
 func WriteFakeTool(t testing.TB, dir, name, script string) string
@@ -245,7 +245,7 @@ func WriteFakeTool(t testing.TB, dir, name, script string) string
 WriteFakeTool writes an executable fake command named name into dir, creating dir, and returns its path.
 
 <a name="WriteTinyModel"></a>
-## func [WriteTinyModel](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/testutil/tools.go#L251>)
+## func WriteTinyModel
 
 ```go
 func WriteTinyModel(t *testing.T, dir string)

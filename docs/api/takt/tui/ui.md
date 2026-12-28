@@ -80,7 +80,7 @@ const (
 ```
 
 <a name="Back"></a>
-## func [Back](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/nav.go#L56>)
+## func Back
 
 ```go
 func Back() tea.Msg
@@ -89,7 +89,7 @@ func Back() tea.Msg
 Back requests navigation to the previous screen.
 
 <a name="BodyHeight"></a>
-## func [BodyHeight](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L293>)
+## func BodyHeight
 
 ```go
 func BodyHeight(height int) int
@@ -98,7 +98,7 @@ func BodyHeight(height int) int
 BodyHeight returns the visible rows inside a panel above a one\-line action row: the window Shell scrolls for most screens.
 
 <a name="Busy"></a>
-## func [Busy](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/status.go#L67>)
+## func Busy
 
 ```go
 func Busy(operation string, marker string, progress Progress) string
@@ -107,7 +107,7 @@ func Busy(operation string, marker string, progress Progress) string
 Busy shows the finished phases, the current one with its marker and, when its total is known, a real progress bar and the file it is on. operation names the work until the first phase is reported.
 
 <a name="BusyFooter"></a>
-## func [BusyFooter](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/status.go#L91>)
+## func BusyFooter
 
 ```go
 func BusyFooter(cancelRequested bool) string
@@ -116,7 +116,7 @@ func BusyFooter(cancelRequested bool) string
 BusyFooter offers cancellation while an operation runs; once requested it stays visible but unavailable, saying the current phase must finish.
 
 <a name="CheckList"></a>
-## func [CheckList](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/list.go#L94>)
+## func CheckList
 
 ```go
 func CheckList(items []Item, cursor int, focused bool) string
@@ -125,7 +125,7 @@ func CheckList(items []Item, cursor int, focused bool) string
 CheckList renders independently checked rows so multi\-select stays visible.
 
 <a name="ContentRows"></a>
-## func [ContentRows](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L299>)
+## func ContentRows
 
 ```go
 func ContentRows(height, footerLines int) int
@@ -134,7 +134,7 @@ func ContentRows(height, footerLines int) int
 ContentRows returns the visible rows inside a panel above an action row of footerLines lines \(0 for none\); Shell uses the same arithmetic.
 
 <a name="ContentWidth"></a>
-## func [ContentWidth](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L323>)
+## func ContentWidth
 
 ```go
 func ContentWidth(width int) int
@@ -143,7 +143,7 @@ func ContentWidth(width int) int
 ContentWidth returns the columns a panel's body really has: the panel width less its border and padding. Anything wider is wrapped by the shell.
 
 <a name="Fields"></a>
-## func [Fields](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fields.go#L24>)
+## func Fields
 
 ```go
 func Fields(fields []Field) string
@@ -152,7 +152,7 @@ func Fields(fields []Field) string
 Fields renders a summary with labels in one secondary column and values aligned after it, the label/value grammar of the review wireframe.
 
 <a name="FooterActions"></a>
-## func [FooterActions](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/focus.go#L63>)
+## func FooterActions
 
 ```go
 func FooterActions(actions []FooterAction, cursor int, focused bool) string
@@ -161,7 +161,7 @@ func FooterActions(actions []FooterAction, cursor int, focused bool) string
 FooterActions renders the action row \(VDS §3\): only the focused button is filled, destructive buttons keep danger.fg, and unavailable ones keep the disabled pair even when focused. Unavailable reasons go on their own line below.
 
 <a name="Group"></a>
-## func [Group](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fields.go#L59>)
+## func Group
 
 ```go
 func Group(title string, rows []Row) string
@@ -170,7 +170,7 @@ func Group(title string, rows []Row) string
 Group renders a titled group: the heading in the secondary role, then each row with its Lead in one aligned column and its Detail muted after it, so the facts read first and the qualifiers stay out of their way.
 
 <a name="HomeRows"></a>
-## func [HomeRows](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L312>)
+## func HomeRows
 
 ```go
 func HomeRows(height int) int
@@ -179,7 +179,7 @@ func HomeRows(height int) int
 HomeRows returns the rows the home composition may fill: everything above the bottom margin, since the home has no header.
 
 <a name="InnerWidth"></a>
-## func [InnerWidth](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L328>)
+## func InnerWidth
 
 ```go
 func InnerWidth(width int) int
@@ -188,7 +188,7 @@ func InnerWidth(width int) int
 InnerWidth returns width inside margins.
 
 <a name="Menu"></a>
-## func [Menu](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/list.go#L39>)
+## func Menu
 
 ```go
 func Menu(items []Item, cursor int) string
@@ -197,7 +197,7 @@ func Menu(items []Item, cursor int) string
 Menu renders a single selection whose only visible description is the one under the cursor, in one fixed slot below the list. The block is as wide as its widest label or description, so moving the cursor never shifts it.
 
 <a name="MoveCursor"></a>
-## func [MoveCursor](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/nav.go#L13>)
+## func MoveCursor
 
 ```go
 func MoveCursor(cursor, count, delta int) int
@@ -206,7 +206,7 @@ func MoveCursor(cursor, count, delta int) int
 MoveCursor wraps the cursor within count.
 
 <a name="Nudge"></a>
-## func [Nudge](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/nav.go#L28>)
+## func Nudge
 
 ```go
 func Nudge(cursor *int, n int, prev, next keys.Binding, msg tea.Msg) bool
@@ -215,7 +215,7 @@ func Nudge(cursor *int, n int, prev, next keys.Binding, msg tea.Msg) bool
 Nudge moves \*cursor within n rows: back on the prev binding, forward on next.
 
 <a name="Options"></a>
-## func [Options](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/list.go#L20>)
+## func Options
 
 ```go
 func Options(options []string, cursor int, focused bool) string
@@ -224,7 +224,7 @@ func Options(options []string, cursor int, focused bool) string
 Options renders labels with a focus marker so the cursor survives focus changes.
 
 <a name="PanelWidth"></a>
-## func [PanelWidth](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L317>)
+## func PanelWidth
 
 ```go
 func PanelWidth(width int) int
@@ -233,7 +233,7 @@ func PanelWidth(width int) int
 PanelWidth returns the stable panel width for a terminal width.
 
 <a name="Plural"></a>
-## func [Plural](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/plural.go#L7>)
+## func Plural
 
 ```go
 func Plural(n int, one, manyFmt string) string
@@ -242,7 +242,7 @@ func Plural(n int, one, manyFmt string) string
 Plural states a count in proper number: one when n is 1, otherwise manyFmt filled with n.
 
 <a name="Scroll"></a>
-## func [Scroll](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/nav.go#L41>)
+## func Scroll
 
 ```go
 func Scroll(scroll, height int, key string) (int, bool)
@@ -251,7 +251,7 @@ func Scroll(scroll, height int, key string) (int, bool)
 Scroll applies pgup and pgdown for a screen of the given height.
 
 <a name="Selector"></a>
-## func [Selector](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/list.go#L66>)
+## func Selector
 
 ```go
 func Selector(options []string, cursor, chosen int, focused bool) string
@@ -260,7 +260,7 @@ func Selector(options []string, cursor, chosen int, focused bool) string
 Selector renders one single\-choice field on a screen that holds several: each field's chosen value stays visible \(selection pair and • marker\) while the cursor \> moves elsewhere, so no decision is hidden by focus.
 
 <a name="SelectorDescribed"></a>
-## func [SelectorDescribed](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/list.go#L84>)
+## func SelectorDescribed
 
 ```go
 func SelectorDescribed(items []Item, cursor, chosen int) string
@@ -269,7 +269,7 @@ func SelectorDescribed(items []Item, cursor, chosen int) string
 SelectorDescribed is Selector for a screen holding one field: the chosen value and the cursor stay visible, and only the focused option's description shows, in a fixed slot below the list.
 
 <a name="Shell"></a>
-## func [Shell](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L77>)
+## func Shell
 
 ```go
 func Shell(frame Frame) string
@@ -278,7 +278,7 @@ func Shell(frame Frame) string
 Shell composes the signature header, the paneled body and the action row so every screen shares one layout. No key bar is rendered.
 
 <a name="Status"></a>
-## func [Status](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/status.go#L35>)
+## func Status
 
 ```go
 func Status(state State, message string) string
@@ -287,7 +287,7 @@ func Status(state State, message string) string
 Status prefixes a message with its state.
 
 <a name="TitledList"></a>
-## func [TitledList](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fields.go#L47>)
+## func TitledList
 
 ```go
 func TitledList(title string, items []string) string
@@ -296,7 +296,7 @@ func TitledList(title string, items []string) string
 TitledList renders a title followed by one indented line per item, joined by newlines without trailing spacing, which each caller owns.
 
 <a name="Toggle"></a>
-## func [Toggle](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/toggle.go#L6>)
+## func Toggle
 
 ```go
 func Toggle[T comparable](items []T, item T) []T
@@ -305,7 +305,7 @@ func Toggle[T comparable](items []T, item T) []T
 Toggle flips one selection so checklist flows share a single rule.
 
 <a name="Verification"></a>
-## func [Verification](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/verification.go#L14>)
+## func Verification
 
 ```go
 func Verification(report verify.Report) string
@@ -314,7 +314,7 @@ func Verification(report verify.Report) string
 Verification shows the verdict once, then one row per capability \(PR\-UX\-27\): verified rows are just their name; the others add state and explanation.
 
 <a name="BackMsg"></a>
-## type [BackMsg](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/nav.go#L53>)
+## type BackMsg
 
 BackMsg asks the controller to pop the active flow.
 
@@ -323,7 +323,7 @@ type BackMsg struct{}
 ```
 
 <a name="Dirtier"></a>
-## type [Dirtier](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/nav.go#L65-L68>)
+## type Dirtier
 
 Dirtier marks flows with unapplied drafts; the guard names the task by its header.
 
@@ -335,7 +335,7 @@ type Dirtier interface {
 ```
 
 <a name="Event"></a>
-## type [Event](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fsm.go#L6>)
+## type Event
 
 Event names a transition trigger shared by every flow's table.
 
@@ -357,7 +357,7 @@ const (
 ```
 
 <a name="Field"></a>
-## type [Field](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fields.go#L14-L17>)
+## type Field
 
 Field is one label/value row of an aligned summary; an empty Label continues the value of the row above.
 
@@ -369,7 +369,7 @@ type Field struct {
 ```
 
 <a name="FooterAction"></a>
-## type [FooterAction](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/focus.go#L37-L41>)
+## type FooterAction
 
 FooterAction is one labeled completion control.
 
@@ -382,7 +382,7 @@ type FooterAction struct {
 ```
 
 <a name="ActionsOf"></a>
-### func [ActionsOf](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/focus.go#L45>)
+### func ActionsOf
 
 ```go
 func ActionsOf[A comparable](labels map[A]string, actions ...A) []FooterAction
@@ -391,7 +391,7 @@ func ActionsOf[A comparable](labels map[A]string, actions ...A) []FooterAction
 ActionsOf builds the footer actions of a screen's typed actions, each labeled from labels: the screen decides by the typed value and only renders the label.
 
 <a name="Frame"></a>
-## type [Frame](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L30-L43>)
+## type Frame
 
 Frame holds everything needed to draw one screen.
 
@@ -413,7 +413,7 @@ type Frame struct {
 ```
 
 <a name="Header"></a>
-## type [Header](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/shell.go#L16-L18>)
+## type Header
 
 Header names the task a screen belongs to and its current step.
 
@@ -424,7 +424,7 @@ type Header struct {
 ```
 
 <a name="Item"></a>
-## type [Item](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/list.go#L12-L17>)
+## type Item
 
 Item is one selectable row so checked state travels with its label.
 
@@ -438,7 +438,7 @@ type Item struct {
 ```
 
 <a name="Progress"></a>
-## type [Progress](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/status.go#L52-L58>)
+## type Progress
 
 Progress is a running operation's phases: the ones already finished, the current one with its real counts, and the file it is on.
 
@@ -453,7 +453,7 @@ type Progress struct {
 ```
 
 <a name="Row"></a>
-## type [Row](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fields.go#L40-L43>)
+## type Row
 
 Row is one line of a Group: Lead carries the fact \(a count and its noun, a file name\), Detail the muted qualifier after it. An empty Lead continues the row above.
 
@@ -465,7 +465,7 @@ type Row struct {
 ```
 
 <a name="Section"></a>
-## type [Section](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/focus.go#L15>)
+## type Section
 
 Section marks which screen region holds keyboard focus so lists and footers stay independent.
 
@@ -485,7 +485,7 @@ const (
 ```
 
 <a name="SwitchSection"></a>
-### func [SwitchSection](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/focus.go#L26>)
+### func SwitchSection
 
 ```go
 func SwitchSection(current Section, keymap keys.KeyMap, message tea.Msg) (Section, bool)
@@ -494,7 +494,7 @@ func SwitchSection(current Section, keymap keys.KeyMap, message tea.Msg) (Sectio
 SwitchSection moves focus between regions.
 
 <a name="Spinner"></a>
-## type [Spinner](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/spinner.go#L10-L12>)
+## type Spinner
 
 Spinner is one animated step marker owned by a flow's busy state.
 
@@ -505,7 +505,7 @@ type Spinner struct {
 ```
 
 <a name="NewSpinner"></a>
-### func [NewSpinner](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/spinner.go#L15>)
+### func NewSpinner
 
 ```go
 func NewSpinner() Spinner
@@ -514,7 +514,7 @@ func NewSpinner() Spinner
 NewSpinner returns a MiniDot spinner; inert when animation is disabled.
 
 <a name="Spinner.Tick"></a>
-### func \(Spinner\) [Tick](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/spinner.go#L20>)
+### func \(Spinner\) Tick
 
 ```go
 func (s Spinner) Tick() tea.Cmd
@@ -523,7 +523,7 @@ func (s Spinner) Tick() tea.Cmd
 Tick requests the next frame; nil when animation is disabled.
 
 <a name="Spinner.Update"></a>
-### func \(Spinner\) [Update](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/spinner.go#L28>)
+### func \(Spinner\) Update
 
 ```go
 func (s Spinner) Update(msg tea.Msg) (Spinner, tea.Cmd)
@@ -532,7 +532,7 @@ func (s Spinner) Update(msg tea.Msg) (Spinner, tea.Cmd)
 Update advances the animation and chains the next frame.
 
 <a name="Spinner.View"></a>
-### func \(Spinner\) [View](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/spinner.go#L41>)
+### func \(Spinner\) View
 
 ```go
 func (s Spinner) View() string
@@ -541,7 +541,7 @@ func (s Spinner) View() string
 View renders the current frame, or the ASCII baseline when disabled.
 
 <a name="State"></a>
-## type [State](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/status.go#L18>)
+## type State
 
 State names a result in words.
 
@@ -567,7 +567,7 @@ const (
 ```
 
 <a name="Stopper"></a>
-## type [Stopper](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/nav.go#L60-L62>)
+## type Stopper
 
 Stopper marks flows with in\-flight work: the controller stops it when it drops the flow.
 
@@ -578,7 +578,7 @@ type Stopper interface {
 ```
 
 <a name="Table"></a>
-## type [Table](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fsm.go#L24>)
+## type Table
 
 Table holds a flow's transitions as data.
 
@@ -587,7 +587,7 @@ type Table[S comparable, M any] map[TransitionKey[S]]func(*M) (S, tea.Cmd)
 ```
 
 <a name="Table[S, M].Apply"></a>
-### func \(Table\[S, M\]\) [Apply](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fsm.go#L28>)
+### func \(Table\[S, M\]\) Apply
 
 ```go
 func (t Table[S, M]) Apply(m *M, from S, event Event) (S, tea.Cmd)
@@ -596,7 +596,7 @@ func (t Table[S, M]) Apply(m *M, from S, event Event) (S, tea.Cmd)
 Apply runs the rule for \(from, event\); without one the state stays put and no command runs.
 
 <a name="TransitionKey"></a>
-## type [TransitionKey](<https://github.com/rou-cru/takt-ai/blob/main/takt/tui/ui/fsm.go#L18-L21>)
+## type TransitionKey
 
 TransitionKey names one rule in a transition table.
 

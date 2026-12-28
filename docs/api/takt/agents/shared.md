@@ -52,7 +52,7 @@ var OrchestratorID = orchestratorDefinition.ID
 ```
 
 <a name="MemorySkillID"></a>
-## func [MemorySkillID](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/shared/memory_skill.go#L56>)
+## func MemorySkillID
 
 ```go
 func MemorySkillID(authorID string) string
@@ -61,7 +61,7 @@ func MemorySkillID(authorID string) string
 MemorySkillID returns the memory skill ID the catalog declares for one author. An author the catalog does not declare is a caller error and panics.
 
 <a name="NewManagedPaths"></a>
-## func [NewManagedPaths](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/shared/shared.go#L29>)
+## func NewManagedPaths
 
 ```go
 func NewManagedPaths(generated []string) ([]string, error)
@@ -70,7 +70,7 @@ func NewManagedPaths(generated []string) ([]string, error)
 NewManagedPaths returns OpenCode's owned paths, normalized and sorted for stable manifests, so uninstalls never touch user files.
 
 <a name="Artifact"></a>
-## type [Artifact](<https://github.com/rou-cru/takt-ai/blob/main/takt/agents/shared/types.go#L19-L22>)
+## type Artifact
 
 Artifact is a file ready to deploy, with its home\-relative path and content.
 

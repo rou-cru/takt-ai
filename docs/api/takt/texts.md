@@ -492,6 +492,9 @@ const (
     SandboxLandlockSmokeRemedy    = "Verify container seccomp profile permits landlock_create_ruleset/landlock_add_rule/landlock_restrict_self and PR_SET_CHILD_SUBREAPER"
     SandboxLandlockActiveFmt      = "Landlock ABI v%d active"
 
+    SandboxWorkspaceReadFailedFmt = "confined shell cannot read workspace %s: %v"
+    SandboxWorkspaceReadRemedy    = "Place the workspace on a filesystem where the kernel sandbox applies path rules; Docker Desktop bind mounts do not under Landlock"
+
     SandboxUnsupportedDetail = "kernel confinement requires macOS Seatbelt or Linux Landlock"
     SandboxUnsupportedRemedy = "Run " + Brand + " on macOS ARM64 or Linux kernel >= 6.2 with Landlock ABI >= 3"
 )
@@ -2024,9 +2027,9 @@ const (
     VFSUnsupportedPathGuardActionFmt = "%w: unsupported path-guard action %q (want \"read\" or \"edit\")"
     VFSSensitivityUnresolvedFmt      = "%s refused: cannot resolve %s to check sensitivity: %w; %s"
     VFSEditClaimUnresolvedFmt        = "edit refused: cannot resolve %s to check whether a claim holds it: %w; %s"
-    VFSEditHeldByClaimFmt            = "edit refused: %s is held by claim_key %s (root session %s, work unit %s, agent %s); %s"
+    VFSEditHeldByClaimFmt            = "edit refused: %s is held by key %s (root session %s, work unit %s, agent %s); %s"
     VFSClaimGateExitFmt              = "it is a verifier gate over author_key %s; it is freed with that author's work"
-    VFSClaimIdleExitFmt              = "it holds no staged work: claim_release claim_key %s once its unit has ended; while its unit runs, %s"
+    VFSClaimIdleExitFmt              = "it holds no staged work: claim_release key %s once its unit has ended; while its unit runs, %s"
 )
 ```
 
@@ -2199,7 +2202,7 @@ const (
 ```
 
 <a name="CapabilityName"></a>
-## func [CapabilityName](<https://github.com/rou-cru/takt-ai/blob/main/takt/texts/capabilities.go#L79>)
+## func CapabilityName
 
 ```go
 func CapabilityName(id string) string
@@ -2208,7 +2211,7 @@ func CapabilityName(id string) string
 CapabilityName resolves a verification check ID such as "mcp:opencode:takt\_memory" or "agents:opencode" to a human\-readable name.
 
 <a name="IntegrationLabel"></a>
-## func [IntegrationLabel](<https://github.com/rou-cru/takt-ai/blob/main/takt/texts/capabilities.go#L35>)
+## func IntegrationLabel
 
 ```go
 func IntegrationLabel(baseName string) string
@@ -2217,7 +2220,7 @@ func IntegrationLabel(baseName string) string
 IntegrationLabel returns the human\-facing label for a deployed plugin file, falling back to the raw filename for unknown plugins.
 
 <a name="OperationActionLabel"></a>
-## func [OperationActionLabel](<https://github.com/rou-cru/takt-ai/blob/main/takt/texts/setup.go#L264>)
+## func OperationActionLabel
 
 ```go
 func OperationActionLabel(action string) string
