@@ -7,13 +7,13 @@
    ┌────────────────────────────────────────────────────────────────────────┐   
    │ Select the files to restore to their installed definition.             │   
    │                                                                        │   
-   │   [x] [missing/corrupt] .config/opencode/takt/README.md, expected on   │   
-   │       disk but not found                                               │   
-   │ > [ ] [modified] .config/opencode/takt/agents/takt-                    │   
-   │       analyst/OPERATIONS.md, content no longer matches what Takt AI    │   
+   │   [x] [missing/corrupt] .config/opencode/skills/takt-bounded-          │   
+   │       planning/SKILL.md, expected on disk but not found                │   
+   │ > [ ] [modified] .config/opencode/skills/takt-bounded-                 │   
+   │       workflow/SKILL.md, content no longer matches what Takt AI        │   
    │       deployed                                                         │   
-   │   [ ] [pre-existing] .config/opencode/takt/agents/takt-                │   
-   │       architect/OPERATIONS.md, unmanaged file Takt AI would otherwise  │   
+   │   [ ] [pre-existing] .config/opencode/skills/takt-failure-             │   
+   │       handling/SKILL.md, unmanaged file Takt AI would otherwise        │   
    │       overwrite                                                        │   
    └────────────────────────────────────────────────────────────────────────┘   
                                                                                 

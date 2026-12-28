@@ -11,11 +11,11 @@
             │ Reference: definitions of Takt AI dev as installed.                                          │            
             │                                                                                              │            
             │ Restore:                                                                                     │            
-            │   .config/opencode/takt/README.md                                                            │            
+            │   .config/opencode/skills/takt-bounded-planning/SKILL.md                                     │            
             │     Recreated from the installed definition.                                                 │            
-            │   .config/opencode/takt/agents/takt-analyst/OPERATIONS.md                                    │            
+            │   .config/opencode/skills/takt-bounded-workflow/SKILL.md                                     │            
             │     Your edit is replaced by the installed definition; a backup copy is kept first.          │            
-            │   .config/opencode/takt/agents/takt-architect/OPERATIONS.md                                  │            
+            │   .config/opencode/skills/takt-failure-handling/SKILL.md                                     │            
             │     Your file is replaced by the installed definition; a backup copy is kept first.          │            
             │                                                                                              │            
             │ Preserve:                                                                                    │            
