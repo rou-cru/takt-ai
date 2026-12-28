@@ -647,10 +647,17 @@ export default Plugin.define({
       return confirmTermination(d, IPC.outcome_idle)
     }
 
+    // watchKey tells a cancelled delegation's wait from the one that preceded
+    // it: an ordinary wait has no deadline and must not hold back the stop.
+    function watchKey(d: Delegation): string {
+      return d.cancelling ? `${d.dispatch}${FORMAT.colon}${IPC.action_cancel}` : d.dispatch
+    }
+
     function watchChild(d: Delegation, child: string, force = false) {
-      const count = watching.get(d.dispatch) ?? 0
+      const key = watchKey(d)
+      const count = watching.get(key) ?? 0
       if (!force && count > 0) return
-      watching.set(d.dispatch, count + 1)
+      watching.set(key, count + 1)
       void waitChild(d, child)
         .then(settled => {
           watchFailures.delete(d.dispatch)
@@ -662,9 +669,9 @@ export default Plugin.define({
           return true
         })
         .finally(() => {
-          const left = (watching.get(d.dispatch) ?? 1) - 1
-          if (left <= 0) watching.delete(d.dispatch)
-          else watching.set(d.dispatch, left)
+          const left = (watching.get(key) ?? 1) - 1
+          if (left <= 0) watching.delete(key)
+          else watching.set(key, left)
         })
         .then(wake => { if (wake) notifyDelegationActivity() })
     }
@@ -704,7 +711,7 @@ export default Plugin.define({
 
     async function reconcileAttachedChild(d: Delegation & { mine?: boolean }, child: string, launch: Launch, observed?: Launch, forceWatch = false) {
       if (!d.cancelling && (launch.state === LAUNCH.open || Boolean(observed))) return
-      if (!forceWatch && (watching.get(d.dispatch) ?? 0) > 0) return
+      if (!forceWatch && (watching.get(watchKey(d)) ?? 0) > 0) return
       const absent = await childAbsent(child)
       if (d.cancelling) {
         const interrupt = absent ? { action: IPC.action_interrupt, ...target(d), child, outcome: IPC.outcome_absent } : { action: IPC.action_interrupt, ...target(d), child }

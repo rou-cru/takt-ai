@@ -926,6 +926,36 @@ describe("delegation lifecycle", () => {
     }
   })
 
+  test("a child already being waited on is stopped once when its caller is lost, and keeps its slot until it ends", async () => {
+    const missing: string[] = []
+    const releases: Array<() => void> = []
+    const vfs = await startVfs({
+      missing, history: { executions: saved({ "lost:r": { root: "lost", unit: "qa", child: "child-r" } }) },
+      wait: () => new Promise<void>(resolve => { releases.push(resolve) }),
+    })
+    // Every session deletion reconciles before the core hears of it.
+    const reconcile = async (deleted: string) => {
+      const heard = vfs.requests("dispatch", "session_deleted").length
+      vfs.publish({ id: `evt-${heard}`, created: 1, type: "session.deleted", data: { sessionID: deleted } })
+      expect(await until(() => vfs.requests("dispatch", "session_deleted").length > heard)).toBe(true)
+    }
+    try {
+      await reconcile("unrelated")
+      expect(vfs.log.waits).toEqual(["child-r"])
+      expect(vfs.log.interrupts).toEqual([])
+      missing.push("lost")
+      await reconcile("lost")
+      await reconcile("unrelated")
+      expect(vfs.log.interrupts).toEqual(["child-r"])
+      expect(activeDispatches(vfs)).toEqual(["lost:r"])
+      for (const release of releases) release()
+      expect(await until(() => !!vfs.history.executions["lost:r"].settled)).toBe(true)
+    } finally {
+      for (const release of releases) release()
+      await vfs.stop()
+    }
+  })
+
   test("a lost caller does not release its child until reconciliation confirms termination", async () => {
     const missing = ["lost"]
     const vfs = await startVfs({
