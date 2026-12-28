@@ -313,6 +313,18 @@ func homeDir(home, rel string) string {
 	return dir
 }
 
+// openCodeReadOnlyPaths returns the installed skills and the saved tool output
+// OpenCode points every agent to, leaving out the ones that do not exist.
+func openCodeReadOnlyPaths(home, skillsDir string) []string {
+	var paths []string
+	for _, dir := range []string{skillsDir, homeDir(home, model.OpenCodeToolOutputDir)} {
+		if dir != model.Empty {
+			paths = append(paths, dir)
+		}
+	}
+	return paths
+}
+
 // isolateShellHome creates a writing shell's per-call HOME instead of the real
 // one: tools that write under ~ stay confined, and the installed skills stay
 // reachable at their documented ~/.config/opencode/skills path.
@@ -364,17 +376,11 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 		ConfirmPath:   filepath.Join(call, confirmFile),
 		HomeDir:       cmp.Or(realHome, scratch),
 		Cwd:           canonRoot,
-		ReadOnlyPaths: collectToolchainReadOnlyPaths(baseEnv),
+		ReadOnlyPaths: append(collectToolchainReadOnlyPaths(baseEnv), openCodeReadOnlyPaths(realHome, setup.skillsDir)...),
 		DenyReadPaths: defaultDenyReadPaths(realHome, canonRoot, f.stateDir, base, sensitiveWS, denyCodegraph),
 		Command:       command,
 	}
-	if setup.skillsDir != model.Empty {
-		policy.ReadOnlyPaths = append(policy.ReadOnlyPaths, setup.skillsDir)
-	}
-	// OpenCode points every agent to its saved tool output and its temporary directory.
-	if toolOutput := homeDir(realHome, model.OpenCodeToolOutputDir); toolOutput != model.Empty {
-		policy.ReadOnlyPaths = append(policy.ReadOnlyPaths, toolOutput)
-	}
+	// OpenCode points every agent to its temporary directory.
 	policy.WritablePaths = append(policy.WritablePaths, filepath.Join(os.TempDir(), model.OpenCodeTempDirName))
 	if realHome != model.Empty {
 		policy.SecretGlobRoots = []string{realHome}
