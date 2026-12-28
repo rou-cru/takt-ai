@@ -46,6 +46,9 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
       skip: ${{ steps.next.outputs.skip }}
     steps:
+      # The job's `if` admits only pushes to this repository's main, never a
+      # pull request's code, and the next step requires the commit on main.
+      # nosemgrep: yaml.github-actions.security.workflow-run-target-code-checkout.workflow-run-target-code-checkout
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Exactly the commit CI validated (workflow_run), or the dispatched
