@@ -199,25 +199,25 @@ importers:
         version: 10.0.1(eslint@10.17.0)
       '@opencode/client':
         specifier: 2.6.7
-        version: 2.6.7(effect@4.1.0)(solid-js@1.9.21)
+        version: 2.6.7(effect@4.2.2)(solid-js@1.9.21)
       '@opencode/plugin':
         specifier: 2.6.7
-        version: 2.6.7(@opencode/theme@2.6.7(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/core@0.9.18(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/solid@0.9.18(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10))(redis@6.3.0)(solid-js@1.9.21)
+        version: 2.6.7(@opencode/theme@2.6.7(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/core@0.9.19(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/solid@0.9.19(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10))(redis@6.3.0)(solid-js@1.9.21)
       '@opencode/theme':
         specifier: 2.6.7
         version: 2.6.7(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
       '@opentui/core':
-        specifier: 0.9.18
-        version: 0.9.18(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
+        specifier: 0.9.19
+        version: 0.9.19(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
       '@opentui/solid':
-        specifier: 0.9.18
-        version: 0.9.18(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10)
+        specifier: 0.9.19
+        version: 0.9.19(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10)
       '@types/bun':
         specifier: 1.5.0
         version: 1.5.0
       effect:
-        specifier: 4.1.0
-        version: 4.1.0
+        specifier: 4.2.2
+        version: 4.2.2
       eslint:
         specifier: 10.17.0
         version: 10.17.0
@@ -689,8 +689,18 @@ packages:
     cpu: [arm64]
     os: [darwin]
 
+  '@opentui/core-darwin-arm64@0.9.19':
+    resolution: {integrity: sha512-zZeFFeKE/eVoZXYNw1ZYJqqhUVjt4k+ezYs/0u9Kn/Y7XaVNSVg6qjTbJiRgxrkpjx4qbrLO7/xTL7Vb9I7ffQ==}
+    cpu: [arm64]
+    os: [darwin]
+
   '@opentui/core-darwin-x64@0.9.18':
     resolution: {integrity: sha512-j1maZ/VZr5/ncJ8tc4Eg1WGX0vR6yb1o5VomcFdxzEqmfFgb2tcFAzQ6JlreQsia8BkQPcHm/spWZMvqdf4CTQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@opentui/core-darwin-x64@0.9.19':
+    resolution: {integrity: sha512-nHuvYVbJcPCKnNgVA5GF8KNan4/nKpEbC69O0hPY/BuKLqX5DN1NSkwDF1XBRqtZJhhKkI8Nn3fOkssn5t8xGw==}
     cpu: [x64]
     os: [darwin]
 
@@ -700,8 +710,19 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@opentui/core-linux-arm64-musl@0.9.19':
+    resolution: {integrity: sha512-t1v16u3hKOWSoXaQfBiC2BhHwszYGEvkL/CTNASV/X1pfptcP2zI3+p7f9TCUX+PvI4B/9pYAL7gQZoWh824Og==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
   '@opentui/core-linux-arm64@0.9.18':
     resolution: {integrity: sha512-+Ag9DE722CFeCz/9TPSgafTmEDs4LnLcuvSYbnHTI0Cj4r6ASQwOBlzRSE4R4JpzYuJzu9XBqBSTR16KQ098Gg==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@opentui/core-linux-arm64@0.9.19':
+    resolution: {integrity: sha512-6dIkho+tmej88ukVvG0q64AUyOM9r2rLh9sVy8h/bBuveYg5M4M4hnDHx0N9/0mDTFgbvmYnG1AY4h4uNsOWKw==}
     cpu: [arm64]
     os: [linux]
 
@@ -711,8 +732,19 @@ packages:
     os: [linux]
     libc: [musl]
 
+  '@opentui/core-linux-x64-musl@0.9.19':
+    resolution: {integrity: sha512-4ySPz7wrqM5YVUj5koXjvlEyzwpAR4OPPImFcaDgd4PHiEoO8pY0uhLbFCzzH2rHH922gu8KMYsTfBtabeMhCQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
   '@opentui/core-linux-x64@0.9.18':
     resolution: {integrity: sha512-dA/6GEyF/lUEu6vcDO0gCOfG3mbVKc7eA+bt8FPTCnmkjBmJgbnVJfjvGyOfRvcrhHtmj4h2vUML827cmP0tYA==}
+    cpu: [x64]
+    os: [linux]
+
+  '@opentui/core-linux-x64@0.9.19':
+    resolution: {integrity: sha512-kxhmaB5uCINksms0RGM0vNlRe77IEqaLKx4hxJewgrZW+1X/b4Kd7J++M3OreBDBSRNwdRSdwiGf3iH5D3JSnw==}
     cpu: [x64]
     os: [linux]
 
@@ -721,8 +753,18 @@ packages:
     cpu: [arm64]
     os: [win32]
 
+  '@opentui/core-win32-arm64@0.9.19':
+    resolution: {integrity: sha512-PshBOjIeVGG1WGq7GuegZaR/QDBAgQkrxNbzEFz3lCGB0r+zEuHCYUicxNpER6WClz+OeNpWGLiL/5LYNz5QrA==}
+    cpu: [arm64]
+    os: [win32]
+
   '@opentui/core-win32-x64@0.9.18':
     resolution: {integrity: sha512-6s23F7N7TvXk95xEfuIuTymF3o/azUtl8ae1tPWARfC/deVIHa/dbmYsf1E+j3CryVPgAERQnf/Lx38b7gzJlQ==}
+    cpu: [x64]
+    os: [win32]
+
+  '@opentui/core-win32-x64@0.9.19':
+    resolution: {integrity: sha512-pTYNc174qJ/C5tj/7SlZyIRVHaW7w7Ii786+OCnnUJZcyPbP8fBu7OAsvNmHd+mHM3KYcwaAkwHju5qCE35jEw==}
     cpu: [x64]
     os: [win32]
 
@@ -732,8 +774,14 @@ packages:
     peerDependencies:
       web-tree-sitter: 0.25.10
 
-  '@opentui/solid@0.9.18':
-    resolution: {integrity: sha512-lLbhT4QZ+nwpD4McEHLQRyBhZYGkX64CBAr9MASpegoxRp2xRLbDCEM5H2hcnmVB10rTx1O1BuEnpOnVFRI0MA==}
+  '@opentui/core@0.9.19':
+    resolution: {integrity: sha512-XVQYdAZbydaaeROy8Esr0JzfuPDBq90/Cf5xswbh5vd9zFy+gFasMRQpsp3s0z6I5mL91AZ/XCj0TFm8SgaUww==}
+    engines: {bun: '>=1.3.14', node: '>=26.4.0'}
+    peerDependencies:
+      web-tree-sitter: 0.25.10
+
+  '@opentui/solid@0.9.19':
+    resolution: {integrity: sha512-mdoT6k6GlZ/uXchidNW2IjmEwx2IMW4Ufg3M7fvl4yBr+a30g0iARz7TuxoXtsuiTxIY7Hsg7fnHyTUrH2vUWQ==}
     peerDependencies:
       solid-js: ^1.9.12
 
@@ -1111,6 +1159,9 @@ packages:
 
   effect@4.1.0:
     resolution: {integrity: sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==}
+
+  effect@4.2.2:
+    resolution: {integrity: sha512-iYBilUlMJY+NaRfUTB9XmljxG4Dm/q7NDTo6CP5qocYvB91+3XzcFtJnVxKHqU09HZ509TxPtQegXad6Uqnrpg==}
 
   electron-to-chromium@1.5.478:
     resolution: {integrity: sha512-pftG+ma5Lm8O6/p45bhYT6StBN5ziQymaRzmCZwFl8DwWHKPPD93FdOmP1aqftcepolQYvrcyTLa17kE8Yf+jg==}
@@ -2504,7 +2555,15 @@ snapshots:
       effect: 4.1.0
       solid-js: 1.9.21
 
-  '@opencode/plugin@2.6.7(@opencode/theme@2.6.7(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/core@0.9.18(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/solid@0.9.18(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10))(redis@6.3.0)(solid-js@1.9.21)':
+  '@opencode/client@2.6.7(effect@4.2.2)(solid-js@1.9.21)':
+    dependencies:
+      '@opencode/protocol': 2.6.7
+      '@opencode/schema': 2.6.7
+    optionalDependencies:
+      effect: 4.2.2
+      solid-js: 1.9.21
+
+  '@opencode/plugin@2.6.7(@opencode/theme@2.6.7(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/core@0.9.19(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10))(@opentui/solid@0.9.19(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10))(redis@6.3.0)(solid-js@1.9.21)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@opencode/ai': 2.6.7
@@ -2515,8 +2574,8 @@ snapshots:
       effect: 4.1.0
     optionalDependencies:
       '@opencode/theme': 2.6.7(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
-      '@opentui/core': 0.9.18(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
-      '@opentui/solid': 0.9.18(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10)
+      '@opentui/core': 0.9.19(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
+      '@opentui/solid': 0.9.19(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10)
       solid-js: 1.9.21
     transitivePeerDependencies:
       - bufferutil
@@ -2565,25 +2624,49 @@ snapshots:
   '@opentui/core-darwin-arm64@0.9.18':
     optional: true
 
+  '@opentui/core-darwin-arm64@0.9.19':
+    optional: true
+
   '@opentui/core-darwin-x64@0.9.18':
+    optional: true
+
+  '@opentui/core-darwin-x64@0.9.19':
     optional: true
 
   '@opentui/core-linux-arm64-musl@0.9.18':
     optional: true
 
+  '@opentui/core-linux-arm64-musl@0.9.19':
+    optional: true
+
   '@opentui/core-linux-arm64@0.9.18':
+    optional: true
+
+  '@opentui/core-linux-arm64@0.9.19':
     optional: true
 
   '@opentui/core-linux-x64-musl@0.9.18':
     optional: true
 
+  '@opentui/core-linux-x64-musl@0.9.19':
+    optional: true
+
   '@opentui/core-linux-x64@0.9.18':
+    optional: true
+
+  '@opentui/core-linux-x64@0.9.19':
     optional: true
 
   '@opentui/core-win32-arm64@0.9.18':
     optional: true
 
+  '@opentui/core-win32-arm64@0.9.19':
+    optional: true
+
   '@opentui/core-win32-x64@0.9.18':
+    optional: true
+
+  '@opentui/core-win32-x64@0.9.19':
     optional: true
 
   '@opentui/core@0.9.18(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)':
@@ -2604,11 +2687,29 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@opentui/solid@0.9.18(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10)':
+  '@opentui/core@0.9.19(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)':
+    dependencies:
+      bun-ffi-structs: 0.3.1(@typescript/typescript6@6.0.2)
+      diff: 9.0.0
+      string-width: 7.2.0
+      web-tree-sitter: 0.25.10
+    optionalDependencies:
+      '@opentui/core-darwin-arm64': 0.9.19
+      '@opentui/core-darwin-x64': 0.9.19
+      '@opentui/core-linux-arm64': 0.9.19
+      '@opentui/core-linux-arm64-musl': 0.9.19
+      '@opentui/core-linux-x64': 0.9.19
+      '@opentui/core-linux-x64-musl': 0.9.19
+      '@opentui/core-win32-arm64': 0.9.19
+      '@opentui/core-win32-x64': 0.9.19
+    transitivePeerDependencies:
+      - typescript
+
+  '@opentui/solid@0.9.19(@typescript/typescript6@6.0.2)(solid-js@1.9.21)(web-tree-sitter@0.25.10)':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/preset-typescript': 7.27.1(@babel/core@7.29.7)
-      '@opentui/core': 0.9.18(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
+      '@opentui/core': 0.9.19(@typescript/typescript6@6.0.2)(web-tree-sitter@0.25.10)
       babel-preset-solid: 1.9.16(@babel/core@7.29.7)(solid-js@1.9.21)
       entities: 7.0.1
       s-js: 0.4.9
@@ -3014,6 +3115,8 @@ snapshots:
       safe-buffer: 5.2.1
 
   effect@4.1.0: {}
+
+  effect@4.2.2: {}
 
   electron-to-chromium@1.5.478: {}
 
