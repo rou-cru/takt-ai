@@ -204,6 +204,15 @@ entries:
       - skills/takt-vfs-verification/SKILL.md
     text: "implementation scope binding does not apply here; verifier access is automatic"
 
+  - id: refusal.vfs.author_key_not_held
+    surface: refusal_guidance
+    owner: plugin/takt-vfs
+    audience: [vfs_authors]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [key]
+    text: "author_key {{key}} is not held by this delegation; use the key your own vfs_bind returned, and when you hold none, return to the orchestrator"
+
   - id: refusal.vfs.consolidate_base_changed
     surface: refusal_guidance
     owner: plugin/takt-vfs

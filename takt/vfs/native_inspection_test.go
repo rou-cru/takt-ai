@@ -363,3 +363,16 @@ func TestGuardNativeEditForOutboxAndClaims(t *testing.T) {
 		t.Errorf("StartNativeInspection(read .takt-outbox/hero.png) = %v; want nil", err)
 	}
 }
+
+func TestCodeGraphNativeInspectionReportsScopeDeniedPrompt(t *testing.T) {
+	f, _, state := newStore(t)
+	_, _ = delegate(t, f, state, testSession, "dev", "impl", "src/impl.go")
+	author, _ := delegate(t, f, state, testSession, "test", "tests", "tests.go")
+	err := f.StartNativeInspection(author, "cg-collide", "codegraph_explore", "")
+	if !errors.Is(err, vfs.ErrScopeDenied) {
+		t.Fatalf("StartNativeInspection(codegraph_explore) = %v; want ErrScopeDenied", err)
+	}
+	if !strings.Contains(err.Error(), "local code query has no verifiable scope") {
+		t.Fatalf("StartNativeInspection(codegraph_explore) error = %q; want unscoped code query guidance", err.Error())
+	}
+}

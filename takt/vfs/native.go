@@ -79,6 +79,9 @@ func (f *FS) StartNativeInspection(c Caller, callID, tool, resource string) (err
 			if view, granted := f.readViewLocked(key, path); granted && view == owner {
 				return errStagedRead(path)
 			}
+			if strings.Contains(strings.ToLower(tool), string(model.ComponentCodegraph)) {
+				return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptCodeQueryUnscoped, nil))
+			}
 			return errForeignAuthor(owner, f.bindings[key].Invariants)
 		}
 	}

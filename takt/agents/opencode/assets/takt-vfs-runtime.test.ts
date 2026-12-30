@@ -2522,6 +2522,17 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
+  test("shell-prepare forwards input.workdir only when non-empty", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-prepare" ? shellReply({ spec_path: "/private/tmp/spec-wd.json" }) : undefined })
+    try {
+      await admit(vfs, shellEvent({ id: "s-empty", input: { command, workdir: "" } }))
+      await admit(vfs, shellEvent({ id: "s-sub", input: { command, workdir: "subrepo" } }))
+      const prepares = vfs.requests("vfs", "shell-prepare")
+      expect(prepares[0]).not.toHaveProperty("workdir")
+      expect(prepares[1]).toMatchObject({ workdir: "subrepo" })
+    } finally { await vfs.stop() }
+  })
+
   test("a captured command's output names what it reverted outside the claim", async () => {
     const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5", reverted: [".venv/"] }) : importOk(call) })
     try {
@@ -3124,6 +3135,24 @@ describe("caller identity", () => {
         agent: "dev", scope: JSON.stringify(["file.txt"]), unit: "unit-a", attempt: "1",
         invariants: prompt("directive.vfs_bind_invariants_none"), version: "inv1:test", key: "opaque-1",
       }))
+    } finally { await vfs.stop() }
+  })
+
+  test("vfs_bind accepts an author's own author_key, refuses a foreign author_key as not held, and keeps verifier refusal for non-authors", async () => {
+    const vfs = await startVfs({
+      sessions: { ...unitSessions, "verify-child": { parentID: "root", title: "gate" } },
+      respond: (call) => call.command === "bind" ? json({ ok: true, key: "opaque-1", attempt_id: "1", invariants_version: "inv1:test" }) : undefined,
+    })
+    try {
+      const sameKey = await vfs.run("vfs_bind", { scope: ["file.txt"], author_key: "opaque-1" })
+      expect(sameKey.content).toBe(prompt("directive.vfs_bind_ok", {
+        agent: "dev", scope: JSON.stringify(["file.txt"]), unit: "unit-a", attempt: "1",
+        invariants: prompt("directive.vfs_bind_invariants_none"), version: "inv1:test", key: "opaque-1",
+      }))
+      await expect(vfs.run("vfs_bind", { scope: ["file.txt"], author_key: "foreign-key" }))
+        .rejects.toThrow(prompt("refusal.vfs.author_key_not_held", { key: "foreign-key" }))
+      await expect(vfs.run("vfs_bind", { scope: ["file.txt"], author_key: "opaque-1" }, { sessionID: "verify-child", agent: "verify" }))
+        .rejects.toThrow(prompt("refusal.vfs.vfs_bind_verifier"))
     } finally { await vfs.stop() }
   })
 

@@ -444,3 +444,20 @@ func TestRestoreReleasesAllAuthorReservationsDurably(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountExcludesCodeModeAndProtocolMetaTools(t *testing.T) {
+	h, p, bus := newHistory(t), loadPolicy(t), newControlBus(t)
+	declaredRecovery(t, h, p, bus.head())
+	for i, tool := range []string{"execute", "search", "skill", "deliver_result"} {
+		bus.toolCallNamed(recoverySession, "a", "meta-"+string(rune('0'+i)), tool)
+	}
+	bus.toolCallNamed(recoverySession, "a", "real-read", "read")
+	bus.toolCallNamed(recoverySession, "a", "real-create", "create")
+	bus.toolCallNamed(recoverySession, "a", "real-mcp", "codegraph_explore")
+	if err := dispatch.Account(h, "", bus.open); err != nil {
+		t.Fatalf("Account() error = %v", err)
+	}
+	if r := h.Project().Budgets(recoverySession).Recoveries[recoveryObjective]; r.Used != 3 || !r.Open {
+		t.Fatalf("recovery = %+v; want Used=3 (excluding meta-wrapper tools) and Open=true", r)
+	}
+}

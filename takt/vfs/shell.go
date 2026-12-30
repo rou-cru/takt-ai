@@ -172,6 +172,12 @@ var errShellMoved = fmt.Errorf(texts.ErrorDetailFmt, ErrStaleRevision, prompts.D
 // PrepareShell resolves the kernel confinement profile and, for VFS-bound authors,
 // synchronizes the isolated staged view before writing a single-call SandboxPolicy.
 func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error) {
+	return f.PrepareShellWithWorkdir(c, callID, command, model.Empty, hostCallID...)
+}
+
+// PrepareShellWithWorkdir behaves like PrepareShell and additionally resolves an
+// optional workspace-contained workdir relative to the active view root.
+func (f *FS) PrepareShellWithWorkdir(c Caller, callID, command, workdir string, hostCallID ...string) (plan ShellPlan, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -205,7 +211,7 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 	if _, exists := f.shellCalls[index]; exists {
 		return ShellPlan{}, fmt.Errorf(texts.ErrorDetailFmt, ErrDuplicateCall, prompts.Default().MustRender(promptShellAlreadyPrepared, nil))
 	}
-	plan, err = f.prepareShellLocked(c.Agent, key, c.HostSession, index, command, codegraphErr != nil, codegraphQuery)
+	plan, err = f.prepareShellLocked(c.Agent, key, c.HostSession, index, command, workdir, codegraphErr != nil, codegraphQuery)
 	if err == nil {
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
 		if len(hostCallID) > 0 {
@@ -336,7 +342,7 @@ func isolateShellHome(call, skillsDir string) (string, error) {
 	return home, linkInstalledSkills(home, skillsDir)
 }
 
-func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, index, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
+func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, index, command, workdir string, denyCodegraph, readOnly bool) (ShellPlan, error) {
 	base, err := f.shellBase()
 	if err != nil {
 		return ShellPlan{}, err
@@ -394,6 +400,10 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 	case outbox:
 		err = setup.outboxView(&policy)
 	}
+	if err != nil {
+		return ShellPlan{}, err
+	}
+	policy.Cwd, err = resolveShellWorkdir(setup.canonRoot, policy.Cwd, workdir, outbox, setup.relExcludes, setup.classifier)
 	if err != nil {
 		return ShellPlan{}, err
 	}
@@ -470,6 +480,63 @@ func (s shellSetup) outboxView(policy *SandboxPolicy) error {
 	policy.ReadOnlyPaths = append(policy.ReadOnlyPaths, view)
 	policy.WritablePaths = append(policy.WritablePaths, home, filepath.Join(view, model.OutboxDirName))
 	return nil
+}
+
+// isLocalOrSame reports whether target equals base or lies strictly under base.
+func isLocalOrSame(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	return err == nil && (rel == model.CurrentDir || filepath.IsLocal(rel))
+}
+
+// resolveShellWorkdir maps an optional workspace-relative or absolute workdir
+// onto baseCwd while refusing escapes outside canonRoot and sensitive or excluded directories.
+func resolveShellWorkdir(canonRoot, baseCwd, workdir string, outbox bool, relExcludes map[string]bool, classifier sensitiveClassifier) (string, error) {
+	if workdir == model.Empty {
+		return baseCwd, nil
+	}
+	resolved, err := canonicalPathInRoot(canonRoot, workdir)
+	if err != nil {
+		return model.Empty, fmt.Errorf(texts.ErrorWrapFmt, ErrInvalidPath, err)
+	}
+	rel, err := filepath.Rel(canonRoot, resolved)
+	if err != nil || (rel != model.CurrentDir && !filepath.IsLocal(rel)) {
+		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir escapes workspace root")
+	}
+	if rel == model.CurrentDir {
+		return baseCwd, nil
+	}
+	slashRel := filepath.ToSlash(rel)
+	parts := strings.Split(slashRel, model.Slash)
+	if slices.ContainsFunc(parts, privateStateName) || classifier.sensitiveInspection(slashRel, true) {
+		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir targets a restricted directory")
+	}
+	for excl := range relExcludes {
+		if slashRel == excl || strings.HasPrefix(slashRel, excl+model.Slash) {
+			return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir targets an excluded directory")
+		}
+	}
+	target := filepath.Join(baseCwd, rel)
+	canonBase, err := canonicalPathInRoot(model.Empty, baseCwd)
+	if err != nil {
+		return model.Empty, fmt.Errorf(texts.ErrorWrapFmt, ErrInvalidPath, err)
+	}
+	canonTarget, err := canonicalPathInRoot(model.Empty, target)
+	if err != nil {
+		return model.Empty, fmt.Errorf(texts.ErrorWrapFmt, ErrInvalidPath, err)
+	}
+	// Outbox views symlink non-sensitive workspace entries to canonRoot, so those
+	// resolved targets legitimately land under canonRoot rather than canonBase.
+	if !isLocalOrSame(canonBase, canonTarget) && !(outbox && isLocalOrSame(canonRoot, canonTarget)) {
+		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir escapes view root")
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return model.Empty, fmt.Errorf(texts.ErrorWrapFmt, ErrInvalidPath, err)
+	}
+	if !info.IsDir() {
+		return model.Empty, fmt.Errorf(texts.VFSCwdNotDirectoryFmt, ErrInvalidPath, target)
+	}
+	return target, nil
 }
 
 // stagedOverlayLocked reads key's staged content for every path of scope; a

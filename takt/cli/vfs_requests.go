@@ -142,4 +142,5 @@ type shellPrepareRequest struct {
 	callRequest
 	Command    string `json:"command"`
 	ToolCallID string `json:"tool_call_id"`
+	Workdir    string `json:"workdir,omitempty"`
 }

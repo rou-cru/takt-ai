@@ -87,6 +87,7 @@ const (
 	envHTTPProxyLower    = "http_proxy"
 	envHTTPSProxyLower   = "https_proxy"
 	envLocalePrefix      = "LC_"
+	envUVNoSyncOff       = "UV_NO_SYNC=1"
 	gitTerminalPromptOff = "GIT_TERMINAL_PROMPT=0"
 
 	noCredentialsDir = "no-credentials"
@@ -169,6 +170,8 @@ var safeEnvKeys = map[string]bool{
 	envUVToolBinDir: true, envUVToolDir: true, envUVPythonInstall: true,
 	"GOPATH": true, envRustupHome: true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
 	"PLAYWRIGHT_BROWSERS_PATH": true,
+	"NODE_PATH":                true,
+	"PLAYWRIGHT_MODULE":        true,
 	envHTTPProxy:               true, envHTTPSProxy: true, "NO_PROXY": true,
 	envHTTPProxyLower: true, envHTTPSProxyLower: true, "no_proxy": true,
 }
@@ -190,7 +193,7 @@ var shellGitConfigEnv = []string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/de
 // scratch/no-credentials (PR-HAR-10).
 func BuildSafeEnv(baseEnv []string, home, scratch string) []string {
 	noCreds := filepath.Join(scratch, noCredentialsDir)
-	out := make([]string, 0, len(safeEnvKeys)+len(credentialLocators)+14)
+	out := make([]string, 0, len(safeEnvKeys)+len(credentialLocators)+15)
 	out = append(out,
 		model.EnvHome+model.EnvAssign+home,
 		envTmpdir+model.EnvAssign+scratch,
@@ -198,6 +201,7 @@ func BuildSafeEnv(baseEnv []string, home, scratch string) []string {
 		envGoCache+model.EnvAssign+filepath.Join(scratch, goCacheDir),
 		envGoModCache+model.EnvAssign+filepath.Join(scratch, goModCacheDir),
 		envUVCacheDir+model.EnvAssign+filepath.Join(scratch, uvCacheDir),
+		envUVNoSyncOff,
 		envNPMCache+model.EnvAssign+filepath.Join(scratch, npmCacheDir),
 		envPipCacheDir+model.EnvAssign+filepath.Join(scratch, pipCacheDir),
 		envCargoHome+model.EnvAssign+filepath.Join(scratch, cargoHomeDir),

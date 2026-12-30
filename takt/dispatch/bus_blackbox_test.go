@@ -38,10 +38,15 @@ func (b *controlBus) open() (*obs.Store, error) { return obs.OpenStore(b.workspa
 // the call identity, as an event of an older plugin does.
 func (b *controlBus) toolCall(session, unit, call string) {
 	b.t.Helper()
+	b.toolCallNamed(session, unit, call, "read")
+}
+
+func (b *controlBus) toolCallNamed(session, unit, call, tool string) {
+	b.t.Helper()
 	env := obs.NewEnvelope(obs.PlanePlatform, "dev")
 	env.EventClass = obs.EventToolActivity
 	env.Correlations = obs.CorrelationIDs{SessionID: session, WorkUnitID: unit}
-	env.Attributes = map[string]any{"platform": "opencode", "tool": "read", "phase": "after"}
+	env.Attributes = map[string]any{"platform": "opencode", "tool": tool, "phase": "after"}
 	if call != "" {
 		env.Attributes["call_id"] = call
 	}

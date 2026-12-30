@@ -105,5 +105,5 @@ func GitPermissionRules(role RoleClass) []GitPermissionRule {
 			rules = append(rules, GitPermissionRule{Pattern: gitPatternPrefix + sub + gitPatternArgsSuffix + option + GlobAny, Effect: GitEffectDeny})
 		}
 	}
-	return rules
+	return append(rules, GitPermissionRule{Pattern: gitPatternPrefix + "branch --show-current", Effect: GitEffectAllow})
 }

@@ -1635,6 +1635,8 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
 		"PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
+		"NODE_PATH=/usr/lib/node_modules",
+		"PLAYWRIGHT_MODULE=/usr/lib/node_modules/playwright/index.mjs",
 		"MALFORMED",
 	}
 	env := vfs.BuildSafeEnv(baseEnv, "/tmp/home", "/tmp/scratch")
@@ -1645,9 +1647,12 @@ func TestBuildSafeEnvAndExecErrors(t *testing.T) {
 		"GIT_CONFIG_GLOBAL=/dev/null",
 		"GOCACHE=" + filepath.Join("/tmp/scratch", "go-cache"),
 		"GOMODCACHE=" + filepath.Join("/tmp/scratch", "go-mod-cache"),
+		"UV_NO_SYNC=1",
 		"https_proxy=http://127.0.0.1:3128",
 		"NO_PROXY=localhost,127.0.0.1",
 		"PLAYWRIGHT_BROWSERS_PATH=/opt/playwright",
+		"NODE_PATH=/usr/lib/node_modules",
+		"PLAYWRIGHT_MODULE=/usr/lib/node_modules/playwright/index.mjs",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("BuildSafeEnv missing %q in:\n%s", want, joined)
@@ -1906,5 +1911,97 @@ func TestShellUnboundOutboxSetupFailAndViewIntegrity(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("failed PrepareShell leaked call directories: %v", entries)
+	}
+}
+
+func TestShellPrepareWorkdir(t *testing.T) {
+	f, root, state := newStore(t)
+	canonRoot := canonical(t, root)
+	subrepo := filepath.Join(root, "subrepo")
+	if err := os.MkdirAll(subrepo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	initGitWorkspace(t, subrepo)
+	if err := os.WriteFile(filepath.Join(root, "plain.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "escape-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "docs", ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read-only role: absolute and relative workdir inside nested git repo run git status --short.
+	ro := vfs.Caller{SessionID: testSession, HostSession: testSession, Agent: vfs.OrchestratorInstance}
+	for i, wd := range []string{filepath.Join(canonRoot, "subrepo"), "subrepo"} {
+		callID := fmt.Sprintf("ro-wd-%d", i)
+		plan, err := f.PrepareShellWithWorkdir(ro, callID, "git status --short", wd)
+		if err != nil {
+			t.Fatalf("PrepareShellWithWorkdir(ro, %q) = %v", wd, err)
+		}
+		if plan.Cwd != filepath.Join(canonRoot, "subrepo") {
+			t.Fatalf("ro plan.Cwd = %q; want %q", plan.Cwd, filepath.Join(canonRoot, "subrepo"))
+		}
+		if status, _, serr, execErr := execPlan(t, plan); execErr != nil || status != 0 {
+			t.Fatalf("ro git status --short (%q) = (%d, %v): stderr=%q", wd, status, execErr, serr)
+		}
+		if _, err := f.CompleteShell(ro, callID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Outbox-eligible unbound caller: workdir lands in outbox view's subrepo.
+	analyst := vfs.Caller{SessionID: testSession, HostSession: "analyst-host", Agent: "analyst"}
+	outboxPlan, err := f.PrepareShellWithWorkdir(analyst, "outbox-wd", "git status --short", "subrepo")
+	if err != nil {
+		t.Fatalf("PrepareShellWithWorkdir(outbox) = %v", err)
+	}
+	if !outboxPlan.Outbox || filepath.Base(outboxPlan.Cwd) != "subrepo" || strings.HasPrefix(outboxPlan.Cwd, canonRoot) {
+		t.Fatalf("outbox plan = %+v; want outbox view subdir outside workspace", outboxPlan)
+	}
+	if status, _, serr, execErr := execPlan(t, outboxPlan); execErr != nil || status != 0 {
+		t.Fatalf("outbox git status --short = (%d, %v): stderr=%q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(analyst, "outbox-wd"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Staged author: workdir lands in staged view's subrepo and captures changes relative to root.
+	author, key := delegate(t, f, state, testSession, "dev", "unit-wd", "subrepo/data.txt")
+	stagedPlan, err := f.PrepareShellWithWorkdir(author, "staged-wd", "printf updated > data.txt", "subrepo")
+	if err != nil {
+		t.Fatalf("PrepareShellWithWorkdir(staged) = %v", err)
+	}
+	if !stagedPlan.Capture || filepath.Base(stagedPlan.Cwd) != "subrepo" || strings.HasPrefix(stagedPlan.Cwd, canonRoot) {
+		t.Fatalf("staged plan = %+v; want staged view subdir outside workspace", stagedPlan)
+	}
+	if status, _, serr, execErr := execPlan(t, stagedPlan); execErr != nil || status != 0 {
+		t.Fatalf("staged write = (%d, %v): stderr=%q", status, execErr, serr)
+	}
+	if _, err := f.CompleteShell(author, "staged-wd"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := stagedContent(f, key, "subrepo/data.txt"); !ok || got != "updated" {
+		t.Fatalf("staged subrepo/data.txt = %q (%v); want updated", got, ok)
+	}
+
+	// Escapes, sensitive directories, non-existent paths, and non-directories are refused.
+	for i, tc := range []struct {
+		wd   string
+		want error
+	}{
+		{"../escape", vfs.ErrScopeDenied},
+		{"escape-link", vfs.ErrScopeDenied},
+		{"docs/.ssh", vfs.ErrScopeDenied},
+		{".takt-ai", vfs.ErrScopeDenied},
+		{"missing-dir", vfs.ErrInvalidPath},
+		{"plain.txt", vfs.ErrInvalidPath},
+	} {
+		callID := fmt.Sprintf("deny-wd-%d", i)
+		if _, err := f.PrepareShellWithWorkdir(ro, callID, "pwd", tc.wd); !errors.Is(err, tc.want) {
+			t.Errorf("PrepareShellWithWorkdir(%q) = %v; want %v", tc.wd, err, tc.want)
+		}
 	}
 }

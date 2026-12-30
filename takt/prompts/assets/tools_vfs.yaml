@@ -117,7 +117,7 @@ tools:
       objective: "Identity of the objective being recovered"
       result: "The binary expected result that would demonstrate recovery"
       scope: "Work unit identities this recovery's scope covers"
-      actions: "Action budget: the VFS calls the scope's units may make, staged reads and captured shell commands included"
+      actions: "Action budget: each inner tool call counts as 1 action (including inside batched Code Mode scripts), staged reads and captured shell commands included; size accordingly (e.g. 40-80 for multi-query read-only investigations)"
       attempts: "Attempt budget shared by every unit of the scope: each attempt admitted for any of them after this declaration spends one"
 
   - name: dispatch_close_recovery
@@ -126,7 +126,7 @@ tools:
     correlates_with:
       - skills/takt-failure-handling/SKILL.md
       - skills/takt-sdd-recovery/SKILL.md
-    description: "Close an open declared recovery once its attempts have returned: demonstrated true with its evidence closes it completed; demonstrated false once its attempt budget is spent abandons the scope. A scope whose action budget ran out is already abandoned: continue it with dispatch_exception or drop it with dispatch_restore."
+    description: "Close an open declared recovery once its attempts have returned: demonstrated true with its evidence closes it completed; demonstrated false once its attempt budget is spent abandons the scope. When budget/recovery-actions ran out, the recovery is already abandoned: do not call dispatch_close_recovery; ask the user or propose dispatch_exception or dispatch_restore."
     params:
       objective: "Identity of the recovered objective"
       evidence: "Evidence supporting the claimed result"

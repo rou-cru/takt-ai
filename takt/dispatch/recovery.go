@@ -288,12 +288,24 @@ func readConsumption(bus *lazyBus, session string, recovery history.Recovery) (h
 	return head, scopeActions(events, recovery), err
 }
 
+// recoveryMetaTools are Code Mode and delegation-protocol wrappers whose
+// inner calls emit their own tool_activity events or carry no workspace work.
+var recoveryMetaTools = map[string]bool{
+	"execute":        true,
+	"search":         true,
+	"skill":          true,
+	"deliver_result": true,
+}
+
 // scopeActions counts the tool executions of the events whose work unit the
 // recovery scope declares, whichever attempt performed them; a call ID counts
 // once, so a repeated event never consumes budget twice.
 func scopeActions(events []obs.StoredEvent, recovery history.Recovery) int {
 	calls := map[string]bool{}
 	for _, event := range events {
+		if tool, _ := event.Envelope.Attributes[obs.AttrTool].(string); recoveryMetaTools[tool] {
+			continue
+		}
 		call, _ := event.Envelope.Attributes[obs.AttrCallID].(string)
 		if call != model.Empty && slices.Contains(recovery.Scope, event.Envelope.Correlations.WorkUnitID) {
 			calls[call] = true

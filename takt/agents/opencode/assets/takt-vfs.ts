@@ -35,6 +35,7 @@ const TEXT_ID = {
     shell_plan_unavailable: "refusal.vfs.shell_plan_unavailable", unsettled_delegations: "refusal.vfs.unsettled_delegations",
     unsettled_foreign_delegations: "refusal.vfs.unsettled_foreign_delegations", unsettled_foreign_item: "refusal.vfs.unsettled_foreign_item",
     unsettled_item: "refusal.vfs.unsettled_item", vfs_bind_verifier: "refusal.vfs.vfs_bind_verifier",
+    author_key_not_held: "refusal.vfs.author_key_not_held",
   },
   context: {
     author_bind_failed: "context.author_bind_failed", author_conduct_delete: "context.author_conduct_delete",
@@ -1003,6 +1004,7 @@ export default Plugin.define({
       if (event.tool !== SHELL_ACTION) return
       const input = isRecord(event.input) ? event.input : {}
       const command = asString(input.command, FORMAT.empty)
+      const workdir = asString(input.workdir, FORMAT.empty)
       // The call is correlated into create.before by its token, so every
       // reservation is made before the first await.
       const toolKey = toolKeyOf(event)
@@ -1017,7 +1019,10 @@ export default Plugin.define({
       admittedShell.set(token, entry)
       try {
         // The core resolves kernel confinement policy and staged view from the caller's role and binding.
-        const res = await takt(VFS_COMMANDS.shellPrepare, event, { call_id: callID, command, tool_call_id:event.id })
+        const res = await takt(VFS_COMMANDS.shellPrepare, event, {
+          call_id: callID, command, tool_call_id: event.id,
+          ...(workdir ? { workdir } : {}),
+        })
         const plan = shellPlanOf(res.shell)
         entry.capture = plan.capture
         entry.outbox = plan.outbox
@@ -1895,10 +1900,15 @@ export default Plugin.define({
           author_key: Schema.optionalKey(Schema.String),
         }),
         async execute({ scope, author_key }, c) {
-          if (author_key !== undefined) throw denial(TEXT_ID.refusal.vfs_bind_verifier, c)
+          if (author_key !== undefined && !VFS_AUTHORS.includes(c.agent)) throw denial(TEXT_ID.refusal.vfs_bind_verifier, c)
           const who = { ...await callerBlock(c), work_unit_id: await delegatedUnit(c.sessionID) }
           const consumed = (await executionFor(c.sessionID, c.agent))?.inputs ?? []
           const res = await taktUnlocked(VFS_COMMANDS.bind, { ...who, scope })
+          // Code Mode still exposes vfs_bind after context deletion; compare the author_key
+          // against the binding returned instead of treating every call carrying one as a verifier.
+          if (author_key !== undefined && author_key !== res.key) {
+            throw denial(TEXT_ID.refusal.author_key_not_held, c, { key: author_key })
+          }
           return { content: renderPrompt(TEXT_ID.directive.vfs_bind_ok, {
             agent: c.agent,
             scope: JSON.stringify(scope),
