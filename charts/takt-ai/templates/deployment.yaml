@@ -1,7 +1,7 @@
 {{- include "takt-ai.crewEnvGuard" . -}}
 {{- include "takt-ai.identityGuard" . -}}
 {{- $identityMode := .Values.gateway.identity.mode -}}
-{{- $projectedIdentity := has $identityMode (list "gke" "oidc") -}}
+{{- $identityTokens := default list .Values.gateway.identity.tokens -}}
 {{- $passwordSecret := .Values.server.passwordSecret.name -}}
 {{- if and (not $passwordSecret) .Values.externalSecret.enabled -}}
 {{- $passwordSecret = default (include "takt-ai.fullname" .) .Values.externalSecret.target.name -}}
@@ -36,10 +36,21 @@ spec:
         {{- $skipContainers := list "opencode" "clone-workspace" }}
         {{- range .Values.extraInitContainers }}{{- $skipContainers = append $skipContainers (toString .name) }}{{- end }}
         eks.amazonaws.com/skip-containers: {{ join "," $skipContainers | quote }}
-        {{- if .Values.gateway.identity.eks.roleArn }}
-        # A changed IRSA role ARN restarts the pod so the webhook injects the new role.
-        checksum/gateway-identity: {{ .Values.gateway.identity.eks.roleArn | sha256sum }}
         {{- end }}
+        {{- $identityChecksumInput := dict }}
+        {{- if and (eq $identityMode "eks") .Values.gateway.identity.eks.roleArn }}
+        {{- $_ := set $identityChecksumInput "eksRoleArn" .Values.gateway.identity.eks.roleArn }}
+        {{- end }}
+        {{- if $identityTokens }}
+        {{- $normalizedTokens := list }}
+        {{- range $identityTokens }}
+        {{- $normalizedTokens = append $normalizedTokens (dict "name" .name "audience" .audience "expirationSeconds" (default 3600 .expirationSeconds | int64)) }}
+        {{- end }}
+        {{- $_ := set $identityChecksumInput "tokens" $normalizedTokens }}
+        {{- end }}
+        {{- if $identityChecksumInput }}
+        # A changed IRSA role ARN or projected OIDC token set restarts the pod.
+        checksum/gateway-identity: {{ toJson $identityChecksumInput | sha256sum }}
         {{- end }}
         {{- if or .Values.gateway.config .Values.gateway.providers }}
         # A changed gateway configuration restarts the pod, which loads it.
@@ -321,9 +332,14 @@ spec:
             - name: gateway-config
               mountPath: /etc/agentgateway
               readOnly: true
-            {{- if $projectedIdentity }}
+            {{- if eq $identityMode "gke" }}
             - name: identity-token
               mountPath: /var/run/secrets/takt-ai/identity
+              readOnly: true
+            {{- end }}
+            {{- if $identityTokens }}
+            - name: identity-tokens
+              mountPath: /var/run/secrets/takt-ai/tokens
               readOnly: true
             {{- end }}
         {{- end }}
@@ -350,15 +366,27 @@ spec:
           configMap:
             name: {{ include "takt-ai.fullname" . }}-gateway
         {{- end }}
-        {{- if $projectedIdentity }}
+        {{- if eq $identityMode "gke" }}
         # Mounted by the gateway only; the kubelet rotates the token.
         - name: identity-token
           projected:
             sources:
               - serviceAccountToken:
-                  audience: {{ include "takt-ai.identityAudience" . | quote }}
-                  expirationSeconds: {{ (index .Values.gateway.identity $identityMode).expirationSeconds }}
+                  audience: {{ printf "https://iam.googleapis.com/%s" .Values.gateway.identity.gke.workloadIdentityProvider | quote }}
+                  expirationSeconds: {{ .Values.gateway.identity.gke.expirationSeconds | int64 }}
                   path: token
+        {{- end }}
+        {{- if $identityTokens }}
+        # Mounted by the gateway only; the kubelet rotates each token.
+        - name: identity-tokens
+          projected:
+            sources:
+              {{- range $identityTokens }}
+              - serviceAccountToken:
+                  audience: {{ .audience | quote }}
+                  expirationSeconds: {{ default 3600 .expirationSeconds | int64 }}
+                  path: {{ .name | quote }}
+              {{- end }}
         {{- end }}
         {{- with .Values.extraVolumes }}{{ toYaml . | nindent 8 }}{{- end }}
       {{- with .Values.nodeSelector }}

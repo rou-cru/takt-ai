@@ -79,10 +79,12 @@ gateway:
   # to its upstream, and wires its credential into the sidecar. Keys: name,
   # port, upstream, tls, clientEnv, and one of credential or auth.
   providers: []
-  # Workload identity for the gateway only, selected by mode; the crew and
-  # clone containers never receive it. The platform engineer grants this
-  # identity its IAM or RBAC outside the chart (see the chart README).
-  #   none: no workload identity.
+  # Workload identity for the gateway only; the crew and clone containers never
+  # receive it. Cloud IAM federation (mode) and projected OIDC ServiceAccount
+  # tokens (tokens) are independent and can be used together. The platform
+  # engineer grants this identity its IAM or RBAC outside the chart (see the
+  # chart README).
+  #   none: no cloud IAM federation.
   #   eks:  IRSA when eks.roleArn is set (the chart annotates the
   #         ServiceAccount it creates), else an EKS Pod Identity association.
   #         The EKS webhook skips the opencode and clone-workspace containers.
@@ -90,9 +92,6 @@ gateway:
   #         a dedicated Workload Identity Federation provider that trusts the
   #         cluster issuer. Not the GKE metadata server: it serves every
   #         container in the pod.
-  #   oidc: a ServiceAccount token projected into the gateway with the given
-  #         audience, for any OIDC relying party (Vault, SPIFFE, on-prem STS).
-  #         Reference it as key: {value: {file: /var/run/secrets/takt-ai/identity/token}}.
   identity:
     mode: none
     eks:
@@ -103,9 +102,13 @@ gateway:
       # Optional: impersonate this IAM service account after the exchange.
       serviceAccountEmail: ""
       expirationSeconds: 3600
-    oidc:
-      audience: ""
-      expirationSeconds: 3600
+    # Audience-isolated Kubernetes OIDC ServiceAccount tokens projected
+    # read-only into the gateway container only, usable with mode: none or
+    # alongside eks/gke. Each entry is { name, audience, expirationSeconds }
+    # (expirationSeconds defaults to 3600, minimum 600). Each token is mounted
+    # at /var/run/secrets/takt-ai/tokens/<name>; reference it in agentgateway
+    # routes as backendAuth: { key: { value: { file: /var/run/secrets/takt-ai/tokens/<name> } } }.
+    tokens: []
   # Credentials the routes reference as $NAME, e.g. from a Secret.
   env: []
   envFrom: []

@@ -463,14 +463,23 @@ jobs:
             --set gateway.providers[0].credential.env=SECRET \
             --set gateway.providers[0].auth.aws.region=us-east-1 \
             --set gateway.providers[0].auth.aws.serviceName=s3
-          # gateway.identity owns the workload identity: a valid mode with its
-          # fields, the sidecar, and no identity annotation on the ServiceAccount.
+          # gateway.identity owns workload identity: a valid cloud mode with its
+          # fields, optional projected OIDC tokens, the sidecar, and no identity
+          # annotation on the ServiceAccount.
           gw=(--set gateway.config.gateways.default.bindAddress=127.0.0.1
               --set gateway.config.gateways.default.port=15001)
           expect_fail "at '/gateway/identity/mode'" "${gw[@]}" --set gateway.identity.mode=azure
-          expect_fail 'requires the gateway sidecar' --set gateway.identity.mode=oidc --set gateway.identity.oidc.audience=a
+          expect_fail "at '/gateway/identity/mode'" "${gw[@]}" --set gateway.identity.mode=oidc
+          expect_fail 'requires the gateway sidecar' --set gateway.identity.mode=eks
+          expect_fail 'requires the gateway sidecar' \
+            --set gateway.identity.tokens[0].name=vault \
+            --set gateway.identity.tokens[0].audience=https://vault.example.internal
           expect_fail 'gateway.identity.gke.workloadIdentityProvider must be' "${gw[@]}" --set gateway.identity.mode=gke
-          expect_fail 'gateway.identity.mode oidc requires gateway.identity.oidc.audience' "${gw[@]}" --set gateway.identity.mode=oidc
+          expect_fail 'must be unique across tokens' "${gw[@]}" \
+            --set gateway.identity.tokens[0].name=vault \
+            --set gateway.identity.tokens[0].audience=https://vault.example.internal \
+            --set gateway.identity.tokens[1].name=vault \
+            --set gateway.identity.tokens[1].audience=https://other.example.internal
           expect_fail 'gateway.identity.eks.roleArn requires serviceAccount.create' "${gw[@]}" \
             --set gateway.identity.mode=eks --set serviceAccount.create=false \
             --set gateway.identity.eks.roleArn=arn:aws:iam::123456789012:role/takt-ai-gateway
@@ -496,10 +505,25 @@ jobs:
             | grep -F 'checksum/gateway-identity:' || true)
           [ -n "$irsa_sum_a" ] && [ -n "$irsa_sum_b" ] && [ "$irsa_sum_a" != "$irsa_sum_b" ] \
             || { echo "::error::checksum/gateway-identity did not change when eks.roleArn changed" >&2; exit 1; }
-          for token_case in identity-gke identity-oidc; do
-            mounts=$(awk '/^        - name: /{c=$3} /^            - name: identity-token$/{print c}' "$RUNNER_TEMP/rendered/${token_case}.yaml" | sort -u)
+          tokens_sum_a=$(grep -F 'checksum/gateway-identity:' "$RUNNER_TEMP/rendered/identity-oidc.yaml" || true)
+          tokens_sum_b=$(helm template takt-ai charts/takt-ai --namespace takt-workspace \
+            -f development/testing/chart/matrix/identity-oidc.yaml \
+            --set gateway.identity.tokens[0].name=vault \
+            --set gateway.identity.tokens[0].audience=https://vault-v2.example.internal \
+            | grep -F 'checksum/gateway-identity:' || true)
+          [ -n "$tokens_sum_a" ] && [ -n "$tokens_sum_b" ] && [ "$tokens_sum_a" != "$tokens_sum_b" ] \
+            || { echo "::error::checksum/gateway-identity did not change when gateway.identity.tokens changed" >&2; exit 1; }
+          gke_mounts=$(awk '/^        - name: /{c=$3} /^            - name: identity-token$/{print c}' "$RUNNER_TEMP/rendered/identity-gke.yaml" | sort -u)
+          [ "$gke_mounts" = "gateway" ] \
+            || { echo "::error::identity-gke identity token is mounted by '${gke_mounts}', not only the gateway" >&2; exit 1; }
+          for token_case in identity-oidc all-features; do
+            mounts=$(awk '/^        - name: /{c=$3} /^            - name: identity-tokens$/{print c}' "$RUNNER_TEMP/rendered/${token_case}.yaml" | sort -u)
             [ "$mounts" = "gateway" ] \
-              || { echo "::error::${token_case} identity token is mounted by '${mounts}', not only the gateway" >&2; exit 1; }
+              || { echo "::error::${token_case} identity tokens are mounted by '${mounts}', not only the gateway" >&2; exit 1; }
+            if grep -Fq 'name: identity-token' "$RUNNER_TEMP/rendered/${token_case}.yaml" && grep -Eq 'name: identity-token$' "$RUNNER_TEMP/rendered/${token_case}.yaml"; then
+              echo "::error::${token_case} must not render the GKE identity-token volume" >&2
+              exit 1
+            fi
           done
           awk '/credential-configuration.json: \|/{f=1;next} f&&/^  [^ ]/{f=0} f&&/^---/{f=0} f' "$RUNNER_TEMP/rendered/identity-gke.yaml" \
             | python3 -c 'import json,sys; c=json.load(sys.stdin); assert c["type"]=="external_account" and c["credential_source"]["file"]=="/var/run/secrets/takt-ai/identity/token"' \
@@ -553,10 +577,16 @@ jobs:
             ' "$rendered" > "$RUNNER_TEMP/gateway-configs/${case_name}.yaml"
             if [ -s "$RUNNER_TEMP/gateway-configs/${case_name}.yaml" ]; then
               echo "validating ${case_name} gateway configuration"
+              token_dir="$RUNNER_TEMP/gateway-tokens/${case_name}"
+              mkdir -p "$token_dir"
+              while IFS= read -r token_path; do
+                [ -n "$token_path" ] && { printf 'dummy-token' > "$token_dir/$token_path"; chmod a+r "$token_dir/$token_path"; }
+              done < <(yq -N 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "identity-tokens") | .projected.sources[].serviceAccountToken.path' "$rendered")
               # A provider credential renders as $ANTHROPIC_API_KEY; validate
               # substitution with a dummy value instead of failing on missing env.
               docker run --rm --env ANTHROPIC_API_KEY=dummy \
                 --volume "$RUNNER_TEMP/gateway-configs/${case_name}.yaml:/config.yaml:ro" \
+                --volume "$token_dir:/var/run/secrets/takt-ai/tokens:ro" \
                 "$(yq '.gateway.image.repository + ":" + .gateway.image.tag' charts/takt-ai/values.yaml)" --validate-only -f /config.yaml
             else
               rm -f "$RUNNER_TEMP/gateway-configs/${case_name}.yaml"

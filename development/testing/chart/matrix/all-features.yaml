@@ -1,6 +1,6 @@
 # Render-matrix case: clone with authSecret, raw gateway config, a static-key
 # provider, an AWS-auth provider, an opt-in CiliumNetworkPolicy, EKS identity,
-# an extra object and an extra tool.
+# a projected OIDC token, an extra object and an extra tool.
 image:
   repository: example.invalid/takt-ai
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
@@ -50,6 +50,10 @@ gateway:
     mode: eks
     eks:
       roleArn: arn:aws:iam::123456789012:role/takt-ai-gateway
+    tokens:
+      - name: mcp
+        audience: https://mcp.example.internal
+        expirationSeconds: 3600
 ciliumNetworkPolicy:
   enabled: true
   apiVersion: cilium.io/v2
