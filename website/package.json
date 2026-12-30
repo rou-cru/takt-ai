@@ -1,0 +1,29 @@
+{
+  "name": "@takt-ai/website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "typecheck": "astro check"
+  },
+  "packageManager": "pnpm@12.31.0",
+  "dependencies": {
+    "@astrojs/svelte": "9.1.7",
+    "@fontsource-variable/bricolage-grotesque": "6.0.2",
+    "@fontsource-variable/familjen-grotesk": "6.0.1",
+    "@fontsource-variable/funnel-display": "6.0.0",
+    "@fontsource-variable/instrument-sans": "6.0.0",
+    "@fontsource-variable/unbounded": "6.0.1",
+    "@fontsource/iosevka": "6.0.1",
+    "@tailwindcss/vite": "4.3.5",
+    "astro": "7.5.4",
+    "svelte": "5.63.0",
+    "tailwindcss": "4.3.5"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.12",
+    "typescript": "5.9.3"
+  }
+}

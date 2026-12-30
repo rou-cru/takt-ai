@@ -1,0 +1,59 @@
+---
+import { Image } from "astro:assets";
+import logo from "../../../docs/assets/brand/takt-ai.png";
+import { NAV, SITE } from "../data/site";
+
+const path = Astro.url.pathname;
+---
+
+<header class="sticky top-0 z-40 border-b border-border-subtle/60 bg-base/85 backdrop-blur-xl">
+  <div class="shell flex h-16 items-center justify-between gap-6">
+    <a href="/" class="flex items-center gap-3 font-display text-lg font-bold tracking-tight">
+      <Image src={logo} alt="" width={72} height={72} class="size-9 rounded-full" loading="eager" />
+      {SITE.name}
+    </a>
+
+    <nav aria-label="Main" class="hidden items-center gap-8 md:flex">
+      {
+        NAV.map(({ label, href }) => (
+          <a
+            href={href}
+            aria-current={path === href ? "page" : undefined}
+            class="transition-colors hover:text-petrol-300 aria-[current=page]:text-petrol-300"
+          >
+            {label}
+          </a>
+        ))
+      }
+      <a href={SITE.repository} class="transition-colors hover:text-petrol-300">GitHub</a>
+      <a
+        href="/install"
+        class="rounded-sm border border-border-control px-4 py-2 font-mono text-ui font-bold transition-colors hover:border-petrol-300 hover:text-petrol-300"
+      >
+        Install
+      </a>
+    </nav>
+
+    <details class="group relative md:hidden">
+      <summary
+        class="flex h-11 cursor-pointer list-none items-center rounded-sm px-3 font-mono text-ui font-bold [&::-webkit-details-marker]:hidden"
+      >
+        Menu
+      </summary>
+      <nav
+        aria-label="Main"
+        class="absolute right-0 mt-2 flex w-60 flex-col rounded-lg border border-border-subtle bg-surface p-2 shadow-2xl"
+      >
+        {
+          [...NAV, { label: "GitHub", href: SITE.repository }, { label: "Install", href: "/install" }].map(
+            ({ label, href }) => (
+              <a href={href} class="rounded-sm px-4 py-3 hover:bg-overlay hover:text-petrol-300">
+                {label}
+              </a>
+            ),
+          )
+        }
+      </nav>
+    </details>
+  </div>
+</header>

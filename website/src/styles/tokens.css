@@ -1,0 +1,37 @@
+/*
+ * Surfaces, type scale, radii and motion follow roura.xyz so both sites read as
+ * one family. The accent is the petrol family of product/brand.md §5.2.
+ */
+@theme {
+  --color-base: oklch(0.14 0.002 286);
+  --color-surface: oklch(0.175 0.008 286);
+  --color-overlay: oklch(0.245 0.008 286);
+  --color-border-subtle: oklch(0.29 0.003 286);
+  --color-border-control: oklch(0.58 0.008 286);
+  --color-text-high: oklch(0.98 0.001 286);
+  --color-text-medium: oklch(0.8 0.008 286);
+  --color-text-muted: oklch(0.65 0.01 286);
+
+  --color-petrol-200: #b3dde1;
+  --color-petrol-300: #80c3cb;
+  --color-petrol-400: #4ba3b0;
+  --color-petrol-700: #205566;
+  --color-petrol-900: #1e3b46;
+  --color-petrol-950: #102630;
+
+  --font-display: "Funnel Display Variable", sans-serif;
+  --font-reading: "Instrument Sans Variable", sans-serif;
+  --font-mono: "Iosevka", ui-monospace, monospace;
+
+  --text-hero: clamp(2.375rem, 1.45rem + 3.4vw, 4.25rem);
+  --text-headline: clamp(1.6rem, 1.1rem + 1.6vw, 2.6rem);
+  --text-title: 1.25rem;
+  --text-lead: clamp(1.0625rem, 0.98rem + 0.3vw, 1.25rem);
+  --text-ui: 0.875rem;
+
+  --radius-sm: 0.25rem;
+  --radius-lg: 0.75rem;
+
+  --shadow-rim: inset 0 1px 0 0 oklch(1 0 0 / 0.06);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+}
