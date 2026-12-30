@@ -7,6 +7,33 @@ entries:
           image: docker.io/roucru/takt-ai
       artifacthub.io/license: AGPL-3.0-or-later
     apiVersion: v2
+    appVersion: 0.2.0
+    created: "2026-12-30T09:57:41.966116585Z"
+    description: Takt AI and OpenCode v2 workspace
+    digest: 5bcaac2878925984bcccae07e8db9516da28a9a5c3890d9baa89fb98fe3eaa2b
+    home: https://github.com/rou-cru/takt-ai
+    icon: https://raw.githubusercontent.com/rou-cru/takt-ai/main/docs/assets/brand/takt-ai-banner.png
+    keywords:
+    - ai
+    - coding-agent
+    - opencode
+    - workspace
+    maintainers:
+    - name: Takt AI Contributors
+      url: https://github.com/rou-cru/takt-ai
+    name: takt-ai
+    sources:
+    - https://github.com/rou-cru/takt-ai
+    type: application
+    urls:
+    - https://rou-cru.github.io/takt-ai/takt-ai-0.2.0.tgz
+    version: 0.2.0
+  - annotations:
+      artifacthub.io/images: |
+        - name: takt-ai
+          image: docker.io/roucru/takt-ai
+      artifacthub.io/license: AGPL-3.0-or-later
+    apiVersion: v2
     appVersion: 0.1.7
     created: "2026-12-28T20:13:38.622510608Z"
     description: Takt AI and OpenCode v2 workspace
@@ -1970,4 +1997,4 @@ entries:
     urls:
     - https://rou-cru.github.io/takt-ai/takt-ai-0.0.1.tgz
     version: 0.0.1
-generated: "2026-12-28T20:13:38.620957458Z"
+generated: "2026-12-30T09:57:41.964895984Z"
