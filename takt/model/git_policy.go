@@ -33,6 +33,7 @@ const (
 	gitPatternAmendBehindOptions  = "git * commit *--amend*"
 	gitPatternHardReset           = "git reset *--hard*"
 	gitPatternHardResetBehindOpts = "git *reset *--hard*"
+	gitPatternBranchShowCurrent   = gitPatternPrefix + "branch --show-current"
 )
 
 // GitPermissionRule expresses one Git policy decision in a host's native
@@ -105,5 +106,5 @@ func GitPermissionRules(role RoleClass) []GitPermissionRule {
 			rules = append(rules, GitPermissionRule{Pattern: gitPatternPrefix + sub + gitPatternArgsSuffix + option + GlobAny, Effect: GitEffectDeny})
 		}
 	}
-	return append(rules, GitPermissionRule{Pattern: gitPatternPrefix + "branch --show-current", Effect: GitEffectAllow})
+	return append(rules, GitPermissionRule{Pattern: gitPatternBranchShowCurrent, Effect: GitEffectAllow})
 }

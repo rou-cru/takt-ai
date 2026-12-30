@@ -500,7 +500,7 @@ func resolveShellWorkdir(canonRoot, baseCwd, workdir string, outbox bool, relExc
 	}
 	rel, err := filepath.Rel(canonRoot, resolved)
 	if err != nil || (rel != model.CurrentDir && !filepath.IsLocal(rel)) {
-		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir escapes workspace root")
+		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, texts.VFSWorkdirEscapesWorkspace)
 	}
 	if rel == model.CurrentDir {
 		return baseCwd, nil
@@ -508,11 +508,11 @@ func resolveShellWorkdir(canonRoot, baseCwd, workdir string, outbox bool, relExc
 	slashRel := filepath.ToSlash(rel)
 	parts := strings.Split(slashRel, model.Slash)
 	if slices.ContainsFunc(parts, privateStateName) || classifier.sensitiveInspection(slashRel, true) {
-		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir targets a restricted directory")
+		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, texts.VFSWorkdirRestrictedDir)
 	}
 	for excl := range relExcludes {
 		if slashRel == excl || strings.HasPrefix(slashRel, excl+model.Slash) {
-			return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir targets an excluded directory")
+			return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, texts.VFSWorkdirExcludedDir)
 		}
 	}
 	target := filepath.Join(baseCwd, rel)
@@ -527,7 +527,7 @@ func resolveShellWorkdir(canonRoot, baseCwd, workdir string, outbox bool, relExc
 	// Outbox views symlink non-sensitive workspace entries to canonRoot, so those
 	// resolved targets legitimately land under canonRoot rather than canonBase.
 	if !isLocalOrSame(canonBase, canonTarget) && !(outbox && isLocalOrSame(canonRoot, canonTarget)) {
-		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, "shell workdir escapes view root")
+		return model.Empty, fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, texts.VFSWorkdirEscapesView)
 	}
 	info, err := os.Stat(target)
 	if err != nil {
