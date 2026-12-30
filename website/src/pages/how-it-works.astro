@@ -1,0 +1,172 @@
+---
+import { getEntry } from "astro:content";
+import Button from "../components/Button.astro";
+import PageHeader from "../components/PageHeader.astro";
+import { SITE } from "../data/site";
+import Base from "../layouts/Base.astro";
+import { breadcrumb } from "../lib/schema";
+
+const policy = await getEntry("policy", "admission_policy");
+if (!policy) throw new Error("takt/catalog/admission_policy.yaml was not loaded");
+const { concurrency, budgets, recovery } = policy.data;
+
+const steps = [
+  {
+    title: "You set the goal",
+    body: "Describe the result you want. When a decision is yours, such as scope or an interface, the specialist for that topic asks you directly instead of guessing.",
+    panel: ["You", "Add rate limiting to the public API.", "Product Manager", "Should limits apply per key or per account?"],
+    kind: "dialogue",
+  },
+  {
+    title: "The crew commits to a plan",
+    body: `Work becomes a graph of small units with explicit prerequisites. Independent units run at the same time, up to ${concurrency.specialists} specialists at once.`,
+    panel: ["limit-scenarios", "limiter-contract", "acceptance-tests + limiter-core", "verify-limiter"],
+    kind: "plan",
+  },
+  {
+    title: "Specialists build in staging",
+    body: "Each unit reserves the files it will change, so two agents never write the same path. Their edits live in a staged view and your workspace stays as it was.",
+    panel: ["Staged", "api/limiter.go", "Your files", "unchanged"],
+    kind: "pairs",
+  },
+  {
+    title: "Someone else checks it",
+    body: "A verifier that did not write the change judges it against the agreed contract. The verdict belongs to that exact revision: if the work changes, the verdict no longer counts.",
+    panel: ["Author", "takt-dev", "Verifier", "takt-verify", "Verdict", "pass, for this revision only"],
+    kind: "pairs",
+  },
+  {
+    title: "Takt consolidates the work",
+    body: "Staged changes move into your files in one step. If a file changed on disk in the meantime, Takt stops and leaves it untouched.",
+    panel: ["Staged", "empty", "Your files", "api/limiter.go"],
+    kind: "pairs",
+  },
+  {
+    title: "The session leaves a memory",
+    body: "Decisions and evidence are stored on your machine as linked entries. A later session can search them, and other tools can read them over MCP.",
+    panel: ["Decision", "Limits apply per API key", "Evidence", "Verdict of verify-limiter"],
+    kind: "pairs",
+  },
+];
+
+const limits = [
+  { value: concurrency.specialists, label: "specialists working at the same time" },
+  { value: recovery.max_attempts, label: "attempts, at most, in one recovery" },
+  { value: recovery.max_actions, label: "recorded actions, at most, in one recovery" },
+  { value: budgets.recovery_failures, label: "failed recoveries in a row before the crew stops retrying" },
+];
+
+const title = "How Takt AI works: from a goal to verified changes";
+const description =
+  "Follow one task through Takt AI: the plan, the staged work, the independent verdict, the consolidation into your files and the memory it leaves.";
+
+const pairs = (items: readonly string[]) =>
+  items.flatMap((term, i) => (i % 2 === 0 ? [{ term, value: items[i + 1] ?? "" }] : []));
+---
+
+<Base title={title} description={description} schema={[breadcrumb({ name: "How it works", path: "/how-it-works" })]}>
+  <PageHeader
+    title="From a goal to files you can trust"
+    lead="One task, six beats. The panels follow the same example run you saw on the home page."
+  />
+
+  <ol class="shell">
+    {
+      steps.map(({ title, body, panel, kind }) => (
+        <li class="step grid gap-6 pb-16 pl-8 last:pb-4 lg:grid-cols-2 lg:gap-16 lg:pb-24 lg:pl-12">
+          <div>
+            <h2 class="text-headline font-extrabold">{title}</h2>
+            <p class="mt-4 max-w-[34rem] text-lead text-text-medium">{body}</p>
+          </div>
+          <div class="card self-start p-5 sm:p-6">
+            {kind === "plan" && (
+              <ol class="grid gap-3 font-mono text-ui">
+                {panel.map((unit) => (
+                  <li class="rounded-sm border border-petrol-700 bg-petrol-950 px-4 py-2.5">{unit}</li>
+                ))}
+              </ol>
+            )}
+            {kind === "dialogue" && (
+              <dl class="grid gap-4">
+                {pairs(panel).map(({ term, value }) => (
+                  <div>
+                    <dt class="text-ui text-text-muted">{term}</dt>
+                    <dd class="mt-1">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {kind === "pairs" && (
+              <dl class="grid gap-3">
+                {pairs(panel).map(({ term, value }) => (
+                  <div class="flex flex-wrap justify-between gap-x-6 gap-y-1 border-b border-border-subtle pb-3 last:border-0 last:pb-0">
+                    <dt class="text-text-muted">{term}</dt>
+                    <dd class="font-mono text-ui leading-6">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </div>
+        </li>
+      ))
+    }
+  </ol>
+
+  <section class="shell py-16 lg:py-24">
+    <div class="max-w-[44rem]">
+      <h2 class="text-headline font-extrabold">When something goes wrong, it stops</h2>
+      <p class="mt-4 text-lead text-text-medium">
+        Retrying forever is how agents burn an afternoon. Takt counts recorded work, not minutes, and enforces these
+        limits outside the model. When a recovery runs out, the crew comes back to you.
+      </p>
+    </div>
+    <dl class="mt-12 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+      {
+        limits.map(({ value, label }) => (
+          <div class="flex flex-col-reverse justify-end gap-2 border-t border-border-subtle pt-5">
+            <dt class="text-text-medium">{label}</dt>
+            <dd class="font-display text-headline font-extrabold text-petrol-300">{value}</dd>
+          </div>
+        ))
+      }
+    </dl>
+  </section>
+
+  <section class="shell py-8">
+    <h2 class="text-headline font-extrabold">Go deeper, or try it</h2>
+    <p class="mt-4 max-w-[40rem] text-lead text-text-medium">
+      The architecture notes describe every component and state machine, including what is specified but not built yet.
+    </p>
+    <div class="mt-8 flex flex-wrap gap-3">
+      <Button href="/install">Install Takt</Button>
+      <Button href={`${SITE.repository}/blob/main/docs/design/architecture/README.md`} variant="secondary"
+        >Read the architecture</Button
+      >
+    </div>
+  </section>
+</Base>
+
+<style>
+  .step {
+    position: relative;
+  }
+  .step::before {
+    content: "";
+    position: absolute;
+    top: 0.7rem;
+    left: 0;
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    background: var(--color-petrol-300);
+  }
+  .step:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 2rem;
+    bottom: 0;
+    left: 0.25rem;
+    width: 0.25rem;
+    background: radial-gradient(circle, var(--color-petrol-400) 1.5px, transparent 2px) center top / 4px 14px repeat-y;
+  }
+</style>

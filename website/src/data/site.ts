@@ -5,6 +5,7 @@ export const SITE = {
     "Takt AI is an open source meta harness for agent teams. It coordinates specialized agents on top of OpenCode v2 and the models you choose.",
   repository: "https://github.com/rou-cru/takt-ai",
   parent: "https://roura.xyz",
+  author: "Alberto Roura",
 } as const;
 
 export const NAV = [

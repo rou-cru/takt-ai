@@ -9,6 +9,7 @@
   let beat = $state(0);
   let playing = $state(false);
 
+  const units = $derived(UNITS.map((unit) => ({ ...unit, state: stateAt(unit.beat, beat) })));
   const consolidation = $derived(stateAt(CONSOLIDATE_BEAT, beat));
   const control = $derived(playing ? "Pause" : beat === LAST ? "Replay" : "Play");
 
@@ -72,12 +73,11 @@
       aria-label="Work graph: limit-scenarios, then limiter-contract, then acceptance-tests and limiter-core in parallel, then verify-limiter. Takt then consolidates the change."
     >
       {#each edges as edge (edge.key)}
-        <path d={edge.d} class="edge" class:lit={beat >= edge.beat} />
+        <path d={edge.d} class={["edge", { lit: beat >= edge.beat }]} />
       {/each}
-      <path d="M220 316V340" class="edge handoff" class:lit={beat >= CONSOLIDATE_BEAT} />
+      <path d="M220 316V340" class={["edge handoff", { lit: beat >= CONSOLIDATE_BEAT }]} />
 
-      {#each UNITS as unit (unit.id)}
-        {@const state = stateAt(unit.beat, beat)}
+      {#each units as { state, ...unit } (unit.id)}
         <g transform="translate({unit.x} {unit.y})" class="unit {state}">
           <rect {width} {height} rx="6" class="box" />
           <g transform="translate(20 26)" class="glyph">
@@ -102,9 +102,7 @@
           cx={bead.x}
           cy={bead.y}
           r={bead.main ? 4.5 : 1.6}
-          class="bead"
-          class:lit={bead.t * LAST <= beat}
-          class:now={bead.main && Math.round(bead.t * LAST) === beat}
+          class={["bead", { lit: bead.t * LAST <= beat, now: bead.main && Math.round(bead.t * LAST) === beat }]}
         />
       {/each}
     </svg>

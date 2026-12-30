@@ -3,7 +3,7 @@ import { Image } from "astro:assets";
 import logo from "../../../docs/assets/brand/takt-ai.png";
 import { NAV, SITE } from "../data/site";
 
-const path = Astro.url.pathname;
+const path = Astro.url.pathname.replace(/\.html$/, "");
 ---
 
 <header class="sticky top-0 z-40 border-b border-border-subtle/60 bg-base/85 backdrop-blur-xl">
@@ -18,7 +18,7 @@ const path = Astro.url.pathname;
         NAV.map(({ label, href }) => (
           <a
             href={href}
-            aria-current={path === href ? "page" : undefined}
+            aria-current={(href === "/docs/cli" ? path.startsWith("/docs/") : path === href) ? "page" : undefined}
             class="transition-colors hover:text-petrol-300 aria-[current=page]:text-petrol-300"
           >
             {label}
