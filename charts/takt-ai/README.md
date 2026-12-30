@@ -224,16 +224,30 @@ Point the client at the gateway with non-sensitive values in `runtime.env`, for 
 
 ## Workload identity
 
-`gateway.identity.mode` gives the gateway sidecar a cloud or OIDC identity. It never reaches the `opencode` or `clone-workspace` containers. The crew calls a provider's loopback route with an unsigned client, and the sidecar authenticates each request for that route's destination, for example `aws --endpoint-url http://127.0.0.1:<port> --no-sign-request s3 cp ...` behind a provider with `auth.aws: {}`. What the crew can do is what the IAM or RBAC you grant this identity allows: the chart does not filter operations that the identity is permitted to perform. Any mode other than `none` requires the gateway sidecar. A `serviceAccount.annotations` entry for `eks.amazonaws.com/role-arn` or `iam.gke.io/gcp-service-account` fails the render in every mode, because it would reach every container in the pod.
+`gateway.identity` exposes two orthogonal gateway-only controls: cloud IAM federation (`gateway.identity.mode`) and projected Kubernetes OIDC ServiceAccount tokens (`gateway.identity.tokens`). Neither reaches `opencode`, `clone-workspace`, or `extraInitContainers`. The crew calls a provider's loopback route with an unsigned client, and the sidecar authenticates each request for that route's destination, for example `aws --endpoint-url http://127.0.0.1:<port> --no-sign-request s3 cp ...` behind a provider with `auth.aws: {}`. What the crew can do is what the IAM or RBAC you grant this identity allows: the chart does not filter operations that the identity is permitted to perform. Any `mode` other than `none`, or any `tokens` entry, requires the gateway sidecar. A `serviceAccount.annotations` entry for `eks.amazonaws.com/role-arn` or `iam.gke.io/gcp-service-account` fails the render in every mode, because it would reach every container in the pod.
 
 | Mode | What the chart renders | What you configure outside the chart |
 |---|---|---|
-| `none` | No workload identity. | Nothing. |
+| `none` | No cloud IAM federation. | Nothing. |
 | `eks` | The pod annotation `eks.amazonaws.com/skip-containers: "opencode,clone-workspace"`, extended with every `extraInitContainers` name, so the EKS Pod Identity webhook injects credentials into the gateway only. With `eks.roleArn` set, the chart also annotates the ServiceAccount it creates (IRSA). | IRSA: an IAM role whose trust policy admits the cluster's OIDC provider and `system:serviceaccount:<namespace>:<serviceaccount>`. Pod Identity: leave `roleArn` empty and create the association for the ServiceAccount. `roleArn` requires `serviceAccount.create`; with an existing ServiceAccount, use Pod Identity. |
 | `gke` | A ServiceAccount token projected into the gateway only, with audience `https://iam.googleapis.com/<workloadIdentityProvider>`, plus an `external_account` credential configuration that the gateway reads through `GOOGLE_APPLICATION_CREDENTIALS`. | A **dedicated** Workload Identity Federation pool and OIDC provider that trust the cluster issuer (`kubectl get --raw /.well-known/openid-configuration`). Grant IAM to that pool's principal, or to `gke.serviceAccountEmail`, which the gateway impersonates. Do not grant IAM to `PROJECT.svc.id.goog` principals: the GKE metadata server serves that identity to every container in the pod. |
-| `oidc` | A ServiceAccount token projected into the gateway only, at `/var/run/secrets/takt-ai/identity/token`, with the given `oidc.audience`. The kubelet rotates it. | A relying party that trusts the cluster issuer, such as Vault, a SPIFFE/OIDC verifier, or an on-prem STS. Reference the token in a route as `backendAuth: {key: {value: {file: /var/run/secrets/takt-ai/identity/token}}}`; the gateway reloads it when it rotates. |
 
-`expirationSeconds` sets the projected token's lifetime (default 3600, minimum 600). A direct cloud SDK inside the crew's container is not supported by this contract; it needs the owner decision recorded in ADR #221 on PR-HAR-10.
+### Projected OIDC tokens
+
+`gateway.identity.tokens` projects one or more audience-isolated Kubernetes ServiceAccount tokens read-only into the `gateway` container only, at `/var/run/secrets/takt-ai/tokens/<name>`. It is orthogonal to `gateway.identity.mode`, so you can use it with `mode: none` for OIDC-only clusters or alongside `eks` or `gke`.
+
+```yaml
+gateway:
+  identity:
+    tokens:
+      - name: vault
+        audience: https://vault.example.internal
+        expirationSeconds: 3600
+```
+
+Each entry accepts `name` (required, unique DNS-1123 label, max 63 characters), `audience` (required, non-empty string), and `expirationSeconds` (optional, default 3600, minimum 600). The kubelet rotates each token; configure the relying party to trust the cluster issuer and reference the token in an `agentgateway` route as `backendAuth: {key: {value: {file: /var/run/secrets/takt-ai/tokens/<name>}}}`. The gateway reloads the file when it rotates, and changes to `eks.roleArn` or `gateway.identity.tokens` roll the pod through the `checksum/gateway-identity` annotation.
+
+`expirationSeconds` sets a projected token's lifetime (default 3600, minimum 600). A direct cloud SDK inside the crew's container is not supported by this contract; it needs the owner decision recorded in ADR #221 on PR-HAR-10.
 
 ## Extra tools
 

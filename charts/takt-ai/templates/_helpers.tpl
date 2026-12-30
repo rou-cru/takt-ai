@@ -140,18 +140,21 @@ the pod, so it fails the render in every mode.
 {{- define "takt-ai.identityGuard" -}}
 {{- $identity := .Values.gateway.identity -}}
 {{- $mode := toString $identity.mode -}}
-{{- if not (has $mode (list "none" "eks" "gke" "oidc")) -}}
-{{- fail (printf "gateway.identity.mode %q is not one of none, eks, gke, oidc" $mode) -}}
+{{- $tokens := default list $identity.tokens -}}
+{{- $hasGateway := or .Values.gateway.config .Values.gateway.providers -}}
+{{- if not (has $mode (list "none" "eks" "gke")) -}}
+{{- fail (printf "gateway.identity.mode %q is not one of none, eks, gke" $mode) -}}
 {{- end -}}
 {{- range $key := list "eks.amazonaws.com/role-arn" "iam.gke.io/gcp-service-account" -}}
 {{- if and $.Values.serviceAccount.annotations (hasKey $.Values.serviceAccount.annotations $key) -}}
 {{- fail (printf "serviceAccount.annotations %s is not allowed: it reaches every container in the pod; set gateway.identity instead" $key) -}}
 {{- end -}}
 {{- end -}}
-{{- if ne $mode "none" -}}
-{{- if not (or .Values.gateway.config .Values.gateway.providers) -}}
+{{- if and (ne $mode "none") (not $hasGateway) -}}
 {{- fail (printf "gateway.identity.mode %s requires the gateway sidecar: set gateway.config or gateway.providers" $mode) -}}
 {{- end -}}
+{{- if and (gt (len $tokens) 0) (not $hasGateway) -}}
+{{- fail "gateway.identity.tokens requires the gateway sidecar: set gateway.config or gateway.providers" -}}
 {{- end -}}
 {{- if and (eq $mode "eks") $identity.eks.roleArn (not .Values.serviceAccount.create) -}}
 {{- fail "gateway.identity.eks.roleArn requires serviceAccount.create: the chart annotates only a ServiceAccount it owns; with an existing one, use an EKS Pod Identity association and leave roleArn empty" -}}
@@ -161,15 +164,20 @@ the pod, so it fails the render in every mode.
 {{- fail "gateway.identity.gke.workloadIdentityProvider must be projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER" -}}
 {{- end -}}
 {{- end -}}
-{{- if and (eq $mode "oidc") (not $identity.oidc.audience) -}}
-{{- fail "gateway.identity.mode oidc requires gateway.identity.oidc.audience" -}}
+{{- $tokenNames := list -}}
+{{- range $i, $token := $tokens -}}
+{{- if not (kindIs "map" $token) -}}
+{{- fail (printf "gateway.identity.tokens[%d] must be a map" $i) -}}
 {{- end -}}
+{{- $tokenName := toString (default "" (get $token "name")) -}}
+{{- $tokenAudience := toString (default "" (get $token "audience")) -}}
+{{- if or (not $tokenName) (not $tokenAudience) -}}
+{{- fail (printf "gateway.identity.tokens[%d] requires name and audience" $i) -}}
 {{- end -}}
-{{- define "takt-ai.identityAudience" -}}
-{{- if eq .Values.gateway.identity.mode "gke" -}}
-{{- printf "https://iam.googleapis.com/%s" .Values.gateway.identity.gke.workloadIdentityProvider -}}
-{{- else -}}
-{{- .Values.gateway.identity.oidc.audience -}}
+{{- if has $tokenName $tokenNames -}}
+{{- fail (printf "gateway.identity.tokens[%s].name must be unique across tokens" $tokenName) -}}
+{{- end -}}
+{{- $tokenNames = append $tokenNames $tokenName -}}
 {{- end -}}
 {{- end -}}
 {{/* Google external_account credential configuration read by the gateway's ADC. */}}
