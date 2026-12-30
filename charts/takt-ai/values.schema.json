@@ -315,8 +315,7 @@
               "enum": [
                 "none",
                 "eks",
-                "gke",
-                "oidc"
+                "gke"
               ]
             },
             "eks": {
@@ -346,17 +345,30 @@
                 }
               }
             },
-            "oidc": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "audience": {
-                  "type": "string"
+            "tokens": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 63,
+                    "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                  },
+                  "audience": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expirationSeconds": {
+                    "type": "integer",
+                    "minimum": 600
+                  }
                 },
-                "expirationSeconds": {
-                  "type": "integer",
-                  "minimum": 600
-                }
+                "required": [
+                  "name",
+                  "audience"
+                ]
               }
             }
           }
