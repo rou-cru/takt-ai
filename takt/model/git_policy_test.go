@@ -57,6 +57,8 @@ var gitMutations = []string{
 	"git -C sub commit -m x",
 	"git -c core.pager=true log",
 	"git diff --output=patch.txt",
+	"git branch foo",
+	"git branch --show-current extra",
 	"git branch -D main",
 	"git reset --hard HEAD",
 	"git frobnicate",
@@ -66,6 +68,7 @@ var gitMutations = []string{
 // whose arguments merely name a mutating subcommand.
 var gitReadOnly = []string{
 	"git status",
+	"git branch --show-current",
 	"git diff --stat HEAD",
 	"git log --all --grep push",
 	"git log --all --grep push --oneline",
