@@ -1,0 +1,214 @@
+---
+import Button from "../components/Button.astro";
+import CopyCommand from "../components/CopyCommand.svelte";
+import CopyPrompt from "../components/CopyPrompt.svelte";
+import ExampleRun from "../components/ExampleRun.svelte";
+import { getCrew } from "../data/crew";
+import { AGENT_PROMPT } from "../data/install";
+import { INSTALL_COMMAND, SITE } from "../data/site";
+import Base from "../layouts/Base.astro";
+import { siteSchema } from "../lib/schema";
+
+const crew = await getCrew();
+const size = crew
+  .filter(({ role }) => role !== "orchestrator")
+  .reduce((total, { specialists }) => total + specialists.length, 0);
+
+const pillars = [
+  {
+    title: "Limits the crew cannot talk its way past",
+    body: "Each role gets only the tools its job needs. Instructions in a prompt never unlock an action the harness blocks.",
+  },
+  {
+    title: "Changes wait in staging",
+    body: "Specialists work on a staged view of your workspace. Your files change when a delivery is consolidated, not while it is being written.",
+  },
+  {
+    title: "Memory that outlives the session",
+    body: "Decisions, evidence and open questions are recorded in a local memory service, so the next session starts from what the last one learned.",
+  },
+];
+
+const beats = [
+  { title: "Plan", body: "The goal becomes scenarios, contracts and a graph of small units." },
+  { title: "Build", body: "Specialists work in parallel, each one only on its own files." },
+  { title: "Verify", body: "Someone who did not write the change judges it." },
+  { title: "Consolidate", body: "Takt moves the staged work into your files." },
+];
+
+const proof = [
+  {
+    title: "Signed releases",
+    body: "Checksums are signed with Cosign, and builds carry provenance attestations.",
+    href: `${SITE.repository}/blob/main/SECURITY.md#verifying-releases`,
+    link: "Verify a release",
+  },
+  {
+    title: "A bill of materials in every release",
+    body: "Each archive ships with its SBOM, so you can check what is inside before you run it.",
+    href: `${SITE.repository}/releases`,
+    link: "Browse the releases",
+  },
+  {
+    title: "Your setup stays yours",
+    body: "Setup shows what it will change, keeps the files you edited and backs up what it replaces.",
+    href: "/docs/maintenance",
+    link: "Read about backups and restore",
+  },
+  {
+    title: "Open source, checked in public",
+    body: "The code is AGPL-3.0-or-later, and its quality analysis is open to anyone.",
+    href: "https://sonarcloud.io/summary/new_code?id=rou-cru_takt-ai",
+    link: "See the quality analysis",
+  },
+];
+---
+
+<Base title={SITE.title} description={SITE.description} schema={siteSchema}>
+  <section class="shell grid items-center gap-12 pt-12 pb-20 lg:grid-cols-[1.05fr_1fr] lg:gap-16 lg:pt-20 lg:pb-28">
+    <div class="min-w-0">
+      <h1 class="rise text-hero font-extrabold">Turn your coding agent into an engineering crew.</h1>
+      <p class="rise mt-6 max-w-[36rem] text-lead text-text-medium [animation-delay:120ms]">
+        Takt coordinates specialized agents on top of OpenCode v2 and the models you choose. They plan, build and
+        check each other's work before it reaches your files.
+      </p>
+      <div class="rise mt-8 flex flex-wrap gap-3 [animation-delay:220ms]">
+        <Button href="/install">Install Takt</Button>
+        <Button href="/how-it-works" variant="secondary">See how it works</Button>
+      </div>
+      <div class="rise mt-6 max-w-[36rem] [animation-delay:300ms]">
+        <CopyCommand command={INSTALL_COMMAND} client:load />
+        <p class="mt-3 text-ui text-text-muted">macOS and Linux. Open source, pre-v1.</p>
+      </div>
+    </div>
+    <div class="rise min-w-0 [animation-delay:200ms]">
+      <ExampleRun client:load />
+    </div>
+  </section>
+
+  <section class="shell py-16 lg:py-24">
+    <h2 class="ml-auto max-w-[44rem] text-headline font-extrabold lg:text-right">
+      A lone assistant drifts. A crew has roles, limits and a second opinion.
+    </h2>
+    <div class="mt-12 grid gap-6 md:grid-cols-3">
+      {
+        pillars.map(({ title, body }) => (
+          <article class="card p-6">
+            <h3 class="text-title font-bold">{title}</h3>
+            <p class="mt-3 text-text-medium">{body}</p>
+          </article>
+        ))
+      }
+    </div>
+  </section>
+
+  <section class="shell py-16 lg:py-24">
+    <h2 class="text-headline font-extrabold">Delegated work follows the same beat</h2>
+    <ol class="beats mt-12 grid gap-10 md:grid-cols-4 md:gap-0">
+      {
+        beats.map(({ title, body }) => (
+          <li class="beat">
+            <h3 class="text-title font-bold">{title}</h3>
+            <p class="mt-2 text-text-medium md:pr-8">{body}</p>
+          </li>
+        ))
+      }
+    </ol>
+    <a href="/how-it-works" class="mt-10 inline-block text-petrol-300 underline-offset-4 hover:underline"
+      >Follow a task from goal to files</a
+    >
+  </section>
+
+  <section class="shell py-16 lg:py-24">
+    <div class="ml-auto max-w-[44rem] lg:text-right">
+      <h2 class="text-headline font-extrabold">{size} specialists, called only when the work needs them</h2>
+      <p class="mt-4 text-lead text-text-medium">
+        A small fix does not summon the whole crew. The orchestrator picks who is needed for each objective.
+      </p>
+    </div>
+    <dl class="mt-12 border-t border-border-subtle">
+      {
+        crew.map(({ title, specialists }) => (
+          <div class="grid gap-2 border-b border-border-subtle py-5 md:grid-cols-[18rem_1fr] md:gap-8">
+            <dt class="font-display text-title font-bold tracking-tight">{title}</dt>
+            <dd class="flex flex-wrap gap-2">
+              {specialists.map(({ name }) => (
+                <span class="rounded-sm bg-overlay px-2.5 py-1 text-ui text-text-medium">{name}</span>
+              ))}
+            </dd>
+          </div>
+        ))
+      }
+    </dl>
+    <a href="/crew" class="mt-8 inline-block text-petrol-300 underline-offset-4 hover:underline">Meet the crew</a>
+  </section>
+
+  <section class="shell py-16 lg:py-24">
+    <h2 class="max-w-[40rem] text-headline font-extrabold">Check it before you trust it</h2>
+    <div class="mt-12 grid gap-x-12 gap-y-10 md:grid-cols-2">
+      {
+        proof.map(({ title, body, href, link }) => (
+          <article class="border-t border-border-subtle pt-6">
+            <h3 class="text-title font-bold">{title}</h3>
+            <p class="mt-2 max-w-[34rem] text-text-medium">{body}</p>
+            <a href={href} class="mt-3 inline-block text-petrol-300 underline-offset-4 hover:underline">
+              {link}
+            </a>
+          </article>
+        ))
+      }
+    </div>
+  </section>
+
+  <section class="shell grid items-center gap-10 py-16 lg:grid-cols-2 lg:gap-16 lg:py-24">
+    <div>
+      <h2 class="text-headline font-extrabold">Let your agent install it</h2>
+      <p class="mt-4 max-w-[34rem] text-lead text-text-medium">
+        Paste this into the assistant you already use. It shows you the plan first and waits for your approval.
+      </p>
+      <div class="mt-8"><Button href="/install" variant="secondary">See every install method</Button></div>
+    </div>
+    <CopyPrompt prompt={AGENT_PROMPT} client:visible />
+  </section>
+</Base>
+
+<style>
+  .beat {
+    position: relative;
+    padding-left: 2rem;
+  }
+  .beat::before {
+    content: "";
+    position: absolute;
+    top: 0.4rem;
+    left: 0;
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    background: var(--color-petrol-300);
+  }
+  .beat:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 1.75rem;
+    bottom: -2rem;
+    left: 0.25rem;
+    width: 0.25rem;
+    background: radial-gradient(circle, var(--color-petrol-400) 1.5px, transparent 2px) center top / 4px 12px repeat-y;
+  }
+  @media (min-width: 48rem) {
+    .beat {
+      padding: 2.25rem 0 0;
+    }
+    .beat::before {
+      top: 0;
+    }
+    .beat:not(:last-child)::after {
+      inset: 0.25rem 0.5rem auto 1.25rem;
+      width: auto;
+      height: 0.25rem;
+      background: radial-gradient(circle, var(--color-petrol-400) 1.5px, transparent 2px) left center / 12px 4px
+        repeat-x;
+    }
+  }
+</style>

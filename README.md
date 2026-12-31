@@ -11,6 +11,8 @@
 
 # Takt AI
 
+**Website: [takt-ai.roura.xyz](https://takt-ai.roura.xyz)**
+
 Takt AI is a meta-harness for AI coding assistants.
 
 It's not a standalone agent, an LLM, or a simple collection of prompt plugins. It operates a level deeper as an integration layer that sits between your local workspace and your AI tooling. It orchestrates the context, boundaries, and persistent state that raw coding assistants usually lack.
