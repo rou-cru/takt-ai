@@ -117,7 +117,7 @@ tools:
       objective: "Identity of the objective being recovered"
       result: "The binary expected result that would demonstrate recovery"
       scope: "Work unit identities this recovery's scope covers"
-      actions: "Action budget: the VFS calls the scope's units may make, staged reads and captured shell commands included"
+      actions: "Action budget: the tool calls the scope's units may make, reads and shell commands included; a script counts as the calls it makes"
       attempts: "Attempt budget shared by every unit of the scope: each attempt admitted for any of them after this declaration spends one"
 
   - name: dispatch_close_recovery

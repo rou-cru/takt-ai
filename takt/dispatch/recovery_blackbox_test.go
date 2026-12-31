@@ -444,3 +444,20 @@ func TestRestoreReleasesAllAuthorReservationsDurably(t *testing.T) {
 		})
 	}
 }
+
+// A script spends the calls it makes, never itself on top of them; one that
+// makes none is still an action, so a loop of empty scripts exhausts the budget.
+func TestAccountCountsScriptsByTheirInnerCalls(t *testing.T) {
+	h, p, bus := newHistory(t), loadPolicy(t), newControlBus(t)
+	declaredRecovery(t, h, p, bus.head())
+	bus.toolCall(recoverySession, "a", "inner-1")
+	bus.toolCall(recoverySession, "a", "inner-2")
+	bus.scriptCall(recoverySession, "a", "script", 2)
+	bus.toolCallWith(recoverySession, "a", "empty-script", map[string]any{"tool": "execute"})
+	if err := dispatch.Account(h, "", bus.open); err != nil {
+		t.Fatalf("Account() error = %v", err)
+	}
+	if r := h.Project().Budgets(recoverySession).Recoveries[recoveryObjective]; r.Used != 3 || !r.Open {
+		t.Fatalf("recovery = %+v; want 3 actions used and still open", r)
+	}
+}

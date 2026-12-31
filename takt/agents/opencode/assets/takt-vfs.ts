@@ -421,6 +421,8 @@ const shellQuote = (s: string) => `${SHELL_WRAPPER.quote}${s.replaceAll(SHELL_WR
 // SHELL_ACTION is the permission action shell execution resolves under; the
 // command itself is the resource the rules and the approval match.
 const SHELL_ACTION = "shell"
+// SCRIPT_TOOL is the host tool whose script calls other tools (Code Mode).
+const SCRIPT_TOOL = "execute"
 
 // SHELL_NOT_ADMITTED is the status a command exits with when no admitted plan
 // covers it. create.before cannot abort, so the command is replaced by its own
@@ -991,8 +993,13 @@ export default Plugin.define({
     // The first execute.before pins the tool call to the execution its session
     // runs, before any other hook (the shell's included) acts for that call.
     const toolStartedAt = new Map<string, number>()
+    // Calls made so far by each running script. The host names no parent on an
+    // inner call, so it is credited to every script its session is running.
+    const scripts = new Map<string, { session: string; calls: number }>()
     await ctx.tool.hook(HOOK.executeBefore, async (event) => {
       toolStartedAt.set(toolKeyOf(event), Date.now())
+      if (event.codemode) for (const script of scripts.values()) { if (script.session === event.sessionID) script.calls++ }
+      if (event.tool === SCRIPT_TOOL) scripts.set(toolKeyOf(event), { session: event.sessionID, calls: 0 })
       if (event.agent === ORCHESTRATOR_ID) return
       const d = await executionFor(event.sessionID, event.agent)
       if (!d) return
@@ -1229,12 +1236,15 @@ export default Plugin.define({
       const invocation = invocations.get(key)
       const root = invocation?.root ?? event.sessionID
       invocations.delete(key)
+      const innerCalls = scripts.get(key)?.calls ?? 0
+      scripts.delete(key)
       // The unit's recovery budget counts distinct call_id of its work_unit_id
       // (PR-OBS-PRG-2); an orchestrator call belongs to no unit.
       observe(OBS.event_tool_activity, OBS.plane_platform, event.agent ?? OBS.harness, root, {
         platform: PLATFORM.name, tool: event.tool, phase: PLUGIN_VALUE.afterPhase, call_id: key,
         outcome: asString(event.status, STATUS.completed),
         ...(started === undefined ? {} : { duration_ms: Date.now() - started }),
+        ...(innerCalls === 0 ? {} : { inner_calls: innerCalls }),
       }, invocation?.unit)
       // A deny rule fails the call with the rule's bare "Permission denied"; the
       // refusal names the role, the denied scope and how to continue. A denial

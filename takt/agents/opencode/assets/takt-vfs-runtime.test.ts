@@ -1216,6 +1216,28 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a script's event says how many calls it made, and an empty script's does not", async () => {
+    const vfs = await startVfs({ sessions: producerSessions, respond: acceptInputs })
+    const call = (id: string, tool: string, codemode: boolean, sessionID = "child-r") => ({ tool, codemode, sessionID, agent: RESULT_AGENT, id, status: "completed" })
+    const run = async (event: ReturnType<typeof call>) => {
+      await vfs.fire(vfs.tool, "execute.before", event)
+      await vfs.fire(vfs.tool, "execute.after", event)
+    }
+    const activity = () => vfs.requests("obs", "ingest").filter((r) => r.event_class === "tool_activity")
+    try {
+      await admitProducer(vfs)
+      await vfs.fire(vfs.tool, "execute.before", call("script", "execute", false))
+      await run(call("in-1", "read", true))
+      await run(call("in-2", "backstage_catalog", true))
+      await run(call("elsewhere", "read", true, "other"))
+      await vfs.fire(vfs.tool, "execute.after", call("script", "execute", false))
+      await run(call("empty", "execute", false))
+      await until(() => activity().length >= 5)
+      const inner = Object.fromEntries(activity().map((r) => [attrsOf(r.attributes).call_id, attrsOf(r.attributes).inner_calls]))
+      expect(inner).toEqual({ "child-r:script": 2, "child-r:in-1": undefined, "child-r:in-2": undefined, "other:elsewhere": undefined, "child-r:empty": undefined })
+    } finally { await vfs.stop() }
+  })
+
   test("model usage is attributed to who ran in that session", async () => {
     const vfs = await startVfs({ sessions: producerSessions, respond: acceptInputs })
     // usage is a host usage event for sessionID; usageOf finds what was recorded for it.
