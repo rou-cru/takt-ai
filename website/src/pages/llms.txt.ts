@@ -16,7 +16,7 @@ export const GET: APIRoute = ({ site }) => {
       [
         `- [How it works](${link("/how-it-works")}): one task from goal to consolidated files`,
         `- [The crew](${link("/crew")}): every agent and what it may touch`,
-        `- [Install](${link("/install")}): install methods, requirements and platforms`,
+        `- [Install](${link("/install")}): on your machine, in a container, or on Kubernetes as the base of an AI Factory`,
         `- [Changelog](${link("/changelog")}): changes in each release`,
       ].join("\n"),
       "## Docs",

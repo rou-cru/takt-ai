@@ -1,12 +1,17 @@
 <script lang="ts">
-  import { INSTALL_METHODS } from "../data/install";
+  import type { InstallMethod } from "../data/install";
   import CopyCommand from "./CopyCommand.svelte";
+
+  interface Props {
+    methods: readonly InstallMethod[];
+  }
+  const { methods }: Props = $props();
 
   let selected = $state(0);
   let tabs: HTMLButtonElement[] = $state([]);
 
   function onkeydown(event: KeyboardEvent) {
-    const last = INSTALL_METHODS.length - 1;
+    const last = methods.length - 1;
     const target = {
       ArrowRight: selected === last ? 0 : selected + 1,
       ArrowLeft: selected === 0 ? last : selected - 1,
@@ -22,7 +27,7 @@
 
 <div class="card">
   <div role="tablist" aria-label="Install method" class="flex overflow-x-auto overflow-y-hidden border-b border-border-subtle px-2">
-    {#each INSTALL_METHODS as method, i (method.id)}
+    {#each methods as method, i (method.id)}
       <button
         bind:this={tabs[i]}
         type="button"
@@ -38,7 +43,7 @@
       >
     {/each}
   </div>
-  {#each INSTALL_METHODS as method, i (method.id)}
+  {#each methods as method, i (method.id)}
     <div
       role="tabpanel"
       id="panel-{method.id}"

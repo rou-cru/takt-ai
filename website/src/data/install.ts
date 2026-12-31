@@ -1,7 +1,11 @@
 import { INSTALL_COMMAND } from "./site";
 
+/** Where Takt AI runs: each one is a separate way of using it, not only of installing it. */
+export type UseCase = "local" | "container" | "kubernetes";
+
 export interface InstallMethod {
   readonly id: string;
+  readonly useCase: UseCase;
   readonly label: string;
   readonly intro: string;
   readonly commands: readonly string[];
@@ -14,6 +18,7 @@ const RUN_TUI = "Then run takt-ai and choose Install. The interface guides the r
 export const INSTALL_METHODS: readonly InstallMethod[] = [
   {
     id: "script",
+    useCase: "local",
     label: "Script",
     intro: "For macOS and Linux. The script checks the download against its published checksums.",
     commands: [INSTALL_COMMAND],
@@ -21,6 +26,7 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
   },
   {
     id: "homebrew",
+    useCase: "local",
     label: "Homebrew",
     intro: "Homebrew 6 and later loads a cask from a third-party tap only after you trust it.",
     commands: [
@@ -32,6 +38,7 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
   },
   {
     id: "go",
+    useCase: "local",
     label: "Go",
     intro: "Builds from source. The resulting binary is named cli.",
     commands: ["go install github.com/rou-cru/takt-ai/takt/cli@latest"],
@@ -39,6 +46,7 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
   },
   {
     id: "docker",
+    useCase: "container",
     label: "Docker",
     intro: "A ready workspace with OpenCode and Takt AI inside, without changing the tools on your machine.",
     commands: [
@@ -49,6 +57,7 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
   },
   {
     id: "kubernetes",
+    useCase: "kubernetes",
     label: "Kubernetes",
     intro: "One disposable workspace per Helm release. Create the namespace first: it carries the security labels.",
     commands: [
