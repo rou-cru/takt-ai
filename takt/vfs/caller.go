@@ -217,6 +217,13 @@ type BindResult struct {
 // of the admitted attempt, or claiming scope afresh. A unit without an in-flight
 // admission is refused.
 func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result BindResult, err error) {
+	return f.BindNamedAs(c, model.Empty, scope, invariants)
+}
+
+// BindNamedAs is BindAs for a caller that names the binding it expects. A name
+// that is neither held by c nor assigned to it is refused before anything is
+// adopted or claimed.
+func (f *FS) BindNamedAs(c Caller, named BindingKey, scope []string, invariants InvariantSet) (result BindResult, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -230,6 +237,9 @@ func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result B
 	attempt := c.AttemptID
 	identity := Identity{SessionID: c.SessionID, WorkUnitID: c.WorkUnitID, AttemptID: attempt, AgentID: c.Agent,
 		Specialist: string(c.Agent), Invariants: invariants, HostSession: c.HostSession}
+	if named != model.Empty && !f.ownBindingLocked(c, named, identity) {
+		return result, errKeyNotHeld(named)
+	}
 	key, err := f.bindHeldLocked(c, identity, scope)
 	if err != nil {
 		return result, err
@@ -240,6 +250,17 @@ func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result B
 		result.Staged, result.Revision, result.DeltaHash = true, f.revisionOf(key), f.deltaHashLocked(key)
 	}
 	return result, nil
+}
+
+// ownBindingLocked reports whether key is the author binding a bind by c
+// answers with: the assignment addressed to identity, or else one c holds.
+func (f *FS) ownBindingLocked(c Caller, key BindingKey, identity Identity) bool {
+	for _, assigned := range f.bindings {
+		if assigned.addressedTo(identity) {
+			return f.bindings[key].addressedTo(identity)
+		}
+	}
+	return slices.Contains(f.heldLocked(c, false, true), key)
 }
 
 func (f *FS) bindHeldLocked(c Caller, identity Identity, scope []string) (BindingKey, error) {

@@ -1901,14 +1901,15 @@ export default Plugin.define({
         description: toolDesc(TOOL_NAMES.vfs_bind),
         input: Schema.Struct({
           scope: strings(paramDesc(TOOL_NAMES.vfs_bind, TEXT_ID.param.scope)),
-          // Declared only so a verifier that names an author gets the refusal that says why it cannot bind.
+          // Undescribed because no agent needs it: a verifier that names an author gets the
+          // refusal that says why it cannot bind, and an author may only name its own binding.
           author_key: Schema.optionalKey(Schema.String),
         }),
         async execute({ scope, author_key }, c) {
-          if (author_key !== undefined) throw denial(TEXT_ID.refusal.vfs_bind_verifier, c)
+          if (author_key !== undefined && !VFS_AUTHORS.includes(c.agent)) throw denial(TEXT_ID.refusal.vfs_bind_verifier, c)
           const who = { ...await callerBlock(c), work_unit_id: await delegatedUnit(c.sessionID) }
           const consumed = (await executionFor(c.sessionID, c.agent))?.inputs ?? []
-          const res = await taktUnlocked(VFS_COMMANDS.bind, { ...who, scope })
+          const res = await taktUnlocked(VFS_COMMANDS.bind, { ...who, scope, ...authorKey(author_key) })
           return { content: renderPrompt(TEXT_ID.directive.vfs_bind_ok, {
             agent: c.agent,
             scope: JSON.stringify(scope),

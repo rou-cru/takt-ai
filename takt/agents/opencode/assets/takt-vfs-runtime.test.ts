@@ -3157,6 +3157,21 @@ describe("caller identity", () => {
     const refusal = "not assigned to this verifier delegation; return to the orchestrator to declare author_keys"
     const vfs = await startVfs({
       sessions: { "review-a": { parentID: "root", title: "review-a" }, "review-b": { parentID: "root", title: "review-b" }, "unbound-session": { parentID: "root", title: "unbound" } },
+  test("vfs_bind sends the key an author names to the core and refuses a verifier that names one", async () => {
+    const vfs = await startVfs({
+      sessions: { ...unitSessions, "verify-child": { parentID: "root", title: "gate" } },
+      respond: (call) => call.command === "bind" ? json({ ok: true, key: "own", attempt_id: "1", invariants_version: "inv1:test" }) : undefined,
+    })
+    try {
+      await vfs.run("vfs_bind", { scope: ["file.txt"], author_key: "own" })
+      expect(vfs.requests("vfs", "bind").at(-1)).toMatchObject({ scope: ["file.txt"], author_key: "own" })
+      const sent = vfs.requests("vfs", "bind").length
+      await expect(vfs.run("vfs_bind", { scope: ["file.txt"], author_key: "own" }, { sessionID: "verify-child", agent: "verify" }))
+        .rejects.toThrow(prompt("refusal.vfs.vfs_bind_verifier"))
+      expect(vfs.requests("vfs", "bind")).toHaveLength(sent)
+    } finally { await vfs.stop() }
+  })
+
       respond: (call) => call.command === "verify" ? json({ ok: false, error: refusal }) : undefined,
     })
     try {

@@ -582,7 +582,7 @@ func mutatePathGuard(c vfsCall, req pathGuardRequest) (any, error) {
 }
 
 func mutateBind(c vfsCall, req bindRequest) (any, error) {
-	bound, err := c.fs.BindAs(c.caller, req.Scope, req.Invariants)
+	bound, err := c.fs.BindNamedAs(c.caller, req.AuthorKey, req.Scope, req.Invariants)
 	if err != nil {
 		return nil, err
 	}
