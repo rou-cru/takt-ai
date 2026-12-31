@@ -1,6 +1,5 @@
 import type { APIRoute } from "astro";
 import { getEntry } from "astro:content";
-import { DOCS } from "../data/docs";
 import { SITE } from "../data/site";
 import { PUBLISHED_DOCS } from "../lib/doc-links";
 
