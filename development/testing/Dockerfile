@@ -17,6 +17,7 @@ FROM node:${NODE_VERSION}-trixie-slim AS plugin-deps
 ARG PNPM_VERSION
 WORKDIR /src/takt/agents/opencode/assets
 COPY takt/agents/opencode/assets/package.json takt/agents/opencode/assets/pnpm-lock.yaml takt/agents/opencode/assets/pnpm-workspace.yaml ./
+COPY takt/agents/opencode/assets/patches ./patches
 RUN npm install -g --no-fund --no-audit --loglevel=error "pnpm@${PNPM_VERSION:?}" && \
     pnpm install --frozen-lockfile --ignore-scripts
 
