@@ -1,0 +1,10 @@
+---
+import Button from "../components/Button.astro";
+import PageHeader from "../components/PageHeader.astro";
+import Base from "../layouts/Base.astro";
+---
+
+<Base title="Page not found | Takt AI" description="This page does not exist." noindex>
+  <PageHeader title="This page does not exist" lead="The address may have changed. The home page links to everything." />
+  <div class="shell"><Button href="/">Go to the home page</Button></div>
+</Base>

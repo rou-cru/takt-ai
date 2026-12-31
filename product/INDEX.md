@@ -55,6 +55,7 @@ Requirement identifiers are immutable references. They are never renumbered or r
 | `app/PRD_RELEASE_VALIDATION.md` | PRD | Isolated first-use test image, ready public image, benchmark environment, and release validation gates. | Application flow logic, runtime contracts, and CI/Docker implementation details. |
 | `app/tui/PRD_TUI.md` | PRD | TUI navigation model stack, per-flow state transitions, event-loop boundaries, and async side effects. | Visual styles, themes, keyboard grammar, library APIs, and business logic. |
 | `app/tui/VDS_TUI.md` | VDS | TUI visual and keyboard profile: tokens, hierarchy, focus, components, states, and verification evidence. | Navigation architecture, state ownership, event dispatch, and business logic. |
+| `app/web/VDS_WEB.md` | VDS | Public website visual profile: palette exception, content sourcing, claims, motion, and acceptance evidence. | Shared identity and tokens (`brand.md`), reference documentation content, and hosting. |
 
 ## 3. Hierarchy and Conflict Resolution Rules
 

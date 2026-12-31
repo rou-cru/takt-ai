@@ -2,7 +2,7 @@
 
 ## Project structure & module organization
 
-Takt AI is a Go integration layer for OpenCode. `takt/cli/` contains the executable, `takt/tui/` the Bubble Tea interface, and other `takt/` packages own setup, dispatch, memory, and runtime behavior. Embedded agent and skill content lives in `takt/catalog/assets/`; OpenCode plugins live in `takt/agents/opencode/assets/`. Tests sit beside source files, with fixtures in `testdata/`. `development/` holds tooling, `docs/` documentation and artwork, `product/` specifications and governance, and `deploy/` and `charts/` deployment resources.
+Takt AI is a Go integration layer for OpenCode. `takt/cli/` contains the executable, `takt/tui/` the Bubble Tea interface, and other `takt/` packages own setup, dispatch, memory, and runtime behavior. Embedded agent and skill content lives in `takt/catalog/assets/`; OpenCode plugins live in `takt/agents/opencode/assets/`. Tests sit beside source files, with fixtures in `testdata/`. `development/` holds tooling, `docs/` documentation and artwork, `website/` the public site (Astro), `product/` specifications and governance, and `deploy/` and `charts/` deployment resources.
 
 ## Mental model for harness and agent changes
 
