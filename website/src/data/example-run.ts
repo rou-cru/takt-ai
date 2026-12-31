@@ -29,7 +29,7 @@ export const BEATS: readonly string[] = [
   "The interface is agreed before anyone builds on it.",
   "Tests are written without seeing the code, while the code is written.",
   "A verifier who did not write the change checks it.",
-  "Takt moves the verified change from staging into your files.",
+  "Takt AI moves the verified change from staging into your files.",
   "Done. Your files changed only after verification.",
 ];
 

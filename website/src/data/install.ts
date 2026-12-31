@@ -41,7 +41,7 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
   {
     id: "docker",
     label: "Docker",
-    intro: "A ready workspace with OpenCode and Takt inside, without changing the tools on your machine.",
+    intro: "A ready workspace with OpenCode and Takt AI inside, without changing the tools on your machine.",
     commands: [
       'docker run --rm -p 4096:4096 -e OPENCODE_PASSWORD=change-me -v "$PWD:/workspace" roucru/takt-ai:latest',
     ],

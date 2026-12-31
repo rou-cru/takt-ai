@@ -70,7 +70,7 @@
       viewBox="0 -1 440 373"
       class="mx-auto block w-full max-w-[30rem]"
       role="img"
-      aria-label="Work graph: limit-scenarios, then limiter-contract, then acceptance-tests and limiter-core in parallel, then verify-limiter. Takt then consolidates the change."
+      aria-label="Work graph: limit-scenarios, then limiter-contract, then acceptance-tests and limiter-core in parallel, then verify-limiter. Takt AI then consolidates the change."
     >
       {#each edges as edge (edge.key)}
         <path d={edge.d} class={["edge", { lit: beat >= edge.beat }]} />

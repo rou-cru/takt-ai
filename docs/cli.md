@@ -6,13 +6,13 @@
 
 | Command | What it does |
 | --- | --- |
-| `setup install` | Applies Takt to OpenCode. |
+| `setup install` | Applies Takt AI to OpenCode. |
 | `setup sync` | Re-applies the managed files to an existing installation. Files you edited are kept; files you deleted are restored. Upgrade and drift correction are TUI tasks. |
-| `setup uninstall` | Removes what Takt installed and restores what it replaced. |
+| `setup uninstall` | Removes what Takt AI installed and restores what it replaced. |
 | `setup default-request` | Prints the recommended setup request as JSON. |
-| `restore` | Puts back the files Takt replaced. Prints the result as JSON. |
+| `restore` | Puts back the files Takt AI replaced. Prints the result as JSON. |
 | `doctor` | Checks tools, configuration and capabilities. |
-| `memory start [--init]` | Starts or reuses Takt Memory and confirms readiness; `--init` creates an absent store. |
+| `memory start [--init]` | Starts or reuses Takt AI Memory and confirms readiness; `--init` creates an absent store. |
 | `memory mcp [--workspace DIR]` | Exposes the memory MCP tools over stdio for an external client. |
 | `version` | Prints `takt-ai` and its version. Also `--version` and `-v`. |
 | `help` | Prints the help. Also `--help` and `-h`. |
@@ -31,7 +31,7 @@ When `--input` is omitted on a terminal, the recorded installation is used, or t
 
 If a previous run stopped abruptly, setup reports it as a warning and continues; every command re-checks the actual files before acting.
 
-`install` and `sync` stop when an existing file conflicts with what Takt would write and the conflict needs a decision; the error lists the files and asks you to resolve them in the TUI. Conflicts with files unrelated to Takt are left as they are and reported. `uninstall` stops when a file Takt installed was edited since, and asks for a keep or remove decision in the TUI. `--plan-only` shows these situations beforehand.
+`install` and `sync` stop when an existing file conflicts with what Takt AI would write and the conflict needs a decision; the error lists the files and asks you to resolve them in the TUI. Conflicts with files unrelated to Takt AI are left as they are and reported. `uninstall` stops when a file Takt AI installed was edited since, and asks for a keep or remove decision in the TUI. `--plan-only` shows these situations beforehand.
 
 ## Restore flags
 
@@ -69,4 +69,4 @@ Initialize a new store explicitly with `takt-ai memory start --init`. Later star
 
 ## Internal commands
 
-`memory serve`, `memory mcp --crew`, `vfs`, `obs`, `dispatch`, `dag`, `codegraph` and `setup image` are called by Takt's OpenCode plugins and by image builds; `gc` is the maintenance engine, which no plugin calls. They are not part of the user interface and may change without notice.
+`memory serve`, `memory mcp --crew`, `vfs`, `obs`, `dispatch`, `dag`, `codegraph` and `setup image` are called by Takt AI's OpenCode plugins and by image builds; `gc` is the maintenance engine, which no plugin calls. They are not part of the user interface and may change without notice.
