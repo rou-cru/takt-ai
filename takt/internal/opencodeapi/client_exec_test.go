@@ -75,3 +75,17 @@ func TestMissingOpenCodeOnPathMapsToErrBinaryMissing(t *testing.T) {
 		t.Fatalf("lookup error = %v", err)
 	}
 }
+
+func TestExecRunnerStripsAmbientOTELAndPreservesExplicitOverrides(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
+	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+	t.Setenv("OTEL_SERVICE_NAME", "ambient-service")
+	t.Setenv("KEEP_AMBIENT", "yes")
+
+	fakeOpenCode(t, `printf '{"version":"%s|%s|%s|%s"}' "${OTEL_EXPORTER_OTLP_ENDPOINT-<unset>}" "${OTEL_EXPORTER_OTLP_PROTOCOL-<unset>}" "${OTEL_SERVICE_NAME-<unset>}" "$KEEP_AMBIENT"`+"\n")
+	client := opencodeapi.New(opencodeapi.WithEnv([]string{"OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf"}))
+	got := version(t, client)
+	if want := "<unset>|http/protobuf|<unset>|yes"; got != want {
+		t.Fatalf("opencode saw %q, want %q", got, want)
+	}
+}
