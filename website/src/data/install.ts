@@ -22,10 +22,9 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
   {
     id: "homebrew",
     label: "Homebrew",
-    intro: "Homebrew 7 and later loads an unofficial cask only after you trust it.",
+    intro: "Homebrew 6 and later loads a cask from a third-party tap only after you trust it.",
     commands: [
-      "brew tap rou-cru/homebrew-takt-ai",
-      "brew trust --tap rou-cru/homebrew-takt-ai",
+      "brew tap rou-cru/takt-ai",
       "brew trust --cask rou-cru/takt-ai/takt-ai",
       "brew install --cask rou-cru/takt-ai/takt-ai",
     ],

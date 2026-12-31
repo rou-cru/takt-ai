@@ -45,7 +45,7 @@ nfpms:
   vendor: Takt AI Contributors
   homepage: https://github.com/rou-cru/takt-ai
   maintainer: Takt AI Contributors <https://github.com/rou-cru/takt-ai/issues>
-  description: Meta-harness for AI coding assistants.
+  description: Meta-harness for AI coding assistants
   license: AGPL-3.0-or-later
   formats:
   - deb
@@ -90,9 +90,13 @@ homebrew_casks:
     name: homebrew-takt-ai
     token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
   directory: Casks
-  homepage: https://github.com/rou-cru/takt-ai
-  description: Meta-harness for AI coding assistants.
+  homepage: https://takt-ai.roura.xyz
+  # Homebrew's audit rejects a description ending in a period.
+  description: Meta-harness for AI coding assistants
   license: AGPL-3.0-or-later
+  caveats: |
+    Run `takt-ai setup uninstall` before uninstalling this cask: it restores
+    the OpenCode files Takt AI replaced. See https://takt-ai.roura.xyz/docs/maintenance
   commit_msg_template: "chore: update takt-ai cask to {{ .Tag }}"
   # The tap is optional: without its token the release still completes.
   skip_upload: '{{ if isEnvSet "HOMEBREW_TAP_TOKEN" }}false{{ else }}true{{ end }}'
@@ -134,10 +138,10 @@ release:
 
     ```sh
     # Script (Linux/macOS, verifies checksums, and signatures when cosign is present)
-    curl -fsSL https://raw.githubusercontent.com/rou-cru/takt-ai/main/install.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/rou-cru/takt-ai/{{ .Tag }}/install.sh | bash
 
-    # Homebrew (trust the tap first — Homebrew 7+ won't load an unofficial cask otherwise)
-    brew trust --tap rou-cru/homebrew-takt-ai
+    # Homebrew (Homebrew 6+ loads a third-party cask only after you trust it)
+    brew tap rou-cru/takt-ai
     brew trust --cask rou-cru/takt-ai/takt-ai
     brew install --cask rou-cru/takt-ai/takt-ai
 
