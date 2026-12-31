@@ -160,6 +160,36 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  website:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: website/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+      - name: Lint, typecheck and unit tests
+        run: |
+          pnpm --dir website install --frozen-lockfile --ignore-scripts
+          pnpm --dir website run lint
+          pnpm --dir website run typecheck
+          pnpm --dir website run test
+      - name: Build
+        env:
+          # The changelog page reads the published releases.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm --dir website run build
+      - name: Browser tests
+        run: |
+          pnpm --dir website exec playwright install --with-deps chromium
+          pnpm --dir website run test:e2e
+
   e2e-container:
     runs-on: ubuntu-latest
     steps:
@@ -710,7 +740,7 @@ jobs:
 
   ci-required:
     if: ${{ always() }}
-    needs: [quality, test-go-host, test-go-darwin, test-go-container, test-js, e2e-container, sast, secrets, sca, iac, release-check, coverage, sonarqube]
+    needs: [quality, test-go-host, test-go-darwin, test-go-container, test-js, website, e2e-container, sast, secrets, sca, iac, release-check, coverage, sonarqube]
     runs-on: ubuntu-latest
     steps:
       - name: Check all mandatory jobs

@@ -17,3 +17,4 @@ dist/
 coverage-containerized.out
 coverage-containerized-audit.out
 .ruff_cache/
+website/

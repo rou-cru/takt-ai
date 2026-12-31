@@ -1,0 +1,67 @@
+---
+import { getEntry, render } from "astro:content";
+import { DOCS } from "../../data/docs";
+import { SITE } from "../../data/site";
+import Base from "../../layouts/Base.astro";
+import { PUBLISHED_DOCS } from "../../lib/doc-links";
+import { breadcrumb } from "../../lib/schema";
+
+export function getStaticPaths() {
+  return PUBLISHED_DOCS.map((slug) => ({ params: { slug }, props: { slug } }));
+}
+
+interface Props {
+  slug: (typeof PUBLISHED_DOCS)[number];
+}
+const { slug } = Astro.props;
+const { label, description } = DOCS[slug];
+const entry = await getEntry("docs", slug);
+if (!entry) throw new Error(`docs/${slug}.md was not loaded`);
+const { Content, headings } = await render(entry);
+const sections = headings.filter(({ depth }) => depth === 2);
+---
+
+<Base
+  title={`${label} | ${SITE.name}`}
+  description={description}
+  schema={[breadcrumb({ name: label, path: `/docs/${slug}` })]}
+>
+  <div class="shell grid gap-10 pt-10 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-16 lg:pt-16">
+    <aside class="lg:sticky lg:top-24 lg:self-start">
+      <nav aria-label="Documentation">
+        <ul class="flex flex-wrap gap-x-6 gap-y-3 lg:grid">
+          {
+            PUBLISHED_DOCS.map((doc) => (
+              <li>
+                <a
+                  href={`/docs/${doc}`}
+                  aria-current={doc === slug ? "page" : undefined}
+                  class="font-bold text-text-medium hover:text-petrol-300 aria-[current=page]:text-petrol-300"
+                >
+                  {DOCS[doc].label}
+                </a>
+                {doc === slug && sections.length > 0 && (
+                  <ul class="mt-3 hidden gap-2 border-l border-border-subtle pl-4 lg:grid">
+                    {sections.map((section) => (
+                      <li>
+                        <a href={`#${section.slug}`} class="text-ui text-text-medium hover:text-petrol-300">
+                          {section.text}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))
+          }
+        </ul>
+      </nav>
+    </aside>
+    <article class="prose min-w-0">
+      <Content />
+      <p class="mt-12 border-t border-border-subtle pt-6 text-ui">
+        <a href={`${SITE.repository}/blob/main/docs/${slug}.md`}>View this page's source on GitHub</a>
+      </p>
+    </article>
+  </div>
+</Base>
