@@ -209,7 +209,7 @@ const link = "text-petrol-300 underline underline-offset-4";
       {kubernetes.commands.map((command) => <CopyCommand {command} label={`Copy command: ${command}`} client:visible />)}
     </div>
     <p class="mt-5 text-text-medium">
-      {kubernetes.intro} Nodes need Linux 6.2 or newer with Landlock. Values, network policies, the credential gateway and
+      {kubernetes.intro} Nodes need Linux 6.2 or newer with Landlock; it runs on Bottlerocket nodes. Values, network policies, the credential gateway and
       approvals are described in the
       <a href={`${SITE.repository}/blob/main/charts/takt-ai/README.md`} class={link}>chart's README</a>.
     </p>
