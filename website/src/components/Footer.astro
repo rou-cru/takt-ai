@@ -4,9 +4,13 @@ import { SITE } from "../data/site";
 
 <footer class="mt-24 border-t border-border-subtle">
   <div class="shell flex flex-col gap-4 py-8 text-text-medium sm:flex-row sm:justify-between">
-    <p>Open source under AGPL-3.0-or-later.</p>
-    <nav aria-label="Footer" class="flex gap-6">
+    <p>
+      Open source under <a href={SITE.license} class="underline hover:text-petrol-300">AGPL-3.0-or-later</a>.
+    </p>
+    <nav aria-label="Footer" class="flex flex-wrap gap-6">
       <a href={SITE.repository} class="hover:text-petrol-300">GitHub</a>
+      <a href={SITE.deepwiki} class="hover:text-petrol-300">DeepWiki</a>
+      <a href="/llms.txt" class="hover:text-petrol-300">llms.txt</a>
       <a href={SITE.parent} class="hover:text-petrol-300">roura.xyz</a>
     </nav>
   </div>

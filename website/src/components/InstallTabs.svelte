@@ -21,7 +21,7 @@
 </script>
 
 <div class="card">
-  <div role="tablist" aria-label="Install method" class="flex overflow-x-auto border-b border-border-subtle px-2">
+  <div role="tablist" aria-label="Install method" class="flex overflow-x-auto overflow-y-hidden border-b border-border-subtle px-2">
     {#each INSTALL_METHODS as method, i (method.id)}
       <button
         bind:this={tabs[i]}

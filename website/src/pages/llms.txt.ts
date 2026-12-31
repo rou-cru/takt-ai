@@ -1,6 +1,6 @@
 import type { APIRoute } from "astro";
 import { DOCS } from "../data/docs";
-import { SITE } from "../data/site";
+import { INTERNALS, SITE } from "../data/site";
 
 export const GET: APIRoute = ({ site }) => {
   const link = (path: string) => new URL(path, site).href;
@@ -21,8 +21,14 @@ export const GET: APIRoute = ({ site }) => {
       ].join("\n"),
       "## Docs",
       docs.join("\n"),
+      "## Internals",
+      INTERNALS.map(({ label, href, description }) => `- [${label}](${href}): ${description}`).join("\n"),
       "## Source",
-      `- [Repository](${SITE.repository})\n- [Parent site](${SITE.parent})`,
+      `- [Repository](${SITE.repository})\n- [License: AGPL-3.0-or-later](${SITE.license})\n- [Parent site](${SITE.parent})`,
+      "## Optional",
+      `- [All docs in one file](${link("/llms-full.txt")}): ${Object.values(DOCS)
+        .map(({ label }) => label)
+        .join(", ")}`,
     ].join("\n\n") + "\n",
   );
 };

@@ -4,6 +4,7 @@ import logo from "../../../docs/assets/brand/takt-ai.png";
 import { NAV, SITE } from "../data/site";
 
 const path = Astro.url.pathname.replace(/\.html$/, "");
+const isCurrent = (href: string) => (href === "/docs/cli" ? path.startsWith("/docs/") : path === href);
 ---
 
 <header class="sticky top-0 z-40 border-b border-border-subtle/60 bg-base/85 backdrop-blur-xl">
@@ -18,7 +19,7 @@ const path = Astro.url.pathname.replace(/\.html$/, "");
         NAV.map(({ label, href }) => (
           <a
             href={href}
-            aria-current={(href === "/docs/cli" ? path.startsWith("/docs/") : path === href) ? "page" : undefined}
+            aria-current={isCurrent(href) ? "page" : undefined}
             class="transition-colors hover:text-petrol-300 aria-[current=page]:text-petrol-300"
           >
             {label}
@@ -47,7 +48,11 @@ const path = Astro.url.pathname.replace(/\.html$/, "");
         {
           [...NAV, { label: "GitHub", href: SITE.repository }, { label: "Install", href: "/install" }].map(
             ({ label, href }) => (
-              <a href={href} class="rounded-sm px-4 py-3 hover:bg-overlay hover:text-petrol-300">
+              <a
+                href={href}
+                aria-current={isCurrent(href) ? "page" : undefined}
+                class="rounded-sm px-4 py-3 hover:bg-overlay hover:text-petrol-300 aria-[current=page]:text-petrol-300"
+              >
                 {label}
               </a>
             ),

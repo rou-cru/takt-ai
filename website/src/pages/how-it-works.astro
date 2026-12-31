@@ -2,7 +2,7 @@
 import { getEntry } from "astro:content";
 import Button from "../components/Button.astro";
 import PageHeader from "../components/PageHeader.astro";
-import { SITE } from "../data/site";
+import { INTERNALS } from "../data/site";
 import Base from "../layouts/Base.astro";
 import { breadcrumb } from "../lib/schema";
 
@@ -36,8 +36,8 @@ const steps = [
     kind: "pairs",
   },
   {
-    title: "Takt consolidates the work",
-    body: "Staged changes move into your files in one step. If a file changed on disk in the meantime, Takt stops and leaves it untouched.",
+    title: "Takt AI consolidates the work",
+    body: "Staged changes move into your files in one step. If a file changed on disk in the meantime, Takt AI stops and leaves it untouched.",
     panel: ["Staged", "empty", "Your files", "api/limiter.go"],
     kind: "pairs",
   },
@@ -116,7 +116,7 @@ const pairs = (items: readonly string[]) =>
     <div class="max-w-[44rem]">
       <h2 class="text-headline font-extrabold">When something goes wrong, it stops</h2>
       <p class="mt-4 text-lead text-text-medium">
-        Retrying forever is how agents burn an afternoon. Takt counts recorded work, not minutes, and enforces these
+        Retrying forever is how agents burn an afternoon. Takt AI counts recorded work, not minutes, and enforces these
         limits outside the model. When a recovery runs out, the crew comes back to you.
       </p>
     </div>
@@ -135,13 +135,22 @@ const pairs = (items: readonly string[]) =>
   <section class="shell py-8">
     <h2 class="text-headline font-extrabold">Go deeper, or try it</h2>
     <p class="mt-4 max-w-[40rem] text-lead text-text-medium">
-      The architecture notes describe every component and state machine, including what is specified but not built yet.
+      The technical documentation shows how Takt AI is built inside, from each package to every state machine.
     </p>
+    <ul class="mt-8 grid max-w-[48rem] gap-4">
+      {
+        INTERNALS.map(({ label, href, description }) => (
+          <li>
+            <a href={href} class="font-bold text-petrol-300 hover:underline">
+              {label}
+            </a>
+            <span class="text-text-medium">: {description}</span>
+          </li>
+        ))
+      }
+    </ul>
     <div class="mt-8 flex flex-wrap gap-3">
-      <Button href="/install">Install Takt</Button>
-      <Button href={`${SITE.repository}/blob/main/docs/design/architecture/README.md`} variant="secondary"
-        >Read the architecture</Button
-      >
+      <Button href="/install">Install Takt AI</Button>
     </div>
   </section>
 </Base>
