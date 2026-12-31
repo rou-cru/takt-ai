@@ -40,11 +40,12 @@ for (const path of PAGES) {
       );
       expect(links.filter(({ glued }) => glued)).toEqual([]);
       for (const href of new Set(links.map((link) => link.href))) {
-        if (!href.startsWith("/")) continue;
-        const [target = "", hash] = href.split("#");
-        const response = await request.get(target);
+        const target = new URL(href, page.url());
+        if (target.origin !== new URL(page.url()).origin) continue;
+        const response = await request.get(target.pathname);
         expect(response.status(), href).toBe(200);
-        if (hash) expect(await response.text(), href).toContain(`id="${hash}"`);
+        const id = decodeURIComponent(target.hash.slice(1));
+        if (id) expect(await response.text(), href).toContain(`id="${id}"`);
       }
     });
 
@@ -78,8 +79,20 @@ test("install methods are reachable by keyboard", async ({ page }) => {
 
 test("the example run can be paused", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Pause" }).click();
-  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+  const run = page.locator("figure");
+  await expect(run.locator(".unit.running")).not.toHaveCount(0);
+  await run.getByRole("button", { name: "Pause" }).click();
+  await expect(run.getByRole("button", { name: "Play" })).toBeVisible();
+  const beat = await run.locator("p").textContent();
+  const looping = await page.evaluate(
+    () =>
+      document
+        .getAnimations()
+        .filter(({ effect, playState }) => effect?.getTiming().iterations === Infinity && playState === "running").length,
+  );
+  expect(looping).toBe(0);
+  await page.waitForTimeout(2500); // Longer than one beat of the run.
+  await expect(run.locator("p")).toHaveText(beat ?? "");
 });
 
 test("with reduced motion the example run shows its result", async ({ page }) => {
@@ -91,7 +104,7 @@ test("with reduced motion the example run shows its result", async ({ page }) =>
 test("crawlers get the sitemap, and unknown pages a 404", async ({ request }) => {
   expect(await (await request.get("/robots.txt")).text()).toContain(`Sitemap: ${ORIGIN}/sitemap-index.xml`);
   const sitemap = await (await request.get("/sitemap-0.xml")).text();
-  for (const path of PAGES) expect(sitemap).toContain(`<loc>${new URL(path, ORIGIN).href.replace(/\/$/, "")}`);
-  expect(sitemap).not.toContain("404");
+  const listed = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(([, url = ""]) => new URL(url).href);
+  expect(listed.sort()).toEqual(PAGES.map((path) => new URL(path, ORIGIN).href).sort());
   expect((await request.get("/nothing-here")).status()).toBe(404);
 });

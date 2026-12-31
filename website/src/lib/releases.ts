@@ -21,8 +21,11 @@ export interface Release {
 /** Groups GoReleaser writes for changes users notice; "Others" is upkeep. */
 const USER_FACING = new Set(["Breaking changes", "Features", "Fixes"]);
 
+/** GoReleaser signs a change with the GitHub handle, or with name and email when it has none. */
+const AUTHOR = / \((?:@[^)]+|[^()]*<[^>]+>)\)$/;
+
 function parseChange(line: string): Change | undefined {
-  const match = /^\* [0-9a-f]{40}: \w+(?:\(([^)]+)\))?!?: (.+?)(?: \(#(\d+)\))?(?: \(@[^)]+\))?$/.exec(line);
+  const match = /^\* [0-9a-f]{40}: \w+(?:\(([^)]+)\))?!?: (.+?)(?: \(#(\d+)\))?$/.exec(line.replace(AUTHOR, ""));
   if (!match?.[2]) return undefined;
   return { scope: match[1], summary: match[2], pull: match[3] };
 }
@@ -43,7 +46,8 @@ export function parseNotes(body: string): ChangeGroup[] {
 interface ApiRelease {
   tag_name: string;
   html_url: string;
-  published_at: string;
+  /** Null for drafts, which GitHub lists for tokens with write access. */
+  published_at: string | null;
   body: string | null;
 }
 
@@ -59,10 +63,9 @@ export async function fetchReleases(limit: number): Promise<Release[]> {
   });
   if (!response.ok) throw new Error(`GitHub releases request failed: ${response.status} ${response.statusText}`);
   const releases = (await response.json()) as ApiRelease[];
-  return releases.map((release) => ({
-    tag: release.tag_name,
-    url: release.html_url,
-    date: new Date(release.published_at),
-    groups: parseNotes(release.body ?? ""),
-  }));
+  return releases.flatMap(({ tag_name, html_url, published_at, body }) =>
+    published_at
+      ? [{ tag: tag_name, url: html_url, date: new Date(published_at), groups: parseNotes(body ?? "") }]
+      : [],
+  );
 }

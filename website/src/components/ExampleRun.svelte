@@ -51,7 +51,7 @@
   }
 </script>
 
-<figure class="card overflow-hidden">
+<figure class={["card overflow-hidden", { paused: !playing }]}>
   <figcaption class="flex items-center justify-between gap-4 border-b border-border-subtle px-5 py-3">
     <span class="min-w-0">
       <span class="block text-ui text-text-muted">Example run</span>
@@ -150,6 +150,9 @@
     stroke: var(--color-petrol-300);
     stroke-dasharray: none;
     animation: beat 950ms ease-in-out infinite alternate;
+  }
+  .paused .running .glyph circle {
+    animation-play-state: paused;
   }
   .done .glyph circle {
     fill: var(--color-petrol-300);

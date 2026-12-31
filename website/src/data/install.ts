@@ -61,5 +61,6 @@ export const INSTALL_METHODS: readonly InstallMethod[] = [
 ];
 
 export const AGENT_PROMPT = `Install Takt AI on this machine by following https://takt-ai.roura.xyz/install.
-Before you apply anything, run "takt-ai setup install --plan-only" and show me what would change.
-Continue with "takt-ai setup install --yes" only after I approve.`;
+Save the output of "takt-ai setup default-request" to a temporary file, request.json.
+Run "takt-ai setup install --input request.json --plan-only" and show me what would change.
+Run "takt-ai setup install --input request.json --yes" only after I approve.`;
