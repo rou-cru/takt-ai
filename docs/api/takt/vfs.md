@@ -37,6 +37,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) AssignVerifier\(identity Identity, authorKey BindingKey\) \(key BindingKey, err error\)](<#FS.AssignVerifier>)
   - [func \(f \*FS\) Bind\(identity Identity, scope \[\]string\) \(key BindingKey, err error\)](<#FS.Bind>)
   - [func \(f \*FS\) BindAs\(c Caller, scope \[\]string, invariants InvariantSet\) \(result BindResult, err error\)](<#FS.BindAs>)
+  - [func \(f \*FS\) BindNamedAs\(c Caller, named BindingKey, scope \[\]string, invariants InvariantSet\) \(result BindResult, err error\)](<#FS.BindNamedAs>)
   - [func \(f \*FS\) BindingIdentity\(key BindingKey\) \(Identity, bool\)](<#FS.BindingIdentity>)
   - [func \(f \*FS\) CancelPreparedDelegation\(root, unit, attempt string\) \(err error\)](<#FS.CancelPreparedDelegation>)
   - [func \(f \*FS\) Close\(\) error](<#FS.Close>)
@@ -70,6 +71,7 @@ Package vfs implements the Virtual File System, the transactional execution laye
   - [func \(f \*FS\) PrepareDelegation\(identity Identity, authors \[\]BindingKey, needsClaim bool, admit func\(\) \(string, error\)\) \(err error\)](<#FS.PrepareDelegation>)
   - [func \(f \*FS\) PrepareMaintenance\(author, verifier Identity, scope \[\]string\) \(authorKey, verifierKey BindingKey, err error\)](<#FS.PrepareMaintenance>)
   - [func \(f \*FS\) PrepareShell\(c Caller, callID, command string, hostCallID ...string\) \(plan ShellPlan, err error\)](<#FS.PrepareShell>)
+  - [func \(f \*FS\) PrepareShellIn\(c Caller, callID, command, workdir string, hostCallID ...string\) \(plan ShellPlan, err error\)](<#FS.PrepareShellIn>)
   - [func \(f \*FS\) PreserveInterruptedCycle\(cycle, state string, a RepairApproval\) \(err error\)](<#FS.PreserveInterruptedCycle>)
   - [func \(f \*FS\) ReassignScope\(identity Identity, key BindingKey, scope \[\]string\) \(next BindingKey, err error\)](<#FS.ReassignScope>)
   - [func \(f \*FS\) Recover\(\) \(err error\)](<#FS.Recover>)
@@ -560,6 +562,15 @@ func (f *FS) BindAs(c Caller, scope []string, invariants InvariantSet) (result B
 
 BindAs binds c's delegated unit by adopting its prelaunch claim for c's host session, answering the binding c already holds, taking over an unheld binding of the admitted attempt, or claiming scope afresh. A unit without an in\-flight admission is refused.
 
+<a name="FS.BindNamedAs"></a>
+### func \(\*FS\) BindNamedAs
+
+```go
+func (f *FS) BindNamedAs(c Caller, named BindingKey, scope []string, invariants InvariantSet) (result BindResult, err error)
+```
+
+BindNamedAs is BindAs for a caller that names the binding it expects. A name that is neither held by c nor assigned to it is refused before anything is adopted or claimed.
+
 <a name="FS.BindingIdentity"></a>
 ### func \(\*FS\) BindingIdentity
 
@@ -856,6 +867,15 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 ```
 
 PrepareShell resolves the kernel confinement profile and, for VFS\-bound authors, synchronizes the isolated staged view before writing a single\-call SandboxPolicy.
+
+<a name="FS.PrepareShellIn"></a>
+### func \(\*FS\) PrepareShellIn
+
+```go
+func (f *FS) PrepareShellIn(c Caller, callID, command, workdir string, hostCallID ...string) (plan ShellPlan, err error)
+```
+
+PrepareShellIn is PrepareShell for a command that starts in workdir. A workspace directory is entered in the call's view of it; any other one is entered as named. Starting somewhere grants no access: the confinement profile alone decides what the command reads and writes.
 
 <a name="FS.PreserveInterruptedCycle"></a>
 ### func \(\*FS\) PreserveInterruptedCycle
