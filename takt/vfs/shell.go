@@ -257,6 +257,7 @@ func linkInstalledSkills(home, skillsDir string) error {
 type shellSetup struct {
 	base, call, index string
 	stageKey          BindingKey
+	key               BindingKey
 	canonRoot         string
 	relExcludes       map[string]bool
 	classifier        sensitiveClassifier
@@ -269,8 +270,8 @@ type shellSetup struct {
 type shellWorkdir struct{ rel, external string }
 
 // resolveWorkdir places workdir against the workspace. A path under the view
-// of any call of this caller names the same workspace directory, because pwd
-// shows the agent that view and each call replaces it.
+// of any call of this caller, bound or not, names the same workspace directory,
+// because pwd shows the agent that view and each call replaces it.
 func (s shellSetup) resolveWorkdir(workdir string) (shellWorkdir, error) {
 	if workdir == model.Empty {
 		return shellWorkdir{}, nil
@@ -279,12 +280,10 @@ func (s shellSetup) resolveWorkdir(workdir string) (shellWorkdir, error) {
 	if err != nil {
 		return shellWorkdir{}, errWorkdirUnavailable(workdir)
 	}
-	if calls, err := canonicalPathInRoot(model.Empty, filepath.Dir(s.call)); err == nil {
-		if rel, err := filepath.Rel(calls, resolved); err == nil && filepath.IsLocal(rel) {
-			parts := strings.SplitN(filepath.ToSlash(rel), model.Slash, 3)
-			if len(parts) > 1 && parts[1] == callViewName {
-				resolved = filepath.Join(append([]string{s.canonRoot}, parts[2:]...)...)
-			}
+	for _, key := range []BindingKey{s.key, model.Empty} {
+		if rel, ok := relInCallView(filepath.Join(authorRoot(s.base, key), callsDir), resolved); ok {
+			resolved = filepath.Join(s.canonRoot, rel)
+			break
 		}
 	}
 	if s.classifier.sensitiveAbsolute(resolved, true) {
@@ -295,6 +294,24 @@ func (s shellSetup) resolveWorkdir(workdir string) (shellWorkdir, error) {
 		return shellWorkdir{external: resolved}, nil
 	}
 	return shellWorkdir{rel: filepath.ToSlash(rel)}, nil
+}
+
+// relInCallView returns path relative to the workspace view holding it, when
+// that is the view of one of the calls under calls.
+func relInCallView(calls, path string) (string, bool) {
+	canonCalls, err := canonicalPathInRoot(model.Empty, calls)
+	if err != nil {
+		return model.Empty, false
+	}
+	rel, err := filepath.Rel(canonCalls, path)
+	if err != nil || !filepath.IsLocal(rel) {
+		return model.Empty, false
+	}
+	parts := strings.SplitN(filepath.ToSlash(rel), model.Slash, 3)
+	if len(parts) < 2 || parts[1] != callViewName {
+		return model.Empty, false
+	}
+	return filepath.Join(parts[2:]...), true
 }
 
 // enter returns the directory the command starts in, given the call's view.
@@ -313,19 +330,32 @@ func errWorkdirUnavailable(workdir string) error {
 }
 
 // readOnlyVenv reports whether the virtual environment nearest to cwd, up to
-// viewRoot, is one the command cannot write: uv must then run it as it is. In
-// a staged view that is a linked one; other views are read-only throughout. A
-// project without an environment keeps uv's default, which creates it.
-func readOnlyVenv(viewRoot, cwd string, staged bool) bool {
-	for dir := cwd; pathUnder(dir, viewRoot); dir = filepath.Dir(dir) {
-		if info, err := os.Lstat(filepath.Join(dir, venvDirName)); err == nil {
-			return !staged || info.Mode()&os.ModeSymlink != 0
+// viewRoot, is one the command cannot write: uv must then run it as it is. A
+// linked environment is as writable as the directory it resolves to. A project
+// without an environment keeps uv's default, which creates it.
+func readOnlyVenv(viewRoot string, policy SandboxPolicy) bool {
+	for dir := policy.Cwd; pathUnder(dir, viewRoot); dir = filepath.Dir(dir) {
+		venv := filepath.Join(dir, venvDirName)
+		if _, err := os.Lstat(venv); err == nil {
+			target, err := filepath.EvalSymlinks(venv)
+			return err != nil || !policy.writable(target)
 		}
 		if dir == viewRoot {
 			break
 		}
 	}
 	return false
+}
+
+// writable reports whether the policy grants writes to the canonical path.
+func (p SandboxPolicy) writable(path string) bool {
+	return slices.ContainsFunc(append([]string{p.StageDir, p.ScratchDir}, p.WritablePaths...), func(root string) bool {
+		if root == model.Empty {
+			return false
+		}
+		canon, err := canonicalPathInRoot(model.Empty, root)
+		return err == nil && pathUnder(path, canon)
+	})
 }
 
 // shellScratch names the command's $TMPDIR: the author's shared scratch, the
@@ -440,7 +470,7 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 	realHome, _ := os.UserHomeDir()
 	baseEnv := os.Environ()
 	setup := shellSetup{
-		base: base, call: call, index: index, stageKey: stageKey, canonRoot: canonRoot,
+		base: base, call: call, index: index, stageKey: stageKey, key: key, canonRoot: canonRoot,
 		relExcludes: relExcludes, classifier: classifier, skillsDir: homeDir(realHome, model.OpenCodeSkillsDir),
 	}
 	if setup.workdir, err = setup.resolveWorkdir(workdir); err != nil {
@@ -473,7 +503,7 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 		return ShellPlan{}, err
 	}
 	policy.Env = BuildSafeEnv(baseEnv, policy.HomeDir, scratch)
-	if readOnlyVenv(viewRoot, policy.Cwd, capture) {
+	if readOnlyVenv(viewRoot, policy) {
 		policy.Env = append(policy.Env, uvNoSyncOn)
 	}
 	specPath := filepath.Join(call, specFile)

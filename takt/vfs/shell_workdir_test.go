@@ -93,6 +93,16 @@ func TestShellStartsInWorkdir(t *testing.T) {
 				}
 			}
 
+			// A code-index query runs in the author's unstaged shell.
+			staged, _ := runIn(t, f, author, "beforeindex", "pwd", "web")
+			plan, err := f.PrepareShellIn(author, "index", "codegraph status", staged)
+			if err != nil || plan.Capture || plan.Cwd != filepath.Join(canonical(t, root), "web") {
+				t.Errorf("codegraph from a staged pwd starts in %q (capture %v), %v", plan.Cwd, plan.Capture, err)
+			}
+			if _, err := f.CompleteShell(author, "index"); err != nil {
+				t.Errorf("CompleteShell(index) = %v", err)
+			}
+
 			if _, status := runIn(t, f, author, "write", "printf new > a.txt", "web/src"); status != 0 {
 				t.Fatalf("staged write status = %d", status)
 			}
@@ -103,7 +113,8 @@ func TestShellStartsInWorkdir(t *testing.T) {
 	}
 }
 
-// Starting outside the workspace reads nothing the profile withholds.
+// Starting outside the workspace opens nothing: a read there answers as it does
+// by absolute path from the workspace, and writes stay denied.
 func TestShellWorkdirGrantsNoAccess(t *testing.T) {
 	f, root, state := newStore(t)
 	writeTree(t, root, "a.txt")
@@ -113,8 +124,12 @@ func TestShellWorkdirGrantsNoAccess(t *testing.T) {
 	}
 	writeTree(t, outside, "private.txt")
 	author, _ := delegate(t, f, state, testSession, "dev", "unit", "a.txt")
-	if got, status := runIn(t, f, author, "peek", "cat private.txt; echo x > planted.txt", outside); status == 0 || got != "" {
-		t.Fatalf("command started outside the workspace = %q (%d); want denied", got, status)
+	wantOut, wantStatus := runIn(t, f, author, "absolute", "cat '"+filepath.Join(outside, "private.txt")+"'", "")
+	if got, status := runIn(t, f, author, "peek", "cat private.txt", outside); got != wantOut || status != wantStatus {
+		t.Fatalf("read from outside = %q (%d); by absolute path = %q (%d)", got, status, wantOut, wantStatus)
+	}
+	if _, status := runIn(t, f, author, "plant", "echo x > planted.txt", outside); status == 0 {
+		t.Fatal("write outside the workspace succeeded")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "planted.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("command wrote outside the workspace: %v", err)
@@ -137,7 +152,16 @@ func TestOutboxReachableFromWorkdir(t *testing.T) {
 // one the shell cannot write.
 func TestUVSyncFollowsEnvironmentWritability(t *testing.T) {
 	f, root, state := newStore(t)
-	writeTree(t, root, "a.txt", "svc/.venv/pyvenv.cfg", "svc/pkg/b.py", "new/c.py")
+	writeTree(t, root, "a.txt", "svc/.venv/pyvenv.cfg", "svc/pkg/b.py", "new/c.py", "env/python-env/pyvenv.cfg")
+	for link, target := range map[string]string{"env/.venv": "python-env", "new/broken/.venv": "gone"} {
+		link = filepath.Join(root, filepath.FromSlash(link))
+		if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+	}
 	author, _ := delegate(t, f, state, testSession, "dev", "unit", "a.txt")
 	reader := vfs.Caller{SessionID: testSession, HostSession: testSession, Agent: vfs.OrchestratorInstance}
 	for _, tc := range []struct {
@@ -146,6 +170,9 @@ func TestUVSyncFollowsEnvironmentWritability(t *testing.T) {
 	}{
 		{"staged-linked", "svc/pkg", "1", author},
 		{"staged-missing", "new", "", author},
+		{"staged-writable-link", "env", "", author},
+		{"staged-broken-link", "new/broken", "1", author},
+		{"readonly-link", "env", "1", reader},
 		{"staged-root", "", "", author},
 		{"readonly-existing", "svc", "1", reader},
 	} {
