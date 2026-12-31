@@ -45,6 +45,8 @@ ENV LANG=C.UTF-8 \
     UV_TOOL_DIR=/usr/local/share/uv/tools \
     UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    NODE_PATH=/usr/lib/node_modules \
+    PLAYWRIGHT_MODULE=/usr/lib/node_modules/playwright/index.mjs \
     PATH="/usr/local/go/bin:${PATH}"
 # Pinned by digest so image builds are reproducible; bump deliberately.
 COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /uvx /bin/
@@ -56,7 +58,7 @@ RUN set -eux; \
     # explicit upgrade to pick up security fixes published after its build.
     apt-get upgrade -y --no-install-recommends; \
     apt-get install -y --no-install-recommends \
-      ca-certificates curl fd-find git gnupg jq less make openssh-client ripgrep tar tzdata unzip; \
+      ca-certificates curl fd-find fonts-dejavu-core fonts-liberation git gnupg jq less make openssh-client ripgrep tar tzdata unzip; \
     # Register the NodeSource apt repo via NodeSource's own documented
     # manual steps (GPG-signed key + apt source) instead of piping their
     # setup script to bash: apt then verifies every nodejs package signature
@@ -101,6 +103,16 @@ RUN set -eux; \
     # execute the binaries.
     playwright install --with-deps chromium; \
     chmod -R a+rX /opt/ms-playwright; \
+    mkdir -p /etc/fonts; \
+    printf '%s\n' \
+      '<?xml version="1.0"?>' \
+      '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">' \
+      '<fontconfig>' \
+      '  <alias><family>sans-serif</family><prefer><family>Liberation Sans</family><family>DejaVu Sans</family></prefer></alias>' \
+      '  <alias><family>system-ui</family><prefer><family>Liberation Sans</family><family>DejaVu Sans</family></prefer></alias>' \
+      '</fontconfig>' \
+      > /etc/fonts/local.conf; \
+    if command -v fc-cache >/dev/null 2>&1; then fc-cache -f; fi; \
     rm -rf /var/lib/apt/lists/* /root/.npm /root/.cache; \
     ln -s "$(command -v fdfind)" /usr/local/bin/fd; \
     make --version; \

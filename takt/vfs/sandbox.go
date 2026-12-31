@@ -170,6 +170,8 @@ var safeEnvKeys = map[string]bool{
 	"GOPATH": true, envRustupHome: true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
 	"PLAYWRIGHT_BROWSERS_PATH": true,
 	envHTTPProxy:               true, envHTTPSProxy: true, "NO_PROXY": true,
+	"NODE_PATH":                true,
+	"PLAYWRIGHT_MODULE":        true,
 	envHTTPProxyLower: true, envHTTPSProxyLower: true, "no_proxy": true,
 }
 
