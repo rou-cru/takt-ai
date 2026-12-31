@@ -1216,25 +1216,27 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
-  test("a script's event says how many calls it made, and an empty script's does not", async () => {
+  test("a script's event says how many calls it completed, whatever runs beside it", async () => {
     const vfs = await startVfs({ sessions: producerSessions, respond: acceptInputs })
-    const call = (id: string, tool: string, codemode: boolean, sessionID = "child-r") => ({ tool, codemode, sessionID, agent: RESULT_AGENT, id, status: "completed" })
-    const run = async (event: ReturnType<typeof call>) => {
-      await vfs.fire(vfs.tool, "execute.before", event)
-      await vfs.fire(vfs.tool, "execute.after", event)
-    }
+    // script is a script's result as the host reports it, with the calls it made.
+    const script = (id: string, metadata?: Record<string, unknown>) => ({ tool: "execute", codemode: false, sessionID: "child-r", agent: RESULT_AGENT, id, status: "completed", result: { metadata } })
+    const made = (...statuses: string[]) => ({ toolCalls: statuses.map((status) => ({ tool: "read", status })) })
+    const scripts = [
+      script("two", made("completed", "completed")),
+      script("mixed", made("error", "completed")),
+      script("refused", made("error")),
+      script("empty", made()),
+      script("unlisted"),
+    ]
     const activity = () => vfs.requests("obs", "ingest").filter((r) => r.event_class === "tool_activity")
     try {
       await admitProducer(vfs)
-      await vfs.fire(vfs.tool, "execute.before", call("script", "execute", false))
-      await run(call("in-1", "read", true))
-      await run(call("in-2", "backstage_catalog", true))
-      await run(call("elsewhere", "read", true, "other"))
-      await vfs.fire(vfs.tool, "execute.after", call("script", "execute", false))
-      await run(call("empty", "execute", false))
-      await until(() => activity().length >= 5)
+      // Every script is running before the first one ends.
+      await Promise.all(scripts.map((event) => vfs.fire(vfs.tool, "execute.before", event)))
+      await Promise.all(scripts.map((event) => vfs.fire(vfs.tool, "execute.after", event)))
+      await until(() => activity().length >= scripts.length)
       const inner = Object.fromEntries(activity().map((r) => [attrsOf(r.attributes).call_id, attrsOf(r.attributes).inner_calls]))
-      expect(inner).toEqual({ "child-r:script": 2, "child-r:in-1": undefined, "child-r:in-2": undefined, "other:elsewhere": undefined, "child-r:empty": undefined })
+      expect(inner).toEqual({ "child-r:two": 2, "child-r:mixed": 1, "child-r:refused": undefined, "child-r:empty": undefined, "child-r:unlisted": undefined })
     } finally { await vfs.stop() }
   })
 
