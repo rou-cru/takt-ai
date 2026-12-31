@@ -1024,7 +1024,7 @@ export default Plugin.define({
       admittedShell.set(token, entry)
       try {
         // The core resolves kernel confinement policy and staged view from the caller's role and binding.
-        const res = await takt(VFS_COMMANDS.shellPrepare, event, { call_id: callID, command, tool_call_id:event.id })
+        const res = await takt(VFS_COMMANDS.shellPrepare, event, { call_id: callID, command, tool_call_id: event.id, ...(isString(input.workdir) ? { workdir: input.workdir } : {}) })
         const plan = shellPlanOf(res.shell)
         entry.capture = plan.capture
         entry.outbox = plan.outbox

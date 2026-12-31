@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -172,6 +173,14 @@ var errShellMoved = fmt.Errorf(texts.ErrorDetailFmt, ErrStaleRevision, prompts.D
 // PrepareShell resolves the kernel confinement profile and, for VFS-bound authors,
 // synchronizes the isolated staged view before writing a single-call SandboxPolicy.
 func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string) (plan ShellPlan, err error) {
+	return f.PrepareShellIn(c, callID, command, model.Empty, hostCallID...)
+}
+
+// PrepareShellIn is PrepareShell for a command that starts in workdir. A
+// workspace directory is entered in the call's view of it; any other one is
+// entered as named. Starting somewhere grants no access: the confinement
+// profile alone decides what the command reads and writes.
+func (f *FS) PrepareShellIn(c Caller, callID, command, workdir string, hostCallID ...string) (plan ShellPlan, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err = f.readyLocked(); err != nil {
@@ -205,7 +214,7 @@ func (f *FS) PrepareShell(c Caller, callID, command string, hostCallID ...string
 	if _, exists := f.shellCalls[index]; exists {
 		return ShellPlan{}, fmt.Errorf(texts.ErrorDetailFmt, ErrDuplicateCall, prompts.Default().MustRender(promptShellAlreadyPrepared, nil))
 	}
-	plan, err = f.prepareShellLocked(c.Agent, key, c.HostSession, index, command, codegraphErr != nil, codegraphQuery)
+	plan, err = f.prepareShellLocked(c.Agent, key, c.HostSession, index, command, workdir, codegraphErr != nil, codegraphQuery)
 	if err == nil {
 		call := shellCall{Key: key, Revision: f.revisionOf(key), DeltaHash: f.deltaHashLocked(key), Caller: c, Command: command, Plan: plan}
 		if len(hostCallID) > 0 {
@@ -252,6 +261,71 @@ type shellSetup struct {
 	relExcludes       map[string]bool
 	classifier        sensitiveClassifier
 	skillsDir         string
+	workdir           shellWorkdir
+}
+
+// shellWorkdir is where a command starts: rel, slash-separated, inside the
+// call's view of the workspace, or the outside path external names.
+type shellWorkdir struct{ rel, external string }
+
+// resolveWorkdir places workdir against the workspace. A path under the view
+// of any call of this caller names the same workspace directory, because pwd
+// shows the agent that view and each call replaces it.
+func (s shellSetup) resolveWorkdir(workdir string) (shellWorkdir, error) {
+	if workdir == model.Empty {
+		return shellWorkdir{}, nil
+	}
+	resolved, err := s.classifier.resolveResource(workdir)
+	if err != nil {
+		return shellWorkdir{}, errWorkdirUnavailable(workdir)
+	}
+	if calls, err := canonicalPathInRoot(model.Empty, filepath.Dir(s.call)); err == nil {
+		if rel, err := filepath.Rel(calls, resolved); err == nil && filepath.IsLocal(rel) {
+			parts := strings.SplitN(filepath.ToSlash(rel), model.Slash, 3)
+			if len(parts) > 1 && parts[1] == callViewName {
+				resolved = filepath.Join(append([]string{s.canonRoot}, parts[2:]...)...)
+			}
+		}
+	}
+	if s.classifier.sensitiveAbsolute(resolved, true) {
+		return shellWorkdir{}, errSensitiveInspection
+	}
+	rel, err := filepath.Rel(s.canonRoot, resolved)
+	if err != nil || !filepath.IsLocal(rel) {
+		return shellWorkdir{external: resolved}, nil
+	}
+	return shellWorkdir{rel: filepath.ToSlash(rel)}, nil
+}
+
+// enter returns the directory the command starts in, given the call's view.
+func (w shellWorkdir) enter(viewRoot, workdir string) (string, error) {
+	dir := cmp.Or(w.external, filepath.Join(viewRoot, filepath.FromSlash(w.rel)))
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return model.Empty, errWorkdirUnavailable(workdir)
+	}
+	return dir, nil
+}
+
+func errWorkdirUnavailable(workdir string) error {
+	return fmt.Errorf(texts.ErrorDetailFmt, ErrInvalidPath, prompts.Default().MustRender(promptShellWorkdirUnavailable, map[string]string{
+		prompts.VarPath: strconv.Quote(workdir),
+	}))
+}
+
+// readOnlyVenv reports whether the virtual environment nearest to cwd, up to
+// viewRoot, is one the command cannot write: uv must then run it as it is. In
+// a staged view that is a linked one; other views are read-only throughout. A
+// project without an environment keeps uv's default, which creates it.
+func readOnlyVenv(viewRoot, cwd string, staged bool) bool {
+	for dir := cwd; pathUnder(dir, viewRoot); dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(filepath.Join(dir, venvDirName)); err == nil {
+			return !staged || info.Mode()&os.ModeSymlink != 0
+		}
+		if dir == viewRoot {
+			break
+		}
+	}
+	return false
 }
 
 // shellScratch names the command's $TMPDIR: the author's shared scratch, the
@@ -336,7 +410,7 @@ func isolateShellHome(call, skillsDir string) (string, error) {
 	return home, linkInstalledSkills(home, skillsDir)
 }
 
-func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, index, command string, denyCodegraph, readOnly bool) (ShellPlan, error) {
+func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, index, command, workdir string, denyCodegraph, readOnly bool) (ShellPlan, error) {
 	base, err := f.shellBase()
 	if err != nil {
 		return ShellPlan{}, err
@@ -369,6 +443,9 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 		base: base, call: call, index: index, stageKey: stageKey, canonRoot: canonRoot,
 		relExcludes: relExcludes, classifier: classifier, skillsDir: homeDir(realHome, model.OpenCodeSkillsDir),
 	}
+	if setup.workdir, err = setup.resolveWorkdir(workdir); err != nil {
+		return ShellPlan{}, err
+	}
 	policy := SandboxPolicy{
 		Mode:          SandboxModeReadOnly,
 		WorkspaceRoot: canonRoot,
@@ -388,22 +465,19 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 
 	capture := stageKey != model.Empty
 	outbox := !capture && !readOnly && eligibleOutboxAgent(agent)
-	switch {
-	case capture:
-		err = f.stageViewLocked(setup, &policy)
-	case outbox:
-		err = setup.outboxView(&policy)
+	if err := f.buildViewLocked(setup, &policy, capture, outbox); err != nil {
+		return ShellPlan{}, err
 	}
-	if err != nil {
+	viewRoot := policy.Cwd
+	if policy.Cwd, err = setup.workdir.enter(viewRoot, workdir); err != nil {
 		return ShellPlan{}, err
 	}
 	policy.Env = BuildSafeEnv(baseEnv, policy.HomeDir, scratch)
-	specPath := filepath.Join(call, specFile)
-	specBytes, err := json.Marshal(policy)
-	if err != nil {
-		return ShellPlan{}, err
+	if readOnlyVenv(viewRoot, policy.Cwd, capture) {
+		policy.Env = append(policy.Env, uvNoSyncOn)
 	}
-	if err := os.WriteFile(specPath, specBytes, shellFileMode); err != nil {
+	specPath := filepath.Join(call, specFile)
+	if err := writeShellSpec(specPath, policy); err != nil {
 		return ShellPlan{}, err
 	}
 
@@ -417,6 +491,26 @@ func (f *FS) prepareShellLocked(agent AgentID, key BindingKey, hostSession, inde
 		Capture:  capture,
 		Outbox:   outbox,
 	}, nil
+}
+
+func writeShellSpec(path string, policy SandboxPolicy) error {
+	spec, err := json.Marshal(policy)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, spec, shellFileMode)
+}
+
+// buildViewLocked prepares the view of the workspace the command runs in: the
+// author's staged one, the outbox one, or the workspace itself.
+func (f *FS) buildViewLocked(s shellSetup, policy *SandboxPolicy, capture, outbox bool) error {
+	switch {
+	case capture:
+		return f.stageViewLocked(s, policy)
+	case outbox:
+		return s.outboxView(policy)
+	}
+	return nil
 }
 
 // stageViewLocked gives a bound author's shell an isolated staged view of the
@@ -459,7 +553,7 @@ func (f *FS) stageViewLocked(s shellSetup, policy *SandboxPolicy) error {
 // with an isolated .takt-outbox/ drop-zone to publish on completion.
 func (s shellSetup) outboxView(policy *SandboxPolicy) error {
 	view := callViewDir(s.base, model.Empty, s.index)
-	if err := prepareOutboxView(s.canonRoot, view, s.relExcludes, s.classifier); err != nil {
+	if err := prepareOutboxView(s.canonRoot, view, s.workdir.rel, s.relExcludes, s.classifier); err != nil {
 		return err
 	}
 	home, err := isolateShellHome(s.call, s.skillsDir)

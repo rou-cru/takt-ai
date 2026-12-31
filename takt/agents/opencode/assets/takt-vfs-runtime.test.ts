@@ -2544,6 +2544,14 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a shell call's workdir reaches the core, which places it", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
+    try {
+      await admit(vfs, shellEvent({ id: "s-wd", input: { command, workdir: "services/api" } }))
+      expect(vfs.requests("vfs", "shell-prepare")[0]).toMatchObject({ command, workdir: "services/api" })
+    } finally { await vfs.stop() }
+  })
+
   test("a captured command's output names what it reverted outside the claim", async () => {
     const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5", reverted: [".venv/"] }) : importOk(call) })
     try {
@@ -3149,14 +3157,6 @@ describe("caller identity", () => {
     } finally { await vfs.stop() }
   })
 
-  test.each([
-    [{ sessionID: "review-a", agent: "unbound-agent" }],
-    [{ sessionID: "unbound-session", agent: "verify" }],
-    [{ sessionID: "review-b", agent: "verify" }],
-  ])("a verdict from %j reaches the core once, and its refusal is the answer", async (ctx) => {
-    const refusal = "not assigned to this verifier delegation; return to the orchestrator to declare author_keys"
-    const vfs = await startVfs({
-      sessions: { "review-a": { parentID: "root", title: "review-a" }, "review-b": { parentID: "root", title: "review-b" }, "unbound-session": { parentID: "root", title: "unbound" } },
   test("vfs_bind sends the key an author names to the core and refuses a verifier that names one", async () => {
     const vfs = await startVfs({
       sessions: { ...unitSessions, "verify-child": { parentID: "root", title: "gate" } },
@@ -3172,6 +3172,14 @@ describe("caller identity", () => {
     } finally { await vfs.stop() }
   })
 
+  test.each([
+    [{ sessionID: "review-a", agent: "unbound-agent" }],
+    [{ sessionID: "unbound-session", agent: "verify" }],
+    [{ sessionID: "review-b", agent: "verify" }],
+  ])("a verdict from %j reaches the core once, and its refusal is the answer", async (ctx) => {
+    const refusal = "not assigned to this verifier delegation; return to the orchestrator to declare author_keys"
+    const vfs = await startVfs({
+      sessions: { "review-a": { parentID: "root", title: "review-a" }, "review-b": { parentID: "root", title: "review-b" }, "unbound-session": { parentID: "root", title: "unbound" } },
       respond: (call) => call.command === "verify" ? json({ ok: false, error: refusal }) : undefined,
     })
     try {

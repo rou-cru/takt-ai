@@ -87,6 +87,7 @@ const (
 	envHTTPProxyLower    = "http_proxy"
 	envHTTPSProxyLower   = "https_proxy"
 	envLocalePrefix      = "LC_"
+	uvNoSyncOn           = "UV_NO_SYNC=1"
 	gitTerminalPromptOff = "GIT_TERMINAL_PROMPT=0"
 
 	noCredentialsDir = "no-credentials"
@@ -169,9 +170,9 @@ var safeEnvKeys = map[string]bool{
 	envUVToolBinDir: true, envUVToolDir: true, envUVPythonInstall: true,
 	"GOPATH": true, envRustupHome: true, "VIRTUAL_ENV": true, "NO_COLOR": true, "CI": true,
 	"PLAYWRIGHT_BROWSERS_PATH": true,
-	envHTTPProxy:               true, envHTTPSProxy: true, "NO_PROXY": true,
 	"NODE_PATH":                true,
 	"PLAYWRIGHT_MODULE":        true,
+	envHTTPProxy:               true, envHTTPSProxy: true, "NO_PROXY": true,
 	envHTTPProxyLower: true, envHTTPSProxyLower: true, "no_proxy": true,
 }
 
