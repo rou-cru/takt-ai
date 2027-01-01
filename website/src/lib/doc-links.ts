@@ -11,12 +11,12 @@ const isPublished = (name: string) => PUBLISHED_DOCS.some((doc) => doc === name)
  * published there, to the repository on GitHub otherwise.
  */
 export function resolveDocLink(url: string): string {
-  if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(url)) return url;
+  if (url.startsWith("#") || url.startsWith("/") || URL.canParse(url)) return url;
   const [target = "", hash] = url.split("#");
   const anchor = hash ? `#${hash}` : "";
   const repoPath = path.posix.normalize(path.posix.join("docs", target));
-  const page = /^docs\/([^/]+)\.md$/.exec(repoPath)?.[1];
-  if (page && isPublished(page)) return `/docs/${page}${anchor}`;
+  const page = path.posix.basename(repoPath, ".md");
+  if (repoPath === `docs/${page}.md` && isPublished(page)) return `/docs/${page}${anchor}`;
   return `${SITE.repository}/blob/main/${repoPath}${anchor}`;
 }
 
@@ -27,9 +27,12 @@ interface Node {
 }
 
 /** Remark plugin applying resolveDocLink to every link of a document. */
-export function remarkDocLinks() {
+export function remarkDocLinks({ base }: { base?: URL } = {}) {
   return function visit(node: Node): void {
-    if ((node.type === "link" || node.type === "definition") && node.url) node.url = resolveDocLink(node.url);
+    if ((node.type === "link" || node.type === "definition") && node.url) {
+      const target = resolveDocLink(node.url);
+      node.url = base ? new URL(target, base).href : target;
+    }
     node.children?.forEach(visit);
   };
 }

@@ -1,0 +1,334 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Takt AI as a meta-harness system",
+    "locale": "en",
+    "output": "meta-harness.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "Agents"
+        },
+        "security": {
+          "label": "Harness"
+        },
+        "messagebus": {
+          "label": "MCP servers"
+        },
+        "database": {
+          "label": "State and files"
+        },
+        "external": {
+          "label": "External"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "codegraph",
+      "type": "external",
+      "tone": "orange",
+      "icon": "search",
+      "label": "CodeGraph",
+      "explanation": "Indexes the codebase so agents find symbols and their callers without reading file after file.",
+      "pos": [
+        331,
+        64
+      ],
+      "size": [
+        140,
+        60
+      ]
+    },
+    {
+      "id": "memory",
+      "type": "external",
+      "tone": "orange",
+      "icon": "brain",
+      "label": "Memory",
+      "explanation": "Long-term unified memory shared by every crew: requirements, decisions and contracts, with every revision kept.",
+      "pos": [
+        511,
+        64
+      ],
+      "size": [
+        140,
+        60
+      ]
+    },
+    {
+      "id": "context7",
+      "type": "external",
+      "tone": "orange",
+      "icon": "globe",
+      "label": "Context7",
+      "explanation": "Finds current library documentation. Any equivalent documentation tool can take its place.",
+      "pos": [
+        691,
+        64
+      ],
+      "size": [
+        140,
+        60
+      ]
+    },
+    {
+      "id": "harness",
+      "type": "security",
+      "icon": "security",
+      "label": "Harness",
+      "explanation": "Extends OpenCode and carries out what the crew intends: admits dispatches, applies permissions and budgets and confines the shell. Every denial comes with a valid way to continue.",
+      "pos": [
+        386,
+        242
+      ],
+      "size": [
+        140,
+        60
+      ]
+    },
+    {
+      "id": "crew",
+      "type": "backend",
+      "tone": "cyan",
+      "icon": "ai",
+      "label": "Crew",
+      "explanation": "The orchestrator plans, chooses the route and directs the specialists; planning, building, testing and review specialists do the work.",
+      "pos": [
+        636,
+        242
+      ],
+      "size": [
+        140,
+        60
+      ]
+    },
+    {
+      "id": "models",
+      "type": "external",
+      "icon": "cloud",
+      "label": "Model providers",
+      "explanation": "Each role can run its own model.",
+      "pos": [
+        491,
+        404
+      ],
+      "size": [
+        180,
+        60
+      ]
+    },
+    {
+      "id": "history",
+      "type": "database",
+      "icon": "clock",
+      "label": "Execution history",
+      "explanation": "Admissions, dispatches and plan revisions; the live DAG view reads it.",
+      "pos": [
+        40,
+        312
+      ],
+      "size": [
+        196,
+        60
+      ]
+    },
+    {
+      "id": "telemetry",
+      "type": "database",
+      "icon": "chart",
+      "label": "Telemetry",
+      "explanation": "Every tool call and control decision, recorded locally with no network egress.",
+      "pos": [
+        40,
+        172
+      ],
+      "size": [
+        196,
+        60
+      ]
+    },
+    {
+      "id": "vfs",
+      "type": "database",
+      "icon": "sync",
+      "label": "VFS",
+      "explanation": "Virtual filesystem where specialists write concurrently, isolated from disk. Bad changes revert without touching the host.",
+      "pos": [
+        936,
+        172
+      ],
+      "size": [
+        150,
+        60
+      ]
+    },
+    {
+      "id": "filesystem",
+      "type": "database",
+      "icon": "doc",
+      "label": "Filesystem",
+      "explanation": "The host's real files, project and settings alike. Git is never assumed.",
+      "pos": [
+        936,
+        312
+      ],
+      "size": [
+        150,
+        60
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "id": "tools",
+      "kind": "region",
+      "label": "MCP servers",
+      "wraps": [
+        "codegraph",
+        "memory",
+        "context7"
+      ]
+    },
+    {
+      "id": "opencode",
+      "kind": "region",
+      "label": "OpenCode",
+      "wraps": [
+        "harness",
+        "crew"
+      ]
+    },
+    {
+      "id": "state",
+      "kind": "region",
+      "label": "Takt state",
+      "wraps": [
+        "history",
+        "telemetry"
+      ]
+    },
+    {
+      "id": "filesystems",
+      "kind": "region",
+      "label": "Filesystems",
+      "wraps": [
+        "vfs",
+        "filesystem"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "knowledge",
+      "from": "crew",
+      "to": "memory",
+      "label": "Knowledge",
+      "fromSide": "top",
+      "toSide": "bottom",
+      "via": [
+        [
+          706,
+          170
+        ],
+        [
+          581,
+          170
+        ]
+      ]
+    },
+    {
+      "id": "codemap",
+      "from": "codegraph",
+      "to": "crew",
+      "label": "Code map",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "docs",
+      "from": "context7",
+      "to": "crew",
+      "label": "Docs",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "inference",
+      "from": "crew",
+      "to": "models",
+      "label": "Inference",
+      "fromSide": "bottom",
+      "toSide": "top",
+      "via": [
+        [
+          706,
+          353
+        ],
+        [
+          581,
+          353
+        ]
+      ]
+    },
+    {
+      "id": "intent",
+      "from": "crew",
+      "to": "harness",
+      "label": "Intent",
+      "variant": "emphasis",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "writes",
+      "from": "crew",
+      "to": "vfs",
+      "label": "Specialist writes",
+      "variant": "emphasis",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "consolidates",
+      "from": "vfs",
+      "to": "filesystem",
+      "label": "Consolidates",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "direct",
+      "from": "crew",
+      "to": "filesystem",
+      "label": "Direct actions",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "records",
+      "from": "harness",
+      "to": "history",
+      "label": "Records",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "events",
+      "from": "harness",
+      "to": "telemetry",
+      "label": "Events",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "right"
+    }
+  ]
+}

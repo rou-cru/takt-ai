@@ -2,42 +2,50 @@
 import { Image } from "astro:assets";
 import logo from "../../../docs/assets/brand/takt-ai.png";
 import { NAV, SITE } from "../data/site";
+import Icon from "./Icon.astro";
 
 const path = Astro.url.pathname.replace(/\.html$/, "");
+const isCurrent = (href: string) => (href === "/docs/cli" ? path.startsWith("/docs/") : path === href);
 ---
 
 <header class="sticky top-0 z-40 border-b border-border-subtle/60 bg-base/85 backdrop-blur-xl">
   <div class="shell flex h-16 items-center justify-between gap-6">
     <a href="/" class="flex items-center gap-3 font-display text-lg font-bold tracking-tight">
-      <Image src={logo} alt="" width={72} height={72} class="size-9 rounded-full" loading="eager" />
       {SITE.name}
+      <Image src={logo} alt="" width={72} height={72} class="size-9 rounded-full" loading="eager" />
     </a>
 
-    <nav aria-label="Main" class="hidden items-center gap-8 md:flex">
+    <nav aria-label="Main" class="hidden items-center gap-7 md:flex">
       {
         NAV.map(({ label, href }) => (
           <a
             href={href}
-            aria-current={(href === "/docs/cli" ? path.startsWith("/docs/") : path === href) ? "page" : undefined}
-            class="transition-colors hover:text-petrol-300 aria-[current=page]:text-petrol-300"
+            aria-current={isCurrent(href) ? "page" : undefined}
+            class="text-text-medium transition-colors hover:text-text-high aria-[current=page]:text-petrol-300"
           >
             {label}
           </a>
         ))
       }
-      <a href={SITE.repository} class="transition-colors hover:text-petrol-300">GitHub</a>
+      <span aria-hidden="true" class="h-4 w-px bg-border-subtle"></span>
       <a
-        href="/install"
-        class="rounded-sm border border-border-control px-4 py-2 font-mono text-ui font-bold transition-colors hover:border-petrol-300 hover:text-petrol-300"
+        href={SITE.repository}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Takt AI on GitHub"
+        title="GitHub"
+        class="inline-flex size-9 items-center justify-center rounded-sm text-text-medium transition-colors hover:bg-overlay hover:text-text-high"
       >
-        Install
+        <Icon name="github" class="size-5" />
       </a>
     </nav>
 
     <details class="group relative md:hidden">
       <summary
-        class="flex h-11 cursor-pointer list-none items-center rounded-sm px-3 font-mono text-ui font-bold [&::-webkit-details-marker]:hidden"
+        aria-label="Toggle navigation menu"
+        class="flex h-11 cursor-pointer list-none items-center gap-2 rounded-sm px-3 font-mono text-ui font-bold [&::-webkit-details-marker]:hidden"
       >
+        <Icon name="menu" class="size-5" />
         Menu
       </summary>
       <nav
@@ -45,14 +53,29 @@ const path = Astro.url.pathname.replace(/\.html$/, "");
         class="absolute right-0 mt-2 flex w-60 flex-col rounded-lg border border-border-subtle bg-surface p-2 shadow-2xl"
       >
         {
-          [...NAV, { label: "GitHub", href: SITE.repository }, { label: "Install", href: "/install" }].map(
-            ({ label, href }) => (
-              <a href={href} class="rounded-sm px-4 py-3 hover:bg-overlay hover:text-petrol-300">
-                {label}
-              </a>
-            ),
-          )
+          NAV.map(({ label, href }) => (
+            <a
+              href={href}
+              aria-current={isCurrent(href) ? "page" : undefined}
+              class="rounded-sm px-4 py-3 hover:bg-overlay hover:text-petrol-300 aria-[current=page]:text-petrol-300"
+            >
+              {label}
+            </a>
+          ))
         }
+        <hr class="my-1 border-border-subtle" />
+        <a
+          href={SITE.repository}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="flex items-center justify-between rounded-sm px-4 py-3 text-text-medium hover:bg-overlay hover:text-text-high"
+        >
+          <span class="flex items-center gap-2.5">
+            <Icon name="github" class="size-4" />
+            GitHub
+          </span>
+          <Icon name="external-link" class="size-3.5 text-text-muted" />
+        </a>
       </nav>
     </details>
   </div>

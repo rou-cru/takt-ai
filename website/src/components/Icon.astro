@@ -1,0 +1,25 @@
+---
+import { ICONS, type IconName } from "../lib/icons";
+
+interface Props {
+  name: IconName;
+  class?: string;
+}
+
+const { name, class: className = "size-4" } = Astro.props;
+const icon = ICONS[name];
+const isFill = "fill" in icon && icon.fill;
+---
+
+<svg
+  viewBox={icon.viewBox}
+  fill={isFill ? "currentColor" : "none"}
+  stroke={isFill ? "none" : "currentColor"}
+  stroke-width={isFill ? undefined : "1.75"}
+  stroke-linecap={isFill ? undefined : "round"}
+  stroke-linejoin={isFill ? undefined : "round"}
+  aria-hidden="true"
+  class:list={["shrink-0", className]}
+>
+  {icon.paths.map((d) => <path {d} />)}
+</svg>

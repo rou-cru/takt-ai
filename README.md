@@ -49,9 +49,8 @@ curl -fsSL https://raw.githubusercontent.com/rou-cru/takt-ai/main/install.sh | b
 ### Homebrew
 
 ```sh
-brew tap rou-cru/homebrew-takt-ai
-# Homebrew 7+ loads an unofficial cask only after you trust it
-brew trust --tap rou-cru/homebrew-takt-ai
+brew tap rou-cru/takt-ai
+# Homebrew 6+ loads a cask from a third-party tap only after you trust it
 brew trust --cask rou-cru/takt-ai/takt-ai
 brew install --cask rou-cru/takt-ai/takt-ai
 ```

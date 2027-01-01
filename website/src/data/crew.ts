@@ -1,4 +1,5 @@
 import { type CollectionEntry, getCollection } from "astro:content";
+import type { IconName } from "../lib/icons";
 
 type Role = CollectionEntry<"agents">["data"]["role"];
 
@@ -6,32 +7,32 @@ const ROLES: readonly { role: Role; title: string; summary: string }[] = [
   {
     role: "orchestrator",
     title: "Hold the goal",
-    summary: "One agent keeps the objective, chooses who is needed and brings their results together.",
+    summary: "Selects required specialists and coordinates their deliveries.",
   },
   {
     role: "direct_interlocutor",
     title: "Decide with you",
-    summary: "When a choice is yours to make, these specialists talk to you directly.",
+    summary: "Asks you directly when product or design choices belong to you.",
   },
   {
     role: "planning_author",
     title: "Shape the plan",
-    summary: "They research, specify and divide the work so nobody has to guess what done means.",
+    summary: "Turns goals into scenarios, contracts, and a dependency graph.",
   },
   {
     role: "execution",
     title: "Make the change",
-    summary: "They write code and tests, always in staging and only in the files assigned to them.",
+    summary: "Writes code and tests in staging, restricted to reserved paths.",
   },
   {
     role: "verification",
-    title: "Give a second opinion",
-    summary: "They judge work they did not write. Two judges can review the same change without seeing each other.",
+    title: "Verify independently",
+    summary: "Judges changes written by someone else, including blind dual review.",
   },
   {
     role: "quality_assurance",
     title: "Test the result",
-    summary: "They use the finished product, measure it and check that its tests would catch a real fault.",
+    summary: "Exercises the finished output, measures behavior, and audits tests.",
   },
 ];
 
@@ -40,15 +41,16 @@ export interface Specialist {
   readonly name: string;
   readonly description: string;
   readonly access: string;
+  readonly accessIcon: IconName;
 }
 
 /** What the agent may do with staged files, from the grants of its catalog entry. */
-export function describeAccess(grants: readonly string[]): string {
-  if (grants.includes("consolidate")) return "Moves staged work into your files";
-  if (grants.includes("write")) return "Writes in staging";
-  if (grants.includes("verify")) return "Reads staged work and issues a verdict";
-  if (grants.includes("inspect")) return "Reads the history of staged work";
-  return "Never touches staged work";
+export function describeAccess(grants: readonly string[]): { label: string; icon: IconName } {
+  if (grants.includes("consolidate")) return { label: "Consolidates staged work to disk", icon: "git-merge" };
+  if (grants.includes("write")) return { label: "Writes in staging only", icon: "pen-line" };
+  if (grants.includes("verify")) return { label: "Reads staging, issues verdict", icon: "shield-check" };
+  if (grants.includes("inspect")) return { label: "Reads staging history", icon: "eye" };
+  return { label: "No workspace write access", icon: "lock" };
 }
 
 /** The crew as the catalog defines it, grouped by role. */
@@ -63,11 +65,13 @@ export async function getCrew() {
       .sort((a, b) => a.id.localeCompare(b.id))
       .map(({ id, data }): Specialist => {
         const names = Object.values(data.display_names).map((name) => name.replaceAll("-", " "));
+        const access = describeAccess(Object.values(data.vfs_capabilities).flat());
         return {
           id,
           name: names.length > 1 ? "Judges A and B" : (names[0] ?? id),
           description: data.description,
-          access: describeAccess(Object.values(data.vfs_capabilities).flat()),
+          access: access.label,
+          accessIcon: access.icon,
         };
       }),
   }));

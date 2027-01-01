@@ -33,9 +33,15 @@
   h2,
   h3 {
     font-family: var(--font-display);
-    letter-spacing: -0.03em;
+    letter-spacing: -0.02em;
     line-height: 1.08;
     text-wrap: balance;
+  }
+
+  @media (width < 24rem) {
+    .text-hero {
+      --text-hero: clamp(2rem, 0.5rem + 7.7vw, 2.375rem);
+    }
   }
 
   :focus-visible {
@@ -141,6 +147,17 @@
   td:first-child {
     min-width: 8rem;
   }
+  @media (width < 64rem) {
+    :is(th, td):first-child {
+      padding-right: 0.75rem;
+    }
+    :is(th, td):last-child {
+      padding-right: 0;
+    }
+    td:first-child code {
+      overflow-wrap: normal;
+    }
+  }
   @media (min-width: 64rem) {
     td:first-child code {
       white-space: nowrap;
@@ -167,8 +184,7 @@
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-delay: 0ms !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
+    transition: none !important;
   }
 }

@@ -1,58 +1,53 @@
 <script lang="ts">
-  import { INSTALL_METHODS } from "../data/install";
+  import { INSTALL_METHODS, type Requirement } from "../data/install";
   import CopyCommand from "./CopyCommand.svelte";
+  import Icon from "./Icon.svelte";
+  import TabList from "./TabList.svelte";
 
   let selected = $state(0);
-  let tabs: HTMLButtonElement[] = $state([]);
-
-  function onkeydown(event: KeyboardEvent) {
-    const last = INSTALL_METHODS.length - 1;
-    const target = {
-      ArrowRight: selected === last ? 0 : selected + 1,
-      ArrowLeft: selected === 0 ? last : selected - 1,
-      Home: 0,
-      End: last,
-    }[event.key];
-    if (target === undefined) return;
-    event.preventDefault();
-    selected = target;
-    tabs[target]?.focus();
-  }
 </script>
 
 <div class="card">
-  <div role="tablist" aria-label="Install method" class="flex overflow-x-auto border-b border-border-subtle px-2">
-    {#each INSTALL_METHODS as method, i (method.id)}
-      <button
-        bind:this={tabs[i]}
-        type="button"
-        role="tab"
-        id="tab-{method.id}"
-        aria-controls="panel-{method.id}"
-        aria-selected={selected === i}
-        tabindex={selected === i ? 0 : -1}
-        onclick={() => (selected = i)}
-        {onkeydown}
-        class="-mb-px shrink-0 cursor-pointer border-b-2 border-transparent px-4 py-4 font-mono text-ui font-bold text-text-medium -outline-offset-4 transition-colors hover:text-petrol-300 aria-selected:border-petrol-300 aria-selected:text-text-high"
-        >{method.label}</button
-      >
-    {/each}
-  </div>
+  <TabList items={INSTALL_METHODS} label="Install method" bind:selected />
   {#each INSTALL_METHODS as method, i (method.id)}
     <div
       role="tabpanel"
       id="panel-{method.id}"
       aria-labelledby="tab-{method.id}"
       hidden={selected !== i}
-      class="p-5 sm:p-6"
     >
-      <p class="text-text-medium">{method.intro}</p>
-      <div class="mt-5 grid grid-cols-[minmax(0,1fr)] gap-3">
-        {#each method.commands as command (command)}
-          <CopyCommand {command} label="Copy command: {command}" />
-        {/each}
-      </div>
-      <p class="mt-5 text-text-medium">{method.after}</p>
+      <CopyCommand commands={method.commands} label="Copy {method.label} install commands" />
     </div>
+  {/each}
+</div>
+
+{#snippet list(title: string, rows: readonly Requirement[])}
+  <div class="border-t border-border-subtle pt-6">
+    <h2 class="text-title font-bold">{title}</h2>
+    <dl class="mt-5 grid gap-3 text-ui">
+      {#each rows as { term, value, href } (term)}
+        <div class="flex flex-wrap justify-between gap-x-6 gap-y-1 border-b border-border-subtle pb-3 last:border-b-0 last:pb-0">
+          <dt class="text-text-muted">{term}</dt>
+          <dd>
+            {#if href}
+              <a {href} target="_blank" rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 text-petrol-300 underline-offset-4 hover:underline">
+                {value}<Icon name="external-link" class="size-3" />
+              </a>
+            {:else}{value}{/if}
+          </dd>
+        </div>
+      {/each}
+    </dl>
+  </div>
+{/snippet}
+
+<!-- Both lists follow the selected method. -->
+<div class="grid gap-10 pt-14 lg:grid-cols-2 lg:gap-16 lg:py-20">
+  {#each INSTALL_METHODS as method, i (method.id)}
+    {#if selected === i}
+      {@render list("Requirements", method.requirements)}
+      {@render list("Targets & packages", method.targets)}
+    {/if}
   {/each}
 </div>

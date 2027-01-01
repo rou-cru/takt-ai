@@ -1,0 +1,125 @@
+---
+import AiFactoryArchitecture from "../components/AiFactoryArchitecture.svelte";
+import DiagramNotes from "../components/DiagramNotes.astro";
+import Icon from "../components/Icon.astro";
+import PageHeader from "../components/PageHeader.astro";
+import ZeroSecretBoundary from "../components/ZeroSecretBoundary.svelte";
+import { SITE } from "../data/site";
+import Base from "../layouts/Base.astro";
+import { breadcrumb } from "../lib/schema";
+
+const title = "AI Factory Reference Architecture — Takt AI on Kubernetes";
+const description =
+  "Reference architecture for running Takt AI as a fleet of zero-secret, disposable engineering workspaces integrated with your internal developer platform.";
+
+const badges = ["Cosign OIDC", "SLSA provenance", "SBOM", "Checkov manifests"] as const;
+
+const planes = [
+  {
+    swatch: "border-petrol-300 bg-petrol-950",
+    title: "Control plane",
+    body: "A portal or GitOps pipeline creates one release per workspace from a shared baseline of values: models per role, approvals, policy, telemetry. The chart stays vanilla; your platform owns the fleet.",
+  },
+  {
+    swatch: "border-[#fca5a5] bg-[#450a0a]/70",
+    title: "Workspace pod",
+    body: "Each release is one disposable pod with its own PVC. The crew runs non-root under restricted Pod Security and Landlock; project tools arrive as mounted volumes, not forked images.",
+  },
+  {
+    swatch: "border-[#fcd34d] bg-[#451a03]/70",
+    title: "Enterprise planes",
+    body: "Models, internal MCP servers, Git and vaults sit outside the pod. Every call to them leaves through the gateway sidecar, which signs it with a credential the crew never sees.",
+  },
+] as const;
+
+const boundary = [
+  {
+    swatch: "border-[#fca5a5] bg-[#450a0a]/70",
+    title: "Refused at render",
+    body: "A Secret or ServiceAccount token aimed at the crew container fails helm template. Nothing to audit later, because it never ships.",
+  },
+  {
+    swatch: "border-[#6ee7b7] bg-[#022c22]/70",
+    title: "One loopback route",
+    body: "The crew calls 127.0.0.1 with an unsigned client. agentgateway binds each route to one destination and injects its key, SigV4 signature or OIDC token.",
+  },
+  {
+    swatch: "border-[#fcd34d] bg-[#451a03]/70",
+    title: "Identity stays in the sidecar",
+    body: "EKS skip-containers, a dedicated GKE federation pool and audience-scoped projected tokens reach the gateway only. What the crew can do is exactly what you grant that identity.",
+  },
+] as const;
+---
+
+<Base title={title} description={description} schema={[breadcrumb({ name: "AI Factory", path: "/ai-factory" })]}>
+  <PageHeader
+    title="Reference architecture for an AI Factory"
+    lead="Self-service workspace fleets on the vanilla takt-ai chart."
+  />
+
+  <section class="shell pb-14 lg:pb-20">
+    <div class="grid max-w-[46rem] gap-4 text-lead text-text-medium xl:mb-8">
+      <p>
+        One Helm release is one engineering workspace: a crew, a repository and a disk, isolated and disposable. An AI
+        Factory is what your platform builds around that unit, so any engineer can request a workspace, get a crew that
+        already knows your systems, and throw it away when the work lands.
+      </p>
+      <p class="hidden xl:block">Read the diagram left to right: who creates workspaces, what runs inside one, and what it is allowed to reach.</p>
+    </div>
+    <AiFactoryArchitecture client:media="(min-width: 80rem)" />
+    <DiagramNotes items={planes} heading="h2" />
+  </section>
+
+  <section class="shell pb-14 lg:pb-20">
+    <h2 class="text-headline font-extrabold">Zero-secret pod boundary</h2>
+    <div class="mt-4 grid max-w-[46rem] gap-4 text-lead text-text-medium xl:mb-8">
+      <p>
+        Agents run shells. Any secret in their container is readable by every process in it, so the crew container gets
+        none. Credentials live in one sidecar, and the only way out is through it.
+      </p>
+    </div>
+    <ZeroSecretBoundary client:media="(min-width: 80rem)" />
+    <DiagramNotes items={boundary} heading="h3" />
+    <p class="mt-8 max-w-[46rem] text-text-muted">
+      The chart admits ingress only on the server port and leaves egress open, because a crew needs models, Git and
+      registries. Closing the rest, cloud metadata and lateral cluster traffic included, is a platform policy: a standard
+      NetworkPolicy egress list or a CiliumNetworkPolicy rendered with the release.
+    </p>
+  </section>
+
+  <section class="shell border-t border-border-subtle pt-8">
+    <p class="mb-5 max-w-[46rem] text-text-medium">
+      Images and charts are signed with Cosign and ship SBOM and SLSA provenance. CI renders the chart and scans the
+      manifests with Checkov before release.
+    </p>
+    <div class="flex flex-wrap items-center justify-between gap-6">
+      <div class="flex flex-wrap items-center gap-2 font-mono text-ui text-text-muted">
+        {
+          badges.map((badge) => (
+            <span class="rounded-sm border border-border-subtle bg-surface/60 px-2.5 py-1">{badge}</span>
+          ))
+        }
+      </div>
+      <div class="flex flex-wrap items-center gap-6 text-ui">
+        <a
+          href={`${SITE.repository}/blob/main/charts/takt-ai/README.md`}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 font-bold text-petrol-300 underline-offset-4 hover:underline"
+        >
+          Chart specification
+          <Icon name="external-link" class="size-3.5" />
+        </a>
+        <a
+          href={`${SITE.repository}/blob/main/SECURITY.md#verifying-releases`}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex items-center gap-1 font-bold text-petrol-300 underline-offset-4 hover:underline"
+        >
+          Verify signatures
+          <Icon name="external-link" class="size-3.5" />
+        </a>
+      </div>
+    </div>
+  </section>
+</Base>

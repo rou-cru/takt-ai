@@ -1,13 +1,42 @@
 ---
 import { SITE } from "../data/site";
+import Icon from "./Icon.astro";
+
+const links = [
+  { label: "DeepWiki", href: SITE.deepwiki, external: true },
+  { label: "Releases", href: SITE.releases, external: true },
+  { label: "llms.txt", href: "/llms.txt", external: false },
+  { label: "roura.xyz", href: SITE.parent, external: true },
+] as const;
 ---
 
 <footer class="mt-24 border-t border-border-subtle">
-  <div class="shell flex flex-col gap-4 py-8 text-text-medium sm:flex-row sm:justify-between">
-    <p>Open source under AGPL-3.0-or-later.</p>
-    <nav aria-label="Footer" class="flex gap-6">
-      <a href={SITE.repository} class="hover:text-petrol-300">GitHub</a>
-      <a href={SITE.parent} class="hover:text-petrol-300">roura.xyz</a>
+  <div class="shell flex flex-col gap-4 py-8 text-ui text-text-medium sm:flex-row sm:items-center sm:justify-between">
+    <p>
+      <a
+        href={SITE.license}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center gap-1 hover:text-petrol-300"
+      >
+        AGPL-3.0-or-later
+        <Icon name="external-link" class="size-3 text-text-muted" />
+      </a>
+    </p>
+    <nav aria-label="Footer" class="flex flex-wrap items-center gap-6">
+      {
+        links.map(({ label, href, external }) => (
+          <a
+            href={href}
+            target={external ? "_blank" : undefined}
+            rel={external ? "noopener noreferrer" : undefined}
+            class="inline-flex items-center gap-1 hover:text-petrol-300"
+          >
+            {label}
+            {external && <Icon name="external-link" class="size-3 text-text-muted" />}
+          </a>
+        ))
+      }
     </nav>
   </div>
 </footer>

@@ -1,8 +1,7 @@
 ---
 import { getEntry } from "astro:content";
-import Button from "../components/Button.astro";
+import Icon from "../components/Icon.astro";
 import PageHeader from "../components/PageHeader.astro";
-import { SITE } from "../data/site";
 import Base from "../layouts/Base.astro";
 import { breadcrumb } from "../lib/schema";
 
@@ -10,117 +9,186 @@ const policy = await getEntry("policy", "admission_policy");
 if (!policy) throw new Error("takt/catalog/admission_policy.yaml was not loaded");
 const { concurrency, budgets, recovery } = policy.data;
 
-const steps = [
-  {
-    title: "You set the goal",
-    body: "Describe the result you want. When a decision is yours, such as scope or an interface, the specialist for that topic asks you directly instead of guessing.",
-    panel: ["You", "Add rate limiting to the public API.", "Product Manager", "Should limits apply per key or per account?"],
-    kind: "dialogue",
-  },
-  {
-    title: "The crew commits to a plan",
-    body: `Work becomes a graph of small units with explicit prerequisites. Independent units run at the same time, up to ${concurrency.specialists} specialists at once.`,
-    panel: ["limit-scenarios", "limiter-contract", "acceptance-tests + limiter-core", "verify-limiter"],
-    kind: "plan",
-  },
-  {
-    title: "Specialists build in staging",
-    body: "Each unit reserves the files it will change, so two agents never write the same path. Their edits live in a staged view and your workspace stays as it was.",
-    panel: ["Staged", "api/limiter.go", "Your files", "unchanged"],
-    kind: "pairs",
-  },
-  {
-    title: "Someone else checks it",
-    body: "A verifier that did not write the change judges it against the agreed contract. The verdict belongs to that exact revision: if the work changes, the verdict no longer counts.",
-    panel: ["Author", "takt-dev", "Verifier", "takt-verify", "Verdict", "pass, for this revision only"],
-    kind: "pairs",
-  },
-  {
-    title: "Takt consolidates the work",
-    body: "Staged changes move into your files in one step. If a file changed on disk in the meantime, Takt stops and leaves it untouched.",
-    panel: ["Staged", "empty", "Your files", "api/limiter.go"],
-    kind: "pairs",
-  },
-  {
-    title: "The session leaves a memory",
-    body: "Decisions and evidence are stored on your machine as linked entries. A later session can search them, and other tools can read them over MCP.",
-    panel: ["Decision", "Limits apply per API key", "Evidence", "Verdict of verify-limiter"],
-    kind: "pairs",
-  },
-];
-
 const limits = [
-  { value: concurrency.specialists, label: "specialists working at the same time" },
-  { value: recovery.max_attempts, label: "attempts, at most, in one recovery" },
-  { value: recovery.max_actions, label: "recorded actions, at most, in one recovery" },
-  { value: budgets.recovery_failures, label: "failed recoveries in a row before the crew stops retrying" },
+  { value: concurrency.specialists, label: "parallel specialists" },
+  { value: recovery.max_attempts, label: "attempts per recovery" },
+  { value: recovery.max_actions, label: "actions per recovery" },
+  { value: budgets.recovery_failures, label: "recovery failures before stop" },
 ];
 
-const title = "How Takt AI works: from a goal to verified changes";
+const title = "How Takt AI works — From goal to verified files";
 const description =
-  "Follow one task through Takt AI: the plan, the staged work, the independent verdict, the consolidation into your files and the memory it leaves.";
-
-const pairs = (items: readonly string[]) =>
-  items.flatMap((term, i) => (i % 2 === 0 ? [{ term, value: items[i + 1] ?? "" }] : []));
+  "Follow how Takt AI turns a goal into a dependency graph, isolates edits in staging, verifies independently, and consolidates safely.";
 ---
 
 <Base title={title} description={description} schema={[breadcrumb({ name: "How it works", path: "/how-it-works" })]}>
-  <PageHeader
-    title="From a goal to files you can trust"
-    lead="One task, six beats. The panels follow the same example run you saw on the home page."
-  />
+  <PageHeader title="From goal to verified files" lead="Five stages enforced by the harness." />
 
   <ol class="shell">
-    {
-      steps.map(({ title, body, panel, kind }) => (
-        <li class="step grid gap-6 pb-16 pl-8 last:pb-4 lg:grid-cols-2 lg:gap-16 lg:pb-24 lg:pl-12">
-          <div>
-            <h2 class="text-headline font-extrabold">{title}</h2>
-            <p class="mt-4 max-w-[34rem] text-lead text-text-medium">{body}</p>
+    <li class="step grid gap-6 pb-14 pl-8 lg:grid-cols-2 lg:gap-16 lg:pb-18 lg:pl-12">
+      <div>
+        <h2 class="text-headline font-extrabold">Plan as a graph</h2>
+        <p class="mt-3 max-w-[30rem] text-lead text-text-medium">
+          Goals become contracts and a dependency graph, up to {concurrency.specialists} units in parallel.
+        </p>
+      </div>
+      <div class="card self-start overflow-hidden font-mono text-ui">
+        <div class="flex items-center justify-between border-b border-border-subtle px-4 py-2.5 text-text-muted">
+          <span>execution-dag</span>
+          <span class="text-petrol-300">max {concurrency.specialists} parallel</span>
+        </div>
+        <ol class="grid gap-2 p-4">
+          <li class="flex items-center justify-between rounded-sm border border-petrol-700 bg-petrol-950/70 px-3.5 py-2">
+            <span>spec</span>
+            <span class="text-text-muted">takt-spec</span>
+          </li>
+          <li class="flex items-center justify-between rounded-sm border border-petrol-700 bg-petrol-950/70 px-3.5 py-2">
+            <span>contract</span>
+            <span class="text-text-muted">takt-architect</span>
+          </li>
+          <li class="grid gap-2 sm:grid-cols-2">
+            <div class="flex items-center justify-between rounded-sm border border-petrol-400/70 bg-petrol-950 px-3.5 py-2">
+              <span>tests</span>
+              <span class="text-petrol-300">parallel</span>
+            </div>
+            <div class="flex items-center justify-between rounded-sm border border-petrol-400/70 bg-petrol-950 px-3.5 py-2">
+              <span>build</span>
+              <span class="text-petrol-300">parallel</span>
+            </div>
+          </li>
+          <li class="flex items-center justify-between rounded-sm border border-border-subtle bg-surface px-3.5 py-2">
+            <span>verify</span>
+            <span class="text-text-muted">takt-verify</span>
+          </li>
+        </ol>
+      </div>
+    </li>
+
+    <li class="step grid gap-6 pb-14 pl-8 lg:grid-cols-2 lg:gap-16 lg:pb-18 lg:pl-12">
+      <div>
+        <h2 class="text-headline font-extrabold">Build in staging</h2>
+        <p class="mt-3 max-w-[30rem] text-lead text-text-medium">
+          Exclusive path claims isolate concurrent edits in VFS while disk stays clean.
+        </p>
+      </div>
+      <div class="card self-start overflow-hidden font-mono text-ui">
+        <div class="grid divide-y divide-border-subtle sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+          <div class="p-4">
+            <div class="flex items-center gap-2 text-petrol-300">
+              <Icon name="layers" class="size-4" />
+              <span>Staging (VFS)</span>
+            </div>
+            <ul class="mt-3 grid gap-1.5 text-text-medium">
+              <li><span class="text-petrol-300">M</span> src/service.go</li>
+              <li><span class="text-petrol-300">A</span> src/service_test.go</li>
+            </ul>
           </div>
-          <div class="card self-start p-5 sm:p-6">
-            {kind === "plan" && (
-              <ol class="grid gap-3 font-mono text-ui">
-                {panel.map((unit) => (
-                  <li class="rounded-sm border border-petrol-700 bg-petrol-950 px-4 py-2.5">{unit}</li>
-                ))}
-              </ol>
-            )}
-            {kind === "dialogue" && (
-              <dl class="grid gap-4">
-                {pairs(panel).map(({ term, value }) => (
-                  <div>
-                    <dt class="text-ui text-text-muted">{term}</dt>
-                    <dd class="mt-1">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            {kind === "pairs" && (
-              <dl class="grid gap-3">
-                {pairs(panel).map(({ term, value }) => (
-                  <div class="flex flex-wrap justify-between gap-x-6 gap-y-1 border-b border-border-subtle pb-3 last:border-0 last:pb-0">
-                    <dt class="text-text-muted">{term}</dt>
-                    <dd class="font-mono text-ui leading-6">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
+          <div class="p-4">
+            <div class="flex items-center gap-2 text-text-muted">
+              <Icon name="lock" class="size-4" />
+              <span>Workspace disk</span>
+            </div>
+            <p class="mt-3 text-text-muted">0 modified</p>
           </div>
-        </li>
-      ))
-    }
+        </div>
+      </div>
+    </li>
+
+    <li class="step grid gap-6 pb-14 pl-8 lg:grid-cols-2 lg:gap-16 lg:pb-18 lg:pl-12">
+      <div>
+        <h2 class="text-headline font-extrabold">Verify independently</h2>
+        <p class="mt-3 max-w-[30rem] text-lead text-text-medium">
+          A non-author evaluates the staged revision; any edit invalidates the verdict.
+        </p>
+      </div>
+      <div class="card self-start overflow-hidden font-mono text-ui">
+        <div class="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+          <span class="inline-flex items-center gap-2 text-text-high">
+            <Icon name="shield-check" class="size-4 text-petrol-300" />
+            verdict
+          </span>
+          <span class="rounded-sm bg-petrol-950 px-2 py-0.5 text-petrol-300">PASS</span>
+        </div>
+        <div class="grid gap-2.5 p-4">
+          <div class="flex justify-between gap-4">
+            <span class="text-text-muted">author</span>
+            <span>takt-dev</span>
+          </div>
+          <div class="flex justify-between gap-4">
+            <span class="text-text-muted">verifier</span>
+            <span>takt-verify</span>
+          </div>
+          <div class="flex justify-between gap-4">
+            <span class="text-text-muted">binding</span>
+            <span class="text-petrol-300">exact revision</span>
+          </div>
+        </div>
+      </div>
+    </li>
+
+    <li class="step grid gap-6 pb-14 pl-8 lg:grid-cols-2 lg:gap-16 lg:pb-18 lg:pl-12">
+      <div>
+        <h2 class="text-headline font-extrabold">Consolidate atomically</h2>
+        <p class="mt-3 max-w-[30rem] text-lead text-text-medium">
+          Verified changes flush 1:1 to disk, aborting safely on external edits.
+        </p>
+      </div>
+      <div class="card self-start overflow-hidden font-mono text-ui">
+        <div class="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+          <span class="inline-flex items-center gap-2 text-text-high">
+            <Icon name="git-merge" class="size-4 text-petrol-300" />
+            consolidate
+          </span>
+          <span class="text-petrol-300">conflict-checked</span>
+        </div>
+        <div class="grid gap-2.5 p-4">
+          <div class="flex justify-between gap-4">
+            <span class="text-text-muted">staging</span>
+            <span>flushed</span>
+          </div>
+          <div class="flex justify-between gap-4">
+            <span class="text-text-muted">disk</span>
+            <span>1:1 atomic</span>
+          </div>
+        </div>
+      </div>
+    </li>
+
+    <li class="step grid gap-6 pb-4 pl-8 lg:grid-cols-2 lg:gap-16 lg:pl-12">
+      <div>
+        <h2 class="text-headline font-extrabold">Persist invariants</h2>
+        <p class="mt-3 max-w-[30rem] text-lead text-text-medium">
+          Decisions, contracts, and verdicts stay queryable locally over MCP.
+        </p>
+      </div>
+      <div class="card self-start overflow-hidden font-mono text-ui">
+        <div class="flex items-center justify-between border-b border-border-subtle px-4 py-2.5">
+          <span class="inline-flex items-center gap-2 text-text-high">
+            <Icon name="database" class="size-4 text-petrol-300" />
+            takt_memory
+          </span>
+          <span class="text-text-muted">MCP</span>
+        </div>
+        <div class="grid gap-2.5 p-4">
+          <div class="flex justify-between gap-4">
+            <span class="text-text-muted">records</span>
+            <span>invariants, contracts, verdicts</span>
+          </div>
+          <div class="flex justify-between gap-4">
+            <span class="text-text-muted">transport</span>
+            <span>Unix socket · stdio</span>
+          </div>
+        </div>
+      </div>
+    </li>
   </ol>
 
-  <section class="shell py-16 lg:py-24">
-    <div class="max-w-[44rem]">
-      <h2 class="text-headline font-extrabold">When something goes wrong, it stops</h2>
-      <p class="mt-4 text-lead text-text-medium">
-        Retrying forever is how agents burn an afternoon. Takt counts recorded work, not minutes, and enforces these
-        limits outside the model. When a recovery runs out, the crew comes back to you.
-      </p>
-    </div>
-    <dl class="mt-12 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+  <section class="shell py-14 lg:py-20">
+    <h2 class="text-headline font-extrabold">Work budgets</h2>
+    <p class="mt-2 max-w-[36rem] text-lead text-text-medium">
+      Measured in recorded actions, enforced outside the model.
+    </p>
+    <dl class="mt-10 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
       {
         limits.map(({ value, label }) => (
           <div class="flex flex-col-reverse justify-end gap-2 border-t border-border-subtle pt-5">
@@ -130,19 +198,6 @@ const pairs = (items: readonly string[]) =>
         ))
       }
     </dl>
-  </section>
-
-  <section class="shell py-8">
-    <h2 class="text-headline font-extrabold">Go deeper, or try it</h2>
-    <p class="mt-4 max-w-[40rem] text-lead text-text-medium">
-      The architecture notes describe every component and state machine, including what is specified but not built yet.
-    </p>
-    <div class="mt-8 flex flex-wrap gap-3">
-      <Button href="/install">Install Takt</Button>
-      <Button href={`${SITE.repository}/blob/main/docs/design/architecture/README.md`} variant="secondary"
-        >Read the architecture</Button
-      >
-    </div>
   </section>
 </Base>
 

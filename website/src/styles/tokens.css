@@ -18,6 +18,10 @@
   --color-petrol-700: #205566;
   --color-petrol-900: #1e3b46;
   --color-petrol-950: #102630;
+  /* Sibling hues of petrol-300 at its lightness and chroma, one per model in the hero graph. */
+  --color-tone-blue: oklch(0.76 0.072 238);
+  --color-tone-indigo: oklch(0.74 0.072 272);
+  --color-tone-green: oklch(0.79 0.072 170);
   --color-warning: #fcd34d;
 
   --font-display: "Funnel Display Variable", sans-serif;

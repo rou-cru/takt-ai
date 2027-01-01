@@ -1,0 +1,21 @@
+---
+interface Props {
+  heading: "h2" | "h3";
+  items: readonly { swatch: string; title: string; body: string }[];
+}
+const { items, heading: Heading } = Astro.props;
+---
+
+<div class="mt-8 grid gap-8 md:grid-cols-3">
+  {
+    items.map(({ swatch, title, body }) => (
+      <div>
+        <Heading class="flex items-center gap-2 text-title font-bold">
+          <span class:list={["hidden size-2.5 rounded-xs border xl:block", swatch]} aria-hidden="true" />
+          {title}
+        </Heading>
+        <p class="mt-2 text-text-medium">{body}</p>
+      </div>
+    ))
+  }
+</div>

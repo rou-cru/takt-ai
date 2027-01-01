@@ -1,18 +1,22 @@
 export const SITE = {
   name: "Takt AI",
-  title: "Takt AI: an engineering crew for your coding agent",
+  title: "Takt AI — Engineering crew for your coding agent",
   description:
-    "Takt AI is an open source meta harness for agent teams. It coordinates specialized agents on top of OpenCode v2 and the models you choose.",
+    "Open-source meta-harness for specialized engineering agents. Staged workspaces, independent verification, and persistent local memory.",
   repository: "https://github.com/rou-cru/takt-ai",
+  releases: "https://github.com/rou-cru/takt-ai/releases",
+  license: "https://github.com/rou-cru/takt-ai/blob/main/LICENSE",
+  deepwiki: "https://deepwiki.com/rou-cru/takt-ai",
   parent: "https://roura.xyz",
   author: "Alberto Roura",
 } as const;
 
 export const NAV = [
-  { label: "The crew", href: "/crew" },
   { label: "How it works", href: "/how-it-works" },
+  { label: "Crew", href: "/crew" },
+  { label: "AI Factory", href: "/ai-factory" },
   { label: "Docs", href: "/docs/cli" },
-  { label: "Changelog", href: "/changelog" },
+  { label: "Install", href: "/install" },
 ] as const;
 
 export const INSTALL_COMMAND =
