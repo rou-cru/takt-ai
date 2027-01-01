@@ -52,6 +52,7 @@ const (
 	promptPathProtected                  = "refusal.vfs.path_protected"
 	promptPathOutsideScope               = "refusal.vfs.path_outside_scope"
 	promptShellWorkspaceIsCwd            = "refusal.vfs.shell_workspace_is_cwd"
+	promptShellWorkdirUnavailable        = "refusal.vfs.shell_workdir_unavailable"
 	promptShellGitCredentials            = "refusal.vfs.shell_git_credentials"
 	promptShellKernelBlockedStaged       = "refusal.vfs.shell_kernel_blocked_staged"
 	promptShellKernelBlockedReadonly     = "refusal.vfs.shell_kernel_blocked_readonly"
@@ -131,6 +132,7 @@ const (
 // Workspace names the VFS protects or reads.
 const (
 	gitDirName       = ".git"
+	venvDirName      = ".venv"
 	gitIgnoreFile    = ".gitignore"
 	gitDirPrefix     = gitDirName + model.Slash
 	homeAlias        = "~"

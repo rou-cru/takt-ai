@@ -80,6 +80,15 @@ entries:
     vars: [root]
     text: "Your workspace is this shell's working directory, with your staged work in it; {{root}} itself is not readable here. Use relative paths: ./x for {{root}}/x."
 
+  - id: refusal.vfs.shell_workdir_unavailable
+    surface: refusal_guidance
+    owner: vfs
+    audience: [all]
+    correlates_with:
+      - skills/takt-vfs-mutation/SKILL.md
+    vars: [path]
+    text: "workdir {{path}} is not a directory this shell can start in; repeat the call without workdir to start at the workspace root, or name an existing directory relative to it"
+
   - id: refusal.vfs.shell_kernel_blocked_staged
     surface: refusal_guidance
     owner: vfs
@@ -402,7 +411,7 @@ entries:
     correlates_with:
       - skills/takt-vfs-mutation/SKILL.md
     vars: [key]
-    text: "author_key {{key}} is not held by this delegation; use the key your own vfs_bind returned, and when you hold none, return to the orchestrator"
+    text: "author_key {{key}} is not held by this delegation; repeat the call without author_key to act through your own binding, which vfs_bind returns when you hold none yet"
 
   - id: refusal.vfs.foreign_author_no_inputs
     surface: refusal_guidance

@@ -1,6 +1,7 @@
 package dispatch_test
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/rou-cru/takt-ai/takt/model"
@@ -38,6 +39,17 @@ func (b *controlBus) open() (*obs.Store, error) { return obs.OpenStore(b.workspa
 // the call identity, as an event of an older plugin does.
 func (b *controlBus) toolCall(session, unit, call string) {
 	b.t.Helper()
+	b.toolCallWith(session, unit, call, nil)
+}
+
+// scriptCall records a script that ran inner calls, each recorded on its own.
+func (b *controlBus) scriptCall(session, unit, call string, inner int) {
+	b.t.Helper()
+	b.toolCallWith(session, unit, call, map[string]any{"tool": "execute", "inner_calls": inner})
+}
+
+func (b *controlBus) toolCallWith(session, unit, call string, attributes map[string]any) {
+	b.t.Helper()
 	env := obs.NewEnvelope(obs.PlanePlatform, "dev")
 	env.EventClass = obs.EventToolActivity
 	env.Correlations = obs.CorrelationIDs{SessionID: session, WorkUnitID: unit}
@@ -45,6 +57,7 @@ func (b *controlBus) toolCall(session, unit, call string) {
 	if call != "" {
 		env.Attributes["call_id"] = call
 	}
+	maps.Copy(env.Attributes, attributes)
 	if _, err := b.store.AppendEvent(env); err != nil {
 		b.t.Fatalf("AppendEvent() error = %v", err)
 	}

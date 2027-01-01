@@ -76,6 +76,9 @@ func (f *FS) StartNativeInspection(c Caller, callID, tool, resource string) (err
 	}
 	for path, owner := range f.owners {
 		if owner != key && inspection.contains(path) {
+			if isCodegraphTool(tool) {
+				return errCodeQueryUnscoped
+			}
 			if view, granted := f.readViewLocked(key, path); granted && view == owner {
 				return errStagedRead(path)
 			}
@@ -112,10 +115,18 @@ func (n nativeInspection) contains(path string) bool {
 	return !n.External && (n.Path == model.Empty || strings.EqualFold(path, n.Path) || (n.Tree && strings.HasPrefix(strings.ToLower(path), strings.ToLower(n.Path)+model.Slash)))
 }
 
+// errCodeQueryUnscoped refuses a code-index query, whose results cannot be
+// confined to a scope, while other authors hold files.
+var errCodeQueryUnscoped = fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptCodeQueryUnscoped, nil))
+
+func isCodegraphTool(tool string) bool {
+	return strings.Contains(strings.ToLower(tool), string(model.ComponentCodegraph))
+}
+
 func (f *FS) nativeScope(tool, resource string) (nativeInspection, error) {
 	n := nativeInspection{Tree: tool != model.OpenCodeToolRead}
 	switch {
-	case strings.Contains(strings.ToLower(tool), string(model.ComponentCodegraph)):
+	case isCodegraphTool(tool):
 		return n, nil
 	case tool == model.OpenCodeToolGrep || tool == model.OpenCodeToolGlob:
 		if resource == model.Empty {
@@ -273,7 +284,7 @@ func (f *FS) guardCodeQueryLocked(c Caller) error {
 	}
 	for _, owner := range f.owners {
 		if owner != key {
-			return fmt.Errorf(texts.ErrorDetailFmt, ErrScopeDenied, prompts.Default().MustRender(promptCodeQueryUnscoped, nil))
+			return errCodeQueryUnscoped
 		}
 	}
 	return nil

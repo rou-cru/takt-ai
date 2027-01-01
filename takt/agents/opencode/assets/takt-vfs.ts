@@ -421,6 +421,15 @@ const shellQuote = (s: string) => `${SHELL_WRAPPER.quote}${s.replaceAll(SHELL_WR
 // SHELL_ACTION is the permission action shell execution resolves under; the
 // command itself is the resource the rules and the approval match.
 const SHELL_ACTION = "shell"
+// SCRIPT_TOOL is the host tool whose script calls other tools (Code Mode).
+const SCRIPT_TOOL = "execute"
+// completedCalls counts the calls a script completed, from the list the host
+// keeps in that script's own result. A call refused before it ran records no
+// activity of its own, and the host lists it as failed.
+const completedCalls = (metadata: unknown): number => {
+  const calls = isRecord(metadata) && Array.isArray(metadata.toolCalls) ? metadata.toolCalls : []
+  return calls.filter((call) => isRecord(call) && call.status === STATUS.completed).length
+}
 
 // SHELL_NOT_ADMITTED is the status a command exits with when no admitted plan
 // covers it. create.before cannot abort, so the command is replaced by its own
@@ -1017,7 +1026,7 @@ export default Plugin.define({
       admittedShell.set(token, entry)
       try {
         // The core resolves kernel confinement policy and staged view from the caller's role and binding.
-        const res = await takt(VFS_COMMANDS.shellPrepare, event, { call_id: callID, command, tool_call_id:event.id })
+        const res = await takt(VFS_COMMANDS.shellPrepare, event, { call_id: callID, command, tool_call_id: event.id, ...(isString(input.workdir) ? { workdir: input.workdir } : {}) })
         const plan = shellPlanOf(res.shell)
         entry.capture = plan.capture
         entry.outbox = plan.outbox
@@ -1229,12 +1238,14 @@ export default Plugin.define({
       const invocation = invocations.get(key)
       const root = invocation?.root ?? event.sessionID
       invocations.delete(key)
+      const innerCalls = event.tool === SCRIPT_TOOL && event.status === STATUS.completed ? completedCalls(event.result.metadata) : 0
       // The unit's recovery budget counts distinct call_id of its work_unit_id
       // (PR-OBS-PRG-2); an orchestrator call belongs to no unit.
       observe(OBS.event_tool_activity, OBS.plane_platform, event.agent ?? OBS.harness, root, {
         platform: PLATFORM.name, tool: event.tool, phase: PLUGIN_VALUE.afterPhase, call_id: key,
         outcome: asString(event.status, STATUS.completed),
         ...(started === undefined ? {} : { duration_ms: Date.now() - started }),
+        ...(innerCalls === 0 ? {} : { inner_calls: innerCalls }),
       }, invocation?.unit)
       // A deny rule fails the call with the rule's bare "Permission denied"; the
       // refusal names the role, the denied scope and how to continue. A denial
@@ -1891,14 +1902,15 @@ export default Plugin.define({
         description: toolDesc(TOOL_NAMES.vfs_bind),
         input: Schema.Struct({
           scope: strings(paramDesc(TOOL_NAMES.vfs_bind, TEXT_ID.param.scope)),
-          // Declared only so a verifier that names an author gets the refusal that says why it cannot bind.
+          // Undescribed because no agent needs it: a verifier that names an author gets the
+          // refusal that says why it cannot bind, and an author may only name its own binding.
           author_key: Schema.optionalKey(Schema.String),
         }),
         async execute({ scope, author_key }, c) {
-          if (author_key !== undefined) throw denial(TEXT_ID.refusal.vfs_bind_verifier, c)
+          if (author_key !== undefined && !VFS_AUTHORS.includes(c.agent)) throw denial(TEXT_ID.refusal.vfs_bind_verifier, c)
           const who = { ...await callerBlock(c), work_unit_id: await delegatedUnit(c.sessionID) }
           const consumed = (await executionFor(c.sessionID, c.agent))?.inputs ?? []
-          const res = await taktUnlocked(VFS_COMMANDS.bind, { ...who, scope })
+          const res = await taktUnlocked(VFS_COMMANDS.bind, { ...who, scope, ...authorKey(author_key) })
           return { content: renderPrompt(TEXT_ID.directive.vfs_bind_ok, {
             agent: c.agent,
             scope: JSON.stringify(scope),

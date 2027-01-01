@@ -66,6 +66,7 @@ const (
 	// EventToolActivity marks platform tool use, so liveness is observable without tool arguments.
 	// Its work_unit_id correlation and call_id attribute identify the tool execution
 	// it records, which is one action of that unit's recovery budget (PR-OBS-PRG-2).
+	// inner_calls marks a script that ran that many calls, each recorded by its own event.
 	EventToolActivity EventClass = "tool_activity"
 	// EventStreamLiveness marks the state of a capture stream, so a lost stream is never read as an empty or completed session.
 	EventStreamLiveness EventClass = "stream_liveness"
@@ -96,7 +97,7 @@ var allowedAttributes = map[EventClass][]string{
 	EventCollision:          {AttrOwningAgent, AttrPath},
 	EventDispatch:           {AttrDecision, AttrSpecialist, AttrDispatchID, AttrReasonCode, AttrParallelism},
 	EventUnitLifecycle:      {AttrTransition, AttrFromState, AttrToState, AttrSpecialist, AttrReasonCode},
-	EventToolActivity:       {AttrPlatform, AttrTool, AttrCallID, AttrPhase, AttrOutcome, AttrDurationMS, AttrPath, AttrPathHash},
+	EventToolActivity:       {AttrPlatform, AttrTool, AttrCallID, AttrPhase, AttrOutcome, AttrDurationMS, AttrInnerCalls, AttrPath, AttrPathHash},
 	EventStreamLiveness:     {AttrStream, AttrState},
 	EventModelUsage:         {AttrProvider, AttrModel, AttrMessageID, AttrUsageEventID, AttrInputTokens, AttrOutputTokens, AttrReasoningTokens, AttrCacheReadTokens, AttrCacheWriteTokens, AttrCostUSD},
 	EventGCFindingUnapplied: {AttrFindingKind, AttrTarget, AttrCount, AttrCycleID, AttrMandateClass},

@@ -72,9 +72,11 @@ type releaseRequest struct {
 // bindRequest declares the scope an author binds and the governing invariants,
 // in precedence order: memory references (vfs.MemoryInvariant) and workspace
 // paths. A bind that joins an open attempt inherits that attempt's set.
+// AuthorKey, when given, is the binding the author expects to be answered with.
 type bindRequest struct {
 	Scope      []string         `json:"scope"`
 	Invariants vfs.InvariantSet `json:"invariants"`
+	AuthorKey  vfs.BindingKey   `json:"author_key"`
 }
 
 // operationRequest is one op. AuthorKey names the binding it acts through.
@@ -142,4 +144,5 @@ type shellPrepareRequest struct {
 	callRequest
 	Command    string `json:"command"`
 	ToolCallID string `json:"tool_call_id"`
+	Workdir    string `json:"workdir"`
 }

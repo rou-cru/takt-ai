@@ -1216,6 +1216,30 @@ describe("delegation lifecycle", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a script's event says how many calls it completed, whatever runs beside it", async () => {
+    const vfs = await startVfs({ sessions: producerSessions, respond: acceptInputs })
+    // script is a script's result as the host reports it, with the calls it made.
+    const script = (id: string, metadata?: Record<string, unknown>) => ({ tool: "execute", codemode: false, sessionID: "child-r", agent: RESULT_AGENT, id, status: "completed", result: { metadata } })
+    const made = (...statuses: string[]) => ({ toolCalls: statuses.map((status) => ({ tool: "read", status })) })
+    const scripts = [
+      script("two", made("completed", "completed")),
+      script("mixed", made("error", "completed")),
+      script("refused", made("error")),
+      script("empty", made()),
+      script("unlisted"),
+    ]
+    const activity = () => vfs.requests("obs", "ingest").filter((r) => r.event_class === "tool_activity")
+    try {
+      await admitProducer(vfs)
+      // Every script is running before the first one ends.
+      await Promise.all(scripts.map((event) => vfs.fire(vfs.tool, "execute.before", event)))
+      await Promise.all(scripts.map((event) => vfs.fire(vfs.tool, "execute.after", event)))
+      await until(() => activity().length >= scripts.length)
+      const inner = Object.fromEntries(activity().map((r) => [attrsOf(r.attributes).call_id, attrsOf(r.attributes).inner_calls]))
+      expect(inner).toEqual({ "child-r:two": 2, "child-r:mixed": 1, "child-r:refused": undefined, "child-r:empty": undefined, "child-r:unlisted": undefined })
+    } finally { await vfs.stop() }
+  })
+
   test("model usage is attributed to who ran in that session", async () => {
     const vfs = await startVfs({ sessions: producerSessions, respond: acceptInputs })
     // usage is a host usage event for sessionID; usageOf finds what was recorded for it.
@@ -2522,6 +2546,14 @@ describe("shell admission", () => {
     } finally { await vfs.stop() }
   })
 
+  test("a shell call's workdir reaches the core, which places it", async () => {
+    const vfs = await startVfs({ sessions: unitSessions, respond: importOk })
+    try {
+      await admit(vfs, shellEvent({ id: "s-wd", input: { command, workdir: "services/api" } }))
+      expect(vfs.requests("vfs", "shell-prepare")[0]).toMatchObject({ command, workdir: "services/api" })
+    } finally { await vfs.stop() }
+  })
+
   test("a captured command's output names what it reverted outside the claim", async () => {
     const vfs = await startVfs({ sessions: unitSessions, respond: (call) => call.command === "shell-complete" ? json({ ok: true, revision: 5, delta_hash: "d5", reverted: [".venv/"] }) : importOk(call) })
     try {
@@ -3124,6 +3156,21 @@ describe("caller identity", () => {
         agent: "dev", scope: JSON.stringify(["file.txt"]), unit: "unit-a", attempt: "1",
         invariants: prompt("directive.vfs_bind_invariants_none"), version: "inv1:test", key: "opaque-1",
       }))
+    } finally { await vfs.stop() }
+  })
+
+  test("vfs_bind sends the key an author names to the core and refuses a verifier that names one", async () => {
+    const vfs = await startVfs({
+      sessions: { ...unitSessions, "verify-child": { parentID: "root", title: "gate" } },
+      respond: (call) => call.command === "bind" ? json({ ok: true, key: "own", attempt_id: "1", invariants_version: "inv1:test" }) : undefined,
+    })
+    try {
+      await vfs.run("vfs_bind", { scope: ["file.txt"], author_key: "own" })
+      expect(vfs.requests("vfs", "bind").at(-1)).toMatchObject({ scope: ["file.txt"], author_key: "own" })
+      const sent = vfs.requests("vfs", "bind").length
+      await expect(vfs.run("vfs_bind", { scope: ["file.txt"], author_key: "own" }, { sessionID: "verify-child", agent: "verify" }))
+        .rejects.toThrow(prompt("refusal.vfs.vfs_bind_verifier"))
+      expect(vfs.requests("vfs", "bind")).toHaveLength(sent)
     } finally { await vfs.stop() }
   })
 

@@ -552,7 +552,7 @@ var vfsMutations = map[action]func(vfsCall) (any, error){
 		return ackResponse{OK: true}, c.fs.ReleaseShell(c.caller, r.CallID)
 	}),
 	model.IPCVFSShellPrepare: handle(func(c vfsCall, r shellPrepareRequest) (any, error) {
-		plan, err := c.fs.PrepareShell(c.caller, r.CallID, r.Command, r.ToolCallID)
+		plan, err := c.fs.PrepareShellIn(c.caller, r.CallID, r.Command, r.Workdir, r.ToolCallID)
 		return shellPlanResponse{OK: true, Shell: plan}, err
 	}),
 	model.IPCVFSShellComplete: handle(func(c vfsCall, r callRequest) (any, error) {
@@ -582,7 +582,7 @@ func mutatePathGuard(c vfsCall, req pathGuardRequest) (any, error) {
 }
 
 func mutateBind(c vfsCall, req bindRequest) (any, error) {
-	bound, err := c.fs.BindAs(c.caller, req.Scope, req.Invariants)
+	bound, err := c.fs.BindNamedAs(c.caller, req.AuthorKey, req.Scope, req.Invariants)
 	if err != nil {
 		return nil, err
 	}

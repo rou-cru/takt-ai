@@ -96,6 +96,7 @@ const (
     AttrPhase               = "phase"
     AttrOutcome             = "outcome"
     AttrDurationMS          = "duration_ms"
+    AttrInnerCalls          = "inner_calls"
     AttrPathHash            = "path_hash"
     AttrStream              = "stream"
     AttrState               = "state"
@@ -424,6 +425,7 @@ const (
     // EventToolActivity marks platform tool use, so liveness is observable without tool arguments.
     // Its work_unit_id correlation and call_id attribute identify the tool execution
     // it records, which is one action of that unit's recovery budget (PR-OBS-PRG-2).
+    // inner_calls marks a script that ran that many calls, each recorded by its own event.
     EventToolActivity EventClass = "tool_activity"
     // EventStreamLiveness marks the state of a capture stream, so a lost stream is never read as an empty or completed session.
     EventStreamLiveness EventClass = "stream_liveness"

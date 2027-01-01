@@ -73,6 +73,22 @@ const stdoutCapturePattern = "takt-opencode-api-*"
 // building a call does not reallocate for its flags and method/path pair.
 const opencodeArgumentCapacity = 8
 
+const otelEnvPrefix = "OTEL_"
+
+// commandEnv strips ambient OTEL_* settings before appending explicit overrides:
+// short-lived opencode api calls must not wait on a slow or misconfigured
+// collector and exhaust the delegation reconciliation deadline.
+func commandEnv(base, overrides []string) []string {
+	filtered := make([]string, 0, len(base)+len(overrides))
+	for _, entry := range base {
+		if strings.HasPrefix(entry, otelEnvPrefix) {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return append(filtered, overrides...)
+}
+
 // Client is the entry point of the adapter. It is safe to create once and
 // share: it holds no mutable state, only configuration.
 type Client struct {
@@ -133,7 +149,7 @@ func execRunner(binary string, env []string, dir string) runner {
 			_ = os.Remove(stdout.Name())
 		}()
 		cmd := exec.CommandContext(ctx, binary, args...)
-		cmd.Env = append(os.Environ(), env...)
+		cmd.Env = commandEnv(os.Environ(), env)
 		cmd.Dir = dir
 		var stderr bytes.Buffer
 		cmd.Stdout = stdout

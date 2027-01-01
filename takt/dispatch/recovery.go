@@ -290,10 +290,14 @@ func readConsumption(bus *lazyBus, session string, recovery history.Recovery) (h
 
 // scopeActions counts the tool executions of the events whose work unit the
 // recovery scope declares, whichever attempt performed them; a call ID counts
-// once, so a repeated event never consumes budget twice.
+// once, so a repeated event never consumes budget twice, and a script whose
+// inner calls were recorded on their own is not counted on top of them.
 func scopeActions(events []obs.StoredEvent, recovery history.Recovery) int {
 	calls := map[string]bool{}
 	for _, event := range events {
+		if _, scripted := event.Envelope.Attributes[obs.AttrInnerCalls]; scripted {
+			continue
+		}
 		call, _ := event.Envelope.Attributes[obs.AttrCallID].(string)
 		if call != model.Empty && slices.Contains(recovery.Scope, event.Envelope.Correlations.WorkUnitID) {
 			calls[call] = true

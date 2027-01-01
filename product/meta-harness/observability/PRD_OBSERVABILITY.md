@@ -31,7 +31,7 @@
 | PR-OBS-PRG-1 | Functional progress requires newly verified acceptance criteria or feature-checklist progress backed by revision-bound evidence; tool calls, dispatches, and consolidations alone record activity or delivery. Planning progress requires a deterministic check pass on the artifact's contract. |
 | PR-OBS-PRG-3 | Specialist progress claims require corroborating result events or consolidated deltas before driving subsequent work. |
 | PR-OBS-PRG-4 | Per-unit duration, token, and event baselines derive from envelopes for calibration and analysis only, never as enforcement expiries or agent budgets. |
-| PR-OBS-PRG-2 | One action is one control-bus tool execution within the measured scope. All agent execution budgets and control-plane enforcement windows count harness-recorded actions (never agent self-counts or wall-clock time); runtime transport and tool-call timeouts stay outside this agent-budget rule. Recorded consumption is monotonic across idle periods and restarts, persisted for replay, and blocks new budgeted admission while reconciliation after failure is pending. |
+| PR-OBS-PRG-2 | One action is one control-bus tool execution within the measured scope; a script that runs other tools counts as the executions it makes, or as one when it makes none. All agent execution budgets and control-plane enforcement windows count harness-recorded actions (never agent self-counts or wall-clock time); runtime transport and tool-call timeouts stay outside this agent-budget rule. Recorded consumption is monotonic across idle periods and restarts, persisted for replay, and blocks new budgeted admission while reconciliation after failure is pending. |
 
 ### 1.4 Control Actions and Autonomy Split
 

@@ -34,6 +34,7 @@ const (
 	AttrPhase               = "phase"
 	AttrOutcome             = "outcome"
 	AttrDurationMS          = "duration_ms"
+	AttrInnerCalls          = "inner_calls"
 	AttrPathHash            = "path_hash"
 	AttrStream              = "stream"
 	AttrState               = "state"

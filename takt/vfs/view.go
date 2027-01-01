@@ -42,7 +42,7 @@ import (
 // contain sensitive paths, avoiding multi-thousand-file copies on ext4.
 var heavyIgnoredDirs = map[string]bool{
 	"node_modules": true,
-	".venv":        true,
+	venvDirName:    true,
 	"venv":         true,
 	"vendor":       true,
 	"target":       true,
@@ -380,20 +380,22 @@ func (v *viewProjection) writeClaimed(stageRoot *os.Root, rel string, content []
 // prepareOutboxView populates a lightweight read-only workspace view in viewDir
 // via symlinks to non-sensitive entries of canonRoot, plus an isolated writable
 // .takt-outbox directory for eligible unbound producers (PR-VFS-STG-10).
-func prepareOutboxView(canonRoot, viewDir string, excludes map[string]bool, classifier sensitiveClassifier) error {
+// The directories down to workdir are real, so a command that starts there
+// reaches the view's outbox, not the workspace's, through "..".
+func prepareOutboxView(canonRoot, viewDir, workdir string, excludes map[string]bool, classifier sensitiveClassifier) error {
 	if err := os.RemoveAll(viewDir); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Join(viewDir, model.OutboxDirName), shellDirMode); err != nil {
 		return err
 	}
-	return linkOutboxViewDir(canonRoot, viewDir, model.Empty, excludes, classifier)
+	return linkOutboxViewDir(canonRoot, viewDir, model.Empty, workdir, excludes, classifier)
 }
 
 // linkOutboxViewDir symlinks the non-sensitive entries of srcDir into dstDir,
-// descending into directories that hold an excluded descendant so only their
-// permitted entries are linked.
-func linkOutboxViewDir(srcDir, dstDir, relPrefix string, excludes map[string]bool, classifier sensitiveClassifier) error {
+// descending into directories that hold an excluded descendant, so only their
+// permitted entries are linked, and into those that lead to workdir.
+func linkOutboxViewDir(srcDir, dstDir, relPrefix, workdir string, excludes map[string]bool, classifier sensitiveClassifier) error {
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
 		return err
@@ -409,11 +411,11 @@ func linkOutboxViewDir(srcDir, dstDir, relPrefix string, excludes map[string]boo
 			continue
 		}
 		dstPath := filepath.Join(dstDir, name)
-		if entry.IsDir() && hasExcludedDescendant(rel, excludes) {
+		if entry.IsDir() && (hasExcludedDescendant(rel, excludes) || pathUnder(workdir, rel)) {
 			if err := os.MkdirAll(dstPath, shellDirMode); err != nil {
 				return err
 			}
-			if err := linkOutboxViewDir(srcPath, dstPath, rel, excludes, classifier); err != nil {
+			if err := linkOutboxViewDir(srcPath, dstPath, rel, workdir, excludes, classifier); err != nil {
 				return err
 			}
 			continue
