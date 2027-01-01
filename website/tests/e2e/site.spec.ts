@@ -74,7 +74,14 @@ test("install methods are reachable by keyboard", async ({ page }) => {
   await expect(page.getByRole("tab", { name: "Homebrew" })).toBeFocused();
   await expect(page.getByRole("tabpanel", { name: "Homebrew" })).toBeVisible();
   await page.keyboard.press("End");
-  await expect(page.getByRole("tabpanel", { name: "Kubernetes" })).toContainText("helm install");
+  await expect(page.getByRole("tabpanel", { name: "Go" })).toContainText("go install");
+});
+
+test("the install page separates the three ways to run Takt AI", async ({ page }) => {
+  await page.goto("/install");
+  await expect(page.locator("#local").getByRole("tablist", { name: "Install method" })).toBeVisible();
+  await expect(page.locator("#container")).toContainText("docker run");
+  await expect(page.locator("#kubernetes")).toContainText("helm install");
 });
 
 test("the example run can be paused", async ({ page }) => {

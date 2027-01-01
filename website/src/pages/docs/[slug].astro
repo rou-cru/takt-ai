@@ -1,7 +1,7 @@
 ---
 import { getEntry, render } from "astro:content";
 import { DOCS } from "../../data/docs";
-import { SITE } from "../../data/site";
+import { INTERNALS, SITE } from "../../data/site";
 import Base from "../../layouts/Base.astro";
 import { PUBLISHED_DOCS } from "../../lib/doc-links";
 import { breadcrumb } from "../../lib/schema";
@@ -51,6 +51,20 @@ const sections = headings.filter(({ depth }) => depth === 2);
                     ))}
                   </ul>
                 )}
+              </li>
+            ))
+          }
+        </ul>
+      </nav>
+      <nav aria-labelledby="internals-heading" class="mt-8 border-t border-border-subtle pt-6">
+        <h2 id="internals-heading" class="text-ui font-bold text-text-high">How it's built</h2>
+        <ul class="mt-3 flex flex-wrap gap-x-6 gap-y-2 lg:grid">
+          {
+            INTERNALS.map(({ label, href, description }) => (
+              <li>
+                <a href={href} title={description} class="text-ui text-text-medium hover:text-petrol-300">
+                  {label}
+                </a>
               </li>
             ))
           }

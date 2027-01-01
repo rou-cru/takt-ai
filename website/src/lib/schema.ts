@@ -10,7 +10,6 @@ export const siteSchema = [
     "@type": "WebSite",
     "@id": `${HOME}#website`,
     name: SITE.name,
-    alternateName: "Takt",
     url: HOME,
     description: SITE.description,
     inLanguage: "en",

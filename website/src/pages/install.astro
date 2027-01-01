@@ -1,15 +1,39 @@
 ---
-import InstallTabs from "../components/InstallTabs.svelte";
+import CopyCommand from "../components/CopyCommand.svelte";
 import CopyPrompt from "../components/CopyPrompt.svelte";
+import InstallTabs from "../components/InstallTabs.svelte";
 import PageHeader from "../components/PageHeader.astro";
-import { AGENT_PROMPT } from "../data/install";
+import { AGENT_PROMPT, INSTALL_METHODS, type UseCase } from "../data/install";
 import { SITE } from "../data/site";
 import Base from "../layouts/Base.astro";
 import { breadcrumb } from "../lib/schema";
 
-const title = "Install Takt AI on macOS, Linux, Docker or Kubernetes";
+const title = "Install Takt AI on your machine, in a container or on Kubernetes";
 const description =
-  "Install Takt AI with a script, Homebrew, Go, Docker or Helm. See the supported platforms and what your system needs.";
+  "Run Takt AI on your own machine with a script, Homebrew or Go, start it at once in a container, or build an AI Factory on it with the Helm chart.";
+
+const methodsFor = (useCase: UseCase) => INSTALL_METHODS.filter((method) => method.useCase === useCase);
+const [container] = methodsFor("container");
+const [kubernetes] = methodsFor("kubernetes");
+if (!container || !kubernetes) throw new Error("data/install.ts lacks the container or Kubernetes method");
+
+const useCases = [
+  {
+    id: "local",
+    name: "On your machine",
+    summary: "For agent power users and professionals who work locally.",
+  },
+  {
+    id: "container",
+    name: "In a container",
+    summary: "Try it now with nothing installed, or take your crew to any machine.",
+  },
+  {
+    id: "kubernetes",
+    name: "On Kubernetes",
+    summary: "The base on which a platform team builds its AI Factory.",
+  },
+] as const satisfies readonly { id: UseCase; name: string; summary: string }[];
 
 const platforms = [
   { name: "macOS on Apple silicon", support: "Supported" },
@@ -19,69 +43,175 @@ const platforms = [
   { name: "WSL", support: "Expected to work, not validated" },
   { name: "Windows", support: "Not supported" },
 ];
+
+const factory = [
+  {
+    title: "One isolated workspace per release",
+    body: "Each Helm release is a disposable workspace with its own volume, restricted Pod Security and a NetworkPolicy by default. Cilium policies are optional.",
+  },
+  {
+    title: "Credentials the crew never reads",
+    body: "A gateway sidecar binds model keys, Git tokens and cloud identity (EKS or GKE) to their destinations. The crew calls them; only the sidecar holds the secret.",
+  },
+  {
+    title: "Private repositories and your models",
+    body: "Each workspace can clone a private repository with a referenced Secret, and reach OpenAI-compatible providers or SigV4 services such as Amazon Bedrock through the gateway.",
+  },
+  {
+    title: "Fits the platform you already run",
+    body: "Gateway API routes, External Secrets, VPA, and approvals that are either autonomous or asked of the user one by one.",
+  },
+];
+
+const link = "text-petrol-300 underline underline-offset-4";
 ---
 
 <Base title={title} description={description} schema={[breadcrumb({ name: "Install", path: "/install" })]}>
   <PageHeader
-    title="Install Takt"
-    lead="Pick the method that fits your machine. Setup shows what it will change before it changes anything."
+    title="Install Takt AI"
+    lead="Run the crew on your own machine, start it in a container, or build your team's AI Factory on it with Kubernetes. Each one is a different way to use Takt AI."
   />
 
-  <div class="shell">
-    <h2 class="sr-only">Install methods</h2>
-    <InstallTabs client:load />
+  <nav aria-label="Ways to run Takt AI" class="shell">
+    <ul class="grid gap-4 md:grid-cols-3">
+      {
+        useCases.map(({ id, name, summary }) => (
+          <li>
+            <a href={`#${id}`} class="card block h-full p-6 transition-colors hover:border-petrol-300">
+              <span class="text-title font-bold">{name}</span>
+              <span class="mt-2 block text-text-medium">{summary}</span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </nav>
+
+  <section id="local" aria-labelledby="local-heading" class="shell scroll-mt-24 py-16 lg:py-24">
+    <p class="font-mono text-ui font-bold text-petrol-300">On your machine</p>
+    <h2 id="local-heading" class="mt-3 max-w-[44rem] text-headline font-extrabold">
+      Your crew, on your files, in the OpenCode you already use
+    </h2>
+    <p class="mt-4 max-w-[40rem] text-lead text-text-medium">
+      Takt AI installs on the host and plugs into OpenCode. The specialists work in confined shells and staged changes,
+      so your files change only when you consolidate. Setup shows what it will change before it changes anything.
+    </p>
+    <div class="mt-10">
+      <InstallTabs methods={methodsFor("local")} client:load />
+    </div>
     <p class="mt-5 text-text-medium">
       Packages for Debian, Fedora, Alpine and Arch are attached to every
-      <a href={`${SITE.repository}/releases`} class="text-petrol-300 underline underline-offset-4">release</a>. For
-      Kubernetes values, read the
-      <a
-        href={`${SITE.repository}/blob/main/charts/takt-ai/README.md`}
-        class="text-petrol-300 underline underline-offset-4">chart's README</a
-      >.
+      <a href={`${SITE.repository}/releases`} class={link}>release</a>.
     </p>
-  </div>
 
-  <section class="shell grid gap-12 py-16 lg:grid-cols-2 lg:gap-16 lg:py-24">
-    <div>
-      <h2 class="text-headline font-extrabold">What you need</h2>
-      <ul class="mt-6 grid gap-4 text-text-medium">
-        <li>
-          <strong class="text-text-high">OpenCode v2.</strong> Takt runs on top of it. Get it from
-          <a href="https://opencode.ai" class="text-petrol-300 underline underline-offset-4">opencode.ai</a>. The Docker
-          image already includes it.
-        </li>
-        <li>
-          <strong class="text-text-high">A model provider.</strong> OpenCode reads your keys. You choose which model
-          each specialist uses.
-        </li>
-        <li>
-          <strong class="text-text-high">On Linux, kernel 6.2 or newer with Landlock.</strong> Takt uses it to confine
-          the shells of its specialists, also inside containers.
-        </li>
-      </ul>
+    <div class="mt-16 grid gap-12 lg:grid-cols-2 lg:gap-16">
+      <div>
+        <h3 class="text-title font-bold">What you need</h3>
+        <ul class="mt-6 grid gap-4 text-text-medium">
+          <li>
+            <strong class="text-text-high">OpenCode v2.</strong> Takt AI runs on top of it. Get it from
+            <a href="https://opencode.ai" class={link}>opencode.ai</a>.
+          </li>
+          <li>
+            <strong class="text-text-high">A model provider.</strong> OpenCode reads your keys. You choose which model each
+            specialist uses.
+          </li>
+          <li>
+            <strong class="text-text-high">On Linux, kernel 6.2 or newer with Landlock.</strong> Takt AI uses it to confine
+            the shells of its specialists.
+          </li>
+        </ul>
+      </div>
+      <div>
+        <h3 class="text-title font-bold">Platforms</h3>
+        <dl class="mt-6 border-t border-border-subtle">
+          {
+            platforms.map(({ name, support }) => (
+              <div class="flex flex-wrap justify-between gap-x-6 gap-y-1 border-b border-border-subtle py-3">
+                <dt>{name}</dt>
+                <dd class="text-text-medium">{support}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
     </div>
-    <div>
-      <h2 class="text-headline font-extrabold">Platforms</h2>
-      <dl class="mt-6 border-t border-border-subtle">
-        {
-          platforms.map(({ name, support }) => (
-            <div class="flex flex-wrap justify-between gap-x-6 gap-y-1 border-b border-border-subtle py-3">
-              <dt>{name}</dt>
-              <dd class="text-text-medium">{support}</dd>
-            </div>
-          ))
-        }
-      </dl>
+
+    <div class="mt-16 grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
+      <div>
+        <h3 class="text-title font-bold">Let your agent install it</h3>
+        <p class="mt-4 max-w-[34rem] text-text-medium">
+          Paste this into the assistant you already use. It shows you the plan first and waits for your approval.
+        </p>
+      </div>
+      <CopyPrompt prompt={AGENT_PROMPT} client:visible />
     </div>
   </section>
 
-  <section class="shell grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
-    <div>
-      <h2 class="text-headline font-extrabold">Let your agent install it</h2>
-      <p class="mt-4 max-w-[34rem] text-lead text-text-medium">
-        Paste this into the assistant you already use. It shows you the plan first and waits for your approval.
+  <section id="container" aria-labelledby="container-heading" class="shell scroll-mt-24 py-16 lg:py-24">
+    <p class="font-mono text-ui font-bold text-petrol-300">In a container</p>
+    <h2 id="container-heading" class="mt-3 max-w-[44rem] text-headline font-extrabold">
+      Ready to work in one command, on any machine
+    </h2>
+    <div class="mt-10 grid gap-6 md:grid-cols-2">
+      <article class="card p-6">
+        <h3 class="text-title font-bold">Try it now</h3>
+        <p class="mt-3 text-text-medium">
+          Nothing to install but Docker. The image brings OpenCode and Takt AI already set up, and opens your folder as
+          the workspace.
+        </p>
+      </article>
+      <article class="card p-6">
+        <h3 class="text-title font-bold">Your crew, wherever you are</h3>
+        <p class="mt-3 text-text-medium">
+          On a borrowed or shared computer, start the image and work with the same crew you have at home, without
+          touching that machine's tools.
+        </p>
+      </article>
+    </div>
+    <div class="mt-8 grid grid-cols-[minmax(0,1fr)] gap-3">
+      {container.commands.map((command) => <CopyCommand {command} label={`Copy command: ${command}`} client:visible />)}
+    </div>
+    <p class="mt-5 text-text-medium">{container.after}</p>
+    <p class="mt-3 text-text-medium">
+      Image tags, variables and how to verify its signature are in the
+      <a href={`${SITE.repository}/blob/main/deploy/workspace/README.md`} class={link}>workspace image's README</a>.
+    </p>
+  </section>
+
+  <section id="kubernetes" aria-labelledby="kubernetes-heading" class="shell scroll-mt-24 py-16 lg:py-24">
+    <p class="font-mono text-ui font-bold text-petrol-300">On Kubernetes</p>
+    <h2 id="kubernetes-heading" class="mt-3 max-w-[44rem] text-headline font-extrabold">The base of your AI Factory</h2>
+    <p class="mt-4 max-w-[44rem] text-lead text-text-medium">
+      This is not one more way to install. The Helm chart runs a fleet of isolated, disposable workspaces, built for a
+      platform team to offer AI agents to an engineering organization with its security, identity and network rules.
+    </p>
+    <div class="mt-10 grid gap-6 md:grid-cols-2">
+      {
+        factory.map(({ title, body }) => (
+          <article class="card p-6">
+            <h3 class="text-title font-bold">{title}</h3>
+            <p class="mt-3 text-text-medium">{body}</p>
+          </article>
+        ))
+      }
+    </div>
+    <div class="mt-12 max-w-[44rem]">
+      <h3 class="text-title font-bold">Connect it to your internal developer platform</h3>
+      <p class="mt-4 text-text-medium">
+        Takt AI is public and generic, like Backstage: you take it and connect it to what your organization already runs.
+        Teams wire it to their repository providers, such as GitHub or GitLab, to a developer portal like Backstage over
+        MCP, to fleet observability, and to the tools their workspaces need. The crew then becomes the engine of an AI
+        Factory.
       </p>
     </div>
-    <CopyPrompt prompt={AGENT_PROMPT} client:visible />
+    <div class="mt-10 grid grid-cols-[minmax(0,1fr)] gap-3">
+      {kubernetes.commands.map((command) => <CopyCommand {command} label={`Copy command: ${command}`} client:visible />)}
+    </div>
+    <p class="mt-5 text-text-medium">
+      {kubernetes.intro} Nodes need Linux 6.2 or newer with Landlock; it runs on Bottlerocket nodes. Values, network policies, the credential gateway and
+      approvals are described in the
+      <a href={`${SITE.repository}/blob/main/charts/takt-ai/README.md`} class={link}>chart's README</a>.
+    </p>
   </section>
 </Base>

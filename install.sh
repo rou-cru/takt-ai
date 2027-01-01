@@ -17,8 +17,8 @@ set -euo pipefail
 GITHUB_OWNER="rou-cru"
 GITHUB_REPO="takt-ai"
 BINARY_NAME="takt-ai"
-BREW_TAP="rou-cru/homebrew-takt-ai"
-BREW_CASK="rou-cru/takt-ai/takt-ai"  # fully-qualified form `brew trust --cask` requires
+BREW_TAP="rou-cru/takt-ai"
+BREW_CASK="${BREW_TAP}/${BINARY_NAME}"  # fully-qualified form `brew trust --cask` requires
 
 # Every curl call is restricted to HTTPS only, via `curl --proto "=https"`.
 CURL_PROTO_HTTPS="=https"
@@ -197,19 +197,13 @@ detect_install_method() {
 install_brew() {
     step "Installing via Homebrew"
 
-    # Homebrew 7+ requires non-official taps/casks to be explicitly trusted
-    # before it will load them; skip on older Homebrew where the command
-    # doesn't exist.
-    if brew trust --help &>/dev/null; then
-        brew trust --tap "$BREW_TAP" 2>/dev/null || true
-        brew trust --cask "$BREW_CASK" 2>/dev/null || true
-    fi
-
-    # Always refresh the tap to pick up new releases. Homebrew's own hints
-    # (outdated formulae, env tips) are noise here; output shows on failure.
+    # Homebrew output hints (outdated formulae, env tips) are noise here;
+    # output shows on failure.
     export HOMEBREW_NO_ENV_HINTS=1
-    info "Refreshing ${BREW_TAP}..."
-    brew untap "$BREW_TAP" >/dev/null 2>&1 || true
+    # Tapping is idempotent and only clones the tap; Homebrew evaluates none
+    # of its code until the cask is trusted. install and upgrade refresh the
+    # tap through Homebrew's own auto-update.
+    info "Tapping ${BREW_TAP}..."
     local tap_output
     if ! tap_output="$(brew tap "$BREW_TAP" 2>&1)"; then
         printf '%s\n' "$tap_output" >&2
@@ -222,11 +216,21 @@ install_brew() {
         fatal "Failed to tap $BREW_TAP"
     fi
 
+    # Homebrew 6+ loads a cask from a third-party tap only once it is trusted.
+    # Trust this cask alone, not the whole tap. Older Homebrew has no trust.
+    if brew trust --help &>/dev/null; then
+        local trust_output
+        if ! trust_output="$(brew trust --cask "$BREW_CASK" 2>&1)"; then
+            printf '%s\n' "$trust_output" >&2
+            fatal "Failed to trust ${BREW_CASK}. Run: brew trust --cask ${BREW_CASK}"
+        fi
+    fi
+
     # Releases publish a cask (goreleaser homebrew_casks), not a formula.
-    if brew list --cask "$BINARY_NAME" &>/dev/null; then
+    if brew list --cask "$BREW_CASK" &>/dev/null; then
         info "Already installed, upgrading ${BINARY_NAME}..."
         local output
-        if output="$(brew upgrade --cask "$BINARY_NAME" 2>&1)"; then
+        if output="$(brew upgrade --cask "$BREW_CASK" 2>&1)"; then
             success "Upgraded ${BINARY_NAME} via Homebrew"
         elif grep -Eiq 'already.*(up-to-date|installed)|not outdated' <<<"$output"; then
             success "${BINARY_NAME} is already at the latest version"
@@ -237,7 +241,7 @@ install_brew() {
     else
         info "Installing ${BINARY_NAME}..."
         local output
-        if output="$(brew install --cask "$BINARY_NAME" 2>&1)"; then
+        if output="$(brew install --cask "$BREW_CASK" 2>&1)"; then
             success "Installed ${BINARY_NAME} via Homebrew"
         else
             printf '%s\n' "$output" >&2
